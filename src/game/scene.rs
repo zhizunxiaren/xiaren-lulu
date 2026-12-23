@@ -271,7 +271,13 @@ impl Game {
         let v = vec3(w.x * 0.7, -13.0, w.y * 0.7);
         let l = 18.0;
         for k in 0..(r * 1300.0) as u32 {
-            let h = |a: u32| (k.wrapping_mul(2654435761).wrapping_add(a.wrapping_mul(40503919)) >> 7) as f32 % 4096.0 / 4096.0;
+            // 三个坐标要互不相干，先打散再取值，否则雨滴排成一条斜线
+            let h = |a: u32| {
+                let mut x = k.wrapping_mul(2654435761) ^ a.wrapping_mul(0x9E3779B1);
+                x = (x ^ x >> 15).wrapping_mul(0x85EBCA6B);
+                x = (x ^ x >> 13).wrapping_mul(0xC2B2AE35);
+                (x >> 16) as f32 / 65536.0
+            };
             let o = vec3(h(1), h(2), h(3)) * l + v * self.time - self.cam.at;
             let q = vec3(o.x.rem_euclid(l), o.y.rem_euclid(l), o.z.rem_euclid(l)) - l / 2.0;
             let p = self.cam.at + q;
