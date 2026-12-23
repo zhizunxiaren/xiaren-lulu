@@ -184,8 +184,9 @@ impl Gait {
             let off = vec3(off.x, 0.0, off.z);
             if let (Some(_), true) = (halt, self.feet[k].down) {
                 // 踩住了就不换脚，让身子从上面滑过去；实在够不着才跟上来
-                if off.length() > REACH * m.size && off.dot(m.vel) < 0.0 && self.feet[1 - k].down {
-                    self.lift(k, 0.16);
+                let far = if self.feet[1 - k].down { 0.30 } else { REACH };
+                if off.length() > far * m.size && off.dot(m.vel) < 0.0 {
+                    self.lift(k, 0.12);
                 }
             } else if self.feet[k].down {
                 let other = self.feet[1 - k].down;
@@ -231,7 +232,11 @@ impl Gait {
         let (duty, real, going, p) = (self.duty, self.real, self.going, self.at(k));
         let f = &mut self.feet[k];
         // 走动时按节拍落地，左右脚才错得开；停下来就把这一步赶紧落下
-        let left = if going { if p >= duty - 0.02 { (1.0 - p) / rate } else { 0.0 } } else { f.left.min(if m.halt.is_some() { 0.07 } else { 0.2 }) };
+        let left = if going { if p >= duty - 0.02 { (1.0 - p) / rate } else { 0.0 } } else { match m.halt {
+            // 滑得还远时脚先悬着往前伸，等够得着停下的地方再踩
+            Some(d) if v > 0.6 => ((d - 0.24 * m.size) / v * 1.15).max(0.0),
+            _ => f.left.min(0.2),
+        } };
         // 再急也要迈完，不能一帧跳过去
         let most = dt / 0.10;
         f.u = if left <= dt { (f.u + most).min(1.0) } else { f.u + ((1.0 - f.u) * dt / left).min(most) };
@@ -244,8 +249,9 @@ impl Gait {
         if let Some(d) = m.halt.filter(|_| v > 0.6) {
             // 刹步：脚伸到身子前面去，停下时正好还顶在前头
             let dir = vec3(m.vel.x, 0.0, m.vel.z) / v;
-            let front = self.feet[1 - k].at.dot(dir) < m.feet.dot(dir) + 0.1;
-            to = rest + dir * if front { (d + 0.20).min(d + 0.34 * m.size) } else { d - 0.10 };
+            let front = self.feet[1 - k].at.dot(dir) < m.feet.dot(dir) + d + 0.12;
+            let under = m.feet + Quat::from_rotation_y(m.yaw) * vec3(side(k) * 0.14, 0.0, 0.0) * m.size;
+            to = under + dir * (d + if front { 0.25 } else { -0.18 } * m.size);
         }
         let f = &mut self.feet[k];
         // 往后退、往旁边挪时脚擦着地走，不高抬腿

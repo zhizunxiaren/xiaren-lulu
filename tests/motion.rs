@@ -375,3 +375,178 @@ fn turns_start_from_the_feet_up() {
     println!("看偏 0.8 身子转 {:.2}，看偏 1.6 转 {:.2}", look(0.8), look(1.6));
     assert!(look(0.8).abs() < 0.01 && look(1.6) > 1.3);
 }
+/// 量画出来的零件：点 p 在哪块积木里（圆柱按圆算，球按球算）
+fn filled(b: &[Extra], p: Vec3) -> bool {
+    b.iter().any(|e| {
+        let l = e.rot.inverse() * (p - e.pos) / e.size;
+        match e.kind {
+            0 => l.abs().max_element() <= 1.0,
+            1 => l.y.abs() <= 1.0 && l.x.hypot(l.z) <= 1.0,
+            _ => l.length() <= 1.0,
+        }
+    })
+}
+fn part(b: &[Extra], size: Vec3) -> &Extra {
+    b.iter().find(|e| e.kind == 0 && (e.size - size).length() < 1e-4).unwrap()
+}
+const BELT: Vec3 = vec3(0.190, 0.024, 0.117);
+const HIPS: Vec3 = vec3(0.176, 0.062, 0.100);
+/// 从视线方向看过去，让 h 按 v 跑 n 帧，每帧把身体交给 see
+fn play(h: &mut Hero, at: &mut Vec3, n: usize, mut a: impl FnMut(usize) -> Act, mut see: impl FnMut(&Hero, &[Extra], Vec3)) {
+    for k in 0..n {
+        let mut a = a(k);
+        *at += a.vel * DT;
+        a.feet = *at;
+        a.target += *at;
+        h.update(&a, DT);
+        let b = h.build(&a, |_, _| 0.0, false);
+        see(h, &b, *at);
+    }
+}
+/// 跑着喷火：胯照样跟着步子扭，胸口和火杖是稳的；空手跑时肩膀才甩开
+#[test]
+fn hands_stay_steady_while_legs_run() {
+    let run = |tool: usize, using: bool| {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        let (mut chest, mut hips, mut tip, mut head) = (vec![], vec![], vec![], vec![]);
+        play(&mut h, &mut at, 150, |_| Act { tool, using, ..act(Vec3::ZERO, vec3(0.0, 0.0, -7.0)) }, |h, b, at| {
+            let yaw = |e: &Extra| {
+                let x = e.rot * Vec3::X;
+                (-x.z).atan2(x.x)
+            };
+            chest.push(yaw(part(b, BELT)));
+            hips.push(yaw(part(b, HIPS)));
+            tip.push(h.tip.y);
+            head.push(part(b, BELT).pos.y - at.y);
+        });
+        [chest, hips, tip, head].map(|v| {
+            let v = &v[60..];
+            v.iter().fold(f32::MIN, |a, b| a.max(*b)) - v.iter().fold(f32::MAX, |a, b| a.min(*b))
+        })
+    };
+    let ([free, ..], [busy, hips, tip, bob]) = (run(0, false), run(2, true));
+    println!("胸口左右扭：空手 {free:.2}，喷火 {busy:.2}；喷火时胯扭 {hips:.2}，身子颠 {bob:.3} 米，杖头颠 {tip:.3} 米");
+    assert!(free > 0.7 && busy < free * 0.35, "手上有活时胸口还跟着步子甩");
+    assert!(hips > 0.2, "腿和胯不动了");
+    assert!(tip < bob * 0.75, "杖头跟着身子一起颠");
+}
+/// 跑着抡锤：两条腿照常一步接一步，锤子照样抡到位
+#[test]
+fn hammer_swings_on_the_run() {
+    let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+    let v = vec3(0.0, 0.0, -7.0);
+    play(&mut h, &mut at, 60, |_| Act { tool: 1, ..act(Vec3::ZERO, v) }, |_, _, _| {});
+    h.beats.clear();
+    let (mut top, mut low, mut path) = (0.0f32, 0.0f32, vec![]);
+    play(&mut h, &mut at, 60, |n| {
+        let s = n as f32 * DT * 2.6;
+        Act { tool: 1, using: s < 0.6, swing: s.min(1.0), ..act(Vec3::ZERO, v) }
+    }, |h, _, at| {
+        let t = h.tip - at;
+        (top, low) = (top.max(t.y), low.min(t.z));
+        path.push(t);
+    });
+    let steps: Vec<usize> = h.beats.iter().filter_map(|b| if let Beat::Step { foot, .. } = b { Some(*foot) } else { None }).collect();
+    println!("锤头最高 {top:.2}，最靠前 {low:.2}，这一秒迈了 {steps:?}");
+    assert!(top > 1.7 && low < -0.7, "跑着抡不到位");
+    assert!(steps.len() >= 4 && steps.windows(2).all(|w| w[0] != w[1]), "抡锤时步子乱了");
+    assert!(path.windows(2).all(|w| w[0].distance(w[1]) < 0.75), "锤头跳了一下");
+}
+/// 高速掉头：刹住时一只脚伸在身子前面顶着，上身往后坐，踩住的脚不滑；刹完马上转身，不多等
+#[test]
+fn braking_leans_back_on_a_planted_foot() {
+    for v0 in [5.5f32, 7.0, 8.4] {
+        for start in 60..76 {
+            let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+            play(&mut h, &mut at, start, |_| act(Vec3::ZERO, vec3(0.0, 0.0, -v0)), |_, _, _| {});
+            let n = (v0 / 45.0 / DT) as usize;
+            let (mut front, mut lean, mut slid, mut last) = (0.0f32, 0.0f32, 0.0f32, None);
+            play(&mut h, &mut at, n, |k| {
+                let v = v0 - 45.0 * DT * (k + 1) as f32;
+                Act { brake: Some(1.0 - v / v0), ..act(Vec3::ZERO, vec3(0.0, 0.0, -v)) }
+            }, |h, b, at| {
+                let s = soles(b);
+                let down = h.gait.feet.map(|f| f.down);
+                if let Some((p, was)) = &last {
+                    let (p, was): (&Vec<Vec3>, &[bool; 2]) = (p, was);
+                    for k in 0..2 {
+                        if down[k] && was[k] {
+                            slid += vec2(s[k].x - p[k].x, s[k].z - p[k].z).length();
+                        }
+                    }
+                }
+                front = (0..2).filter(|k| down[*k]).map(|k| at.z - s[k].z).fold(-1.0, f32::max);
+                lean = (part(b, BELT).rot * Vec3::Y).z;
+                last = Some((s, down));
+            });
+            if start == 60 {
+                println!("{v0} 米每秒：刹停时前脚在身前 {front:.2} 米，上身后仰 {lean:.2}，踩住的脚滑了 {:.1} 厘米", slid * 100.0);
+            }
+            assert!(front > 0.10, "{v0} 第 {start} 帧：没有脚顶在前面 {front:.2}");
+            assert!(lean > 0.12, "{v0} 第 {start} 帧：身子没往后坐 {lean:.2}");
+            assert!(slid < 0.05, "{v0} 第 {start} 帧：脚在滑 {slid:.2}");
+            let (mut v, mut frames) = (0.0f32, 0);
+            play(&mut h, &mut at, 40, |_| {
+                v += (v0 - v) * (1.0 - (-DT * 11.0f32).exp());
+                act(Vec3::ZERO, vec3(0.0, 0.0, v))
+            }, |h, _, _| frames += (h.yaw.abs() < 2.8) as i32);
+            assert!(frames <= 20, "{v0}：刹完以后转身太慢，用了 {frames} 帧");
+        }
+    }
+}
+/// 弯腰、迈腿、抡锤时，腰和膝盖、手肘里都填得满满的，看不到缝
+#[test]
+fn joints_have_no_gaps() {
+    let mut worst = 0.0f32;
+    for (v, tool) in [(0.0f32, 1usize), (4.2, 1), (7.0, 1), (7.0, 2), (0.0, 0)] {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        play(&mut h, &mut at, 160, |n| {
+            let s = ((n % 60) as f32 * DT * 2.6).min(1.0);
+            let up = if tool == 0 && n > 60 { -6.0 } else { 0.0 };
+            Act { tool, using: tool > 0 && n > 40, swing: if tool == 1 && n > 60 { s } else { 1.0 }, grounded: up == 0.0 || n > 80, ..act(Vec3::ZERO, vec3(0.0, 0.0, -v)) }
+        }, |_, b, _| {
+            let (belt, hips) = (part(b, BELT), part(b, HIPS));
+            // 后腰、前腰、两侧各找几个点：皮带底边和胯顶边之间的中点
+            for (x, z) in [(0.0, 0.8), (0.7, 0.8), (-0.7, 0.8), (0.0, -0.8), (0.7, -0.8), (-0.7, -0.8), (0.8, 0.0), (-0.8, 0.0)] {
+                let a = belt.pos + belt.rot * (BELT * vec3(x, -1.0, z));
+                let c = hips.pos + hips.rot * (HIPS * vec3(x, 1.0, z));
+                worst = worst.max(a.distance(c));
+                for t in [0.25, 0.5, 0.75] {
+                    // 往里两厘米半还是空的，才看得出是缝
+                    let p = a.lerp(c, t);
+                    let deep = (hips.pos - p).normalize() * 0.025;
+                    assert!(filled(b, p + deep), "速度 {v} 工具 {tool}：腰里有缝，张开 {:.3} 米，{x} {z} 在胯的 {}", a.distance(c), hips.rot.inverse() * (p - hips.pos));
+                }
+            }
+        });
+    }
+    println!("皮带和胯最多张开 {worst:.3} 米，中间都填满了");
+}
+/// 村民用的是同一套身体，高矮不同，走起来踩住的脚一样不滑，停下来站得稳
+#[test]
+fn villagers_walk_without_sliding() {
+    let g = lab();
+    for d in g.sim.pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0) {
+        let mut h = Hero::new();
+        h.look = Look::of(d);
+        let k = h.look.size;
+        let (mut at, mut slid, mut last) = (Vec3::ZERO, 0.0f32, None::<([bool; 2], Vec<Vec3>)>);
+        play(&mut h, &mut at, 200, |n| act(Vec3::ZERO, vec3(0.0, 0.0, if n < 130 { -1.6 } else { 0.0 })), |h, b, _| {
+            let boots = b.iter().filter(|e| e.kind == 0 && (e.size - BOOT * k).length() < 1e-4);
+            let s: Vec<Vec3> = boots.map(|e| e.pos + e.rot * SOLE * k).collect();
+            let down = h.gait.feet.map(|f| f.down);
+            assert!(s.len() == 2 && s.iter().all(|p| p.y > -0.05), "{}：脚陷进地里", d.title);
+            if let Some((was, p)) = &last {
+                for i in 0..2 {
+                    if down[i] && was[i] {
+                        slid += vec2(s[i].x - p[i].x, s[i].z - p[i].z).length();
+                    }
+                }
+            }
+            last = Some((down, s));
+        });
+        let (down, s) = last.unwrap();
+        assert!(slid < 0.05, "{}：脚滑了 {slid:.2} 米", d.title);
+        assert!(down == [true; 2] && s[0].distance(s[1]) < 0.45, "{}：没站稳", d.title);
+    }
+}

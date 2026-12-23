@@ -95,8 +95,10 @@ impl Body {
     pub(super) fn trunk(&mut self, hip: Vec3, hem: Quat, chest: Vec3, q: Quat, me: &Look) {
         let coat = me.coat;
         self.block(hip + hem * vec3(0.0, 0.020, 0.0), hem, vec3(0.176, 0.062, 0.100), if me.has("robe") { coat } else { me.trouser });
-        // 腰里一根粗销子，弯腰、拧腰时胯和上身之间不露缝
-        self.pin(hip + hem * vec3(0.0, 0.030, 0.0), hem, 0.112, 0.172, if me.has("robe") { coat } else { me.trouser });
+        // 腰里一根粗销子连着胯，皮带下面一截裤腰跟着上身，弯腰、拧腰时都不露缝
+        let pants = if me.has("robe") { coat } else { me.trouser };
+        self.pin(hip + hem * vec3(0.0, 0.045, 0.0), hem, 0.106, 0.174, pants);
+        self.block(chest + q * vec3(0.0, -0.270, 0.0), q, vec3(0.150, 0.036, 0.100), pants);
         self.block(chest + q * vec3(0.0, -0.025, 0.0), q, TORSO, coat);
         self.block(chest + q * vec3(0.0, -0.224, 0.0), q, vec3(0.190, 0.024, 0.117), LEATHER);
         self.block(chest + q * vec3(0.0, -0.224, -0.116), q, vec3(0.034, 0.020, 0.008), [0.80, 0.62, 0.26]);

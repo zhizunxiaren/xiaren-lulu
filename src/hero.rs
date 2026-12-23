@@ -449,7 +449,7 @@ impl Hero {
         let loc = inv * self.accel;
         let going = inv * flat;
         let fast = ((v - 3.0) / 3.0).clamp(0.0, 1.0);
-        let lean = loc.z * 0.0085 + going.z * (0.022 + 0.036 * fast) - self.kick.x * 0.5 + heavy * 0.10;
+        let lean = loc.z * 0.0085 + going.z * (0.022 + 0.036 * fast) * (1.0 - 1.1 * self.carry) + 0.05 * self.carry * fast - self.kick.x * 0.5 + heavy * 0.10;
         // 刹步很短，身子要立刻往后坐
         let (lean, quick) = if a.brake.is_some() { (0.30, 24.0) } else { (lean, 13.0) };
         self.pitch.go(lean.clamp(-0.46, 0.34), quick, 0.55, dt);
@@ -463,7 +463,7 @@ impl Hero {
         // 急停和掉头：身子坐下去，两脚叉开顶住
         let halt = plant || a.grounded && (a.brake.is_some() || brake > 17.0 && self.speed > 3.2);
         ease(&mut self.stop, halt as u32 as f32, if halt { 30.0 } else { 16.0 }, dt);
-        let mut low = (brake * 0.0032).min(0.09) + self.stop * 0.10 + heavy * 0.05 + 0.035 * self.aim;
+        let mut low = (brake * 0.0032).min(0.07) + self.stop * 0.06 + heavy * 0.05 + 0.035 * self.aim;
         if let Some(h) = a.held {
             // 东西在低处就弯下去够
             let bend = (a.feet.y + 0.75 - h.y).clamp(0.0, 0.5) * (1.0 - (self.heave - 0.25).clamp(0.0, 0.5) * 1.4);
