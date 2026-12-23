@@ -40,13 +40,17 @@ pub struct Kind {
     pub legs: f32,
     pub neck: f32,
     pub horn: bool,
+    /// 往后弯的角
+    pub curl: bool,
+    /// 驼峰
+    pub hump: bool,
     pub ear: f32,
     pub tail: f32,
     walk: f32,
     run: f32,
     /// 怕人的距离
     shy: f32,
-    hunter: bool,
+    pub hunter: bool,
     zone: Option<usize>,
     herd: (f32, f32),
     /// 每格出现一群的机会
@@ -68,6 +72,8 @@ impl Kind {
             legs: d.num("legs", 0.6),
             neck: d.num("neck", 0.3),
             horn: d.num("horn", 0.0) > 0.0,
+            hump: d.num("hump", 0.0) > 0.0,
+            curl: d.num("curl", 0.0) > 0.0,
             ear: d.num("ear", 1.0),
             tail: d.num("tail", 0.1),
             walk: d.num("walk", 1.0),
