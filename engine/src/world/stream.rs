@@ -812,7 +812,7 @@ impl Sim {
         let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).chain(sheets).collect();
         let hot = ids.iter().any(|i| self.parts[*i].burning);
         let fall = self.fallen(ids).map_or(0, |n| n + 1);
-        Nap { blob: store::pack(self, ids, loose), ghosts, at: self.time, hot, fall }
+        Nap { blob: store::freeze(self, ids, loose), ghosts, at: self.time, hot, fall }
     }
     fn ghost(&self, i: usize) -> Option<Ghost> {
         let (p, at) = (&self.parts[i], self.pose(i));

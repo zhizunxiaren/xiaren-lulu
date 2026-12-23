@@ -142,15 +142,8 @@ fn mat(b: &mut Bin, m: &mut MatId, map: &Names) {
 fn plain(pg: &Program) -> Names {
     Names((0..pg.lib.mats.len() as u16).map(MatId).collect())
 }
-/// 草稿世界里只放着一包东西时，把它原样收回去：没拴着部件的绳头和布也一起收，收完就从草稿里拿走
-pub(crate) fn freeze(s: &mut Sim, ids: &[usize]) -> Vec<u8> {
-    let loose = s.loose_softs(&Default::default()).first().copied();
-    let blob = pack(s, ids, loose);
-    s.softs.retain(|x| Some(x.id) != loose);
-    blob
-}
 /// 把一组部件写成字节，loose 是要一起收的一根没拴着部件的绳子
-pub(crate) fn pack(s: &mut Sim, ids: &[usize], loose: Option<usize>) -> Vec<u8> {
+pub(crate) fn freeze(s: &mut Sim, ids: &[usize], loose: Option<usize>) -> Vec<u8> {
     let mut b = Bin::writer();
     let map = plain(&s.pg);
     group(&mut b, s, ids, loose, &map);
