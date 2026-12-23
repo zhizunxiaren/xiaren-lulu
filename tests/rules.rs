@@ -1,5 +1,5 @@
 //! 规则测试：不开画面，直接验证“结果符合常识”。
-use engine::{base::math::*, content::matter::*, world::sim::*};
+use engine::{base::math::*, content::matter::*, world::field::ICE_HOLD, world::sim::*};
 use std::rc::Rc;
 
 fn world() -> Sim {
@@ -301,4 +301,218 @@ fn two_hundred_bodies_budget() {
         worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
     }
     eprintln!("200 个物体：平均每步 {:.2} ms，最慢 {worst:.1} ms", t.elapsed().as_secs_f32() * 1000.0 / 240.0);
+}
+
+// ───────────── 离开以后世界继续变化 ─────────────
+/// 沙漠边的一块地，和远处的另一头
+const HERE: Vec3 = vec3(560.0, 0.0, -142.0);
+const AWAY: Vec3 = vec3(-300.0, 0.0, -400.0);
+
+fn island(at: Vec3) -> Sim {
+    let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
+    let mut s = Sim::vacant(Rc::new(pg), "island");
+    s.arrive(at);
+    s.sky.hold = true;
+    s
+}
+/// 某处一圈里某种材料还有多少，有几块在烧
+fn left(s: &Sim, m: &str, at: Vec3, r: f32) -> (f32, usize) {
+    let m = mat(s, m);
+    let v = s.parts.iter().enumerate().filter(|(i, p)| p.alive && p.mat == m && vec2(s.pos(*i).x - at.x, s.pos(*i).z - at.z).length() < r);
+    v.fold((0.0, 0), |a, (_, p)| (a.0 + p.mass, a.1 + p.burning as usize))
+}
+/// 五个挨着的木箱跨过区块边界，点着一头
+fn lit_crates() -> Sim {
+    let mut s = island(HERE);
+    for i in s.field.around(vec2(HERE.x, HERE.z), 20.0) {
+        s.field.grass[i] = 0.0;
+    }
+    for k in 0..5 {
+        put(&mut s, "crate", HERE.x + k as f32 - 2.0, 0.0, HERE.z);
+    }
+    let p = vec3(HERE.x - 2.0, s.ground(HERE.x - 2.0, HERE.z) + 0.4, HERE.z);
+    for _ in 0..180 {
+        s.tool_fire(p, DT);
+        s.step();
+    }
+    s
+}
+/// 走开再回来，和一直站在旁边看，烧掉的差不多
+#[test]
+fn fire_burns_on_while_away() {
+    let old = left(&island(HERE), "wood", HERE, 8.0).0;
+    for t in [40.0, 90.0, 200.0] {
+        let (mut stay, mut gone) = (lit_crates(), lit_crates());
+        let full = left(&stay, "wood", HERE, 8.0).0 - old;
+        stay.run(t);
+        gone.journey(AWAY, t);
+        gone.arrive(HERE);
+        let (a, b) = (left(&stay, "wood", HERE, 8.0), left(&gone, "wood", HERE, 8.0));
+        eprintln!("{t} 秒：原有 {full:.0}，看着烧剩 {:.0}（{} 块在烧），走开剩 {:.0}（{} 块）", a.0 - old, a.1, b.0 - old, b.1);
+        assert!((a.0 - b.0).abs() < full * 0.12, "{t} 秒后差太多");
+        assert_eq!(a.1 > 0, b.1 > 0);
+    }
+}
+/// 冰和湿东西：离开越久化得越多、干得越多，和守在旁边一样
+#[test]
+fn ice_melts_and_wet_dries_while_away() {
+    // 离岸不远的海面
+    let sea = vec3(0.0, 0.0, 95.0);
+    let make = || {
+        let mut s = island(sea);
+        assert!(s.field.depth(s.field.cell(sea.x, sea.z).unwrap()) > 0.6, "这里应该是水");
+        for _ in 0..60 {
+            s.tool_cold(sea, DT);
+            s.step();
+        }
+        s
+    };
+    let thick = |s: &Sim| s.field.ice[s.field.cell(sea.x, sea.z).unwrap()];
+    let (mut stay, mut gone) = (make(), make());
+    let before = thick(&stay);
+    stay.run(240.0);
+    gone.journey(AWAY, 240.0);
+    gone.arrive(sea);
+    eprintln!("冰 {before:.3} 米；4 分钟后守着 {:.3}，走开 {:.3}", thick(&stay), thick(&gone));
+    assert!(before > ICE_HOLD && (thick(&stay) - thick(&gone)).abs() < 0.015);
+    gone.journey(AWAY, 1500.0);
+    gone.arrive(sea);
+    assert!(thick(&gone) == 0.0, "离开这么久冰还没化 {}", thick(&gone));
+
+    let wet = |s: &Sim| s.parts.iter().filter(|p| p.alive && s.ents[p.ent].name == "crate").map(|p| p.wet).sum::<f32>();
+    let make = || {
+        let mut s = island(HERE);
+        let v = put(&mut s, "crate", HERE.x, 0.0, HERE.z);
+        s.run(0.5);
+        v.iter().for_each(|i| s.parts[*i].wet = 0.5);
+        for i in s.field.around(vec2(HERE.x, HERE.z), 2.0) {
+            s.field.wet(i, 1.0);
+        }
+        s
+    };
+    let (mut stay, mut gone) = (make(), make());
+    stay.run(120.0);
+    gone.journey(AWAY, 120.0);
+    gone.arrive(HERE);
+    eprintln!("2 分钟后含水：守着 {:.2}，走开 {:.2} kg", wet(&stay), wet(&gone));
+    assert!((wet(&stay) - wet(&gone)).abs() < 0.3 && wet(&gone) < 4.8);
+    assert!(gone.field.around(vec2(HERE.x, HERE.z), 2.0).iter().all(|i| gone.field.damp[*i] < 0.1), "地还是湿的");
+    gone.journey(AWAY, 3000.0);
+    gone.arrive(HERE);
+    assert!(wet(&gone) < 0.01, "过了大半天还没干：{}", wet(&gone));
+}
+/// 离开期间下过大雨：露天的火被浇灭，没烧完的留着
+#[test]
+fn rain_puts_out_fires_while_away() {
+    let mut s = lit_crates();
+    s.arrive(AWAY);
+    s.set_sky(engine::world::weather::Sky::Storm, true);
+    s.run(100.0);
+    s.arrive(HERE);
+    let old = left(&island(HERE), "wood", HERE, 8.0).0;
+    let l = left(&s, "wood", HERE, 8.0);
+    assert!(l.0 - old > 150.0, "雨没起作用，只剩 {}", l.0 - old);
+}
+/// 走开时草地还在烧：火在看不见的地方接着蔓延，最后自己熄灭，烧过的地方是黑的
+#[test]
+fn grass_fire_creeps_out_of_sight() {
+    let at = vec3(-120.0, 0.0, -470.0);
+    let mut s = island(at);
+    for i in s.field.around(vec2(at.x, at.z), 6.0) {
+        s.field.ignite(i);
+    }
+    s.run(6.0);
+    let soot = |s: &Sim| s.field.around(vec2(at.x, at.z), 60.0).iter().filter(|i| s.field.soot[**i] > 0.4).count();
+    let before = soot(&s);
+    s.arrive(-AWAY);
+    s.run(1.0);
+    s.journey(-AWAY, 900.0);
+    s.arrive(at);
+    let fire = s.field.around(vec2(at.x, at.z), 8.0).iter().filter(|i| s.field.fire[**i] > 0.0).count();
+    eprintln!("焦土 {before} 格 -> {} 格，原地还在烧 {fire} 格", soot(&s));
+    assert!(soot(&s) > before + 100 && fire == 0);
+}
+fn game(name: &str) -> lulu::game::Game {
+    let mut g = lulu::game::Game::new(false);
+    g.save_path = std::env::temp_dir().join(format!("lulu-rules-{}-{name}.sav", std::process::id())).to_string_lossy().into();
+    g
+}
+fn stand(g: &mut lulu::game::Game, at: Vec3) {
+    g.sim.arrive(at);
+    g.me.pos = vec3(at.x, g.sim.ground(at.x, at.z) + 0.95, at.z);
+}
+/// 离开、存档、读档、再过一阵才回来：离开的时间一秒不少；同一个存档总是得到同样的结果
+#[test]
+fn time_away_survives_saving() {
+    let mut g = game("away");
+    g.start_new();
+    g.sim = lit_crates();
+    let full = left(&g.sim, "wood", HERE, 8.0).0;
+    stand(&mut g, AWAY);
+    g.sim.run(20.0);
+    g.save_now();
+    let t = g.sim.time;
+    let mut back = vec![];
+    for _ in 0..2 {
+        g.to_title_unsaved();
+        g.resume();
+        assert!((g.sim.time - t).abs() < 0.01, "读档后世界时间变了");
+        g.sim.run(180.0);
+        g.sim.arrive(HERE);
+        back.push(left(&g.sim, "wood", HERE, 8.0));
+    }
+    eprintln!("{full:.0} -> {back:?}");
+    assert!(back[0].0 < full - 300.0 && back[0].1 == 0, "读档以后没有接着烧：{back:?}");
+    assert_eq!(back[0], back[1]);
+}
+/// 第三阶段的存档没有记时间：照样读得出来，里面烧着的箱子从读档起接着烧
+#[test]
+fn untimed_save_opens() {
+    let mut g = game("untimed");
+    std::fs::copy("tests/data/stage3.sav", &g.save_path).unwrap();
+    g.resume();
+    assert_eq!(g.mode, lulu::game::Mode::Island, "第三阶段的存档读不出来");
+    let at = vec3(-113.0, 0.0, -470.0);
+    let crates = |g: &lulu::game::Game| g.sim.parts.iter().filter(|p| p.alive && g.sim.ents[p.ent].name == "crate" && p.mat == mat(&g.sim, "wood")).count();
+    stand(&mut g, at);
+    let n = crates(&g);
+    stand(&mut g, HERE);
+    g.sim.run(200.0);
+    stand(&mut g, at);
+    assert!(n >= 30 && crates(&g) + 10 <= n, "{n} -> {}", crates(&g));
+    g.save_now();
+    g.resume();
+    assert_eq!(g.mode, lulu::game::Mode::Island);
+}
+/// 一片烧着的树林，走远再走回来，补算不造成停顿
+#[test]
+fn coming_back_is_smooth() {
+    let at = vec3(-120.0, 0.0, -470.0);
+    let mut s = island(at);
+    for k in 0..60 {
+        let p = at + vec3((k as f32 * 2.4).cos(), 0.0, (k as f32 * 2.4).sin()) * (2.0 + k as f32 * 0.5);
+        for dy in [0.1, 1.0, 2.5, 4.0] {
+            let q = vec3(p.x, s.ground(p.x, p.z) + dy, p.z);
+            (0..8).for_each(|_| s.tool_fire(q, 0.1));
+        }
+    }
+    s.run(20.0);
+    let hot = s.parts.iter().filter(|p| p.alive && p.burning).count();
+    s.focus = at + vec3(220.0, 0.0, 0.0);
+    let mut worst = vec![];
+    let walk = |s: &mut Sim, worst: &mut Vec<f32>, d: f32| {
+        s.focus.x += d;
+        let t = std::time::Instant::now();
+        s.step();
+        worst.push(t.elapsed().as_secs_f32() * 1000.0);
+    };
+    s.run(100.0);
+    for _ in 0..1650 {
+        walk(&mut s, &mut worst, -8.0 / 60.0);
+    }
+    let after = s.parts.iter().filter(|p| p.alive && p.burning).count();
+    worst.sort_by(f32::total_cmp);
+    let n = worst.len();
+    eprintln!("离开时 {hot} 块在烧，回来 {after} 块；每步中位 {:.1}，99% {:.1}，最长 {:.1} 毫秒", worst[n / 2], worst[n * 99 / 100], worst[n - 1]);
+    assert!(hot > 60 && worst[n - 1] < 80.0);
 }

@@ -309,6 +309,86 @@ impl Field {
             self.wake(i);
         }
     }
+    /// 一格现在散掉多少热（kW，吸热为负）。冰的底下也受热：活水不断把热带过来，土地慢一些
+    fn loss(&self, i: usize) -> f32 {
+        let (t, d) = (self.t[i], self.depth(i));
+        let air = settled(self.air[i], d);
+        let k = |t: f32| (t + 273.0).max(0.0).powi(4);
+        let up = 0.02 * (t - air) + 5.67e-11 * (k(t) - k(air));
+        let under = if self.ice[i] > 0.0 && air > 0.0 { if d - self.ice[i] > 0.05 { 0.3 } else { 0.1 } } else { 0.0 };
+        (up - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
+    }
+    /// 离开了 secs 秒的区块一次补上：冰化掉或冻上、温度回到当地气温、水膜和湿土变干、油烧完。
+    /// 和每步计算用同样的规律，只是一步跨过一段平稳的变化
+    pub(crate) fn lapse(&mut self, lib: &Matter, c: Tid, secs: f32) {
+        let oil = lib.find("oil").and_then(|m| self.slot(m));
+        for i in self.cells(c).collect::<Vec<_>>() {
+            if let Some(o) = oil.filter(|o| self.fire[i] > 0.0 && self.liq[*o][i] > 0.0004) {
+                // 和 field_reacts 里的油火一样快
+                self.liq[o][i] -= 0.03 * 8.0 / 850.0 * secs;
+                self.soot[i] = 1.0;
+                if self.liq[o][i] <= 0.0005 {
+                    (self.liq[o][i], self.fire[i]) = (0.0, 0.0);
+                } else {
+                    continue;
+                }
+            }
+            self.temper(lib, i, secs);
+            let mut left = secs;
+            let d = self.depth(i);
+            if d > 0.0 && d < 0.006 {
+                for k in 0..self.kinds.len() {
+                    if lib.get(self.kinds[k]).boil < 1000.0 {
+                        self.liq[k][i] = (self.liq[k][i] - 0.0001 * secs).max(0.0);
+                    }
+                }
+                left -= d / 0.0001;
+            }
+            if self.depth(i) <= 0.0 {
+                self.damp[i] = (self.damp[i] - 0.01 * left.max(0.0)).max(0.0);
+                self.ice[i] = 0.0;
+            }
+        }
+    }
+    fn temper(&mut self, lib: &Matter, i: usize, secs: f32) {
+        let w = self.water;
+        let mut left = secs;
+        for _ in 0..80 {
+            let deep = w.map_or(0.0, |w| self.liq[w][i]);
+            let (t, air, q) = (self.t[i], settled(self.air[i], self.depth(i)), self.loss(i));
+            let melting = deep > 0.0 && self.ice[i] > 0.0 && q < 0.0;
+            if left <= 0.0 || !melting && (t - air).abs() <= 0.5 {
+                return;
+            }
+            let latent = w.map_or(0.0, |w| lib.get(self.kinds[w]).latent) * 1000.0 * AREA;
+            let room = deep.min(0.3) - self.ice[i];
+            if melting && t >= 0.0 {
+                let x = (-q * left / latent).min(self.ice[i]);
+                left -= x * latent / -q;
+                self.ice[i] = if self.ice[i] - x < 1e-5 { 0.0 } else { self.ice[i] - x };
+                continue;
+            }
+            if deep > 0.0 && q > 0.0 && t <= 0.0 && room > 1e-5 {
+                let x = (q * left / latent).min(room);
+                left -= x * latent / q;
+                self.ice[i] += x;
+                continue;
+            }
+            // 朝着气温变，遇到冰点先停下
+            let stop = deep > 0.0 && (melting && t < 0.0 || q > 0.0 && t > 0.0 && air < 0.0);
+            let rate = q / self.capacity(i, lib);
+            let dt = (((t - air) / rate).abs() * 0.3).max(0.05).min(left);
+            let to = t - rate * dt;
+            if stop && (to >= 0.0) != (t > 0.0) {
+                left -= t / rate;
+                self.t[i] = 0.0;
+            } else {
+                left -= dt;
+                self.t[i] = to;
+            }
+        }
+        self.t[i] = settled(self.air[i], self.depth(i));
+    }
     /// 给一格加热（kJ，可为负），处理沸腾和结冰；返回蒸发的蒸汽质量
     pub fn heat(&mut self, lib: &Matter, i: usize, q: f32) -> f32 {
         self.wake(i);
@@ -419,13 +499,11 @@ impl Field {
             }
             let air = settled(self.air[i], d);
             if (self.t[i] - air).abs() > 0.5 {
-                let k = |t: f32| (t + 273.0).max(0.0).powi(4);
-                let loss = 0.02 * (self.t[i] - air) + 5.67e-11 * (k(self.t[i]) - k(air));
-                let c = self.capacity(i, lib);
-                let q = (loss * AREA * dt * 8.0).abs().min((self.t[i] - air).abs() * c * 0.5);
-                self.heat(lib, i, -q * (self.t[i] - air).signum());
+                let (c, loss) = (self.capacity(i, lib), self.loss(i));
+                let q = (loss * dt).abs().min((self.t[i] - air).abs() * c * 0.5);
+                self.heat(lib, i, -q * loss.signum());
             }
-            // 草火
+            // 草火（没有加载的地方见 stream/blaze.rs，改规律时两边一起改）
             if self.fire[i] > 0.0 {
                 self.wake(i);
                 self.fire[i] = (self.fire[i] + dt * 1.5).min(1.0);
