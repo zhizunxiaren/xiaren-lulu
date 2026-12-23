@@ -348,6 +348,7 @@ fn surface(o: VO) -> Skin {
     case 9u: { let g = fbm(l * 2.5); c = mix(c * 0.75, vec3f(0.95, 0.98, 1.0), smoothstep(0.5, 0.75, g)); s.rough = 0.16; s.trans = 0.6; h = g * 0.02; }
     case 10u: { s.rough = 0.08; }
     default: { c *= 0.88 + 0.2 * fbm(l * 8.0); }
+    case 11u: { c = pow(o.ct.xyz, vec3f(1.7)) * 1.08; s.rough = 0.30; } // 光面塑料：颜色干净，没有纹理
   }
   let burnt = noise(l * 9.0);
   let k = smoothstep(burnt * 0.7, burnt * 0.7 + 0.3, ch);
