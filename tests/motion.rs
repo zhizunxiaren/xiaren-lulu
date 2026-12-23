@@ -272,3 +272,36 @@ fn animals_are_bricks() {
     }
     assert!(seen.len() >= 7);
 }
+/// 屏幕比世界快的时候，飞着的东西每帧走得一样远；被搬走的不从半路划过去
+#[test]
+fn things_move_evenly_between_steps() {
+    let mut g = lab();
+    let wood = g.sim.lib().find("wood").unwrap();
+    let at = g.me.pos + vec3(0.0, 30.0, 0.0);
+    let i = g.sim.spawn_loose(wood, 2.0, at, vec3(4.0, 6.0, 0.0), 20.0);
+    let (mut seen, mut real) = (vec![], vec![]);
+    for _ in 0..144 {
+        g.update(&Input::default(), 1.0 / 144.0);
+        seen.push(g.sim.seen(i).translation.x);
+        real.push(g.sim.pos(i).x);
+    }
+    let uneven = |v: &[f32]| {
+        let d: Vec<f32> = v[10..].windows(2).map(|w| w[1] - w[0]).collect();
+        let m = d.iter().sum::<f32>() / d.len() as f32;
+        d.iter().map(|x| (x - m).abs() / m).fold(0.0, f32::max)
+    };
+    println!("每帧走的距离最多差：画出来的 {:.1}%，世界里的 {:.1}%", uneven(&seen) * 100.0, uneven(&real) * 100.0);
+    assert!(uneven(&seen) < 0.03 && uneven(&real) > 0.9);
+    // 画的位置最多落后一步
+    assert!(seen.iter().zip(&real).all(|(s, r)| (s - r).abs() < 4.2 * DT));
+    // 一帧就走满一步时，画的就是最新的位置
+    g.update(&Input::default(), DT);
+    assert_eq!(g.sim.seen(i).translation, g.sim.pos(i));
+    let b = g.sim.parts[i].body;
+    let far = g.sim.phys.bodies[b].translation() + vec3(20.0, 0.0, 0.0);
+    for _ in 0..10 {
+        g.sim.phys.bodies[b].set_translation(far, true);
+        g.update(&Input::default(), 1.0 / 144.0);
+        assert!(g.sim.seen(i).translation.distance(far) < 1.0, "从半路划过去了");
+    }
+}
