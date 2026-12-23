@@ -309,7 +309,10 @@ impl Renderer {
             ui: pipe(&post, &l_post, "vs_ui", Some(("fs_ui", fmt, Some(over))), &quads, Z::Off, false, true),
         };
         let (mut mv, mut mi) = (vec![], vec![]);
-        let ranges = share(meshes(18, 5, 4), &mut mv, &mut mi);
+        let [cube, tube, ball] = share(meshes(18, 5, 4), &mut mv, &mut mi);
+        let [_, _, mid] = share(meshes(18, 5, 3), &mut mv, &mut mi);
+        let [_, _, small] = share(meshes(18, 5, 2), &mut mv, &mut mi);
+        let ranges = [cube, tube, ball, mid, small];
         let low = share(meshes(7, 1, 1), &mut mv, &mut mi);
         let corners = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
@@ -323,7 +326,12 @@ impl Renderer {
         });
         let grid = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: bytemuck::cast_slice(&grid()),
+            contents: bytemuck::cast_slice(&cells(1)),
+            usage: U::INDEX,
+        });
+        let sparse = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&cells(2)),
             usage: U::INDEX,
         });
         let r = Renderer {
@@ -347,6 +355,7 @@ impl Renderer {
             corners,
             ranges,
             grid,
+            sparse,
             seen: (0, 0),
             corner: (0, 0),
             blocks: vec![(0.0, 0.0, false); NB * NB],

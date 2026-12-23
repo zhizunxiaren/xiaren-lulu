@@ -46,8 +46,14 @@ pub(super) struct Vista {
     /// 每点的高度范围太细，视锥裁剪用整块的最高点
     tops: Vec<f32>,
 }
-/// 看得见的树林和它们在缓冲里的位置
-pub(super) type Seen = Vec<[Range<u32>; 3]>;
+/// 一块树林：在缓冲里的位置，和包住它的球
+#[derive(Clone)]
+pub(super) struct Grove {
+    pub at: [Range<u32>; 3],
+    pub mid: Vec3,
+    pub r: f32,
+}
+pub(super) type Seen = Vec<Grove>;
 
 impl Vista {
     pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue) -> Vista {
@@ -145,11 +151,19 @@ impl Vista {
                 }
             }
             let w = &self.woods[slot];
-            if w.key.is_some() && w.lo < w.hi && mid.distance(vec2(eye.x, eye.z)) < 190.0 {
-                near.push(w.ranges.clone());
+            if w.key.is_none() || w.lo >= w.hi {
+                continue;
             }
-            if w.key.is_some() && w.lo < w.hi && sees(vec3(mid.x, (w.lo + w.hi) / 2.0, mid.y), vec3(BLOCK / 2.0, (w.hi - w.lo) / 2.0, BLOCK / 2.0).length() + 3.0) {
-                out.push(w.ranges.clone());
+            let g = Grove {
+                at: w.ranges.clone(),
+                mid: vec3(mid.x, (w.lo + w.hi) / 2.0, mid.y),
+                r: vec3(BLOCK / 2.0, (w.hi - w.lo) / 2.0, BLOCK / 2.0).length() + 3.0,
+            };
+            if mid.distance(vec2(eye.x, eye.z)) < 190.0 {
+                near.push(g.clone());
+            }
+            if sees(g.mid, g.r) {
+                out.push(g);
             }
         }
         (out, near)
@@ -219,10 +233,10 @@ impl Vista {
             ps.draw_indexed(0..(Q - 1) * (Q - 1) * 6, 0, 0..self.count);
         }
     }
-    pub fn draw_woods(&self, ps: &mut wgpu::RenderPass, mesh: &[Range<u32>; 3], seen: &Seen) {
+    pub fn draw_woods<'a>(&self, ps: &mut wgpu::RenderPass, mesh: &[Range<u32>; 3], seen: impl Iterator<Item = &'a Grove>) {
         ps.set_vertex_buffer(1, self.grove.slice(..));
         for r in seen {
-            for (m, r) in mesh.iter().zip(r) {
+            for (m, r) in mesh.iter().zip(&r.at) {
                 if !r.is_empty() {
                     ps.draw_indexed(m.clone(), 0, r.clone());
                 }

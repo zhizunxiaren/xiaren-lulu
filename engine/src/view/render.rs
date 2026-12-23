@@ -32,7 +32,7 @@ mod ui;
 
 use clock::Clock;
 use land::Land;
-use mesh::{grid, meshes, share};
+use mesh::{cells, meshes, share};
 pub use panel::Panel;
 use parts::Parts;
 use passes::Scene;
@@ -83,6 +83,9 @@ pub struct Light {
     pub r: f32,
     pub c: Vec3,
 }
+/// 盒子、圆柱、球，再加两种粗一些的球：在画面里小的时候用，看不出差别
+const SHAPES: usize = 5;
+type Shapes = [Range<u32>; SHAPES];
 /// 不属于模拟的附加物体（手里的工具）
 #[derive(Clone)]
 pub struct Extra {
@@ -124,8 +127,10 @@ pub struct Renderer {
     mesh: wgpu::Buffer,
     /// 基本形状的顶点次序；ranges 和 low 是里面的段落
     corners: wgpu::Buffer,
-    ranges: [Range<u32>; 3],
+    ranges: Shapes,
     grid: wgpu::Buffer,
+    /// 隔一格取一点的地形，画远影用
+    sparse: wgpu::Buffer,
     /// 已经上传的是哪一片地形
     seen: (u32, u32),
     corner: (i32, i32),

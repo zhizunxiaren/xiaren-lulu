@@ -121,7 +121,7 @@ impl Renderer {
             ps.set_pipeline(&self.p.shadow);
             ps.set_bind_group(0, &self.bg_shadow, &[]);
             self.shapes(ps);
-            self.vista.draw_woods(ps, &self.low, &s.groves);
+            self.vista.draw_woods(ps, &self.low, s.groves.iter().filter(|g| s.f.casts(g.mid, g.r)));
             ps.set_pipeline(&self.p.near_land);
             self.draw_cells(ps, &s.land.close);
         };
@@ -132,14 +132,15 @@ impl Renderer {
         let mut ps = r.pass("远影", onto(&self.wide));
         ps.set_bind_group(0, &self.bg_shadow, &[]);
         ps.set_pipeline(&self.p.wide_land);
-        self.draw_cells(&mut ps, &[0..(NB * NB * B * B * 6) as u32]);
+        ps.set_index_buffer(self.sparse.slice(..), wgpu::IndexFormat::Uint32);
+        ps.draw_indexed(0..(NB * NB * (B / 2) * (B / 2) * 6) as u32, 0, 0..1);
         ps.set_pipeline(&self.p.wide);
         self.shapes(&mut ps);
         ps.set_vertex_buffer(1, self.inst.slice(..));
         for (k, r) in s.parts.wide.iter().enumerate().filter(|r| !r.1.is_empty()) {
             ps.draw_indexed(self.low[k].clone(), 0, r.clone());
         }
-        self.vista.draw_woods(&mut ps, &self.low, &s.groves);
+        self.vista.draw_woods(&mut ps, &self.low, s.groves.iter().filter(|g| s.f.broad(g.mid, g.r)));
     }
     /// 不透明的东西
     fn solid(&self, r: &mut Rec, s: &Scene) {
@@ -162,7 +163,7 @@ impl Renderer {
                 ("树林", &|ps| {
                     on(ps, &self.p.part);
                     self.shapes(ps);
-                    self.vista.draw_woods(ps, &self.low, &s.woods);
+                    self.vista.draw_woods(ps, &self.low, s.woods.iter());
                 }),
                 ("远景", &|ps| {
                     on(ps, &self.p.far);
