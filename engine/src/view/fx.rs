@@ -1,5 +1,5 @@
 //! 粒子与动态光：火、烟、蒸汽、火星、水花、闪电都从模拟状态直接生成。
-use crate::view::audio::{Audio, Loops, Voice};
+use crate::view::audio::{Audio, Crunch, Knock, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light};
 use crate::world::sim::{Fx, Sim};
@@ -38,12 +38,14 @@ pub struct Effects {
     /// 爆炸带来的镜头震动
     pub shake: f32,
     pub push: Vec3,
+    /// 听得见的火平均在哪里
+    pub blaze: Vec3,
 }
 const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -127,6 +129,12 @@ impl Effects {
             }
         }
     }
+    /// 从耳朵听过去：剩多响、偏左还是偏右、多远、晚多久传到
+    fn ear(eye: Vec3, right: Vec3, p: Vec3) -> (f32, f32, f32, f32) {
+        let d = p - eye;
+        let l = d.length();
+        (1.0 / (1.0 + l * l * 0.02), d.dot(right) / (l + 1.0), l, (l / 340.0).min(3.0))
+    }
     fn sound(&self, au: &Audio, eye: Vec3, right: Vec3, p: Vec3, freq: f32, noise: f32, decay: f32, gain: f32) {
         let d = p - eye;
         let l = d.length();
@@ -146,14 +154,12 @@ impl Effects {
                     if k < 0.07 {
                         continue;
                     }
-                    let (fr, no, de) = match m.look {
-                        3 => (self.rng.r(420.0, 760.0), 0.25, 0.22),
-                        1 => (self.rng.r(130.0, 210.0), 0.65, 0.05),
-                        4 | 9 => (self.rng.r(1500.0, 2400.0), 0.3, 0.09),
-                        5 | 6 | 8 => (self.rng.r(500.0, 800.0), 1.0, 0.05),
-                        _ => (self.rng.r(90.0, 160.0), 0.8, 0.06),
-                    };
-                    self.sound(au, eye, right, p, fr, no, de, k * 0.6);
+                    let (near, pan, far, wait) = Self::ear(eye, right, p);
+                    if k * near > 0.01 {
+                        // 撞得越重，多半东西越大
+                        let size = 0.14 + 0.40 * k * self.rng.r(0.8, 1.2);
+                        au.knock(Knock { stuff: Stuff::of(m.look), size, hard: k * 0.8, gain: k * 0.62 * near, pan, far, wait });
+                    }
                     if m.look == 3 && k > 0.4 {
                         for _ in 0..(k * 10.0) as usize {
                             let v = self.rng.v() * 3.5 + Vec3::Y * 1.5;
@@ -169,14 +175,25 @@ impl Effects {
                 Fx::Break { p, mat, size } => {
                     let m = pg.lib.get(mat);
                     let c = Vec3::from_array(m.color);
-                    let (fr, no, de) = match m.look {
-                        4 | 9 => (3200.0, 0.55, 0.2),
-                        1 => (380.0, 0.85, 0.12),
-                        3 => (300.0, 0.4, 0.35),
-                        _ => (240.0, 0.95, 0.16),
-                    };
-                    let fr = fr * self.rng.r(0.85, 1.2);
-                    self.sound(au, eye, right, p, fr, no, de, 0.75);
+                    let (near, pan, far, wait) = Self::ear(eye, right, p);
+                    if near > 0.01 {
+                        let stuff = Stuff::of(m.look);
+                        let knock = |size: f32, hard, gain: f32, late| au.knock(Knock { stuff, size, hard, gain: gain * near, pan, far, wait: wait + late });
+                        // 先是一声断，再是碎块落下来的几声
+                        knock(size.clamp(0.1, 1.5), 1.0, 0.75, 0.0);
+                        let bits = if matches!(stuff, Stuff::Glass | Stuff::Ice) { 6 } else { 3 };
+                        for i in 0..bits {
+                            let (n, late) = (self.rng.r(0.18, 0.45), 0.05 + 0.07 * i as f32 + self.rng.r(0.0, 0.08));
+                            knock(size * n, 0.7, 0.34 * (1.0 - i as f32 / 8.0), late);
+                        }
+                        let (freq, grains, time) = match stuff {
+                            Stuff::Wood => (1300.0, 260.0, 0.22),
+                            Stuff::Glass | Stuff::Ice => (5200.0, 420.0, 0.40),
+                            Stuff::Soft | Stuff::Grain => (900.0, 1600.0, 0.25),
+                            _ => (1100.0, 520.0, 0.34),
+                        };
+                        au.crunch(Crunch { freq, grains, time, gain: 0.34 * near, pan, far, wait });
+                    }
                     for _ in 0..7 {
                         let o = self.rng.v() * size * 0.5;
                         let v = self.rng.v() * 0.7;
@@ -189,8 +206,10 @@ impl Effects {
                     }
                 }
                 Fx::Boom { p, r } => {
-                    self.sound(au, eye, right, p, 48.0, 0.75, 0.55, 3.0);
-                    self.sound(au, eye, right, p, 900.0, 1.0, 0.09, 1.4);
+                    // 爆炸传得远，几百米外还听得见闷响，而且比火光晚到
+                    let (_, pan, far, wait) = Self::ear(eye, right, p);
+                    let gain = 2.4 * (r / 5.0).clamp(0.4, 1.5) / (1.0 + far * 0.035);
+                    au.rumble(Rumble { gain, pan, far, time: 1.7, crack: 1.0, wait });
                     let d = eye - p;
                     let k = (r * 1.5 / (d.length() + 1.0)).min(1.5);
                     self.shake = self.shake.max(k * 0.6);
@@ -258,10 +277,10 @@ impl Effects {
                     }
                     pts.push(b);
                     self.bolts.push(Bolt { pts, age: 0.0 });
-                    let l = b.distance(eye);
-                    let gain = (2.4 / (1.0 + l * 0.02)).min(2.0);
-                    au.play(Voice { freq: 55.0, noise: 0.95, decay: 0.7, gain, pan: 0.0 });
-                    au.play(Voice { freq: 1400.0, noise: 1.0, decay: 0.12, gain: gain * 0.3, pan: 0.0 });
+                    // 先看见闪电，过一会儿才听见雷；越远越闷，拖得越长
+                    let (_, pan, far, _) = Self::ear(eye, right, b);
+                    let gain = (2.2 / (1.0 + far * 0.012)).min(2.0);
+                    au.rumble(Rumble { gain, pan: pan * 0.6, far, time: 2.2 + (far * 0.012).min(2.5), crack: (1.2 - far * 0.012).max(0.0), wait: (far / 340.0).min(4.0) });
                     for _ in 0..24 {
                         let v = self.rng.v() * 5.0 + Vec3::Y * 2.0;
                         self.spark(b, v, vec3(6.0, 7.0, 12.0), 0.5);
@@ -303,6 +322,7 @@ impl Effects {
     pub fn update(&mut self, sim: &Sim, dt: f32, time: f32, eye: Vec3) -> (Vec<Light>, f32) {
         let mut fires: Vec<(Vec3, f32, Vec3)> = vec![];
         let mut loud = 0.0f32;
+        let mut from = Vec3::ZERO;
         let lib = sim.lib();
         for i in 0..sim.parts.len() {
             let p = &sim.parts[i];
@@ -326,7 +346,9 @@ impl Effects {
                 continue;
             }
             let k = p.area.sqrt().clamp(0.25, 1.6);
-            loud += k / (1.0 + d * d * 0.05);
+            let near = k / (1.0 + d * d * 0.05);
+            loud += near;
+            from += (c - eye) * near;
             fires.push((c + Vec3::Y * 0.4, k * 1.5, vec3(1.7, 0.72, 0.22)));
             let far = if d > 25.0 { 0.35 } else { 1.0 };
             let mut n = 10.0 * k * dt * far;
@@ -369,7 +391,9 @@ impl Effects {
                 continue;
             }
             let d = p.distance(eye);
-            loud += 0.35 / (1.0 + d * d * 0.05);
+            let near = 0.35 / (1.0 + d * d * 0.05);
+            loud += near;
+            from += (p - eye) * near;
             fires.push((p + Vec3::Y * 0.6, 0.9, vec3(1.7, 0.72, 0.22)));
             if self.rng.f() < 6.5 * dt * if d > 25.0 { 0.4 } else { 1.0 } {
                 let j = self.rng.v();
@@ -461,6 +485,7 @@ impl Effects {
                 Light { p: *p, r: (5.5 + w * 1.9).min(20.0), c: *c * w * fl }
             })
             .collect();
+        self.blaze = eye + from / loud.max(1e-3);
         (out, loud.min(2.5) / 2.5)
     }
     pub fn instances(&self, sim: &Sim, eye: Vec3, dir: Vec3) -> Vec<FxInst> {
@@ -519,15 +544,6 @@ impl Effects {
         }
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()
-    }
-    pub fn sounds(au: &Audio, fire: f32, tool: Option<usize>, rain: f32, wind: f32) {
-        au.loops(Loops {
-            fire: fire + if tool == Some(0) { 0.6 } else { 0.0 },
-            water: if tool == Some(1) { 1.0 } else { 0.0 },
-            hiss: if tool == Some(2) { 1.0 } else { 0.0 },
-            wind: 0.25 + wind * 0.10,
-            rain,
-        });
     }
 }
 /// 没加载的地方的草火：火舌、火光和烟柱全由时间算出来，不占粒子

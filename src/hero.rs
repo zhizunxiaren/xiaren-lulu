@@ -817,7 +817,7 @@ fn palm((mid, rot, half): (Vec3, Quat, Vec3), shoulder: Vec3, look: Quat, s: f32
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
 }
