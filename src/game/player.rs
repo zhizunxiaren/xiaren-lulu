@@ -171,7 +171,7 @@ impl Player {
             self.breath = (self.breath + dt / 2.5).min(1.0);
         }
         // 站稳了一直跑，两三秒后放开步子；停下、拐急弯就从头来
-        let steady = i.run && want.length() > 0.5 && self.pace > RUN * 0.8 && want.dot(self.vel) > 0.0;
+        let steady = i.run && want.length() > 0.5 && self.pace > RUN * 0.55 && want.dot(self.vel) > -0.1;
         if self.grounded || !steady {
             self.stride = (self.stride + if steady { dt / 2.5 } else { -dt * 3.0 }).clamp(0.0, 1.0);
         }
@@ -179,12 +179,16 @@ impl Player {
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
         let k = if !self.grounded && !swim { if want.length() > 0.1 { 4.5 } else { 1.5 } } else if want.length() > 0.1 { 11.0 } else { 16.0 };
-        let k = 1.0 - (-dt * k).exp();
+        let (rate, k) = (k, 1.0 - (-dt * k).exp());
+        let was = self.vel;
         // 刚离开边缘还能跳；落地前一瞬按跳也算数
         self.coyote = if self.grounded { 0.12 } else { self.coyote - dt };
         self.jump = if i.jump { if self.jump > -1.0 { self.jump - dt } else { self.jump } } else { 0.13 };
         self.vel.x += (want.x * sp - self.vel.x) * k;
         self.vel.z += (want.z * sp - self.vel.z) * k;
+        // 这一帧实际走过的路按速度变化的过程算，不按最后的速度算，所以每秒多少帧走出来都一样
+        let mut slip = (was - want * sp) * (k / rate) + (want * sp - self.vel) * dt;
+        slip.y = 0.0;
         if swim {
             let up = if i.jump { 2.0 } else { (deep - 1.15) * 2.5 };
             self.vel.y += (up - self.vel.y) * (1.0 - (-dt * 5.0).exp());
@@ -199,8 +203,10 @@ impl Player {
             // 下落比上升快，松开跳跃键就跳得矮
             let g = if self.vel.y < 0.0 { 18.0 } else if i.jump { 13.0 } else { 24.0 };
             self.vel.y -= g * dt;
+            slip.y = if self.grounded && self.vel.y < 0.0 { 0.0 } else { g * dt * dt * 0.5 };
         }
         if self.climb {
+            slip = Vec3::ZERO;
             let k = 1.0 - (-dt * 12.0).exp();
             // 快到顶时多给一把劲，翻上去
             let up = if high.is_some() { 2.1 } else { 2.9 };
@@ -237,7 +243,7 @@ impl Player {
         let mut hits = vec![];
         let mv = {
             let qp = ph.broad_phase.as_query_pipeline(ph.narrow_phase.query_dispatcher(), &ph.bodies, &ph.colliders, q);
-            cc.move_shape(dt, &qp, &shape, &Pose::from_translation(self.pos), self.vel * dt, |c| hits.push(c))
+            cc.move_shape(dt, &qp, &shape, &Pose::from_translation(self.pos), self.vel * dt + slip, |c| hits.push(c))
         };
         // 人推东西的力气有上限：轻的推得动，重的推不动，也不会一碰就碎
         let mut done = vec![];

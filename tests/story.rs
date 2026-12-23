@@ -504,6 +504,16 @@ impl Bot {
     /// 把一件铁拿到铁砧旁
     fn iron_to_anvil(&mut self, i: usize) -> R {
         self.grab(i)?;
+        // 上面压着炉渣时先拿到的是渣，扔到一边再拿
+        for _ in 0..5 {
+            if self.g.held_part().is_none_or(|h| self.g.sim.siblings(i).contains(&h)) {
+                break;
+            }
+            let me = self.g.me.pos;
+            let away = (me - self.g.sim.pos(i)) * vec3(1.0, 0.0, 1.0);
+            self.throw(me + away.normalize_or_zero() * 5.0 - Vec3::Y);
+            self.grab(i)?;
+        }
         self.note(format!("拿着 {:?}", self.g.sim.describe(i)));
         self.walk(29.8, 0.0, 0.6)?;
         let p = self.ground(30.6, 1.2);
@@ -852,8 +862,12 @@ fn camera() {
     assert!(b.g.view().eye.distance(cam) > 2.0, "转鼠标时镜头没绕着人转");
     assert!((b.g.me.hero.yaw - body).abs() < 0.01, "站着转镜头时人不该跟着转");
     let yaw = b.g.me.yaw;
-    for _ in 0..150 {
+    // 跟得慢，每秒最多转三十来度，但走一阵总会跟到身后
+    let mut last = yaw;
+    for _ in 0..330 {
         b.tick(&Input { side: 1.0, ..Default::default() });
+        assert!((b.g.me.yaw - last).abs() * 60.0 < 0.6, "横着走时镜头转得太快");
+        last = b.g.me.yaw;
     }
     assert!(yaw - b.g.me.yaw > 0.8, "向右走时镜头没跟过去：{}", yaw - b.g.me.yaw);
     b.wait(1.0);

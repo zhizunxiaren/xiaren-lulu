@@ -211,7 +211,8 @@ impl Camera {
         for (x, y) in [(0.15, 0.0), (-0.15, 0.0), (0.35, 0.0), (-0.35, 0.0), (0.6, 0.0), (-0.6, 0.0), (0.0, 0.2), (0.0, -0.2)] {
             let (l, thin) = Camera::sight(sim, o, (-d + r * x + u * y).normalize(), want + 0.2, false);
             if !thin {
-                soft = soft.min((l - 0.2).max(0.15) + want * (f32::abs(x) + f32::abs(y) * 2.0) * 1.4);
+                // 只是旁边有墙时留一步远，不贴到后脑勺上
+                soft = soft.min(((l - 0.2).max(0.15) + want * (f32::abs(x) + f32::abs(y) * 2.0) * 1.4).max(1.6));
             }
         }
         (hard, soft)
