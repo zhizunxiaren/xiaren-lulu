@@ -494,7 +494,7 @@ fn braking_leans_back_on_a_planted_foot() {
         }
     }
 }
-/// 弯腰、迈腿、抡锤时，腰和膝盖、手肘里都填得满满的，看不到缝
+/// 弯腰、迈腿、抡锤时，腰里填得满满的，看不到缝
 #[test]
 fn joints_have_no_gaps() {
     let mut worst = 0.0f32;
