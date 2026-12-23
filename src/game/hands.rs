@@ -2,11 +2,11 @@
 //! 只通过引擎公开的操作改变世界，结果由物理和化学决定。
 use engine::base::math::*;
 use engine::content::matter::Phase;
-use engine::view::audio::Voice;
 use engine::world::sim::{groups, DT, G_SOLID, G_TERRAIN};
 use rapier3d::prelude::QueryFilter;
 
 use super::camera::Aim;
+use super::cues::Cue;
 use super::player::Held;
 use super::{Game, Input};
 
@@ -178,7 +178,7 @@ impl Game {
                         self.sim.tool_hit(p, at, dir);
                         self.fx.shake = self.fx.shake.max(0.16);
                     }
-                    _ => self.audio.play(Voice { freq: 600.0, noise: 1.0, decay: 0.06, gain: 0.2, pan: 0.0 }),
+                    _ => self.cue(Cue::Miss),
                 }
             }
             5 if i.lmb_down && self.me.zap <= 0.0 => {
@@ -205,7 +205,7 @@ impl Game {
                             p.y = p.y.min(self.sim.field.ground(p.x, p.z) + 1.2);
                         }
                         match self.sim.spawn_asset(&n, p, self.me.yaw) {
-                            Ok(_) => self.audio.play(Voice { freq: 220.0, noise: 0.7, decay: 0.05, gain: 0.4, pan: 0.0 }),
+                            Ok(_) => self.cue(Cue::Place),
                             Err(e) => self.say(e),
                         }
                     }
@@ -235,12 +235,12 @@ impl Game {
     fn dig(&mut self, fill: bool) {
         let Some(a) = self.aim(3.6) else { return };
         if a.part.is_some() {
-            self.audio.play(Voice { freq: 900.0, noise: 0.6, decay: 0.04, gain: 0.3, pan: 0.0 });
+            self.cue(Cue::Blocked);
             return self.say("这不是地面，刨不动");
         }
         self.fx.shake = self.fx.shake.max(0.10);
         if self.sim.crack(a.at, 1.0) {
-            self.audio.play(Voice { freq: 1800.0, noise: 0.8, decay: 0.10, gain: 0.4, pan: 0.0 });
+            self.cue(Cue::Ice);
             return;
         }
         if fill {
@@ -253,7 +253,7 @@ impl Game {
         }
         self.me.soil = self.me.soil.max(0.0);
         self.fx.dust(a.at, 9);
-        self.audio.play(Voice { freq: 180.0, noise: 1.0, decay: 0.09, gain: 0.45, pan: 0.0 });
+        self.cue(Cue::Dig);
     }
     /// 吃掉手里的烤肉
     fn eat(&mut self) -> bool {
@@ -308,7 +308,7 @@ impl Game {
         }
         self.me.held = Some(held);
         self.me.tool = 0;
-        self.audio.play(Voice { freq: 320.0, noise: 0.9, decay: 0.03, gain: 0.2, pan: 0.0 });
+        self.cue(Cue::Grab);
     }
     /// 从身体这边看过去，物体的半厚和半高
     fn thick(&self, half: Vec3) -> Vec2 {

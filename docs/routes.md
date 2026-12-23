@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 世界模拟 | `route/world` | `engine/src/base`、`engine/src/content`、`engine/src/world`；`content/materials.lulu`、`content/reactions.lulu`、`content/lab.lulu`；`tests/rules.rs` |
 | 玩法和内容 | `route/play` | `engine/src/host`；`src` 里除下一行以外的文件；`content` 里其余文件；`tests/story.rs`、`tests/world.rs` |
-| 表现 | `route/look` | `engine/src/view`；`src/hero.rs`、`src/hero/`、`src/game/scene.rs`、`src/bin/shot.rs`；`tests/motion.rs` |
+| 表现 | `route/look` | `engine/src/view`；`src/hero.rs`、`src/hero/`、`src/game/scene.rs`、`src/game/cues.rs`、`src/bin/shot.rs`；`tests/motion.rs` |
 | 组装 | `main` | `docs`、`tools`、`tests/layers.rs`、`tests/data`、版本号、Windows 打包 |
 
 需要别人的文件配合时，可以做不超过几行的接线改动，并写进交付说明。更大的改动写成请求，交给组装方安排。
@@ -23,7 +23,7 @@
 - **玩法和内容**管什么时候该有声音、它告诉玩家什么：任务完成、拿起放下、危险提醒，以及剧情走到哪里该换什么音乐。
 - **表现**管声音听起来怎样：音色、响度、远近、混音，以及跟着动作和物理自动出现的声音（脚步、用力、撞击、火、水）。
 
-现在玩法的文件里还直接写着音色参数（`audio.play(Voice { … })`）。第二轮先不动，合并时由组装方改成按名字播放，参数移到表现的文件里。
+提示音的名字列在 `src/game/cues.rs` 的 `Cue` 里。玩法用 `self.cue(Cue::Done)` 这样的写法，需要新提示音时加一个名字和一份暂定的音色；表现负责把音色调好。`tests/layers.rs` 会检查别处没有直接写音色。
 
 第二轮里，积木角色仍在 `route/view` 分支上做完，算表现路线的一部分，交付后并入 `route/look`。在那之前，`src/hero.rs`、`src/hero/`、`src/game/scene.rs`、`view/audio.rs`、`tests/motion.rs` 归 `route/view` 改。
 

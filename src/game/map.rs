@@ -1,9 +1,9 @@
 //! 地图：整个世界的样子、走到过的地点，以及回到路碑旁。
 use engine::base::math::*;
-use engine::view::audio::Voice;
 use engine::view::render::Ui;
 use engine::world::terrain::{FAR_N, FAR_STEP};
 
+use super::cues::Cue;
 use super::{Game, Input, Mode};
 use crate::people::Spot;
 use crate::story::Stage;
@@ -54,7 +54,7 @@ impl Game {
         self.cam.pivot = self.me.pos.y;
         self.aim_camera();
         self.veil = 1.0;
-        self.audio.play(Voice { freq: 330.0, noise: 0.1, decay: 0.5, gain: 0.2, pan: 0.0 });
+        self.cue(Cue::Travel);
     }
     fn chart(&mut self) -> &[Strip] {
         if self.chart.is_empty() {
