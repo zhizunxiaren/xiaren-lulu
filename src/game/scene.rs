@@ -347,7 +347,10 @@ impl Game {
                     let dusty = self.tread(part, feet, 0.16 + 0.30 * hard, 0.0);
                     self.audio.knock(Knock { stuff: Stuff::Grain, size: 0.9, hard: 0.5, gain: 0.12 + 0.45 * hard, pan: 0.0, far: 1.2, wait: 0.0 });
                     if dusty {
-                        self.fx.dust(feet, 2 + (hard * 7.0) as usize);
+                        // 两只脚底下各扬一片
+                        for f in self.me.hero.gait.feet {
+                            self.fx.dust(f.at, 1 + (hard * 4.0) as usize);
+                        }
                     }
                     if fall > 7.5 {
                         self.fx.shake = self.fx.shake.max(0.12 * hard);
@@ -362,7 +365,9 @@ impl Game {
                     self.audio.puff(Puff { from: 1000.0, time: 0.20, gain: 0.13, ..rub });
                     let part = self.sim.ray(feet + Vec3::Y * 0.45, Vec3::NEG_Y, 0.9).and_then(|h| h.0);
                     if matches!(self.floor(part, feet), Floor::Grass | Floor::Dirt | Floor::Sand) {
-                        self.fx.dust(feet, 4);
+                        for f in self.me.hero.gait.feet {
+                            self.fx.dust(f.at, 3);
+                        }
                     }
                 }
                 Beat::Swing => {
