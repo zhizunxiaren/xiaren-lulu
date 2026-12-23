@@ -70,3 +70,41 @@ fn many_things_stay_cheap() {
     println!("{} 个部件一起冒烟带电，最多 {most} 个粒子", s.parts.len());
     assert!(most < 3200);
 }
+/// 绳子和布：好好挂着什么都不冒；点着了有火苗、有火声；火再多，一帧里添的火苗也有数
+#[test]
+fn burning_cloth_shows_flames() {
+    let mut files = lulu::content::builtin();
+    let kit = "asset t_flag \"旗\" () {\n  iron() anchor() translate([-0.05, -0.05, 0]) cube([0.1, 0.1, 3]);\n  cloth() translate([0, 0, 2]) drape(u = [0, 0, 0.9], v = [1.4, 0, 0]);\n}\n";
+    files.push(("测试.lulu".into(), kit.into()));
+    let pg = std::sync::Arc::new(lulu::content::compile(&files).unwrap_or_else(|e| panic!("{}", e[0])));
+    let go = |flags: usize, light: bool| {
+        let mut s = Sim::empty(pg.clone());
+        s.field.grass.fill(0.0);
+        for k in 0..flags {
+            let x = k as f32 * 0.5;
+            s.spawn_asset("t_flag", vec3(x, s.ground(x, 0.0), 0.0), 0.0).unwrap();
+        }
+        s.run(0.5);
+        let mut fx = Effects::new();
+        let eye = vec3(1.0, 1.7, 6.0);
+        let (mut most, mut loud) = (0, 0.0f32);
+        for k in 0..90 {
+            if light && k < 40 {
+                for i in 0..flags {
+                    let p = s.sheets().get(i).map(|c| c.pts[c.pts.len() / 2]);
+                    p.into_iter().for_each(|p| s.tool_fire(p, DT));
+                }
+            }
+            s.step();
+            s.fx.clear();
+            loud = loud.max(fx.update(&s, DT, k as f32 * DT, eye).1);
+            most = most.max(fx.instances(&s, eye, -Vec3::Z).len());
+        }
+        (most, loud)
+    };
+    let (calm, one, many) = (go(1, false), go(1, true), go(16, true));
+    println!("平常 {calm:?}，一面旗着火 {one:?}，十六面 {many:?}");
+    assert!(calm == (0, 0.0), "好好的旗子也冒东西");
+    assert!(one.0 > 8 && one.1 > 0.02, "旗子着火了看不见、听不见");
+    assert!(many.0 > one.0 && many.0 < 420, "火苗没有封顶");
+}

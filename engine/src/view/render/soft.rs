@@ -147,7 +147,10 @@ pub(super) fn cloth(s: &Sheet, fine: usize, out: &mut Vec<Vtx>) {
                     let k = ((i * 73 + j * 151) as f32 * 0.618).fract();
                     let d = &mut dots[j * gw + i];
                     d.p = d.p.lerp(to / all as f32, 0.15 + 0.75 * k);
-                    d.burn = d.burn.max(0.9);
+                    // 烧出来的洞一圈焦边，撕开的口子干干净净
+                    if d.burn > 0.3 {
+                        d.burn = d.burn.max(0.9);
+                    }
                 }
             }
         }
@@ -192,14 +195,16 @@ impl Renderer {
             });
         }
         let mut v: Vec<Vtx> = vec![];
-        for s in sheets.iter().chain(&self.sheets) {
-            let (mid, r) = ball(&s.pts);
+        // 近的先画：布太多、缓冲装不下时，少的是最远的
+        let mut all: Vec<(&Sheet, Vec3, f32)> = sheets.iter().chain(&self.sheets).map(|s| (s, ball(&s.pts))).map(|(s, b)| (s, b.0, b.1)).collect();
+        all.sort_by(|a, b| a.1.distance(f.eye).total_cmp(&b.1.distance(f.eye)));
+        for (s, mid, r) in all {
             let (show, cast) = (f.shows(mid, r), f.casts(mid, r));
             if !show && !cast {
                 continue;
             }
             let a = v.len();
-            cloth(s, if f.tier > 0 && mid.distance(f.eye) - r < 9.0 { 2 } else { 1 }, &mut v);
+            cloth(s, if f.tier > 0 && mid.distance(f.eye) - r < 9.0 && v.len() < SOFT_VERTS / 2 { 2 } else { 1 }, &mut v);
             if v.len() > SOFT_VERTS {
                 v.truncate(a);
                 break;
@@ -269,7 +274,12 @@ mod tests {
             cloth(&flag(6, 5), fine, &mut a);
             cloth(&s, fine, &mut b);
             assert_eq!(a.len() - b.len(), lost);
-            assert!(b.iter().any(|v| v.ins.z > 0.8), "洞边没有焦");
+            assert!(b.iter().all(|v| v.ins.z == 0.0), "撕开的口子不该有焦边");
+            let mut burnt = s.clone();
+            [8, 9, 14, 15].iter().for_each(|k| burnt.char[*k] = 0.5);
+            b.clear();
+            cloth(&burnt, fine, &mut b);
+            assert!(b.iter().any(|v| v.ins.z > 0.8), "烧穿的洞边没有焦");
         }
         let mut out = vec![];
         cloth(&Sheet { t: vec![], wet: vec![], char: vec![], gone: vec![], ..s.clone() }, 2, &mut out);
