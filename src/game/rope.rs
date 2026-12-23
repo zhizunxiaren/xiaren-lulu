@@ -2,9 +2,8 @@
 //! 一头在手里时按住左键就是拽着走，隔着火和水也能把东西拖过来。
 //! 绳子怎么绷、怎么荡、怎么烧断都由世界决定，这里只管手上的操作。
 use engine::base::math::*;
-use engine::view::render::Extra;
+use engine::world::soft::{Knot, Strand};
 use engine::world::sim::Sim;
-use engine::world::soft::Knot;
 
 use super::camera::Aim;
 use super::cues::Cue;
@@ -279,8 +278,9 @@ impl Game {
         }
         s.strand.map(|_| "G　解开绳子".into())
     }
-    /// 手里那根绳子的样子：从系着的一头垂到手边
+    /// 手里那根绳子的样子：从系着的一头垂到手边。和系好的绳子用同一种画法
     pub(super) fn draw_rope(&mut self) {
+        self.scene.cord = None;
         // 拽着的时候世界里真有一根
         if self.rope.pulling().is_some() {
             return;
@@ -293,11 +293,7 @@ impl Game {
             let u = k as f32 / 12.0;
             floor(a.lerp(b, u) - Vec3::Y * sag * 4.0 * u * (1.0 - u))
         };
-        for k in 0..12 {
-            let (p, q) = (at(k), at(k + 1));
-            let d = q - p;
-            let rot = Quat::from_rotation_arc(Vec3::Y, d.normalize_or(Vec3::Y));
-            self.me.body.push(Extra { kind: 1, pos: (p + q) / 2.0, rot, size: vec3(0.018, d.length() / 2.0 + 0.01, 0.018), color: [0.62, 0.50, 0.32], look: 0, glow: 0.0, t: 20.0, taper: 1.0 });
-        }
+        let mat = self.sim.lib().find("rope").unwrap_or_default();
+        self.scene.cord = Some(Strand { id: usize::MAX, pts: (0..13).map(at).collect(), r: 0.018, mat, color: [0.70, 0.56, 0.34], t: vec![], wet: vec![], char: vec![] });
     }
 }

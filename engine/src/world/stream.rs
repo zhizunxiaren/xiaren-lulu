@@ -5,6 +5,7 @@
 //! - 地表：13×13 个区块（208 米见方）实时计算
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
 mod blaze;
+pub mod renew;
 pub(crate) mod scorch;
 
 use std::collections::BTreeMap;
@@ -16,7 +17,7 @@ use rapier3d::prelude::*;
 use crate::base::math::*;
 use crate::base::table::*;
 use crate::content::geom::Shape as Geo;
-use crate::content::lang::{Built, Placement, Prim};
+use crate::content::lang::{Built, Dice, Placement, Prim};
 use crate::world::field::*;
 use crate::world::sim::*;
 use crate::world::store;
@@ -71,6 +72,8 @@ pub struct Stream {
 
     forms: Vec<(String, Vec<Form>)>,
     placed: Vec<(u64, Placement)>,
+    /// 摆放时用的随机数，内容更新时接着用
+    dice: Dice,
     plan: Map<Tid, Vec<usize>>,
     /// 摆了东西的地方（俯视的矩形），不长树，免得树从屋顶穿出来
     built_up: Map<Tid, Vec<(Vec2, Vec2)>>,
@@ -129,6 +132,7 @@ impl Stream {
 
             forms: vec![],
             placed: vec![],
+            dice: Dice::new(),
             plan: Map::default(),
             built_up: Map::default(),
             centre: None,
@@ -218,10 +222,12 @@ impl Sim {
         self.stream.live.contains(&tile_of(p.x, p.y))
     }
     /// 把内容里的场景排进各个区块，并准备好会自然生长的植物
-    pub(crate) fn furnish(&mut self, name: &str) {
+    pub(crate) fn furnish(&mut self, name: &str, dice: &Dice) {
         let pg = self.pg.clone();
         let mut used = Set::default();
-        for p in pg.scene(name).unwrap_or_default() {
+        let (all, dice) = pg.scene_like(name, dice).unwrap_or_default();
+        self.stream.dice = dice;
+        for p in all {
             let c = tile_of(p.pos[0], p.pos[1]);
             let root = Pose::from_parts(vec3(p.pos[0], 0.0, p.pos[1]), Quat::from_rotation_y(p.yaw));
             for g in self.ghosts_of(&p.built, root) {

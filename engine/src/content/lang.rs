@@ -29,6 +29,17 @@ enum Tok {
     Op(&'static str),
     Eof,
 }
+impl std::fmt::Display for Tok {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Tok::Num(n) => write!(f, "`{n}`"),
+            Tok::Str(s) => write!(f, "文字 \"{s}\""),
+            Tok::Id(s) => write!(f, "`{s}`"),
+            Tok::Op(s) => write!(f, "`{s}`"),
+            Tok::Eof => write!(f, "文件结尾"),
+        }
+    }
+}
 const OPS: &[&str] = &[
     "->", "<=", ">=", "==", "!=", "&&", "||", "{", "}", "(", ")", "[", "]", ";", ",", ":", "?", "=", "<", ">", "+",
     "-", "*", "/", "%", "!",
@@ -137,6 +148,8 @@ pub enum Stmt {
     Block(Vec<Stmt>),
     For(String, Expr, Box<Stmt>),
     If(Expr, Box<Stmt>, Option<Box<Stmt>>),
+    /// 这一句写在第几行，出错时好说清楚
+    On(u32, Box<Stmt>),
 }
 #[derive(Debug, Clone)]
 pub struct Asset {
@@ -191,7 +204,7 @@ impl Parser<'_> {
         if self.eat(op) {
             Ok(())
         } else {
-            self.err(format!("这里应该是 `{op}`，实际是 {:?}", self.peek()))
+            self.err(format!("这里应该是 `{op}`，实际是{}", self.peek()))
         }
     }
     fn ident(&mut self) -> Res<String> {
@@ -199,7 +212,7 @@ impl Parser<'_> {
             Tok::Id(s) => Ok(s),
             t => {
                 self.i -= 1;
-                self.err(format!("这里应该是名字，实际是 {t:?}"))
+                self.err(format!("这里应该是名字，实际是{t}"))
             }
         }
     }
@@ -290,7 +303,7 @@ impl Parser<'_> {
             }
             t => {
                 self.i -= 1;
-                return self.err(format!("表达式写错了：{t:?}"));
+                return self.err(format!("表达式写错了，这里不能是{t}"));
             }
         })
     }
@@ -322,6 +335,17 @@ impl Parser<'_> {
         }
         Ok(Stmt::Block(v))
     }
+    /// 一段花括号里的每一句，连同它原来的写法（不管空格、换行和注释）
+    fn lines(&mut self) -> Res<Vec<(String, Stmt)>> {
+        self.want("{")?;
+        let mut v = vec![];
+        while !self.eat("}") {
+            let a = self.i;
+            let s = self.stmt()?;
+            v.push((self.t[a..self.i].iter().map(|t| t.0.to_string()).collect(), s));
+        }
+        Ok(v)
+    }
     fn stmt(&mut self) -> Res<Stmt> {
         if self.is("{") {
             return self.block();
@@ -334,7 +358,8 @@ impl Parser<'_> {
             self.want("=")?;
             let e = self.expr()?;
             self.want(")")?;
-            return Ok(Stmt::For(v, e, self.stmt()?.into()));
+            let all = Stmt::For(v, e, self.stmt()?.into());
+            return Ok(Stmt::On(line, all.into()));
         }
         if name == "if" {
             self.want("(")?;
@@ -347,12 +372,12 @@ impl Parser<'_> {
             } else {
                 None
             };
-            return Ok(Stmt::If(c, a.into(), b));
+            return Ok(Stmt::On(line, Stmt::If(c, a.into(), b).into()));
         }
         if self.eat("=") {
             let e = self.expr()?;
             self.want(";")?;
-            return Ok(Stmt::Assign(name, e));
+            return Ok(Stmt::On(line, Stmt::Assign(name, e).into()));
         }
         let args = self.args()?;
         let child = if self.eat(";") { None } else { Some(self.stmt()?.into()) };
@@ -431,12 +456,12 @@ pub enum Prim {
     Cyl,
     Sph,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
     pub items: Vec<(MatId, f32)>,
     pub open: bool,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PartSpec {
     pub prim: Prim,
     pub pos: Vec3,
@@ -457,12 +482,12 @@ pub struct PartSpec {
     pub lamp: bool,
     pub line: u32,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum JointKind {
     Hinge { axis: Vec3, min: f32, max: f32, powered: Option<f32> },
     Ball,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct JointSpec {
     pub kind: JointKind,
     pub parent: usize,
@@ -470,7 +495,7 @@ pub struct JointSpec {
     pub at: Vec3,
 }
 /// 一根绳子，或者一块布
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SoftSpec {
     pub at: Vec3,
     /// 布的两条边；绳子只用 v，从头到尾
@@ -491,12 +516,23 @@ pub struct SoftSpec {
     pub temp: Option<f32>,
     pub wet: f32,
 }
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Built {
     pub softs: Vec<SoftSpec>,
     pub parts: Vec<PartSpec>,
     pub joints: Vec<JointSpec>,
     pub warnings: Vec<String>,
+}
+impl Built {
+    /// 造出来是不是一样。只在文件里换了行的不算变
+    pub fn alike(&self, o: &Built) -> bool {
+        let bare = |b: &Built| {
+            let mut b = Built { warnings: vec![], ..b.clone() };
+            b.parts.iter_mut().for_each(|p| p.line = 0);
+            b
+        };
+        self.parts.len() == o.parts.len() && bare(self) == bare(o)
+    }
 }
 #[derive(Debug, Clone)]
 pub struct Placement {
@@ -506,6 +542,8 @@ pub struct Placement {
     pub yaw: f32,
     pub built: Built,
 }
+/// 场景里每一句开始时的随机数，按写的字记（同样的第二句另算）
+pub type Dice = HashMap<(String, usize), Rng>;
 
 #[derive(Clone)]
 struct Ctx {
@@ -556,6 +594,9 @@ pub struct Def {
     pub kind: String,
     pub name: String,
     pub title: String,
+    /// 写在哪个文件的第几行
+    pub file: String,
+    pub line: u32,
     fields: HashMap<String, Val>,
 }
 impl Def {
@@ -614,17 +655,21 @@ pub struct Program {
     pub defs: Vec<Def>,
     pub lands: Vec<Land>,
     pub lib: Matter,
+    /// 每种材料写在哪个文件的第几行，次序和材料表一样
+    pub mats_at: Vec<(String, u32)>,
     pub assets: HashMap<String, Arc<Asset>>,
     pub order: Vec<String>,
     funcs: HashMap<String, (Vec<(String, Option<Expr>)>, Expr)>,
-    /// (场景名, 文件, 内容)
-    scene: Vec<(String, String, Stmt)>,
+    /// (场景名, 文件, 一句句的写法和内容)
+    scene: Vec<(String, String, Vec<(String, Stmt)>)>,
     globals: Env,
 }
 
 struct Eval<'a> {
     pg: &'a Program,
     file: String,
+    /// 正在算哪一行，自己不知道行号的错误用它
+    line: u32,
     out: Built,
     groups: usize,
     cavity: Option<Cavity>,
@@ -639,6 +684,7 @@ fn conv(v: Vec3) -> Vec3 {
 
 impl Eval<'_> {
     fn err<T>(&self, line: u32, msg: impl Into<String>) -> Res<T> {
+        let line = if line > 0 { line } else { self.line };
         Err(Error { file: self.file.clone(), line, msg: msg.into() })
     }
     fn ev(&mut self, e: &Expr, env: &Env) -> Res<Val> {
@@ -858,11 +904,16 @@ impl Eval<'_> {
                     self.stmt(b, env, cx)?;
                 }
             }
+            Stmt::On(line, s) => {
+                self.line = *line;
+                self.stmt(s, env, cx)?;
+            }
             Stmt::Call { name, args, child, line } => self.call(name, args, child.as_deref(), *line, env, cx)?,
         }
         Ok(())
     }
     fn call(&mut self, name: &str, args: &[Arg], child: Option<&Stmt>, line: u32, env: &mut Env, cx: &Ctx) -> Res<()> {
+        self.line = line;
         let mut c = cx.clone();
         macro_rules! a {
             ($($n:literal),*) => { self.builtin(args, &[$($n),*], env, line, name)? };
@@ -1096,14 +1147,15 @@ impl Eval<'_> {
             }
             // 场景摆放
             "at" if self.place.is_some() => {
-                let v = a!("p", "rot", "z");
-                let p = v[0].as_ref().and_then(|v| v.vec3()).unwrap_or(Vec3::ZERO);
                 let Some(Stmt::Call { name: asset, .. }) = child else {
                     return self.err(line, "at(...) 后面要跟一个资产");
                 };
+                let v = a!("p", "rot", "z");
+                let p = v[0].as_ref().and_then(|v| v.vec3()).unwrap_or(Vec3::ZERO);
                 let mut sub = Eval {
                     pg: self.pg,
                     file: self.file.clone(),
+                    line,
                     out: Built::default(),
                     groups: 0,
                     cavity: None,
@@ -1134,6 +1186,7 @@ impl Eval<'_> {
                 let file = std::mem::replace(&mut self.file, asset.file.clone());
                 self.stmt(&asset.body, &mut e2, cx)?;
                 self.file = file;
+                self.line = line;
                 self.depth -= 1;
                 return Ok(());
             }
@@ -1190,7 +1243,7 @@ impl Eval<'_> {
         let base = self.out.parts.len();
         for s in it.by_ref() {
             self.stmt(s, &mut env, c)?;
-            if !matches!(s, Stmt::Assign(..)) {
+            if !matches!(s, Stmt::On(_, s) if matches!(**s, Stmt::Assign(..))) {
                 break;
             }
         }
@@ -1287,6 +1340,7 @@ impl Program {
             defs: vec![],
             lands: vec![],
             lib: Matter::default(),
+            mats_at: vec![],
             assets: HashMap::new(),
             order: vec![],
             funcs: HashMap::new(),
@@ -1335,7 +1389,7 @@ impl Program {
                         }
                         "scene" => {
                             let name = p.ident()?;
-                            pg.scene.push((name, file.clone(), p.block()?));
+                            pg.scene.push((name, file.clone(), p.lines()?));
                         }
                         k if k == "land" || schema.kinds.iter().any(|d| d.0 == k) => defs.push((file.clone(), kw.clone(), p.fields()?)),
                         k => return p.err(format!("顶层不能写 `{k}`")),
@@ -1345,9 +1399,14 @@ impl Program {
             })();
             errs.extend(r.err());
         }
+        // 有文件没读完，后面的检查会把没读到的都当成不存在，先不查
+        if !errs.is_empty() {
+            return Err(errs);
+        }
         // 材料先全部登记名字，字段里才能互相引用（例如 melts = water）
-        for (_, b) in &mats {
+        for (file, b) in &mats {
             pg.lib.add(&b.name, &b.title);
+            pg.mats_at.push((file.clone(), b.line));
         }
         pg.lib.air = match pg.lib.find("air") {
             Some(a) => a,
@@ -1438,7 +1497,7 @@ impl Program {
                     None => pg.lands.push(l),
                 }
             } else {
-                pg.defs.push(Def { kind: kind.clone(), name: b.name.clone(), title: b.title.clone(), fields });
+                pg.defs.push(Def { kind: kind.clone(), name: b.name.clone(), title: b.title.clone(), file: file.clone(), line: b.line, fields });
             }
         }
         // 引用的地点、人物、前置任务必须存在
@@ -1470,6 +1529,7 @@ impl Program {
         Eval {
             pg: self,
             file: file.into(),
+            line: 0,
             out: Built::default(),
             groups: 0,
             cavity: None,
@@ -1497,13 +1557,26 @@ impl Program {
         self.defs.iter().filter(move |d| d.kind == kind)
     }
     pub fn scene(&self, name: &str) -> Res<Vec<Placement>> {
-        let mut all = vec![];
-        for (_, file, s) in self.scene.iter().filter(|s| s.0 == name) {
+        Ok(self.scene_like(name, &Dice::new())?.0)
+    }
+    /// 没改过的句子沿用上次的随机数：在中间加一件、删一件，后面的不会跟着换样子。连同这次的随机数一起返回
+    pub fn scene_like(&self, name: &str, old: &Dice) -> Res<(Vec<Placement>, Dice)> {
+        let (mut all, mut dice) = (vec![], Dice::new());
+        for (_, file, list) in self.scene.iter().filter(|s| s.0 == name) {
             let mut ev = self.evaluator(file, 7);
             ev.place = Some(vec![]);
-            ev.stmt(s, &mut Env::new(), &Ctx::new())?;
+            let mut env = Env::new();
+            for (text, s) in list {
+                let n = (0..).find(|n| !dice.contains_key(&(text.clone(), *n))).unwrap();
+                let key = (text.clone(), n);
+                if let Some(d) = old.get(&key) {
+                    ev.rng = d.clone();
+                }
+                dice.insert(key, ev.rng.clone());
+                ev.stmt(s, &mut env, &Ctx::new())?;
+            }
             all.extend(ev.place.unwrap());
         }
-        Ok(all)
+        Ok((all, dice))
     }
 }

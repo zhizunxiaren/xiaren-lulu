@@ -2,9 +2,11 @@
 use engine::base::math::*;
 use engine::view::render::Extra;
 
+pub mod ail;
 pub mod animal;
 pub mod brick;
 pub mod gait;
+use ail::Ail;
 pub use animal::{beast, Shape};
 use brick::{CHEST, HIP, LEG, PLASTIC, SHOULDER};
 use gait::{Gait, Move};
@@ -118,6 +120,25 @@ pub enum Beat {
     Lift { load: f32 },
     /// 扔出去
     Toss { load: f32 },
+    /// 身上着了火叫一声；火灭了，嘶地冒一股白汽
+    Ouch,
+    Doused,
+    /// 咳一下
+    Cough { hard: f32 },
+    /// 冷得磕牙
+    Shiver { cold: f32 },
+    /// 湿衣服上掉下一滴水
+    Drip,
+    /// 电在身上噼啪一下
+    Zap { hard: f32 },
+    /// 热得喘
+    Pant { hot: f32 },
+}
+impl Beat {
+    /// 是不是身上的状况带来的。村民只有这些听得见
+    pub fn ailing(&self) -> bool {
+        matches!(self, Beat::Ouch | Beat::Doused | Beat::Cough { .. } | Beat::Shiver { .. } | Beat::Drip | Beat::Zap { .. } | Beat::Pant { .. })
+    }
 }
 /// 有质量的弹簧：追目标时会冲过头再回来
 #[derive(Clone, Copy, Default)]
@@ -243,6 +264,10 @@ pub struct Hero {
     follow: bool,
     /// 上身和头比胯多转过去多少
     peek: [f32; 2],
+    /// 第四层：身上的状况
+    pub ail: Ail,
+    /// 嘴在哪、朝哪，咳嗽和哈气从这里出来
+    pub mouth: (Vec3, Vec3),
 }
 fn ease(a: &mut f32, b: f32, k: f32, dt: f32) {
     *a += (b - *a) * (1.0 - (-k * dt).exp());
@@ -265,7 +290,7 @@ struct Body {
 }
 impl Body {
     fn put(&mut self, kind: usize, pos: Vec3, rot: Quat, size: Vec3, color: [f32; 3], look: u32, taper: f32) {
-        self.out.push(Extra { kind, pos, rot, size, color, look, glow: 0.0, t: 20.0, taper });
+        self.out.push(Extra { kind, pos, rot, size, color, look, glow: 0.0, t: 20.0, wet: 0.0, char: 0.0, taper });
     }
     /// 海上的帆船，长约 11 米；at 在水线上，船头朝 -z
     fn ship(&mut self, at: Vec3, q: Quat) {
@@ -351,6 +376,8 @@ impl Hero {
             seen: 0.0,
             follow: false,
             peek: [0.0; 2],
+            ail: Ail::new(),
+            mouth: (Vec3::ZERO, Vec3::NEG_Z),
         }
     }
     /// 已经转过身、举起工具，可以开始喷了
@@ -547,6 +574,7 @@ impl Hero {
             halt: slide,
         };
         self.gait.update(&m, dt, &mut self.beats);
+        self.ail.update(&a.plight, dt, &mut self.beats);
     }
     /// 上身和头往哪边转：跟着视线走，站久了自己四处看看
     fn glance(&mut self, a: &Act, gap: f32, dt: f32) {
@@ -624,12 +652,15 @@ impl Hero {
         // 第一人称时身体略后移，低头能看见自己
         let feet = a.feet + if first { base * vec3(0.0, 0.0, 0.13) } else { Vec3::ZERO };
         let sp = self.speed;
-        // 三层各算各的，在这里合到一起
+        // 四层各算各的，在这里合到一起
         let (low, up, over) = (self.lower(), self.upper(a), self.over(a, first));
+        // 手上越忙，身上的状况越不许动手
+        let free = (1.0 - smooth(0.42, 0.85, self.work)) * (1.0 - self.carry) * (1.0 - self.swim) * !(a.glide || a.climb) as u32 as f32;
+        let ail = self.ail.pose(free, low.still);
         let Lower { go, run, still, stride, tip, sway, bounce, shift } = low;
         let Over { rise, drop, coil, breath, .. } = over;
         let hold = 1.0 - 0.7 * first as u32 as f32;
-        let mut hip_y = HIP - coil - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.003 * still;
+        let mut hip_y = HIP - coil - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.003 * still - ail.sink;
         let w = |l: Vec3| feet + base * l;
         let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold);
         // 迈哪条腿，哪边的胯就往前送；悬空的那边往下掉
@@ -686,16 +717,17 @@ impl Hero {
         }
 
         // ── 躯干 ──
-        let lean = up.lean + over.lean;
+        let lean = up.lean + over.lean + ail.lean * hold;
         let spine = base
             * Quat::from_rotation_y(self.hips * 0.25)
-            * Quat::from_rotation_z(over.roll + shift * 1.3 - tip * mix(0.75, 1.0, up.work) * go)
+            * Quat::from_rotation_z(over.roll + shift * 1.3 - tip * mix(0.75, 1.0, up.work) * go + ail.roll * hold)
             * Quat::from_rotation_x(lean + breath * 0.014 * still);
         // 肩与胯反向扭转；手上有活时上身稳住，只有胯在扭
-        let wind = -stride * mix(0.16, 0.56, run) * (1.0 - 0.8 * up.work) + up.twist + over.twist;
+        let wind = -stride * mix(0.16, 0.56, run) * (1.0 - 0.8 * up.work) + up.twist + over.twist + ail.twist * hold;
         let twist = Quat::from_rotation_y(wind);
         let chest = |l: Vec3| hip + spine * (vec3(0.0, CHEST, 0.0) + twist * l);
         let chest_q = spine * twist;
+        let mut crown = (chest(vec3(0.0, 0.5, 0.0)), chest_q);
         let hem = pelvis * Quat::from_rotation_z(self.roll.x * 0.4) * Quat::from_rotation_x(lean * 0.35);
         if first {
             b.block(hip + hem * vec3(0.0, 0.020, 0.0), hem, vec3(0.176, 0.062, 0.100), trouser);
@@ -729,11 +761,15 @@ impl Hero {
             }
             // 头：转向视线方向
             let gaze = self.peek[1];
-            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_z(self.roll.x * 0.35) * Quat::from_rotation_x((a.pitch * 0.6).clamp(-0.4, 0.5) - self.drop.x.max(0.0) * 0.5);
-            let blink = if (self.time * 0.31).fract() < 0.03 { 0.15 } else { 1.0 };
+            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_z(self.roll.x * 0.35) * Quat::from_rotation_x((a.pitch * 0.6).clamp(-0.4, 0.5) - self.drop.x.max(0.0) * 0.5 - ail.nod) * Quat::from_rotation_y(ail.shake);
+            let blink = if (self.time * 0.31).fract() < 0.03 && ail.wide < 0.5 { 0.15 } else { 1.0 + 0.45 * ail.wide - 0.45 * ail.frown * (1.0 - ail.wide) };
             // 抡锤、瞄准、搬重物时压低眉毛
             let effort = if self.blow < 0.7 && a.tool == 1 { 1.0 } else { (self.aim * 0.7).max((self.load / 60.0).min(1.0) * self.carry) };
-            b.head(chest(vec3(0.0, 0.215, 0.0)) + hq * vec3(0.0, 0.152, -0.004), hq, &me, blink, effort);
+            let effort = effort.max(ail.frown * 0.8);
+            let mid = chest(vec3(0.0, 0.215, 0.0)) + hq * vec3(0.0, 0.152, -0.004);
+            self.mouth = (feet + (mid + hq * vec3(0.0, -0.075, -0.19) - feet) * me.size, hq * Vec3::NEG_Z);
+            crown = (mid + hq * vec3(0.0, 0.17, 0.02), hq);
+            b.head(mid, hq, &me, blink, effort);
         }
 
         // ── 手臂 ──
@@ -818,6 +854,10 @@ impl Hero {
                     hand = hand.lerp(shoulder(-1.0) + base * vec3(-0.30, -0.22 + self.kick.x * 0.5, 0.16), self.aim * 0.8);
                 }
             }
+            if self.ail.any() && !(tooled && s > 0.0) {
+                hand = ailing(hand, &ail, s, tooled, (chest, chest_q, crown, first));
+            }
+            hand += base * ail.shiver * if s > 0.0 { 1.0 } else { -1.0 };
             if let Some(h) = a.held {
                 let side = look * Vec3::X * s * 0.13;
                 let to = h - (h - shoulder(s)).normalize_or(Vec3::Y) * 0.16 + side;
@@ -843,6 +883,8 @@ impl Hero {
         }
         self.grip = (look.inverse() * (hands[1] - neck), look.inverse() * d);
 
+        // 到这里都是身体，后面是手里的东西
+        let flesh = b.out.len();
         // ── 滑翔布 ──
         if a.glide {
             let flap = (self.time * 5.0).sin() * 0.02;
@@ -879,6 +921,27 @@ impl Hero {
                 self.tip = hand + d * 0.45;
             }
         }
+        if self.ail.any() {
+            // 火苗长在肩上、背上、头顶、两只小臂和腰侧。第一人称只留手臂和腰上的，不挡眼睛
+            let back = if me.pack { 0.255 } else { 0.115 };
+            let c = |x: f32, y: f32, z: f32| chest(vec3(x, y, z));
+            let (l, r) = (chest_q * Vec3::NEG_X, chest_q * Vec3::X);
+            // 第一人称时火苗靠近手，举着工具也看得见自己着火
+            let up = if first { 0.10 } else { 0.35 };
+            let mut spots = vec![(hands[0].lerp(shoulder(-1.0), up) + Vec3::Y * 0.04, l, 0.10), (hip + hem * vec3(0.175, 0.0, 0.02), r, 0.12), (hands[1].lerp(shoulder(1.0), up) + Vec3::Y * 0.04, r, 0.10), (hip + hem * vec3(-0.175, 0.03, 0.02), l, 0.12)];
+            if !first {
+                let b = chest_q * Vec3::Z;
+                spots.splice(0..0, [(c(0.17, 0.19, 0.02), r, 0.15), (c(-0.05, 0.05, back), b, 0.17), (c(-0.18, 0.19, -0.01), l, 0.14)]);
+                spots.extend([(crown.0 + crown.1 * vec3(0.03, 0.02, 0.0), Vec3::ZERO, 0.17), (c(0.09, -0.12, back), b, 0.14), (c(0.10, 0.02, -0.11), -b, 0.12), (crown.0 + crown.1 * vec3(-0.07, -0.02, 0.05), l, 0.12)]);
+            }
+            // 冰柱挂在袖口、背包底下和帽檐前
+            let mut hang = vec![hands[0].lerp(shoulder(-1.0), 0.30) - Vec3::Y * 0.045, hands[1].lerp(shoulder(1.0), 0.30) - Vec3::Y * 0.045, hip + hem * vec3(0.12, -0.05, -0.09), hip + hem * vec3(-0.09, -0.05, -0.095)];
+            if !first {
+                hang.extend([-0.10, -0.03, 0.09].map(|x| crown.0 + crown.1 * vec3(x, -0.045, -0.178)));
+                hang.extend([c(0.10, -0.13, back - 0.03), c(-0.07, -0.13, back - 0.03)]);
+            }
+            self.ail.dress(&mut b, (me.skin, flesh), (&spots, &hang), a.vel);
+        }
         if me.size != 1.0 {
             for e in &mut b.out {
                 e.pos = feet + (e.pos - feet) * me.size;
@@ -893,6 +956,28 @@ impl Hero {
         ease(&mut self.speed, vel.length(), 8.0, dt);
         self.phase += self.speed * dt * 0.9;
     }
+}
+/// 身上的状况让手去做什么。s 是哪边的手；拿着工具时只剩左手可用
+fn ailing(hand: Vec3, p: &ail::Pose, s: f32, tooled: bool, (chest, q, crown, first): (impl Fn(Vec3) -> Vec3, Quat, (Vec3, Quat), bool)) -> Vec3 {
+    let mut hand = hand;
+    // 湿：架开胳膊
+    hand += q * vec3(s * 0.09, 0.03, 0.0) * p.drape;
+    // 冷：两手交叉抱住对面的胳膊，一只在上一只在下
+    let hug = chest(vec3(-s * 0.13, 0.015 + 0.055 * s, -0.215 - 0.035 * s));
+    hand = hand.lerp(hug, p.hug);
+    // 着火：一只手拍胸口时另一只扬起来
+    let k = 0.5 + 0.5 * p.beat * s;
+    let pat = chest(vec3(s * 0.34, 0.22, -0.20)).lerp(chest(vec3(-s * 0.02, -0.06, -0.19)), smooth(0.15, 0.95, k));
+    hand = hand.lerp(pat, p.pat);
+    let one = if tooled { s < 0.0 } else { s > 0.0 };
+    if one && !first {
+        let at = |v: Vec3| crown.0 + crown.1 * v;
+        hand = hand.lerp(at(vec3(s * 0.030, -0.315, -0.250)), p.mouth);
+        // 擦汗：手背从额头一边抹到另一边
+        hand = hand.lerp(at(vec3(s * 0.10, -0.075, -0.235)), p.wipe);
+    }
+    // 电：胳膊往两边绷直
+    hand.lerp(chest(vec3(s * 0.62, -0.10, -0.10)), p.stiff)
 }
 /// 手掌贴在物体的哪里；够不着就是 None
 fn palm((mid, rot, half): (Vec3, Quat, Vec3), shoulder: Vec3, look: Quat, s: f32) -> Option<Vec3> {

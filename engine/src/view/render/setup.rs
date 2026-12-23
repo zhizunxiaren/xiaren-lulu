@@ -318,8 +318,8 @@ impl Renderer {
         let [cube, tube, ball] = share(meshes(18, 5, 4), &mut mv, &mut mi);
         let [_, _, mid] = share(meshes(18, 5, 3), &mut mv, &mut mi);
         let [_, _, small] = share(meshes(18, 5, 2), &mut mv, &mut mi);
-        let ranges = [cube, tube, ball, mid, small];
         let low = share(meshes(7, 1, 1), &mut mv, &mut mi);
+        let ranges = [cube, tube, ball, mid, small, low[1].clone()];
         let corners = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&mi),
@@ -372,7 +372,7 @@ impl Renderer {
             inst: buf(MAX_INST * 80, U::VERTEX),
             fx: buf(MAX_FX * 64, U::VERTEX),
             uib: buf(MAX_UI * 64, U::VERTEX),
-            hulls: buf(HULL_VERTS * 36, U::VERTEX),
+            hulls: buf((HULL_VERTS + SOFT_VERTS) * 36, U::VERTEX),
             hull_at: 0,
             hull_map: HashMap::new(),
             atlas,
@@ -389,6 +389,8 @@ impl Renderer {
             turn: 0,
             dry: false,
             extra: vec![],
+            strands: vec![],
+            sheets: vec![],
             reveal: None,
             globals,
             globals_ui,

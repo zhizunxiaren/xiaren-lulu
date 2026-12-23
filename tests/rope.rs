@@ -136,6 +136,10 @@ fn press() -> Input {
 fn find(g: &Game, name: &str) -> Vec<usize> {
     (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == name).collect()
 }
+/// 吊架旁边的小木箱
+fn small(g: &Game) -> usize {
+    find(g, "crate").into_iter().min_by(|a, b| g.sim.body_mass(*a).total_cmp(&g.sim.body_mass(*b))).unwrap()
+}
 /// 实验场的吊桥：板子是平的，人能从这头走到那头
 #[test]
 fn walk_over_the_bridge() {
@@ -171,7 +175,7 @@ fn tie_a_crate_then_cut_it() {
     let mut g = Game::lab(false);
     frame(&mut g, &Input::default(), 2.0);
     let beam = find(&g, "gallows").into_iter().find(|i| !g.sim.parts[*i].anchor).unwrap();
-    let hung = find(&g, "crate").into_iter().min_by(|a, b| g.sim.pos(*a).distance(g.sim.pos(beam)).total_cmp(&g.sim.pos(*b).distance(g.sim.pos(beam)))).unwrap();
+    let hung = small(&g);
     let c = g.sim.pos(hung);
     face(&mut g, c + vec3(0.0, 0.0, 1.8), c);
     g.update(&press(), 1.0 / 60.0);
@@ -182,8 +186,10 @@ fn tie_a_crate_then_cut_it() {
     let v = g.sim.strands();
     assert!(!g.rope.holding() && g.sim.happened.contains("tie"), "没系到横梁上：准星 {:?}", g.target());
     let s = v.last().unwrap();
+    let (id, n) = (s.id, v.len());
+    frame(&mut g, &Input::default(), 3.0);
+    let s = g.sim.strands().into_iter().find(|s| s.id == id).expect("自己断了");
     let mid = s.pts[s.pts.len() / 2];
-    let n = v.len();
     g.me.tool = 1;
     face(&mut g, mid + vec3(1.0, 0.0, 1.0), mid);
     println!("绳子中间 {mid:?} 准星 {:?} 绳子 {:?}", g.target(), g.sim.strand_at(g.cam.origin(&g.me), g.me.dir(), 5.0));
@@ -196,7 +202,7 @@ fn tie_a_crate_then_cut_it() {
 fn drag_a_crate() {
     let mut g = Game::lab(false);
     frame(&mut g, &Input::default(), 2.0);
-    let ball = *find(&g, "crate").last().unwrap();
+    let ball = small(&g);
     let c = g.sim.pos(ball);
     let n = g.sim.strands().len();
     println!("木箱 {:.0} 公斤", g.sim.body_mass(ball));
