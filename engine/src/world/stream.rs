@@ -25,6 +25,8 @@ use crate::world::terrain::{tile_of, Plant, Terrain, Tid, FORMS};
 /// 真实物体、真实草木离中心最多几个区块
 const NEAR: i32 = 5;
 const GREEN: i32 = 3;
+/// 树干离摆着的东西至少这么远（米）
+const ROOM: f32 = 0.6;
 const HALF_TILES: i32 = TILES as i32 / 2;
 
 /// 只画不算的东西
@@ -70,6 +72,8 @@ pub struct Stream {
     forms: Vec<(String, Vec<Form>)>,
     placed: Vec<(u64, Placement)>,
     plan: Map<Tid, Vec<usize>>,
+    /// 摆了东西的地方（俯视的矩形），不长树，免得树从屋顶穿出来
+    built_up: Map<Tid, Vec<(Vec2, Vec2)>>,
     centre: Option<Tid>,
     live: Set<Tid>,
     green: Set<Tid>,
@@ -126,6 +130,7 @@ impl Stream {
             forms: vec![],
             placed: vec![],
             plan: Map::default(),
+            built_up: Map::default(),
             centre: None,
             live: Set::default(),
             green: Set::default(),
@@ -153,6 +158,11 @@ impl Stream {
         self.revs += 1;
     }
     /// 世界上某处的原样被改过之后留下的记录
+    /// 这棵草木长在摆着的东西里了
+    fn crowded(&self, t: Tid, p: &Plant) -> bool {
+        let q = vec2(p.at.x, p.at.z);
+        self.built_up.get(&t).is_some_and(|v| v.iter().any(|(lo, hi)| q.cmpgt(*lo).all() && q.cmplt(*hi).all()))
+    }
     fn patched(&self, p: Vec3) -> Option<&Vec<f32>> {
         let c = tile_of(p.x, p.z);
         let k = |v: f32, c: i32| (v / CELL - (c * T as i32) as f32) as usize;
@@ -213,6 +223,15 @@ impl Sim {
         let mut used = Set::default();
         for p in pg.scene(name).unwrap_or_default() {
             let c = tile_of(p.pos[0], p.pos[1]);
+            let root = Pose::from_parts(vec3(p.pos[0], 0.0, p.pos[1]), Quat::from_rotation_y(p.yaw));
+            for g in self.ghosts_of(&p.built, root) {
+                let (lo, hi) = aabb(g.pos, g.rot, g.size);
+                let (lo, hi) = (vec2(lo.x, lo.z) - ROOM, vec2(hi.x, hi.z) + ROOM);
+                let (a, b) = (tile_of(lo.x, lo.y), tile_of(hi.x, hi.y));
+                for t in (a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |z| (x, z))) {
+                    self.stream.built_up.entry(t).or_default().push((lo, hi));
+                }
+            }
             self.stream.plan.entry(c).or_default().push(self.stream.placed.len());
             self.stream.placed.push((place_id(&p, &mut used), p));
         }
@@ -264,7 +283,7 @@ impl Sim {
         if !s.green.contains(&c) {
             for (k, p) in s.terrain.plants(c).iter().enumerate() {
                 let id = plant_id(c, k);
-                if s.gone.contains(&id) || s.src.contains_key(&id) {
+                if s.gone.contains(&id) || s.src.contains_key(&id) || s.crowded(c, p) {
                     continue;
                 }
                 let Some(f) = s.forms.get(p.kind as usize).and_then(|f| f.1.get(p.form as usize)) else { continue };
@@ -571,7 +590,9 @@ impl Sim {
             }
             let terrain = self.stream.terrain.clone();
             for (k, p) in terrain.plants(t).iter().enumerate() {
-                self.plant(plant_id(t, k), p);
+                if !self.stream.crowded(t, p) {
+                    self.plant(plant_id(t, k), p);
+                }
             }
         } else {
             for i in self.stream.plan.get(&t).cloned().unwrap_or_default() {

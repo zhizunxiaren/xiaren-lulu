@@ -614,3 +614,27 @@ fn coming_back_is_smooth() {
     eprintln!("离开时 {hot} 块在烧，回来 {after} 块；每步中位 {:.1}，99% {:.1}，最长 {:.1} 毫秒", worst[n / 2], worst[n * 99 / 100], worst[n - 1]);
     assert!(hot > 60 && worst[n - 1] < 80.0);
 }
+/// 走到每个村子、每个地点，放着不动几秒：没人碰过的东西不该自己断
+#[test]
+fn nothing_breaks_by_itself() {
+    let pg = Rc::new(lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0])));
+    let mut bad = vec![];
+    let mut spots: Vec<(String, f32, f32)> = pg.defs("place").filter_map(|d| d.nums("at").map(|a| (d.name.clone(), a.x, a.y))).collect();
+    spots.dedup_by(|a, b| vec2(a.1, a.2).distance(vec2(b.1, b.2)) < 12.0);
+    assert!(spots.len() > 20);
+    for (name, x, y) in spots {
+        let mut s = Sim::vacant(pg.clone(), "island");
+        s.arrive(vec3(x, 0.0, -y));
+        let state = |s: &Sim| -> Vec<(usize, usize, usize)> { (0..s.parts.len()).filter(|i| s.parts[*i].alive).map(|i| (i, s.parts[i].ent, s.parts[i].bonds.len())).collect() };
+        let was = state(&s);
+        let pos: Vec<Vec3> = was.iter().map(|w| s.pos(w.0)).collect();
+        s.run(5.0);
+        for ((i, e, n), at) in was.into_iter().zip(pos) {
+            let p = &s.parts[i];
+            if !p.alive || p.ent != e || p.bonds.len() < n {
+                bad.push(format!("{name}：{} 在东 {:.0} 北 {:.0}，连接 {n} -> {}", s.ents[e].name, at.x, -at.z, if p.alive { p.bonds.len() } else { 0 }));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} 处自己断了：\n{}", bad.len(), bad.join("\n"));
+}

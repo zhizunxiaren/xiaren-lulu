@@ -186,9 +186,11 @@ asset house "木屋" (w = 4.6, d = 3.8, h = 2.5, tint = [0.62, 0.46, 0.30], roof
   color([0.62, 0.30, 0.24]) cloth() translate([w/2 - 1.12, d/2 - 1.97, 0.32]) cube([0.9, 1.3, 0.10]);
 }
 asset shed "棚子" (w = 4, d = 3, h = 2.4, tint = [0.50, 0.38, 0.26]) {
-  for (x = [-w/2, w/2]) for (y = [-d/2, d/2]) translate([x - 0.09, y - 0.09, 0]) wood() anchor() cube([0.18, 0.18, y > 0 ? h : h + 0.55]);
+  // 屋顶坡度不变，棚子越浅，前檐越高，横梁才托得住屋顶
+  f = h + (3 - d) * 0.1835;
+  for (x = [-w/2, w/2]) for (y = [-d/2, d/2]) translate([x - 0.09, y - 0.09, 0]) wood() anchor() cube([0.18, 0.18, y > 0 ? f : h + 0.55]);
   wood() translate([-w/2 - 0.2, -d/2 - 0.09, h + 0.55]) cube([w + 0.4, 0.18, 0.14]);
-  wood() translate([-w/2 - 0.2, d/2 - 0.09, h]) cube([w + 0.4, 0.18, 0.14]);
+  wood() translate([-w/2 - 0.2, d/2 - 0.09, f]) cube([w + 0.4, 0.18, 0.14]);
   color(tint) wood() for (i = [0:4]) translate([-w/2 - 0.3 + i * (w + 0.6)/5, -d/2 - 0.3, h + 0.77]) rotate([-10.4, 0, 0]) cube([(w + 0.6)/5 - 0.02, d + 0.75, 0.06]);
 }
 asset well "水井" () {
