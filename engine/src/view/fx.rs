@@ -69,6 +69,10 @@ impl Effects {
         let seed = self.rng.f();
         self.add(P { kind: 3.0, p, v, age: 0.0, life: 0.8, s0: s, s1: s * 0.7, c, a: 0.55, grav: 9.8, drag: 0.2, seed, stretch: 0.03, solid: 1.0 });
     }
+    /// 声音和动作里的一点随机
+    pub fn roll(&mut self, a: f32, b: f32) -> f32 {
+        self.rng.r(a, b)
+    }
     /// 脚下扬尘
     pub fn dust(&mut self, p: Vec3, n: usize) {
         for _ in 0..n {
