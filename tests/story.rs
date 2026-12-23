@@ -150,7 +150,7 @@ impl Bot {
             let mut stuck = 0;
             for _ in 0..3600 {
                 let d = vec2(p.x - self.g.me.pos.x, p.z - self.g.me.pos.z);
-                if d.length() < 0.3 {
+                if d.length() < 0.18 {
                     break;
                 }
                 self.g.me.yaw = (-d.x).atan2(-d.y);
@@ -293,14 +293,12 @@ impl Bot {
     }
     fn q2_ice(&mut self) -> R {
         self.talk("song")?;
-        // 从岸边一路冻过去
-        for k in 0..30 {
-            let y = -45.5 + k as f32 * 0.6;
-            let me = self.g.me.pos;
-            if y > -29.5 {
-                break;
+        // 从岸边一路冻过去；先冻的可能化开，没连上就再走一遍补上
+        for k in 0..60 {
+            let y = -45.5 + (k % 30) as f32 * 0.6;
+            if y > -29.5 || self.g.story.done.iter().any(|d| d == "q2") {
+                continue;
             }
-            let _ = me;
             let p = vec3(3.6, 0.0, -y);
             if self.g.sim.field.ground(p.x, p.z) < 0.1 {
                 let _ = self.walk(3.6, y - 2.6, 0.7);
@@ -422,6 +420,7 @@ impl Bot {
                 break;
             }
             let p = self.g.sim.pos(k);
+            self.note(format!("桶在 {p:?}"));
             self.spray(2, p, 2.0);
             self.note(format!("{:?} {:?}", self.g.sim.parts.iter().filter(|p| p.alive && p.mix.is_some() && self.g.sim.ents[p.ent].name == "powder_keg").map(|p| (p.mass, p.t, p.bonds.len())).collect::<Vec<_>>(), self.g.sim.happened));
         }
@@ -433,18 +432,39 @@ impl Bot {
         }
         // 碎石堆得高，跳着翻过去
         self.note("翻碎石");
-        for (x, y) in [(-36.4, 12.2), (-42.0, 15.0), (-50.0, 20.0)] {
-            for _ in 0..500 {
+        self.hop(&[(-36.4, 12.2), (-42.0, 15.0), (-50.0, 20.0)]);
+        self.pic();
+        self.until("q3", 5.0)?;
+        // 原路翻回来
+        self.hop(&[(-42.0, 15.0), (-36.4, 12.2), self.gate(6.2)]);
+        Ok(())
+    }
+    /// 一路跳着直走，翻过找路不认的乱石；翻不动就砸几锤挡路的
+    fn hop(&mut self, way: &[(f32, f32)]) {
+        for &(x, y) in way {
+            let (mut best, mut stuck) = (f32::MAX, 0);
+            for _ in 0..1500 {
                 let d = vec2(x - self.g.me.pos.x, -y - self.g.me.pos.z);
                 if d.length() < 0.8 {
                     break;
                 }
+                stuck = if d.length() < best - 0.05 { 0 } else { stuck + 1 };
+                best = best.min(d.length());
+                if stuck > 150 {
+                    let ahead = self.g.me.pos + vec3(d.x, 0.0, d.y).normalize() * 1.2;
+                    self.tool(1);
+                    for low in [0.0, 0.4, 0.8] {
+                        self.face(ahead - Vec3::Y * low);
+                        self.click();
+                        self.wait(0.6);
+                    }
+                    (best, stuck) = (f32::MAX, 0);
+                }
                 self.g.me.yaw = (-d.x).atan2(-d.y);
                 self.tick(&Input { fwd: 1.0, jump: true, ..Default::default() });
             }
+            self.note(format!("翻到 {x},{y}"));
         }
-        self.pic();
-        self.until("q3", 5.0)
     }
     fn q3_hammer(&mut self) -> R {
         self.talk("haipo")?;
@@ -484,6 +504,16 @@ impl Bot {
     /// 把一件铁拿到铁砧旁
     fn iron_to_anvil(&mut self, i: usize) -> R {
         self.grab(i)?;
+        // 上面压着炉渣时先拿到的是渣，扔到一边再拿
+        for _ in 0..5 {
+            if self.g.held_part().is_none_or(|h| self.g.sim.siblings(i).contains(&h)) {
+                break;
+            }
+            let me = self.g.me.pos;
+            let away = (me - self.g.sim.pos(i)) * vec3(1.0, 0.0, 1.0);
+            self.throw(me + away.normalize_or_zero() * 5.0 - Vec3::Y);
+            self.grab(i)?;
+        }
         self.note(format!("拿着 {:?}", self.g.sim.describe(i)));
         self.walk(29.8, 0.0, 0.6)?;
         let p = self.ground(30.6, 1.2);
@@ -832,8 +862,12 @@ fn camera() {
     assert!(b.g.view().eye.distance(cam) > 2.0, "转鼠标时镜头没绕着人转");
     assert!((b.g.me.hero.yaw - body).abs() < 0.01, "站着转镜头时人不该跟着转");
     let yaw = b.g.me.yaw;
-    for _ in 0..150 {
+    // 跟得慢，每秒最多转三十来度，但走一阵总会跟到身后
+    let mut last = yaw;
+    for _ in 0..330 {
         b.tick(&Input { side: 1.0, ..Default::default() });
+        assert!((b.g.me.yaw - last).abs() * 60.0 < 0.6, "横着走时镜头转得太快");
+        last = b.g.me.yaw;
     }
     assert!(yaw - b.g.me.yaw > 0.8, "向右走时镜头没跟过去：{}", yaw - b.g.me.yaw);
     b.wait(1.0);

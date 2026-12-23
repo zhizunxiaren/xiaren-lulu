@@ -10,7 +10,7 @@ cargo test --release --test stress -- --nocapture --test-threads 1 >"$out/stress
 # 其余的不计时，一起跑
 pids=()
 cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 & pids+=($!)
-for t in layers rules motion story; do
+for t in camera layers rules motion story; do
   cargo test --release --test $t >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done

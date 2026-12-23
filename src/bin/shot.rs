@@ -9,6 +9,7 @@
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
 //! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|night|danger|ending|quiet` 换音乐，`stop` 存盘
+//! `reel 文件夹 每几帧一张` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Input};
 use lulu::hero;
@@ -95,6 +96,7 @@ fn main() {
     let idle = Input::default();
     let mut last = Input::default();
     let mut film: Option<Film> = None;
+    let mut reel: Option<(String, usize, Vec<String>)> = None;
     let mut rec: Option<(String, Tape, Vec<[f32; 2]>)> = None;
     let mut tune = None;
     for c in script.split(';') {
@@ -114,6 +116,13 @@ fn main() {
                 max = max.max(ms);
                 if let Some(f) = &mut film {
                     f.frame(g, &mut r);
+                }
+                if let Some((dir, every, track)) = &mut reel {
+                    if track.len() % *every == 0 {
+                        g.snap(&mut r, 640, 360, &format!("{dir}/{:04}.png", track.len() / *every), &idle);
+                    }
+                    let (v, p) = (g.view(), g.me.pos);
+                    track.push(format!("{},{},{},{},{},{},{},{},{}", v.eye.x, v.eye.y, v.eye.z, g.me.yaw, g.me.pitch, p.x, p.y, p.z, g.cam.boom));
                 }
                 if let Some((_, t, v)) = &mut rec {
                     v.extend(t.roll(1.0 / 60.0 + 1e-6));
@@ -265,6 +274,14 @@ fn main() {
                 let (path, _, v) = rec.take().expect("先 rec");
                 wav(&path, &v);
                 println!("{path} {:.1} 秒", v.len() as f32 / Tape::RATE as f32);
+            }
+            "reel" => {
+                std::fs::create_dir_all(v[1]).unwrap();
+                reel = Some((v[1].into(), n(2).max(1.0) as usize, vec![]));
+            }
+            "wrap" => {
+                let (dir, _, track) = reel.take().unwrap();
+                std::fs::write(format!("{dir}/track.csv"), track.join("\n")).unwrap();
             }
             "cut" => film.take().unwrap().save(),
             "back" => go(&mut g, &Input { fwd: -1.0, ..idle.clone() }, n(1)),

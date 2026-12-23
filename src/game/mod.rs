@@ -43,7 +43,7 @@ use player::Player;
 use scene::Scene;
 
 pub const TOOLS: [(&str, &str); 7] = [
-    ("手", "左键抓起或放下　右键扔出　滚轮推远收近"),
+    ("手", "左键抓起东西　滚轮调镜头远近"),
     ("锤", "左键砸　右键挖地，按住 Shift 右键填土"),
     ("火", "按住左键喷火"),
     ("水", "按住左键喷水"),
@@ -111,6 +111,9 @@ pub struct Game {
     /// 还没模拟的时间
     acc: f32,
     slow: bool,
+    /// 上一帧按着 Shift；切换式奔跑是不是开着
+    shift: bool,
+    jog: bool,
     since: f32,
     pub save_path: String,
     // ── 给人看和听的 ──
@@ -191,6 +194,8 @@ impl Game {
             time: 0.0,
             acc: 0.0,
             slow: false,
+            shift: false,
+            jog: false,
             since: 0.0,
             save_path: "save/island.sav".into(),
             audio: Audio::new(sound),
@@ -464,9 +469,12 @@ impl Game {
             let a = ((-d.x).atan2(-d.z) - self.me.yaw + t / 2.0).rem_euclid(t) - t / 2.0;
             let k = 1.0 - (-dt * 5.0f32).exp();
             self.me.yaw += a * k;
-            self.me.pitch += (-0.06 - self.me.pitch) * k;
+            self.me.pitch += (-0.14 - self.me.pitch) * k;
         }
         let i = if self.menu || self.map || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
+        let held = Input { run: self.running(i), look: i.look * vec2(1.0, if self.settings.invert { -1.0 } else { 1.0 }), ..i.clone() };
+        let i = &held;
+        self.zoom(i);
         self.me.yaw -= i.look.x;
         self.me.pitch = (self.me.pitch - i.look.y).clamp(-1.54, 1.54);
         self.me.using -= dt;
@@ -474,7 +482,7 @@ impl Game {
         if (1..=5).contains(&self.me.tool) && (i.lmb || i.lmb_down) || self.me.strike {
             self.me.using = 0.25;
         }
-        self.cam.trail(&mut self.me, i, dt);
+        self.cam.trail(&mut self.me, &self.sim, i, dt);
         self.advise(i, dt);
         self.walk(i, dt);
         self.use_tool(i);
@@ -572,6 +580,25 @@ impl Game {
             self.say("被狼撞开了！狼怕火，把火杖举在手里");
         }
     }
+    /// 现在算不算在跑。设成“按一下切换”时，松开方向键就停
+    fn running(&mut self, i: &Input) -> bool {
+        let press = i.run && !self.shift;
+        self.shift = i.run;
+        if !self.settings.toggle_run {
+            return i.run;
+        }
+        let moving = i.fwd != 0.0 || i.side != 0.0;
+        self.jog = moving && self.jog != press;
+        self.jog
+    }
+    /// 滚轮调镜头远近；手里拿着东西时推远收近，放置时换物体
+    fn zoom(&mut self, i: &Input) {
+        if i.wheel == 0.0 || !self.cam.third || self.me.held.is_some() || self.me.tool == 6 {
+            return;
+        }
+        self.settings.zoom = (self.settings.zoom * 0.88f32.powf(i.wheel)).clamp(camera::ZOOMS.0, camera::ZOOMS.1);
+        self.keep_settings();
+    }
     fn walk(&mut self, i: &Input, dt: f32) {
         let shove = std::mem::take(&mut self.fx.push);
         self.feel(shove.length(), dt);
@@ -584,7 +611,7 @@ impl Game {
     }
     fn act(&self) -> Act {
         let target = self.aim(12.0).map_or(self.cam.origin(&self.me) + self.me.dir() * 12.0, |a| a.at);
-        self.me.act(&self.sim, self.cam.pivot, target)
+        self.me.act(&self.sim, target)
     }
     /// 准星指着的部件、地面或液面
     pub(crate) fn aim(&self, max: f32) -> Option<Aim> {
