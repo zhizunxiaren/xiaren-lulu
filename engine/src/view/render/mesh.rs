@@ -88,17 +88,32 @@ pub(super) fn meshes(n: usize, rings: usize, fine: usize) -> (Vec<Vtx>, [std::op
     let r2 = r1.end..v.len() as u32;
     (v, [r0, r1, r2])
 }
+/// 相邻三角形共用一样的顶点，显卡就不用重复算。返回每种形状在次序表里的段落
+pub(super) fn share((v, rs): (Vec<Vtx>, [Range<u32>; 3]), verts: &mut Vec<Vtx>, idx: &mut Vec<u32>) -> [Range<u32>; 3] {
+    let mut have: HashMap<[u32; 9], u32> = HashMap::new();
+    rs.map(|r| {
+        let a = idx.len() as u32;
+        for x in &v[r.start as usize..r.end as usize] {
+            idx.push(*have.entry(bytemuck::cast(*x)).or_insert_with(|| {
+                verts.push(*x);
+                verts.len() as u32 - 1
+            }));
+        }
+        a..idx.len() as u32
+    })
+}
 /// 地形格子的顶点次序。按区块排列，看不见的区块整块跳过；边缘的区块补成退化三角形，保证每块一样长
-pub(super) fn grid() -> Vec<u32> {
+/// step 是每几格取一个点，远处的影子用粗的就够
+pub(super) fn cells(step: usize) -> Vec<u32> {
     let mut idx: Vec<u32> = vec![];
     for b in 0..NB * NB {
-        for z in 0..B {
-            for x in 0..B {
+        for z in (0..B).step_by(step) {
+            for x in (0..B).step_by(step) {
                 let (x, z) = (b % NB * B + x, b / NB * B + z);
-                let a = (z.min(N - 1) * N + x.min(N - 1)) as u32;
-                let n = N as u32;
-                if x + 1 < N && z + 1 < N {
-                    idx.extend([a, a + n, a + 1, a + 1, a + n, a + n + 1]);
+                let (x1, z1) = ((x + step).min(N - 1), (z + step).min(N - 1));
+                let at = |x: usize, z: usize| (z * N + x) as u32;
+                if x < x1 && z < z1 {
+                    idx.extend([at(x, z), at(x, z1), at(x1, z), at(x1, z), at(x, z1), at(x1, z1)]);
                 } else {
                     idx.extend([0; 6]);
                 }

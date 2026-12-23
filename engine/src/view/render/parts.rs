@@ -7,11 +7,11 @@ pub(super) struct Chunk {
     pub glass: bool,
     pub seen: bool,
 }
-/// 每一批都是实例缓冲里的一段，依次是盒子、圆柱、球
+/// 每一批都是实例缓冲里的一段，次序和 Shapes 一样
 pub(super) struct Parts {
-    pub seen: [Range<u32>; 3],
-    pub dark: [Range<u32>; 3],
-    pub glass: [Range<u32>; 3],
+    pub seen: Shapes,
+    pub dark: Shapes,
+    pub glass: Shapes,
     pub wide: [Range<u32>; 3],
     pub hulls: Vec<Chunk>,
     /// 碎块的实例从哪到哪
@@ -19,11 +19,11 @@ pub(super) struct Parts {
 }
 impl Renderer {
     pub(super) fn pick_parts(&mut self, sim: &Sim, f: &Frame) -> Parts {
-        let mut lists: [Vec<Inst>; 3] = Default::default();
+        let mut lists: [Vec<Inst>; SHAPES] = Default::default();
         // 投影子的物体和看得见的物体分开挑
-        let mut dark: [Vec<Inst>; 3] = Default::default();
+        let mut dark: [Vec<Inst>; SHAPES] = Default::default();
         let mut dusk: [Vec<Inst>; 3] = Default::default();
-        let mut clear: [Vec<Inst>; 3] = Default::default();
+        let mut clear: [Vec<Inst>; SHAPES] = Default::default();
         let mut hulls: Vec<(Range<u32>, Inst, bool, bool)> = vec![];
         let lib = sim.lib();
         for i in 0..sim.parts.len() {
@@ -78,10 +78,10 @@ impl Renderer {
                 _ if glass => clear[kind].push(ins),
                 _ => {
                     if show {
-                        lists[kind].push(ins);
+                        lists[f.shape(kind, pose.translation, r)].push(ins);
                     }
                     if cast {
-                        dark[kind].push(ins);
+                        dark[if kind == 2 { 3 } else { kind }].push(ins);
                     }
                     if wide {
                         dusk[kind].push(ins);
@@ -106,6 +106,10 @@ impl Renderer {
             if cast {
                 dark[e.kind].push(ins);
             }
+        }
+        // 从近到远画，被挡住的就不用上色。按 2 米一档，同档保持原来的次序，紧贴的面不会随镜头闪
+        for l in &mut lists {
+            l.sort_by_cached_key(|i| (vec3(i.pt[0], i.pt[1], i.pt[2]).distance(f.eye) * 0.5) as u32);
         }
         let mut all: Vec<Inst> = vec![];
         let mut span = |l: &[Inst]| {

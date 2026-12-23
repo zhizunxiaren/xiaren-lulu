@@ -102,13 +102,17 @@ const NEAR: f32 = 27.0;
 pub(super) struct Frame {
     pub tier: u8,
     pub eye: Vec3,
+    /// 一米远处的一米占多少像素
+    zoom: f32,
     fwd: Vec3,
     /// 视锥的四个侧面，法线朝里
     planes: [Vec3; 4],
     pub sun: Vec3,
-    /// 近处阴影和粗阴影对准的地面点
+    /// 近处阴影对准的地面点
     near: Vec3,
-    wide: Vec3,
+    /// 近处阴影和粗阴影的投影
+    svp: Mat4,
+    svp2: Mat4,
     /// 光柱强度，太弱就不画
     pub shaft: f32,
     /// 地表窗口的角（米）
@@ -123,15 +127,20 @@ impl Frame {
     pub fn shows(&self, p: Vec3, r: f32) -> bool {
         r > p.distance(self.eye) * 0.0011 && self.sees(p, r)
     }
+    /// 这么大的东西用哪种形状画
+    pub fn shape(&self, kind: usize, p: Vec3, r: f32) -> usize {
+        let px = r * self.zoom / p.distance(self.eye).max(0.1);
+        if kind != 2 || px > 60.0 { kind } else if px > 20.0 { 3 } else { 4 }
+    }
     /// 会不会往近处的阴影图里投影子
     pub fn casts(&self, p: Vec3, r: f32) -> bool {
-        let d = p - self.near;
-        (d - self.sun * d.dot(self.sun)).length() < NEAR * 1.42 + r && d.dot(self.sun) > -60.0
+        let q = self.svp.transform_point3(p);
+        q.x.abs().max(q.y.abs()) < 1.0 + r / NEAR && (p - self.near).dot(self.sun) > -60.0
     }
     /// 会不会往粗阴影图里投影子
     pub fn broad(&self, p: Vec3, r: f32) -> bool {
-        let d = p - self.wide;
-        self.tier > 0 && r > 0.25 && (d - self.sun * d.dot(self.sun)).length() < WIDE * 1.42 + r
+        let q = self.svp2.transform_point3(p);
+        self.tier > 0 && r > 0.25 && q.x.abs().max(q.y.abs()) < 1.0 + r / WIDE
     }
 }
 /// 算出这一帧的取景和传给着色器的全局量
@@ -213,5 +222,5 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, w: u32, 
     let (tv, th) = ((view.fov.to_radians() / 2.0).tan(), (view.fov.to_radians() / 2.0).tan() * w as f32 / h as f32);
     let planes = [fwd * th + right, fwd * th - right, fwd * tv + cup, fwd * tv - cup].map(|n| n.normalize());
     let org = vec2(g.org.x, g.org.y);
-    (Frame { tier, eye: view.eye, fwd, planes, sun, near: c, wide: c2, shaft, org }, g)
+    (Frame { tier, eye: view.eye, zoom: h as f32 / 2.0 / tv, fwd, planes, sun, near: c, svp, svp2, shaft, org }, g)
 }
