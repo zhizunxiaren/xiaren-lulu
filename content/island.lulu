@@ -1,0 +1,275 @@
+// 灰湾岛。坐标：x 向东，y 向北，单位米；海面高度为 0。
+land island {
+  bound = 98;
+  brush = [
+    ["isle", 80, 1.7],
+    ["hill", -60, 26, 34, 15], ["hill", 50, 42, 26, 10], ["hill", -40, 58, 20, 5], ["hill", 62, -52, 18, 5],
+    ["flat", 0, -60, 13, 1.3], ["flat", 0, 0, 27, 2.0], ["flat", 46, -8, 19, 2.4], ["flat", 4, 67, 20, 4.6],
+    ["flat", 28, 4, 9, 2.1], ["flat", -24, -20, 8, 1.2],
+    // 矿坑：一圈陡坡围着，只有东边一个窄口
+    ["ridge", 6.5, 6.5, -30, 32, -34, 22, -36.6, 12.2, -40, 5.5, -50, 6, -60, 9],
+    ["flat", -45, 17, 7, 2.6], ["flat", -53, 21, 9, 2.8], ["flat", -27, 10.5, 5.5, 2.3], ["cut", 3.7, 2.4, -28, 9.2, -33, 10.8, -41, 14.4, -46, 17],
+    ["river", 9.5, -2.1, -100, -46, -50, -41, -20, -36, 0, -37, 22, -40, 50, -38, 100, -34],
+    ["path", 1.7, 0, -60, 1, -46, 0, -26, 0, -10, 0, 0],
+    ["path", 1.6, 0, 0, 14, 3, 26, 4], ["path", 1.5, 0, 0, -16, 6, -30, 10, -40, 14, -52, 20],
+    ["path", 1.6, 0, 0, 20, -8, 34, -10, 46, -8], ["path", 1.6, 0, 0, 2, 22, -2, 42, 4, 60, 5, 68],
+    ["path", 1.3, 0, 0, -12, -10, -24, -20],
+    ["bare", 0, 0, 8], ["bare", 3, -60, 4], ["bare", -53, 21, 8], ["bare", 28, 4, 6]
+  ];
+}
+
+place camp "南滩" { at = [0, -60]; r = 5; }
+place fire_camp "营火" { at = [4, -61]; r = 1.4; }
+place south "断桥南岸" { at = [0, -47]; r = 3; }
+place village "灰湾村" { at = [0, -2]; r = 7; }
+place fire_square "广场火堆" { at = [3, 3]; r = 2.8; }
+place square "广场" { at = [-1, 2]; r = 4; }
+place home_song "老松家" { at = [-13, -7]; r = 0.9; }
+place home_hai "海婆家" { at = [13, -8]; r = 0.9; }
+place home_he "阿禾家" { at = [-12, 12]; r = 0.9; }
+place home_man "小满家" { at = [38, 3]; r = 0.9; }
+place forge "铁匠铺" { at = [28, 4]; r = 2.2; }
+place anvil "铁砧旁" { at = [30.6, 1.2]; r = 2.6; }
+place dock "码头" { at = [-24, -20]; r = 3; }
+place soup "汤锅" { at = [-21.5, -17]; r = 2.6; }
+place shop "木工棚" { at = [-8, -14]; r = 3; }
+place farm "牧场" { at = [46, -10]; r = 6; }
+place pen "羊圈" { at = [54, -3]; r = 3.6; }
+place hayfield "草垛场" { at = [47, -17]; r = 7; }
+place mine "矿坑" { at = [-52, 21]; r = 3; }
+place gate "矿口" { at = [-34, 11.5]; r = 3; }
+place hill "东山" { at = [47, 40]; r = 5; }
+place beacon "灯塔" { at = [5, 71]; r = 4.5; }
+place keeper "守塔小屋" { at = [-5, 62]; r = 0.9; }
+place yard "灯塔前" { at = [1, 63]; r = 3; }
+
+scene island {
+  // ── 南滩 ──
+  at([4, -61]) fire_ring(wet = 1);
+  at([-5, -63], rot = 25) hay();
+  at([6.6, -57.5], rot = 15) crate();
+  at([-2.6, -66], rot = 75) boat();
+  at([7.6, -64]) empty_barrel();
+  at([-6.5, -58], rot = 10) tent();
+
+  // ── 断桥 ──
+  at([0, -37], rot = 90) broken_bridge();
+  for (i = [0:4]) at([-3.9 + i * 0.5, -49.5], z = 0.02, rot = 90 + i) plank(l = 5);
+  at([6.6, -45.4], rot = 88) tall_pine();
+  at([11.6, -47.0], rot = 200) pine(h = 7);
+  at([-9.4, -46.5], rot = 60) pine(h = 6.6);
+
+  // ── 村子 ──
+  at([3, 3]) fire_ring();
+  at([-13, -7], rot = 65) house();
+  at([13, -8], rot = -65) house(tint = [0.60, 0.55, 0.46], roof = [0.28, 0.36, 0.40]);
+  at([-12, 12], rot = 130) house(w = 4.2, tint = [0.62, 0.42, 0.30], roof = [0.42, 0.36, 0.20]);
+  at([10, 13], rot = 215) house(w = 4.8, tint = [0.52, 0.42, 0.34], roof = [0.50, 0.24, 0.18]);
+  at([-1, 9.5]) well();
+  at([5.4, 0.6], rot = 40) bench();
+  at([0.4, 4.8], rot = -50) bench();
+  at([-6.2, 3.2], rot = 80) stall();
+  at([-8, -14], rot = 0) shed();
+  for (i = [0:5]) at([-12.6, -16.4 + i * 0.45], z = 0.02) plank();
+  at([-5.4, -15.8], rot = 12) crate(); at([-5.2, -14.9], rot = 3) crate(s = 0.6);
+  at([8, -13], rot = 20) crate(); at([8.9, -13.2]) empty_barrel(); at([-15.5, 8.5]) empty_barrel();
+  at([16.5, -4]) oil_barrel(); at([17.3, -4.4]) oil_barrel();
+
+  // ── 铁匠铺 ──
+  at([28, 4], rot = 0) shed(w = 5, tint = [0.42, 0.40, 0.38]);
+  at([30.6, 1.2]) anvil();
+  at([26.4, 5.2]) cauldron(fixed = 1);
+  at([25.6, 0.6]) charcoal_pile(); at([26.3, 0.2]) charcoal_pile();
+
+  // ── 码头 ──
+  at([-26, -25.5], rot = 78) pier();
+  at([-21.5, -17]) cauldron(fixed = 1);
+  at([-23, -14.6]) quicklime_pile(); at([-22.2, -14.2]) quicklime_pile();
+  at([-27.5, -17.5], rot = 30) hay();
+  at([-19.6, -19.4], rot = 5) crate(s = 0.6);
+  at([-34, -27], rot = 20) boat(); at([-30.5, -22.5], rot = 35) ship_anchor();
+
+  // ── 矿口和矿坑 ──
+  at([-36.4, 12.2], rot = -68) mine_gate();
+  at([-29, 8.6]) acid_jar();
+  at([-25.8, 12.0]) powder_keg();
+  at([-26.2, 8.4], rot = 30) crate();
+  at([-50.6, 23.4]) rust_pile(); at([-49.8, 22.6]) rust_pile(); at([-51.4, 24]) rust_pile();
+  at([-54.5, 24]) aluminum_pile(); at([-55.3, 23.4]) aluminum_pile();
+  at([-56.4, 20]) saltpeter_pile(); at([-56.8, 21]) saltpeter_pile(); at([-56, 18.8]) sulfur_pile();
+  at([-50.4, 17]) sodium_block();
+  at([-53.4, 18.2]) cauldron();
+  at([-48, 21], rot = 15) lime_block(); at([-47.4, 16], rot = 60) boulder(r = 0.6);
+
+  // ── 牧场 ──
+  at([38, 3], rot = -110) house(w = 4.2, tint = [0.64, 0.52, 0.36], roof = [0.46, 0.30, 0.16]);
+  at([54, -3]) pen();
+  for (i = [0:3]) at([43.5 + i * 1.7, -17.5], rot = 5 * i) hay();
+  for (i = [0:2]) at([44.4 + i * 1.7, -19.4], rot = -8 * i) hay();
+  at([52, -14.5], rot = 90) hay(); at([42, -14], rot = 40) hay();
+  at([52.5, -26], rot = 10) shed(w = 4.6, tint = [0.58, 0.46, 0.30]);
+
+  // ── 灯塔 ──
+  at([5, 71]) lighthouse();
+  at([-5, 62], rot = 40) house(w = 4, tint = [0.62, 0.62, 0.60], roof = [0.26, 0.30, 0.36]);
+  at([16.5, 67], rot = 0) wind_mill();
+  for (x = [14.05, 11.5, 8.95]) at([x, 67]) cable_post();
+  at([12, 60], rot = 20) oil_barrel();
+  at([-8.6, 66], rot = 10) hay();
+  at([-1.6, 58.6], rot = 70) crate();
+
+  // ── 树林 ──
+  for (i = [0:27]) at([-34 + rand(-15, 13), 46 + rand(-10, 12)], rot = rand(0, 360)) pine(h = rand(4.8, 7.4));
+  for (i = [0:9]) at([-68 + rand(-9, 9), -4 + rand(-12, 12)], rot = rand(0, 360)) pine(h = rand(4.6, 6.4));
+  for (i = [0:9]) at([34 + rand(-9, 9), 30 + rand(-8, 8)], rot = rand(0, 360)) pine(h = rand(4.6, 6.4));
+  for (p = [[20, -20], [12, -24], [-14, -26], [-32, -6], [-24, 2], [22, 18], [18, 24], [-18, 22], [34, -24], [62, 8], [64, -14], [58, 14], [-10, 30], [12, 36], [-40, -18], [24, 50], [-16, 52], [18, -56], [-20, -58], [-14, -68], [28, -60], [40, -54], [-38, -58], [14, -70]])
+    at(p, rot = rand(0, 360)) oak(h = rand(3.6, 5.0));
+  for (p = [[9, -17], [17, 2], [-17, -2], [-8, 17], [16, 9], [36, -3], [-28, -24], [-7, 55], [10, 60], [-10, -56], [11, -60], [-44, 8], [7, -28], [-6, -29]]) at(p) bush(r = rand(0.5, 0.85));
+  for (p = [[24, -30], [-30, -30], [40, 14], [-20, 34], [8, 48], [58, 28], [-58, -20], [32, 56], [22, -64], [-30, -66], [-12, 74], [18, 76]]) at(p, rot = rand(0, 360)) rock(r = rand(0.5, 1.2));
+}
+
+// ───────── 岛上的资产 ─────────
+asset fire_ring "火堆" (wet = 0) {
+  stone() for (a = [0:45:315]) rotate(a) anchor() translate([0.62, 0, 0.06]) sphere(0.14);
+  soaked(wet) wood() for (i = [0:3]) rotate(i * 45) translate([-0.42, -0.055, 0.01 + i * 0.105]) cube([0.84, 0.11, 0.105]);
+}
+asset tent "帐篷" () {
+  wood() for (x = [-1.1, 1.1]) translate([x - 0.04, -0.04, 0]) anchor() cube([0.08, 0.08, 1.55]);
+  wood() translate([-1.25, -0.04, 1.55]) cube([2.5, 0.08, 0.08]);
+  color([0.70, 0.62, 0.46]) cloth() for (s = [-1, 1]) translate([0, 0, 1.60]) rotate([s * 48, 0, 0])
+    translate([-1.2, s > 0 ? -2.05 : 0, -0.02]) cube([2.4, 2.05, 0.035]);
+}
+asset boat "小船" () {
+  color([0.44, 0.30, 0.20]) wood() {
+    translate([-1.3, -0.42, 0.05]) cube([2.6, 0.84, 0.08]);
+    for (s = [-1, 1]) translate([-1.3, s > 0 ? 0.42 : -0.50, 0.05]) cube([2.6, 0.08, 0.5]);
+    for (x = [-1.38, 1.30]) translate([x, -0.50, 0.05]) cube([0.08, 1.0, 0.56]);
+    for (x = [-0.6, 0.5]) translate([x, -0.42, 0.34]) cube([0.26, 0.84, 0.05]);
+  }
+}
+asset broken_bridge "断桥" () {
+  // 两岸还剩桥头，中间断了
+  for (s = [-1, 1]) {
+    for (y = [-0.8, 0.68]) wood() anchor() translate([s * 7.6 - 0.1, y, -1.6]) cube([0.2, 0.14, 4.0]);
+    for (y = [-0.8, 0.68]) wood() anchor() translate([s * 2.3 - 0.1, y, -3.4]) cube([0.2, 0.14, 4.35]);
+    wood() for (y = [-0.8, 0.68]) translate([s > 0 ? 2.2 : -8.4, y, 0.95]) cube([6.2, 0.14, 0.14]);
+    wood() for (i = [0:10]) translate([(s > 0 ? 2.2 : -8.4) + i * 0.565, -0.85, 1.09]) cube([0.49, 1.7, 0.07]);
+  }
+}
+asset house "木屋" (w = 4.6, d = 3.8, h = 2.5, tint = [0.62, 0.46, 0.30], roof = [0.50, 0.26, 0.17]) {
+  // 门开在南面正中
+  for (x = [-w/2, w/2]) for (y = [-d/2, d/2]) translate([x - 0.1, y - 0.1, 0]) wood() anchor() cube([0.2, 0.2, h]);
+  for (x = [-0.72, 0.60]) translate([x, -d/2 - 0.07, 0]) wood() anchor() cube([0.12, 0.14, h]);
+  color(tint) wood() {
+    for (i = [0:4]) translate([-w/2 + 0.1, d/2 - 0.04, 0.04 + i * h/5]) cube([w - 0.2, 0.08, h/5 - 0.02]);
+    for (s = [-1, 1]) for (i = [0:4]) translate([s * w/2 - 0.04, -d/2 + 0.1, 0.04 + i * h/5]) cube([0.08, d - 0.2, h/5 - 0.02]);
+    for (i = [0:4]) {
+      translate([-w/2 + 0.1, -d/2 - 0.04, 0.04 + i * h/5]) cube([w/2 - 0.82, 0.08, h/5 - 0.02]);
+      translate([0.72, -d/2 - 0.04, 0.04 + i * h/5]) cube([w/2 - 0.82, 0.08, h/5 - 0.02]);
+    }
+  }
+  wood() for (y = [-d/2, d/2]) translate([-w/2 - 0.2, y - 0.1, h]) cube([w + 0.4, 0.2, 0.18]);
+  wood() for (x = [-w/2, w/2]) translate([x - 0.08, -d/2, h + 0.06]) cube([0.16, d, 0.16]);
+  wood() for (x = [-w/2, w/2]) translate([x - 0.07, -0.07, h]) cube([0.14, 0.14, 1.22]);
+  color(roof) wood() for (s = [-1, 1]) for (i = [0:3])
+    translate([-w/2 - 0.35 + i * (w + 0.7)/4, 0, h + 1.26]) rotate([s * 32, 0, 0])
+      translate([0, s > 0 ? -d/2 - 0.7 : 0, -0.06]) cube([(w + 0.7)/4 - 0.02, d/2 + 0.7, 0.07]);
+  // 屋里的床
+  wood() translate([w/2 - 1.15, d/2 - 2.0, 0.02]) cube([0.95, 1.85, 0.3]);
+  color([0.62, 0.30, 0.24]) cloth() translate([w/2 - 1.12, d/2 - 1.97, 0.32]) cube([0.9, 1.3, 0.10]);
+}
+asset shed "棚子" (w = 4, d = 3, h = 2.4, tint = [0.50, 0.38, 0.26]) {
+  for (x = [-w/2, w/2]) for (y = [-d/2, d/2]) translate([x - 0.09, y - 0.09, 0]) wood() anchor() cube([0.18, 0.18, y > 0 ? h : h + 0.55]);
+  wood() translate([-w/2 - 0.2, -d/2 - 0.09, h + 0.55]) cube([w + 0.4, 0.18, 0.14]);
+  wood() translate([-w/2 - 0.2, d/2 - 0.09, h]) cube([w + 0.4, 0.18, 0.14]);
+  color(tint) wood() for (i = [0:4]) translate([-w/2 - 0.3 + i * (w + 0.6)/5, -d/2 - 0.3, h + 0.77]) rotate([-10.4, 0, 0]) cube([(w + 0.6)/5 - 0.02, d + 0.75, 0.06]);
+}
+asset well "水井" () {
+  stone() for (a = [0:45:315]) rotate(a) translate([0.62, -0.28, 0]) anchor() cube([0.2, 0.56, 0.75]);
+  wood() for (y = [-0.92, 0.80]) translate([-0.06, y, 0]) anchor() cube([0.12, 0.12, 2.1]);
+  wood() translate([-0.07, -1.05, 2.1]) cube([0.14, 2.1, 0.12]);
+}
+asset bench "长凳" () {
+  wood() { for (x = [-0.65, 0.55]) translate([x, -0.16, 0]) cube([0.1, 0.32, 0.38]); translate([-0.85, -0.2, 0.38]) cube([1.7, 0.4, 0.06]); }
+}
+asset stall "货摊" () {
+  for (x = [-0.95, 0.85]) for (y = [-0.5, 0.4]) wood() translate([x, y, 0]) anchor() cube([0.1, 0.1, y > 0 ? 2.2 : 1.9]);
+  wood() translate([-1.05, -0.55, 0.85]) cube([2.1, 1.1, 0.07]);
+  wood() for (y = [-0.5, 0.4]) translate([-1.05, y, y > 0 ? 2.2 : 1.9]) cube([2.1, 0.1, 0.07]);
+  for (i = [0:3]) color(i % 2 == 0 ? [0.70, 0.24, 0.18] : [0.86, 0.80, 0.66]) cloth() translate([-1.1 + i * 0.55, -0.72, 1.92]) rotate([18.4, 0, 0]) cube([0.55, 1.5, 0.03]);
+}
+asset anvil "铁砧" () {
+  wood() cylinder(h = 0.45, r = 0.24);
+  translate([-0.28, -0.1, 0.45]) iron() cube([0.56, 0.2, 0.2]);
+}
+asset pier "栈桥" () {
+  for (i = [0:3]) for (y = [-0.8, 0.68]) wood() anchor() translate([-4.5 + i * 3, y, -3.2]) cube([0.16, 0.14, 4.2]);
+  wood() for (y = [-0.8, 0.68]) translate([-4.8, y, 1.0]) cube([9.7, 0.14, 0.12]);
+  wood() for (i = [0:15]) translate([-4.8 + i * 0.61, -0.88, 1.12]) cube([0.57, 1.76, 0.06]);
+}
+asset mine_gate "矿口铁栅" (w = 3.4, h = 2.6) {
+  // 石灰岩砌的门柱，中间是铁栅栏
+  for (s = [-1, 1]) for (k = [0:2]) translate([s * (w/2 + 1.1) - 1.1, -0.35, k * 1.1]) limestone() if (k == 0) anchor() cube([2.2, 0.7, 1.1]); else cube([2.2, 0.7, 1.1]);
+  iron() {
+    for (z = [0.12, h - 0.2]) translate([-w/2, -0.03, z]) cube([w, 0.06, 0.05]);
+    for (i = [1:7]) translate([-w/2 + i * w/8, 0, 0]) cylinder(h = h, r = 0.012);
+  }
+}
+asset pen "羊圈" (s = 8) {
+  // 南面留了门
+  wood() for (a = [0:90:270]) rotate(a) for (i = [0:3]) translate([s/2 - 0.06, -s/2 + i * s/4, 0]) anchor() cube([0.12, 0.12, 1.05]);
+  wood() for (a = [0, 90, 180]) rotate(a) for (i = [0:3]) for (z = [0.4, 0.8]) translate([s/2 - 0.03, -s/2 + i * s/4 + 0.12, z]) cube([0.06, s/4 - 0.12, 0.10]);
+  wood() rotate(270) for (i = [0, 3]) for (z = [0.4, 0.8]) translate([s/2 - 0.03, -s/2 + i * s/4 + 0.12, z]) cube([0.06, s/4 - 0.12, 0.10]);
+}
+asset lighthouse "灯塔" () {
+  c = [0.80, 0.78, 0.72];
+  color(c) weld(6) stone() for (k = [0:2]) translate([0, 0, k * 1.5]) if (k == 0) anchor() cylinder(h = 1.5, r1 = 2.3, r2 = 2.2); else cylinder(h = 1.5, r = 2.2 - k * 0.04);
+  // 绕塔而上的石阶
+  weld(6) stone() for (i = [0:13]) rotate(200 + i * 18) translate([2.15, -0.42, 0]) anchor() cube([1.25, 0.84, 0.32 * (i + 1)]);
+  // 灯室
+  iron() for (a = [45:90:315]) rotate(a) translate([1.7, 0, 4.5]) cylinder(h = 2.3, r = 0.05);
+  color([0.62, 0.20, 0.16]) copper() translate([0, 0, 6.8]) cylinder(h = 0.9, r1 = 2.1, r2 = 0.2);
+  // 灯和接到地面的铜缆
+  copper() translate([0, 0, 4.5]) cylinder(h = 1.2, r = 0.10);
+  lamp() color([1.0, 0.90, 0.62]) copper() translate([0, 0, 5.98]) sphere(0.32);
+  copper() translate([0.05, -0.05, 4.5]) cube([2.2, 0.10, 0.06]);
+  copper() anchor() translate([2.2, -0.05, 0]) cube([0.08, 0.10, 4.56]);
+  copper() anchor() translate([2.2, -4.1, 0]) cube([0.08, 4.1, 0.12]);
+  copper() anchor() translate([2.0, -4.6, 0]) cube([1.2, 0.8, 0.45]);
+}
+asset fire_bowl "火盆" () {
+  stone() cylinder(h = 0.25, r = 0.3);
+  translate([0, 0, 0.25]) { iron() pot(h = 0.35, r = 0.5, wall = 0.02, staves = 10); inside(open = true) fill(); }
+}
+asset wind_mill "风车发电机" () {
+  stone() for (k = [0:1]) translate([0, 0, k * 1.6]) if (k == 0) anchor() cylinder(h = 1.6, r1 = 1.15, r2 = 1.0); else cylinder(h = 1.6, r1 = 1.0, r2 = 0.85);
+  color([0.46, 0.30, 0.20]) wood() translate([0, 0, 3.2]) cylinder(h = 0.8, r1 = 1.0, r2 = 0.1);
+  battery() copper() anchor() translate([-1.7, -0.4, 0]) cube([0.75, 0.8, 0.45]);
+  wood() translate([-0.08, -1.5, 2.8]) cube([0.16, 0.7, 0.16]);
+  for (a = [20:90:290]) translate([0, -1.45, 2.88]) rotate([0, a, 0]) color([0.82, 0.76, 0.64]) wood() translate([-0.16, -0.03, 0.08]) cube([0.32, 0.05, 1.7]);
+}
+asset cable_post "断开的铜缆" () {
+  stone() anchor() translate([-0.35, -0.3, 0]) cube([0.7, 0.6, 0.33]);
+  copper() anchor() translate([-0.75, -0.35, 0.33]) cube([1.5, 0.7, 0.12]);
+  copper() anchor() translate([-0.75, -0.3, 0]) cube([0.10, 0.6, 0.33]);
+  copper() anchor() translate([0.65, -0.3, 0]) cube([0.10, 0.6, 0.33]);
+}
+asset oak "阔叶树" (h = 4.4) {
+  wood() anchor() cylinder(h = h * 0.32, r1 = 0.24, r2 = 0.19);
+  wood() translate([0, 0, h * 0.32]) cylinder(h = h * 0.34, r1 = 0.19, r2 = 0.12);
+  color([0.33, 0.42, 0.17]) leaf() {
+    translate([0, 0, h * 0.72]) scale([1, 1, 0.8]) sphere(h * 0.30);
+    translate([h * 0.19, h * 0.05, h * 0.56]) sphere(h * 0.19);
+    translate([-h * 0.16, h * 0.12, h * 0.60]) sphere(h * 0.18);
+    translate([-h * 0.02, -h * 0.19, h * 0.57]) sphere(h * 0.18);
+  }
+}
+asset tall_pine "大松树" (h = 15, r = 0.34) {
+  // 树干是一整根，多砸几下就从根部整根倒下
+  wood() anchor() cylinder(h = 0.6, r1 = r * 1.15, r2 = r);
+  weld(40) wood() translate([0, 0, 0.6]) cylinder(h = h - 0.6, r1 = r, r2 = r * 0.4);
+  for (i = [0:4]) translate([0, 0, h * 0.34 + i * h * 0.135]) rotate(i * 40)
+    leaf() cylinder(h = h * 0.22, r1 = 2.0 - i * 0.34, r2 = 0.15);
+}
+asset bush "灌木" (r = 0.7) { color([0.30, 0.42, 0.18]) leaf() anchor() translate([0, 0, r * 0.55]) scale([1, 1, 0.75]) sphere(r); }
+asset rock "岩石" (r = 0.8) { stone() anchor() translate([0, 0, r * 0.35]) scale([1.2, 0.95, 0.75]) sphere(r); }

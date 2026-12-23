@@ -1,0 +1,244 @@
+// 灰湾岛以外的世界：约两公里见方。坐标和小岛共用一套：x 向东，y 向北。
+// 同名的 land 会接着往下画，同名的 scene 会接着往下摆。
+land island {
+  bound = 1000;
+  brush = [
+    // ── 几块陆地 ──
+    ["isle", 330, 5, 40, 610], ["isle", 285, 5, 640, 130], ["isle", 270, 3.4, -620, 190], ["isle", 190, 4, 590, -570],
+    ["isle", 150, 5, 420, 400], ["isle", 130, 4, -330, 440],
+    ["isle", 62, 3, -430, -420], ["isle", 46, 3, -300, -560], ["isle", 54, 4, -560, -590], ["isle", 38, 2.4, -190, -380], ["isle", 40, 2.6, 270, -330],
+    // ── 小岛通往北岸的沙堤 ──
+    ["river", 9, 0.9, 58, 48, 96, 96, 122, 150, 118, 210, 96, 268, 84, 310],
+    // ── 北岸：桦林和河谷 ──
+    ["hill", -120, 420, 90, 16], ["hill", 230, 500, 100, 22], ["hill", 150, 330, 50, 7], ["hill", -190, 560, 120, 26],
+    // ── 白牙山 ──
+    ["mount", 40, 830, 300, 92], ["mount", -200, 780, 190, 60], ["mount", 300, 740, 190, 58],
+    ["flat", -20, 655, 46, 24], ["cut", 9, 25, -20, 690, -10, 740, 30, 780], ["lake", -96, 668, 34, 21.5, 2.6],
+    // ── 赤砂 ──
+    ["dune", 680, 90, 210, 11], ["hill", 780, 260, 90, 34], ["mount", 860, 60, 120, 44], ["ridge", 16, 26, 560, 262, 610, 296, 668, 300, 712, 270], ["cut", 6, 8, 628, 250, 634, 340],
+    ["flat", 632, 330, 20, 8.2],
+    // ── 雾沼 ──
+    ["hill", -760, 260, 90, 20], ["hill", -640, 60, 60, 9],
+    ["lake", -560, 250, 46, 1.6, 1.8], ["lake", -650, 170, 40, 1.6, 1.6], ["lake", -520, 150, 30, 1.6, 1.5], ["lake", -700, 330, 34, 1.6, 1.8],
+    ["river", 12, -1.6, -420, 120, -470, 140, -505, 150],
+    // ── 烬山 ──
+    ["mount", 590, -570, 170, 82], ["lake", 590, -570, 26, 44, 5],
+    // ── 河：从北岸的湖流进海里 ──
+    ["lake", 190, 420, 40, 9, 2.4], ["river", 11, -1.5, 330, 330, 260, 350, 170, 300, 60, 250, -20, 262, -90, 240],
+    // ── 村子的平地 ──
+    ["flat", 60, 388, 34, 6.4], ["flat", 130, 405, 23, 7.0], ["flat", 560, 150, 28, 5.6], ["flat", -500, 205, 22, 3.0], ["flat", -430, -420, 20, 3.2],
+    ["river", 7, 0.8, 116, 222, 108, 242, 98, 262, 90, 284],
+    ["hill", -545, 240, 11, 4.4], ["cut", 6, 23.2, -42, 660, -58, 664, -72, 667], ["cut", 7, 8, 616, 228, 628, 250],
+    // ── 路 ──
+    ["path", 2.4, 58, 48, 96, 96, 122, 150, 118, 210, 96, 268, 84, 310, 66, 352, 60, 388],
+    ["path", 1.8, 60, 388, 30, 450, -10, 520, -30, 590, -20, 655, -20, 690, -10, 740, 30, 780],
+    ["path", 1.8, 60, 388, 128, 405], ["path", 1.8, 128, 405, 260, 452, 380, 420, 470, 330, 540, 230, 560, 150],
+    ["path", 1.6, 560, 150, 600, 200, 628, 250, 634, 330],
+    ["path", 1.8, 60, 388, -60, 380, -190, 400, -330, 420, -430, 330, -470, 250, -500, 205],
+    // ── 地貌 ──
+    ["snow", 40, 830, 290], ["snow", -190, 790, 170], ["snow", 290, 780, 150], ["snow", -50, 670, 80],
+    ["desert", 660, 120, 330], ["ash", 590, -570, 220], ["swamp", -620, 200, 260],
+    // ── 树木疏密：小岛自己的树写在 island.lulu 里 ──
+    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", 632, 325, 18],
+    ["woods", -160, 470, 170, 1], ["woods", 230, 560, 120, 1], ["woods", -640, 200, 230, 0.9], ["woods", 40, 320, 60, 0.15], ["woods", -330, 440, 120, 0.8],
+    ["bare", 60, 388, 12], ["bare", 560, 150, 16], ["bare", -20, 655, 12]
+  ];
+  // 资产、地貌、每百平方米几株、最低、最高、最陡、成片程度
+  grow = [
+    ["wild_pine", "", 1.15, 1.6, 60, 0.75, 1], ["birch", "", 0.75, 1.4, 34, 0.5, 0.95], ["wild_oak", "", 0.35, 1.4, 26, 0.45, 0.8],
+    ["bush", "", 0.30, 1.2, 40, 0.6, 0.5], ["rock", "", 0.10, 0.2, 90, 0.9, 0], ["berry_bush", "", 0.07, 1.4, 30, 0.4, 0],
+    ["snow_pine", "snow", 0.80, 2, 58, 0.7, 0.9], ["rock", "snow", 0.25, 1, 200, 1.4, 0],
+    ["cactus", "desert", 0.20, 1.6, 40, 0.4, 0], ["dead_tree", "desert", 0.06, 1.6, 40, 0.4, 0], ["red_rock", "desert", 0.16, 1, 90, 1.2, 0],
+    ["willow", "swamp", 0.75, 0.5, 26, 0.5, 0.7], ["dead_tree", "swamp", 0.30, 0.4, 20, 0.5, 0.3], ["reed", "swamp", 1.2, 0.2, 4, 0.4, 0.3],
+    ["dead_tree", "ash", 0.30, 1.5, 60, 0.7, 0], ["black_rock", "ash", 0.55, 0.5, 120, 1.5, 0]
+  ];
+}
+
+// ───────── 自然生长的东西 ─────────
+asset wild_pine "松树" (h = rand(5, 9)) { pine(h = h, r = 0.13 + h * 0.008); }
+asset snow_pine "雪松" (h = rand(4, 7.5)) {
+  wood() anchor() cylinder(h = h * 0.4, r1 = 0.17, r2 = 0.13);
+  wood() translate([0, 0, h * 0.4]) cylinder(h = h * 0.45, r1 = 0.13, r2 = 0.06);
+  color([0.52, 0.60, 0.58]) leaf() for (i = [0:2]) translate([0, 0, h * 0.22 + i * h * 0.22]) rotate(i * 40) cylinder(h = h * 0.34, r1 = 1.35 - i * 0.36, r2 = 0.10);
+}
+asset birch "桦树" (h = rand(5, 8)) {
+  color([0.80, 0.78, 0.72]) wood() anchor() cylinder(h = h * 0.45, r1 = 0.13, r2 = 0.10);
+  color([0.80, 0.78, 0.72]) wood() translate([0, 0, h * 0.45]) cylinder(h = h * 0.35, r1 = 0.10, r2 = 0.05);
+  color([0.52, 0.56, 0.20]) leaf() {
+    translate([0, 0, h * 0.78]) scale([0.8, 0.8, 1.25]) sphere(h * 0.18);
+    translate([h * 0.07, h * 0.03, h * 0.58]) sphere(h * 0.13);
+    translate([-h * 0.08, -h * 0.03, h * 0.64]) sphere(h * 0.12);
+  }
+}
+asset wild_oak "阔叶树" (h = rand(4, 6.4)) { oak(h = h); }
+asset willow "沼柳" (h = rand(3.6, 5.4)) {
+  color([0.26, 0.22, 0.17]) wood() anchor() cylinder(h = h * 0.4, r1 = 0.30, r2 = 0.18);
+  color([0.26, 0.22, 0.17]) wood() translate([0, 0, h * 0.4]) cylinder(h = h * 0.3, r1 = 0.18, r2 = 0.10);
+  color([0.27, 0.34, 0.18]) leaf() {
+    translate([0, 0, h * 0.70]) scale([1.1, 1.1, 0.75]) sphere(h * 0.30);
+    for (a = [0:120:240]) rotate(a) translate([h * 0.22, 0, h * 0.50]) scale([0.7, 0.7, 1.3]) sphere(h * 0.15);
+  }
+}
+asset dead_tree "枯树" (h = rand(3, 5)) {
+  color([0.36, 0.30, 0.25]) wood() anchor() cylinder(h = h * 0.6, r1 = 0.17, r2 = 0.10);
+  color([0.36, 0.30, 0.25]) wood() translate([0, 0, h * 0.6]) cylinder(h = h * 0.4, r1 = 0.10, r2 = 0.02);
+  color([0.36, 0.30, 0.25]) wood() translate([0, 0, h * 0.5]) rotate([48, 0, rand(0, 360)]) cylinder(h = h * 0.32, r1 = 0.06, r2 = 0.02);
+}
+asset cactus "仙人掌" (h = rand(1.4, 3)) {
+  color([0.24, 0.38, 0.20]) wood() anchor() cylinder(h = h, r1 = 0.20, r2 = 0.17);
+  color([0.24, 0.38, 0.20]) wood() translate([0.12, -0.09, h * 0.45]) cube([0.42, 0.18, 0.18]);
+  color([0.24, 0.38, 0.20]) wood() translate([0.45, 0, h * 0.45]) cylinder(h = h * 0.32, r = 0.10);
+}
+asset reed "芦苇" (h = rand(1.2, 2)) {
+  color([0.40, 0.42, 0.20]) leaf() anchor() cylinder(h = h * 0.35, r1 = 0.20, r2 = 0.12);
+  color([0.46, 0.46, 0.22]) leaf() for (a = [0:72:288]) rotate(a) translate([0.12, 0, h * 0.1]) rotate([0, 9, 0]) cylinder(h = h * 0.85, r1 = 0.035, r2 = 0.015);
+  color([0.30, 0.18, 0.10]) leaf() for (a = [36, 180]) rotate(a) translate([0.05, 0, h * 0.7]) cylinder(h = h * 0.22, r = 0.04);
+}
+asset berry_bush "浆果丛" () {
+  color([0.26, 0.38, 0.16]) leaf() anchor() translate([0, 0, 0.35]) scale([1, 1, 0.75]) sphere(0.6);
+  color([0.62, 0.10, 0.12]) leaf() for (a = [0:72:288]) rotate(a) translate([0.50, 0, 0.45]) sphere(0.08);
+}
+asset red_rock "红砂岩" (r = rand(0.7, 2.2)) { color([0.62, 0.36, 0.22]) stone() anchor() translate([0, 0, r * 0.4]) scale([1.2, 0.9, 0.9]) sphere(r); }
+asset black_rock "火山岩" (r = rand(0.5, 1.5)) { color([0.16, 0.14, 0.14]) stone() anchor() translate([0, 0, r * 0.35]) scale([1.1, 1, 0.8]) sphere(r); }
+
+// ───────── 岛外的地点 ─────────
+// way = 1 的地方有路碑，走到过就能在地图上直接回来
+place way_camp "南滩" { at = [-3, -57]; r = 5; way = 1; }
+place way_village "灰湾村" { at = [-3, -3]; r = 6; way = 1; }
+place way_tower "灯塔" { at = [-1, 60]; r = 6; way = 1; }
+place birch "桦溪村" { at = [60, 384]; r = 7; way = 1; }
+place birch_home1 "桦伯家" { at = [47, 397]; r = 0.9; }
+place birch_home2 "桦娘家" { at = [73, 397]; r = 0.9; }
+place birch_well "井边" { at = [63, 391]; r = 3; }
+place birch_edge "田埂" { at = [112, 402]; r = 2.5; }
+place birch_field "桦溪的田" { at = [130, 405]; r = 9; }
+place birch_n "北村口" { at = [52, 412]; r = 2; }
+place birch_s "南村口" { at = [66, 362]; r = 2; }
+place sand "赤砂驿" { at = [560, 146]; r = 6; way = 1; }
+place sand_home "驿站" { at = [552, 157]; r = 0.9; }
+place pass_s "山口南" { at = [627, 256]; r = 3; }
+place pass_n "山口北" { at = [631, 304]; r = 3; }
+place oasis "北边的商路" { at = [632, 328]; r = 6; way = 1; }
+place snow "雪线营地" { at = [-20, 651]; r = 6; way = 1; }
+place snow_home "雪翁的帐篷" { at = [-27, 658]; r = 2; }
+place ice_hole "冰面下的网" { at = [-84, 668]; r = 2.2; }
+place summit "白牙峰顶" { at = [40, 797]; r = 4; way = 1; }
+place marsh "雾沼" { at = [-500, 202]; r = 6; way = 1; }
+place marsh_home "雾婆家" { at = [-494, 210]; r = 0.9; }
+place marsh_isle "沼心岛" { at = [-545, 240]; r = 2.5; }
+place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
+place reef "礁屿" { at = [-430, -420]; r = 10; way = 1; }
+
+// ───────── 岛外的人 ─────────
+npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; coat = [0.42, 0.44, 0.26]; hair = [0.62, 0.60, 0.56]; hat = "straw";
+  lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"]; }
+npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none";
+  lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"]; }
+npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band";
+  lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"]; }
+npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "cap";
+  lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按住空格，风会托着你。"]; }
+npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw";
+  lines = ["沼泽看着浅，脚下全是空的。", "芦苇一点就着，雾天也一样。"]; }
+
+// ───────── 岛外的支线 ─────────
+quest w1 "干渴的田" { who = "huabo"; side = 1; at = "birch_field";
+  say = ["外面来的？稀客。我是桦伯。", "两个月没下雨了，田都裂了。湖水就在东边，偏偏隔着一道土坎。", "你要是能让水流进田里，桦溪一村人都记着你。"];
+  hint = "让桦溪的田湿透。可以用锤子右键在东边的土坎上挖一条沟，让湖水自己流过来，也可以自己浇。";
+  when = "wet(birch_field, 0.4)";
+  done = ["水来了！听见没有，田在喝水！", "这条沟以后就叫学徒渠。"]; finish = ""; }
+quest w2 "守夜的火" { who = "huaniang"; side = 1; at = "birch_n";
+  say = ["天一黑，林子里的狼就往村里凑，昨晚叼走了两只鸡。", "狼最怕火。村北和村南各有一个火堆，两边都点着，它们就不敢来了。"];
+  stock = ["fire_ring 52 412", "fire_ring 66 362"];
+  hint = "让桦溪村南北两个村口的火堆同时烧着。";
+  when = "burning(birch_n) & burning(birch_s)";
+  done = ["两边都亮了，今晚能睡个好觉。", "你要是夜里赶路，把火杖举在手上，狼会绕着你走。"]; finish = ""; }
+quest w3 "塌掉的山口" { who = "shashen"; side = 1; at = "pass_s";
+  say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];
+  stock = ["powder_keg 566 158", "powder_keg 568 158", "acid_jar 564 159"];
+  hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
+  when = "link(pass_s, pass_n)";
+  done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
+quest w4 "冰下的网" { who = "xueweng"; side = 1; at = "ice_hole";
+  say = ["坐，烤烤火。我下在湖里的网，一夜之间全冻在冰里了。", "就在西边冰湖靠岸的地方，插着一根旗。把那块冰化开，我就能收网。"];
+  stock = ["quicklime_pile -29 648", "quicklime_pile -30 649"];
+  hint = "化开西边冰湖上小旗旁边的冰。火、生石灰和炸药都行，挖也行，但天冷，很快又会冻上。";
+  when = "thawed(ice_hole)";
+  done = ["网收上来了，还有三条大鱼。你有口福。"]; finish = ""; }
+quest w5 "峰顶的烽火" { who = "xueweng"; after = "w4"; side = 1; at = "summit";
+  say = ["你手脚利索，我有件东西想给你，不过得先看看你的胆子。", "北边白牙峰顶上有座旧烽火台，三十年没亮过了。", "爬上去，点着它。陡的地方抱紧石壁，按住空格往上爬。"];
+  stock = ["fire_ring 40 797"];
+  hint = "登上白牙峰，把峰顶的烽火点着。面朝陡坡按住空格可以攀爬，注意体力。";
+  when = "burning(summit)";
+  done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按住空格就会张开。"];
+  finish = "give glide"; }
+quest w6 "沼心岛" { who = "wupo"; side = 1; at = "marsh_isle";
+  say = ["年轻人，你走路轻一点，别惊了水。", "沼心岛上有我老伴的碑。栈道去年烂掉了，我这把年纪游不过去。", "给我弄条能走的路吧，什么路都行。"];
+  stock = ["plank -516 212", "plank -516 213", "plank -517 214"];
+  hint = "让人能从岸边走到沼心岛。可以冻住水面，可以搭木板，也可以用锤子右键挖土、按住 Shift 再右键把土填进水里。";
+  when = "link(marsh, marsh_isle)";
+  done = ["谢谢你。我去跟他说会儿话。"]; finish = "move wupo marsh_isle"; }
+
+// ───────── 村落的摆设 ─────────
+scene island {
+  at([-3.6, -54]) way_stone(); at([-7, 1]) way_stone(); at([-3, 57]) way_stone();
+  // ── 桦溪村 ──
+  at([55.5, 380]) way_stone(); at([60, 390]) well(); at([66, 384], rot = 90) bench(); at([54, 386], rot = 80) stall();
+  at([47, 397], rot = 20) house(tint = [0.70, 0.66, 0.56], roof = [0.34, 0.36, 0.22]);
+  at([73, 397], rot = -15) house(tint = [0.66, 0.58, 0.46], roof = [0.40, 0.24, 0.18]);
+  at([42, 382], rot = 80) house(w = 4, tint = [0.70, 0.66, 0.56], roof = [0.34, 0.36, 0.22]);
+  at([79, 382], rot = -80) shed(); at([78, 382], rot = 10) hay(); at([80, 383]) crate();
+  at([52, 412]) fire_ring(); at([66, 362]) fire_ring();
+  at([110, 398], rot = 10) shed(w = 3, d = 2.4); at([111, 397.6]) crate(s = 0.6);
+  for (i = [0:5]) for (k = [0:5]) at([122 + i * 3, 398 + k * 2.6 + i % 2]) sprout();
+  // ── 赤砂驿 ──
+  at([556, 141]) way_stone(); at([552, 157], rot = 10) house(tint = [0.72, 0.56, 0.38], roof = [0.56, 0.36, 0.24]);
+  at([566, 158], rot = -6) shed(w = 6, tint = [0.62, 0.40, 0.26]);
+  at([566, 158]) powder_keg(); at([568, 158]) powder_keg(); at([564, 159]) acid_jar();
+  at([560, 150]) well(); at([568, 147], rot = 90) stall(); at([553, 147], rot = 60) bench(); at([570, 152]) crate(); at([571, 152.8], rot = 20) crate(s = 0.6);
+  at([630.6, 290]) rock_fall();
+  at([632, 332]) way_stone(); at([628, 334], rot = 30) tent(); at([636, 334], rot = -30) tent(); at([632, 328]) fire_ring();
+  // ── 雪线营地 ──
+  at([-24, 647]) way_stone(); at([-20, 653]) fire_ring(); at([-27, 659], rot = 20) tent(); at([-13, 658], rot = -30) tent();
+  at([-29, 648]) quicklime_pile(); at([-30, 649]) quicklime_pile(); at([-16, 648]) crate(); at([-15, 650], rot = 40) hay(); at([-25, 654], rot = 100) bench();
+  at([-80, 668]) flag(); at([40, 797]) fire_ring(); at([43.5, 797]) way_stone();
+  // ── 雾沼 ──
+  at([-504, 198]) way_stone(); at([-494, 211], rot = 0) house(w = 4, tint = [0.40, 0.42, 0.34], roof = [0.24, 0.28, 0.22]);
+  at([-503, 206]) fire_ring(); at([-516, 212], rot = 30) plank(); at([-516, 213], rot = 30) plank(); at([-517, 214], rot = 34) plank();
+  at([-545, 242]) stele();
+  // ── 没有人住的地方 ──
+  at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
+}
+asset way_stone "路碑" () {
+  stone() anchor() translate([-0.42, -0.42, -0.2]) cube([0.84, 0.84, 0.45]);
+  color([0.56, 0.60, 0.62]) stone() anchor() translate([0, 0, 0.25]) cylinder(h = 1.7, r1 = 0.30, r2 = 0.20);
+  color([0.86, 0.68, 0.30]) copper() translate([0, 0, 1.95]) sphere(0.16);
+}
+asset stele "旧碑" () { stone() anchor() translate([-0.4, -0.1, -0.2]) cube([0.8, 0.2, 1.4]); }
+asset flag "小旗" () {
+  wood() anchor() translate([0, 0, -2.6]) cylinder(h = 4.6, r = 0.035);
+  color([0.80, 0.22, 0.16]) cloth() translate([0.03, -0.01, 1.5]) cube([0.7, 0.02, 0.42]);
+}
+asset sprout "麦苗" (h = rand(0.35, 0.6)) { color([0.60, 0.56, 0.24]) straw() anchor() cylinder(h = h, r1 = 0.10, r2 = 0.20); }
+asset rock_fall "塌方的巨石" () {
+  // 石灰岩大块，封住整个山口
+  for (i = [-3:2]) for (k = [0:1]) color([0.66, 0.64, 0.58]) translate([i * 2.3 + k * 0.6, rand(-0.3, 0.3) - 0.75, k * 1.7 - 0.2])
+    if (k == 0) limestone() anchor() cube([2.25, 1.5, 1.85]); else limestone() cube([2.25, 1.4, 1.5]);
+}
+
+// ───────── 野生动物 ─────────
+// chance 每百米见方出现一群的机会；shy 怕人的距离；tough 经得住多大力气（焦）
+animal deer "鹿" { coat = [0.46, 0.28, 0.16]; pale = [0.72, 0.62, 0.50]; size = 1.05; legs = 0.78; neck = 0.42; horn = 1; ear = 1.2; tail = 0.06;
+  walk = 1.0; run = 7.6; shy = 15; herd = [3, 6]; chance = 0.55; tough = 130; kg = 40; }
+animal hare "野兔" { coat = [0.50, 0.42, 0.32]; pale = [0.80, 0.76, 0.70]; size = 0.42; legs = 0.30; neck = 0.14; ear = 2.6; tail = 0.12;
+  walk = 1.2; run = 6.8; shy = 8; herd = [1, 3]; chance = 0.5; tough = 25; kg = 3; }
+animal wolf "狼" { coat = [0.30, 0.30, 0.32]; pale = [0.62, 0.60, 0.56]; size = 0.92; legs = 0.56; neck = 0.20; ear = 1.0; tail = 0.36;
+  walk = 1.3; run = 7.9; shy = 0; hunter = 1; herd = [2, 3]; chance = 0.22; tough = 160; kg = 24; }
+animal goat "岩羊" { zone = "snow"; coat = [0.66, 0.64, 0.60]; pale = [0.88, 0.87, 0.84]; size = 0.9; legs = 0.58; neck = 0.26; horn = 1; ear = 0.8; tail = 0.07;
+  walk = 0.9; run = 6.2; shy = 12; herd = [2, 5]; chance = 0.5; tough = 110; kg = 28; }
+animal snow_wolf "雪狼" { zone = "snow"; coat = [0.74, 0.76, 0.80]; pale = [0.90, 0.90, 0.92]; size = 0.98; legs = 0.58; neck = 0.20; ear = 0.9; tail = 0.38;
+  walk = 1.3; run = 7.6; shy = 0; hunter = 1; herd = [1, 3]; chance = 0.18; tough = 180; kg = 28; }
+animal camel "沙驼" { zone = "desert"; coat = [0.62, 0.46, 0.28]; pale = [0.72, 0.60, 0.42]; size = 1.5; legs = 0.92; neck = 0.52; ear = 0.7; tail = 0.24;
+  walk = 0.9; run = 5.6; shy = 7; herd = [2, 4]; chance = 0.3; tough = 300; kg = 60; }
+animal marsh_deer "泽鹿" { zone = "swamp"; coat = [0.34, 0.26, 0.18]; pale = [0.56, 0.50, 0.40]; size = 0.8; legs = 0.70; neck = 0.36; ear = 1.3; tail = 0.06;
+  walk = 1.0; run = 7.0; shy = 13; herd = [2, 4]; chance = 0.5; tough = 90; kg = 22; }

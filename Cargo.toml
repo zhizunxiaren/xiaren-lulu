@@ -1,0 +1,17 @@
+[workspace]
+members = ["engine"]
+
+[package]
+name = "lulu"
+version = "0.3.0"
+edition = "2021"
+description = "灰湾岛：用 Lulu 引擎做的游戏"
+[dependencies]
+engine = { package = "lulu-engine", path = "engine" }
+winit = "0.30"
+wgpu = "31"
+rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
+[profile.release]
+debug = 1
+[profile.dev]
+opt-level = 2

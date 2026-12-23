@@ -1,0 +1,339 @@
+//! 剧情：对话、任务和完成条件。条件只看世界状态，玩家用什么办法都算数。
+use std::collections::HashMap;
+
+use engine::content::lang::Def;
+use engine::base::math::*;
+use engine::world::sim::*;
+use engine::world::weather::Sky;
+
+use crate::people::People;
+
+/// 记在世界大事里：已经有滑翔布
+pub const GLIDE: &str = "glide";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// 前置没完成
+    Locked,
+    /// 可以去找人接
+    Open,
+    Active,
+    Done,
+}
+pub struct Talk {
+    pub npc: usize,
+    pub lines: Vec<String>,
+    pub at: usize,
+    /// 当前这句已经显示了多久
+    pub age: f32,
+    /// 说完之后开始哪个任务
+    start: Option<String>,
+}
+#[derive(Default)]
+pub struct Story {
+    pub active: HashMap<String, f32>,
+    pub done: Vec<String>,
+    /// 已解锁的工具
+    pub tools: [bool; 7],
+    pub talk: Option<Talk>,
+    /// 完成了但还没听到感谢的话
+    pub thanks: Vec<String>,
+    hold: HashMap<String, f32>,
+    /// 灯塔点亮后过了多久
+    pub ending: Option<f32>,
+    pub cheer: Vec<String>,
+    pub played: f32,
+    chat: usize,
+    supply: f32,
+}
+
+fn call(s: &str) -> (&str, Vec<&str>) {
+    let Some((f, rest)) = s.trim().split_once('(') else { return (s.trim(), vec![]) };
+    (f.trim(), rest.trim_end_matches(')').split(',').map(|x| x.trim()).collect())
+}
+
+/// 任务要用的东西被毁掉、玩家又不在旁边时，悄悄补一份，免得走进死胡同
+fn restock(w: &mut Sim, list: &[String]) {
+    for l in list {
+        let v: Vec<&str> = l.split_whitespace().collect();
+        let [name, x, y] = v[..] else { continue };
+        let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else { continue };
+        let Ok(b) = w.pg.clone().build(name, 1) else { continue };
+        if vec2(w.focus.x, w.focus.z).distance(vec2(x, -y)) < 14.0 || !w.awake_at(vec2(x, -y)) {
+            continue;
+        }
+        let left = w.parts.iter().filter(|p| p.alive && w.ents[p.ent].name == name && p.char < 0.5 && p.hp > 0.0).count();
+        let made = b.parts.len() * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
+        if left * 2 < made {
+            let p = vec3(x, w.ground(x, -y) + 0.1, -y);
+            let _ = w.spawn_asset(name, p, 0.4);
+        }
+    }
+}
+/// 判断一个条件此刻是否成立
+pub fn holds(w: &mut Sim, people: &mut People, cond: &str) -> bool {
+    // 逐条都算一遍：两地连通要一直在后台找路
+    cond.split('&').fold(true, |ok, c| one(w, people, c) && ok)
+}
+fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
+    let (f, a) = call(cond);
+    let num = |i: usize| a.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
+    if f == "link" {
+        return a.len() == 2 && people.linked(a[0], a[1]);
+    }
+    let Some(s) = a.first().and_then(|n| people.spot(n)).cloned() else { return false };
+    let flat = |p: Vec3| vec2(p.x, p.z).distance(s.at);
+    if f == "reach" {
+        // 路通了，或者人已经自己翻过去了
+        let there = people.spot(a[1]).is_some_and(|b| vec2(w.focus.x, w.focus.z).distance(b.at) < b.r + 3.0);
+        return there || people.linked(a[0], a[1]);
+    }
+    // 离得太远，那里的东西没在算，不下结论
+    if !w.awake_at(s.at) {
+        return false;
+    }
+    let iron = w.lib().find("iron");
+    let water = w.lib().find("water");
+    let ids = || (0..w.parts.len()).filter(|i| w.parts[*i].alive);
+    match f {
+        "burning" => ids().any(|i| w.parts[i].burning && flat(w.pos(i)) < s.r + 0.3),
+        "iron" => {
+            let own = |i: usize| matches!(w.ents[w.parts[i].ent].name.as_str(), "anvil" | "cauldron");
+            let kg: f32 = ids()
+                .filter(|i| Some(w.parts[*i].mat) == iron && !own(*i) && !w.is_fixed(*i))
+                .filter(|i| Some(w.parts[*i].body) != w.held && flat(w.pos(*i)) < s.r)
+                .map(|i| w.parts[i].mass)
+                .sum();
+            kg >= num(1)
+        }
+        "hot" => ids().any(|i| {
+            let p = &w.parts[i];
+            let kg = p.mix.as_ref().map_or(0.0, |x| x.items.iter().filter(|q| Some(q.0) == water).map(|q| q.1).sum());
+            kg > 4.0 && p.t >= num(1) && flat(w.pos(i)) < s.r
+        }),
+        "calm" => {
+            let part = ids().any(|i| w.parts[i].burning && flat(w.pos(i)) < s.r + 1.5);
+            !part && w.field.around(s.at, s.r + 1.5).into_iter().all(|i| w.field.fire[i] <= 0.0)
+        }
+        "lit" => {
+            let g = w.ground(s.at.x, s.at.y);
+            // 灯塔要是塌了，在原地生一堆火也算数
+            let fallen = !ids().any(|i| w.parts[i].lamp && flat(w.pos(i)) < s.r && w.pos(i).y > g + 4.2);
+            ids().any(|i| {
+                let p = &w.parts[i];
+                let q = w.pos(i);
+                flat(q) < s.r && (p.lamp && p.power > 0.0 || p.burning && (fallen || q.y > g + 4.2))
+            })
+        }
+        "wet" => {
+            let c = w.field.around(s.at, s.r);
+            let n = c.iter().filter(|i| w.field.damp[**i] > 0.35 || w.field.depth(**i) > 0.01).count();
+            n as f32 >= num(1) * c.len() as f32
+        }
+        "thawed" => {
+            let c = w.field.around(s.at, s.r);
+            c.iter().filter(|i| w.field.ice[**i] < 0.02).count() * 10 >= c.len() * 9
+        }
+        "flock" => {
+            let mut n = people.npcs.iter().filter(|n| n.beast).peekable();
+            n.peek().is_some() && n.all(|n| flat(n.pos) < s.r + 0.4)
+        }
+        _ => false,
+    }
+}
+
+impl Story {
+    pub fn new(all_tools: bool) -> Story {
+        let mut s = Story { tools: [all_tools; 7], ..Default::default() };
+        s.tools[0] = true;
+        s.tools[1] = true;
+        s
+    }
+    pub fn stage(&self, q: &Def) -> Stage {
+        let a = q.str("after");
+        if self.done.contains(&q.name) {
+            Stage::Done
+        } else if self.active.contains_key(&q.name) {
+            Stage::Active
+        } else if a.is_empty() || self.done.iter().any(|d| d == a) {
+            Stage::Open
+        } else {
+            Stage::Locked
+        }
+    }
+    /// 正在进行或等着接的主线
+    pub fn main_quest<'a>(&self, sim: &'a Sim) -> Option<(&'a Def, Stage)> {
+        sim.pg.defs("quest").filter(|q| q.num("side", 0.0) == 0.0).map(|q| (q, self.stage(q))).find(|x| x.1 != Stage::Done)
+    }
+    /// 这个人现在有没有事要说
+    pub fn wants(&self, sim: &Sim, npc: &str) -> bool {
+        sim.pg.defs("quest").any(|q| q.str("who") == npc && (self.stage(q) == Stage::Open || self.thanks.contains(&q.name)))
+    }
+    pub fn talk_to(&mut self, sim: &mut Sim, people: &mut People, k: usize) {
+        let pg = sim.pg.clone();
+        let name = people.npcs[k].name.clone();
+        if people.npcs[k].beast {
+            people.npcs[k].say = Some(("咩——".into(), 2.0));
+            return;
+        }
+        people.npcs[k].say = None;
+        let mut lines = vec![];
+        let mut start = None;
+        // 先道谢，再说新的事
+        for q in pg.defs("quest").filter(|q| q.str("who") == name) {
+            if let Some(i) = self.thanks.iter().position(|t| *t == q.name) {
+                self.thanks.remove(i);
+                lines.extend(q.lines("done"));
+            }
+        }
+        if lines.is_empty() {
+            if let Some(q) = pg.defs("quest").find(|q| q.str("who") == name && self.stage(q) == Stage::Open) {
+                lines = q.lines("say");
+                start = Some(q.name.clone());
+            } else if let Some(q) = pg.defs("quest").find(|q| q.str("who") == name && self.stage(q) == Stage::Active) {
+                lines = vec![q.str("hint").to_string()];
+            } else if let Some(d) = pg.def("npc", &name) {
+                let l = d.lines("lines");
+                if !l.is_empty() {
+                    self.chat += 1;
+                    lines = vec![l[self.chat % l.len()].clone()];
+                }
+            }
+        }
+        if !lines.is_empty() {
+            self.talk = Some(Talk { npc: k, lines, at: 0, age: 0.0, start });
+        }
+    }
+    /// 下一句；全部说完时开始任务
+    pub fn next_line(&mut self, sim: &mut Sim, people: &mut People) {
+        let Some(t) = &mut self.talk else { return };
+        // 字还没显示完，先一次显示完
+        if t.age * 28.0 < t.lines[t.at].chars().count() as f32 {
+            t.age = 99.0;
+            return;
+        }
+        t.at += 1;
+        t.age = 0.0;
+        if t.at < t.lines.len() {
+            return;
+        }
+        let start = t.start.take();
+        self.talk = None;
+        if let Some(q) = start {
+            self.active.insert(q.clone(), 0.0);
+            let pg = sim.pg.clone();
+            if let Some(d) = pg.def("quest", &q) {
+                self.run(sim, people, d.str("begin"));
+            }
+        }
+    }
+    /// 执行剧情指令，分号隔开
+    pub fn run(&mut self, sim: &mut Sim, people: &mut People, script: &str) {
+        for c in script.split(';') {
+            let v: Vec<&str> = c.split_whitespace().collect();
+            let n = |i: usize| v.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
+            match v.first().copied().unwrap_or("") {
+                "give" if v.get(1) == Some(&"glide") => {
+                    if sim.happened.insert(GLIDE.into()) {
+                        self.cheer.push("得到滑翔布（在空中按住空格）".into());
+                    }
+                }
+                "give" => {
+                    let names = ["hand", "hammer", "fire", "water", "cold", "zap", "place"];
+                    if let Some(i) = names.iter().position(|x| Some(x) == v.get(1)) {
+                        if !self.tools[i] {
+                            self.tools[i] = true;
+                            let t = ["", "", "火", "水", "寒气", "电", ""][i];
+                            self.cheer.push(format!("法杖苏醒：{t}（按 {} 切换）", i + 1));
+                        }
+                    }
+                }
+                "sky" => {
+                    if let Some(s) = v.get(1).and_then(|s| Sky::parse(s)) {
+                        sim.set_sky(s, true);
+                    }
+                }
+                "hour" if sim.hour > 4.0 && sim.hour < n(1) => sim.hour = n(1),
+                "move" if v.len() == 3 => {
+                    if let Some(p) = people.npcs.iter_mut().find(|p| p.name == v[1]) {
+                        p.work = v[2].into();
+                        p.eve = if v[2] == "yard" { v[2].into() } else { "fire_square".into() };
+                    }
+                }
+                "spawn" if v.len() == 4 => {
+                    let p = vec3(n(2), sim.ground(n(2), -n(3)) + 0.25, -n(3));
+                    let _ = sim.spawn_asset(v[1], p, 0.3);
+                }
+                "strike" => {
+                    let p = vec3(n(1), sim.ground(n(1), -n(2)) + 0.6, -n(2));
+                    sim.thunder(p, true);
+                }
+                "say" if v.len() >= 3 => {
+                    if let Some(p) = people.npcs.iter_mut().find(|p| p.name == v[1]) {
+                        p.say = Some((v[2].into(), 5.0));
+                    }
+                }
+                "end" => {
+                    self.ending = Some(0.0);
+                    sim.set_sky(Sky::Cloudy, false);
+                }
+                _ => {}
+            }
+        }
+    }
+    /// 每帧推进：检查条件、完成任务
+    pub fn update(&mut self, sim: &mut Sim, people: &mut People, dt: f32) {
+        self.played += dt;
+        if let Some(t) = &mut self.ending {
+            *t += dt;
+        }
+        if let Some(t) = &mut self.talk {
+            t.age += dt;
+            people.npcs[t.npc].busy = 0.6;
+        }
+        let pg = sim.pg.clone();
+        self.supply += dt;
+        let refill = self.supply > 20.0;
+        if refill {
+            self.supply = 0.0;
+        }
+        for q in pg.defs("quest") {
+            let Some(t) = self.active.get_mut(&q.name) else { continue };
+            *t += dt;
+            if *t < q.num("wait", 0.0) {
+                continue;
+            }
+            if refill {
+                restock(sim, &q.lines("stock"));
+            }
+            let ok = holds(sim, people, q.str("when"));
+            let h = self.hold.entry(q.name.clone()).or_insert(0.0);
+            *h = if ok { *h + dt } else { 0.0 };
+            let need = if q.str("when").starts_with("lit") { 4.0 } else { 1.2 };
+            if *h < need {
+                continue;
+            }
+            self.active.remove(&q.name);
+            self.done.push(q.name.clone());
+            self.thanks.push(q.name.clone());
+            self.cheer.push(format!("任务完成：{}", q.title));
+            self.run(sim, people, q.str("finish"));
+            let who = q.str("who");
+            let near = people.npc(who).is_some_and(|n| n.pos.distance(sim.focus) < 14.0);
+            if let (Some(l), true) = (q.lines("done").first(), near) {
+                let l = l.clone();
+                if let Some(n) = people.npcs.iter_mut().find(|n| n.name == who) {
+                    n.say = Some((l, 4.0));
+                }
+            }
+        }
+    }
+    /// 任务指向的位置，用来画指引标记
+    pub fn target(&self, sim: &Sim, people: &People, q: &Def) -> Option<Vec3> {
+        match self.stage(q) {
+            Stage::Open => people.npc(q.str("who")).map(|n| n.pos + Vec3::Y * 1.2),
+            Stage::Active => people.spot(q.str("at")).map(|s| vec3(s.at.x, sim.ground(s.at.x, s.at.y).max(0.0) + 1.6, s.at.y)),
+            _ => None,
+        }
+    }
+}

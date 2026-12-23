@@ -1,0 +1,284 @@
+//! 开放世界：远处的改变能留下，走动时没有长停顿，野生动物按世界的规则活动，新的身手管用。
+use engine::base::math::*;
+use lulu::game::{Game, Input, Mode};
+use lulu::wild::{Beast, Mood};
+
+fn island(name: &str) -> Game {
+    let mut g = Game::new(false);
+    let d = std::env::temp_dir().join(format!("lulu-world-{}-{name}.sav", std::process::id()));
+    g.save_path = d.to_string_lossy().into();
+    g.start_new();
+    g.story.tools = [true, true, true, true, true, true, false];
+    g
+}
+fn put(g: &mut Game, x: f32, y: f32) {
+    let at = |g: &Game| vec3(x, g.sim.ground(x, -y) + 0.95, -y);
+    g.me.pos = at(g);
+    g.sim.arrive(g.me.pos);
+    g.me.pos = at(g);
+    g.me.vel = Vec3::ZERO;
+}
+fn tick(g: &mut Game, i: &Input, s: f32) {
+    for _ in 0..(s * 60.0) as usize {
+        g.update(i, 1.0 / 60.0);
+    }
+}
+/// 某处一圈里：地面平均高度、烧焦的比例、活着的树叶块数
+fn look(g: &Game, x: f32, y: f32, r: f32) -> (f32, f32, usize) {
+    let s = &g.sim;
+    let c = s.field.around(vec2(x, -y), r);
+    let n = c.len() as f32;
+    let leaf = s.lib().find("leaf").unwrap();
+    let trees = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == leaf && vec2(s.pos(*i).x, s.pos(*i).z).distance(vec2(x, -y)) < r).count();
+    (c.iter().map(|i| s.field.h[*i]).sum::<f32>() / n, c.iter().filter(|i| s.field.soot[**i] > 0.4).count() as f32 / n, trees)
+}
+
+/// 在北岸挖坑、烧林子、留下一个箱子，走到沙漠再回来，存档再读回来，都还在
+#[test]
+fn far_changes_stay() {
+    let mut g = island("far");
+    let (x, y) = (-120.0, 470.0);
+    put(&mut g, x, y);
+    tick(&mut g, &Input::default(), 0.5);
+    let fresh = look(&g, x, y, 14.0);
+    assert!(fresh.2 > 10, "这里本来应该是树林：{fresh:?}");
+    for k in 0..6 {
+        g.sim.reshape(vec3(x + 5.0, 0.0, -y + (k % 3) as f32), 2.5, -0.5);
+    }
+    let p = vec3(x - 3.0, g.sim.ground(x - 3.0, -y) + 0.1, -y);
+    g.sim.spawn_asset("crate", p, 0.4).unwrap();
+    for k in 0..40 {
+        let a = k as f32 * 2.4;
+        let r = 1.0 + k as f32 * 0.3;
+        let (px, pz) = (x + r * a.cos(), -y + r * a.sin());
+        for dy in [0.1, 1.0, 2.5, 4.0] {
+            let at = vec3(px, g.sim.ground(px, pz) + dy, pz);
+            for _ in 0..6 {
+                g.sim.tool_fire(at, 0.1);
+            }
+        }
+    }
+    // 站远一点等火烧完
+    put(&mut g, x + 40.0, y);
+    tick(&mut g, &Input::default(), 45.0);
+    let burnt = look(&g, x, y, 14.0);
+    assert!(burnt.2 + 6 < fresh.2, "树没怎么烧：{fresh:?} -> {burnt:?}");
+    assert!(burnt.1 > 0.2 && burnt.0 < fresh.0 - 0.03, "地没有变：{fresh:?} -> {burnt:?}");
+    let crates = |g: &Game| g.sim.parts.iter().filter(|p| p.alive && g.sim.ents[p.ent].name == "crate").count();
+    // 出远门
+    put(&mut g, 560.0, 142.0);
+    tick(&mut g, &Input::default(), 2.0);
+    g.save_now();
+    let ash = g.sim.happened.len();
+    g.to_title();
+    g.resume();
+    assert!(g.mode == Mode::Island && g.sim.happened.len() == ash);
+    put(&mut g, x + 40.0, y);
+    tick(&mut g, &Input::default(), 1.0);
+    let back = look(&g, x, y, 14.0);
+    assert!((back.0 - burnt.0).abs() < 0.03 && (back.1 - burnt.1).abs() < 0.08, "回来以后地不一样：{burnt:?} -> {back:?}");
+    assert!(back.2 <= burnt.2 + 3, "烧掉的树又长回来了：{burnt:?} -> {back:?}");
+    let near = (0..g.sim.parts.len()).any(|i| g.sim.parts[i].alive && g.sim.ents[g.sim.parts[i].ent].name == "crate" && g.sim.pos(i).distance(p) < 20.0);
+    assert!(near || crates(&g) == 0 && burnt.1 > 0.5, "箱子不见了");
+}
+/// 第二阶段的存档还能接着玩
+#[test]
+fn old_save_opens() {
+    let mut g = island("old");
+    std::fs::copy(std::env::var("OLD_SAVE").unwrap_or("tests/data/stage2.sav".into()), &g.save_path).unwrap();
+    g.to_title_unsaved();
+    g.resume();
+    assert_eq!(g.mode, Mode::Island, "旧存档读不出来");
+    assert!(std::path::Path::new(&format!("{}.old", g.save_path)).is_file(), "旧存档没有留底");
+    let p = g.me.pos;
+    tick(&mut g, &Input::default(), 2.0);
+    assert!(g.me.pos.distance(p) < 1.5, "读回来以后位置变了 {p:?} -> {:?}", g.me.pos);
+    assert!(g.sim.parts.iter().filter(|p| p.alive).count() > 500);
+    put(&mut g, 60.0, 384.0);
+    tick(&mut g, &Input::default(), 1.0);
+    assert!(g.sim.parts.iter().any(|p| p.alive && g.sim.ents[p.ent].name == "well"), "旧存档里没有新的村子");
+    // 再存成新格式
+    g.save_now();
+    g.resume();
+    assert_eq!(g.mode, Mode::Island);
+}
+/// 一路跑过桦林，世界每步都不能卡
+#[test]
+fn travel_is_smooth() {
+    let mut g = island("trek");
+    put(&mut g, 60.0, 380.0);
+    let mut worst = vec![];
+    let mut p = vec2(60.0, 380.0);
+    for q in [vec2(-160.0, 470.0), vec2(-20.0, 655.0), vec2(260.0, 452.0)] {
+        while p.distance(q) > 0.5 {
+            p += (q - p).clamp_length_max(8.0 / 60.0);
+            g.me.pos = vec3(p.x, g.sim.ground(p.x, -p.y).max(0.0) + 0.95, -p.y);
+            let t = std::time::Instant::now();
+            g.update(&Input::default(), 1.0 / 60.0);
+            worst.push(t.elapsed().as_secs_f32() * 1000.0);
+            if worst[worst.len() - 1] > 14.0 {
+                println!("{:?} {:.1} 毫秒 第 {} 步", p, worst[worst.len() - 1], g.sim.ticks);
+            }
+        }
+    }
+    worst.sort_by(f32::total_cmp);
+    let n = worst.len();
+    println!("{n} 帧 中位 {:.1} 99% {:.1} 最长 {:.1} 毫秒", worst[n / 2], worst[n * 99 / 100], worst[n - 1]);
+    // 电脑忙的时候会慢，留出余地
+    assert!(worst[n * 99 / 100] < 16.0, "99% 的帧应该在 16 毫秒内：{:.1}", worst[n * 99 / 100]);
+    assert!(worst[n - 1] < 80.0, "最长一帧 {:.1} 毫秒", worst[n - 1]);
+}
+
+fn herd<'a>(g: &'a Game, name: &str) -> Vec<&'a Beast> {
+    g.wild.beasts.iter().filter(|b| g.wild.kinds[b.kind].name == name).collect()
+}
+/// 找到一处有某种动物的地方，返回它的位置
+fn find(g: &mut Game, name: &str, spots: &[(f32, f32)]) -> Vec3 {
+    for (x, y) in spots {
+        put(g, *x, *y);
+        tick(g, &Input::default(), 1.0);
+        if let Some(b) = herd(g, name).first() {
+            return b.pos;
+        }
+    }
+    panic!("找不到 {name}")
+}
+const WOODS: [(f32, f32); 7] = [(60.0, 384.0), (-160.0, 470.0), (150.0, 520.0), (-60.0, 520.0), (240.0, 480.0), (0.0, 420.0), (400.0, 400.0)];
+
+#[test]
+fn deer_flee_fire_and_people() {
+    let mut g = island("deer");
+    let p = find(&mut g, "deer", &WOODS);
+    // 站到旁边：它们跑开
+    put(&mut g, p.x + 6.0, -p.z);
+    let near = |g: &Game| herd(g, "deer").iter().map(|b| b.pos.distance(g.me.pos)).fold(999.0, f32::min);
+    let a = near(&g);
+    tick(&mut g, &Input { fwd: 0.6, ..Default::default() }, 4.0);
+    assert!(near(&g) > a + 4.0, "鹿没有躲人 {a} -> {}", near(&g));
+    // 远处看着，在鹿旁边点火
+    let p = herd(&g, "deer")[0].pos;
+    put(&mut g, p.x + 45.0, -p.z);
+    let p = herd(&g, "deer").iter().min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p))).unwrap().pos;
+    let at = vec3(p.x + 2.0, g.sim.ground(p.x + 2.0, p.z), p.z);
+    let _ = g.sim.spawn_asset("hay", at, 0.0);
+    let i = (0..g.sim.parts.len()).rev().find(|i| g.sim.parts[*i].alive).unwrap();
+    for _ in 0..20 {
+        g.sim.heat_part(i, 400.0);
+    }
+    g.sim.ignite_part(i);
+    let mut ran = false;
+    for _ in 0..12 {
+        tick(&mut g, &Input::default(), 0.5);
+        ran |= herd(&g, "deer").iter().any(|b| b.mood == Mood::Flee);
+    }
+    assert!(ran, "鹿不怕火；火点 {:?}", g.sim.nav.fires.len());
+}
+#[test]
+fn wolves_hunt_and_fear_torch() {
+    let mut g = island("wolf");
+    let p = find(&mut g, "wolf", &WOODS);
+    g.sim.hour = 23.0;
+    // 夜里靠近狼，不拿火会被扑
+    put(&mut g, p.x + 9.0, -p.z);
+    let mut bitten = false;
+    for _ in 0..60 {
+        g.sim.hour = 23.0;
+        tick(&mut g, &Input::default(), 0.5);
+        bitten |= g.fx.shake > 0.3;
+        if bitten {
+            break;
+        }
+    }
+    // 举着火杖，狼离得远远的
+    let q = herd(&g, "wolf").iter().map(|b| b.pos).min_by(|a, b| a.distance(g.me.pos).total_cmp(&b.distance(g.me.pos))).unwrap();
+    put(&mut g, q.x + 7.0, -q.z);
+    g.me.tool = 2;
+    tick(&mut g, &Input { tool: Some(2), ..Default::default() }, 6.0);
+    let d = herd(&g, "wolf").iter().map(|b| b.pos.distance(g.me.pos)).fold(999.0, f32::min);
+    assert!(d > 9.0, "狼不怕火把，还在 {d} 米");
+    println!("被扑到 {bitten}");
+}
+#[test]
+fn game_becomes_meat_and_cooks() {
+    let mut g = island("meat");
+    let p = find(&mut g, "deer", &WOODS);
+    put(&mut g, p.x + 12.0, -p.z);
+    tick(&mut g, &Input::default(), 1.0);
+    let n = herd(&g, "deer").len();
+    let at = herd(&g, "deer")[0].pos;
+    g.wild.hurt(at + Vec3::Y * 0.5, 0.8, 900.0);
+    tick(&mut g, &Input::default(), 1.0);
+    assert!(herd(&g, "deer").len() < n);
+    let of = |g: &Game, m: &str| {
+        let m = g.sim.lib().find(m).unwrap();
+        (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && g.sim.parts[*i].mat == m).collect::<Vec<_>>()
+    };
+    let meat = of(&g, "meat");
+    assert!(!meat.is_empty(), "没有留下肉");
+    for _ in 0..240 {
+        for i in &meat {
+            if g.sim.parts[*i].alive && g.sim.parts[*i].t < 160.0 {
+                g.sim.heat_part(*i, 25.0);
+            }
+        }
+        tick(&mut g, &Input::default(), 0.1);
+        if !of(&g, "roast").is_empty() {
+            break;
+        }
+    }
+    let r = of(&g, "roast");
+    assert!(!r.is_empty(), "肉没烤熟 {:?}", meat.iter().map(|i| (g.sim.parts[*i].t, g.sim.parts[*i].mass)).collect::<Vec<_>>());
+    // 死掉的记在存档里
+    let lost = g.wild.lost.clone();
+    g.save_now();
+    g.resume();
+    assert_eq!(g.wild.lost, lost);
+}
+#[test]
+fn climb_and_glide() {
+    let mut g = island("climb");
+    // 赤砂山口旁的崖壁：底下 8 米，上面二十多米
+    put(&mut g, 631.0, 297.0);
+    g.me.yaw = -std::f32::consts::FRAC_PI_2;
+    let (y0, mut top, mut used) = (g.me.pos.y, 0.0f32, 1.0f32);
+    for _ in 0..60 * 14 {
+        g.me.yaw = -std::f32::consts::FRAC_PI_2;
+        g.update(&Input { fwd: 1.0, jump: true, ..Default::default() }, 1.0 / 60.0);
+        top = top.max(g.me.pos.y);
+        used = used.min(g.me.breath);
+    }
+    assert!(top > y0 + 6.0, "没爬上去：{y0} -> {top}，停在 {:?} 站地 {} 体力 {used}", g.me.pos, g.me.grounded);
+    assert!(used < 0.6, "攀爬没有花体力");
+    // 从 30 米高处落下：没有滑翔布很快落地，有就飘出去
+    let fall = |g: &mut Game| {
+        put(g, 60.0, 384.0);
+        g.me.pos.y += 30.0;
+        g.me.grounded = false;
+        g.me.yaw = std::f32::consts::PI;
+        let from = g.me.pos;
+        let mut t = 0.0;
+        while !g.me.grounded && t < 40.0 {
+            g.update(&Input { fwd: 1.0, jump: true, ..Default::default() }, 1.0 / 60.0);
+            t += 1.0 / 60.0;
+        }
+        (t, vec2(g.me.pos.x - from.x, g.me.pos.z - from.z).length())
+    };
+    let a = fall(&mut g);
+    g.sim.happened.insert(lulu::story::GLIDE.into());
+    let b = fall(&mut g);
+    assert!(a.0 < 4.0 && b.0 > 10.0 && b.1 > 60.0, "滑翔不对：{a:?} {b:?}");
+}
+#[test]
+fn travel_lands_on_ground() {
+    let mut g = island("way");
+    let ways: Vec<_> = g.people.spots.iter().filter(|s| s.way).cloned().collect();
+    assert!(ways.len() > 8);
+    for s in ways {
+        g.travel(&s);
+        tick(&mut g, &Input::default(), 1.0);
+        let d = vec2(g.me.pos.x, g.me.pos.z).distance(s.at);
+        let h = g.me.pos.y - g.sim.ground(g.me.pos.x, g.me.pos.z);
+        assert!(d < 10.0 && h > 0.6 && h < 1.8 && g.me.grounded && !g.me.swim, "{} 落点不对：离 {d}，高 {h}", s.title);
+        assert!(g.known(&s.name), "{} 没有记下来", s.title);
+    }
+}

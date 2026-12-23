@@ -1,0 +1,46 @@
+//! 架构测试：谁能用谁。加了不该有的依赖，这里会失败。
+//! 引擎用到游戏的代码根本编译不过，这里检查的是各自内部的层次。
+use std::path::Path;
+
+/// 目录或文件里出现的 `crate::x` 只能是列出来的这些
+fn only(at: &str, allowed: &[&str], bad: &mut Vec<String>) {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
+    let files: Vec<_> = if p.is_dir() { p.read_dir().unwrap().map(|e| e.unwrap().path()).collect() } else { vec![p] };
+    for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "rs")) {
+        let s = std::fs::read_to_string(f).unwrap();
+        for (n, line) in s.lines().enumerate().filter(|l| !l.1.trim_start().starts_with("//")) {
+            for x in line.split("crate::").skip(1) {
+                let to: String = x.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if !allowed.contains(&to.as_str()) {
+                    bad.push(format!("{}:{} 不该用 {to}", f.display(), n + 1));
+                }
+            }
+        }
+    }
+}
+#[test]
+fn layers_point_down() {
+    let mut bad = vec![];
+    // 引擎
+    only("engine/src/base", &["base"], &mut bad);
+    only("engine/src/content", &["base", "content"], &mut bad);
+    only("engine/src/world", &["base", "content", "world"], &mut bad);
+    only("engine/src/view", &["base", "content", "world", "view"], &mut bad);
+    only("engine/src/host", &["base", "host"], &mut bad);
+    // 游戏
+    only("src/content.rs", &[], &mut bad);
+    only("src/people.rs", &[], &mut bad);
+    only("src/wild.rs", &[], &mut bad);
+    only("src/hero.rs", &[], &mut bad);
+    only("src/story.rs", &["people"], &mut bad);
+    only("src/save.rs", &["people", "wild", "story"], &mut bad);
+    only("src/game", &["content", "people", "wild", "hero", "story", "save"], &mut bad);
+    // 玩家不知道镜头，两者都不知道声音和界面
+    for (f, no) in [("player", ["camera", "audio", "Story"]), ("camera", ["hands", "audio", "Story"])] {
+        let s = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/game/{f}.rs"))).unwrap();
+        for l in s.lines().filter(|l| l.starts_with("use ")) {
+            bad.extend(no.iter().filter(|n| l.contains(*n)).map(|n| format!("{f}.rs 不该用 {n}")));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

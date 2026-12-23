@@ -1,0 +1,162 @@
+// 资产只描述“由什么材料、怎样组成”。会不会漂、会不会烧、怎么碎，由引擎推导。
+
+// ── 容器 ──
+asset powder_keg "火药桶" (h = 0.9, r = 0.32) {
+  wood() tube(h = h, r = r, wall = 0.035, staves = 10);
+  for (z = [0.16, h - 0.16]) translate([0, 0, z]) iron() ring(r = r + 0.005, w = 0.05);
+  inside() fill(gunpowder, kg = 25);
+}
+asset oil_barrel "油桶" (h = 0.95, r = 0.33) {
+  color([0.30, 0.42, 0.40]) wood() tube(h = h, r = r, wall = 0.03, staves = 10);
+  for (z = [0.2, h - 0.2]) translate([0, 0, z]) copper() ring(r = r + 0.005, w = 0.06);
+  inside() fill(oil, kg = 60);
+}
+asset empty_barrel "空木桶" (h = 0.9, r = 0.32) {
+  wood() tube(h = h, r = r, wall = 0.035, staves = 10);
+  for (z = [0.16, h - 0.16]) translate([0, 0, z]) iron() ring(r = r + 0.005, w = 0.05);
+  inside() fill();
+}
+asset acid_jar "酸液罐" () {
+  glass() pot(h = 0.6, r = 0.24, wall = 0.02, staves = 10, lid = true);
+  inside() fill(acid, kg = 60);
+}
+asset cauldron "炼药锅" (fixed = 0) {
+  stone() for (a = [0:120:240]) rotate(a) translate([0.42, -0.1, 0]) if (fixed > 0) anchor() cube([0.2, 0.2, 0.42]); else cube([0.2, 0.2, 0.42]);
+  translate([0, 0, 0.42]) {
+    iron() pot(h = 0.6, r = 0.55, wall = 0.015, staves = 12);
+    inside(open = true) fill();
+  }
+}
+
+// ── 原料 ──
+asset saltpeter_pile "硝石堆"  () { saltpeter() cylinder(h = 0.24, r1 = 0.22, r2 = 0.05); }
+asset sulfur_pile "硫磺堆"     () { sulfur() cylinder(h = 0.16, r1 = 0.15, r2 = 0.04); }
+asset charcoal_pile "木炭堆"   () { charcoal() cylinder(h = 0.24, r1 = 0.24, r2 = 0.07); }
+asset rust_pile "铁锈堆"       () { rust() cylinder(h = 0.26, r1 = 0.22, r2 = 0.05); }
+asset aluminum_pile "铝粉堆"   () { aluminum() cylinder(h = 0.26, r1 = 0.20, r2 = 0.04); }
+asset quicklime_pile "生石灰堆" () { quicklime() cylinder(h = 0.30, r1 = 0.28, r2 = 0.07); }
+asset sodium_block "钠块"      () { sodium() translate([-0.08, -0.08, 0]) cube([0.16, 0.16, 0.12]); }
+
+// ── 简单物体 ──
+asset crate "木箱" (s = 0.8) {
+  t = 0.05;
+  wood() {
+    translate([-s/2, -s/2, 0]) cube([s, s, t]);
+    translate([-s/2, -s/2, s - t]) cube([s, s, t]);
+    for (a = [0:90:270]) rotate(a) translate([s/2 - t, -s/2 + t, t]) cube([t, s - 2*t, s - 2*t]);
+    for (a = [0:90:270]) rotate(a) translate([s/2 - t - 0.01, s/2 - t - 0.01, 0]) cube([t + 0.03, t + 0.03, s]);
+  }
+}
+asset boulder "巨石" (r = 0.75) { translate([0, 0, r * 0.85]) stone() scale([1, 0.9, 0.85]) sphere(r); }
+asset lime_block "石灰石块" () { translate([-0.35, -0.3, 0]) limestone() cube([0.7, 0.6, 0.55]); }
+asset ice_block "冰块" () { translate([-0.45, -0.45, 0]) ice() heat(-12) cube([0.9, 0.9, 0.8]); }
+asset iron_ball "铁球" (r = 0.32) { translate([0, 0, r]) iron() sphere(r); }
+asset iron_bar "铁条" (l = 2.4) { translate([-l/2, -0.03, 0]) iron() cube([l, 0.06, 0.05]); }
+asset ship_anchor "旧船锚" () {
+  translate([0, 0, 0.05]) color([0.36, 0.30, 0.27]) iron() weld(8) {
+    rotate([0, 90, 0]) cylinder(h = 1.1, r = 0.028);
+    for (s = [-1, 1]) translate([1.06, 0, 0]) rotate(90 + s * 62) translate([0, -0.03, -0.03]) cube([0.46, 0.06, 0.06]);
+    translate([0.1, -0.24, -0.02]) cube([0.04, 0.48, 0.04]);
+  }
+}
+asset plank "木板" (l = 3) { translate([-l/2, -0.2, 0]) wood() cube([l, 0.4, 0.07]); }
+asset hay "草垛" () {
+  straw() translate([-0.4, -0.55, 0]) cube([0.8, 1.1, 0.65]);
+}
+
+// ── 结构 ──
+asset pine "松树" (h = 5.5, r = 0.17) {
+  n = 4; seg = h / n;
+  for (i = [0:n - 1]) translate([0, 0, i * seg])
+    wood() if (i == 0) anchor() cylinder(h = seg, r1 = r, r2 = r * 0.88);
+           else cylinder(h = seg, r1 = r * (1 - i * 0.176), r2 = r * (0.82 - i * 0.176));
+  for (i = [0:3]) translate([0, 0, h * 0.3 + i * h * 0.19]) rotate(i * 40)
+    leaf() cylinder(h = h * 0.30, r1 = 1.45 - i * 0.33, r2 = 0.12);
+}
+asset hut "木屋" (w = 4, d = 3.4, h = 2.3) {
+  // 四根柱子撑住屋顶；墙板只负责围护
+  for (x = [-w/2, w/2]) for (y = [-d/2, d/2])
+    translate([x - 0.09, y - 0.09, 0]) wood() anchor() cube([0.18, 0.18, h]);
+  color([0.66, 0.47, 0.30]) wood() {
+    for (i = [0:4]) translate([-w/2 + 0.09, d/2 - 0.04, 0.05 + i * h/5]) cube([w - 0.18, 0.07, h/5 - 0.02]);
+    for (s = [-1, 1]) for (i = [0:4])
+      translate([s * w/2 - 0.035, -d/2 + 0.09, 0.05 + i * h/5]) cube([0.07, d - 0.18, h/5 - 0.02]);
+  }
+  wood() for (y = [-d/2, d/2]) translate([-w/2 - 0.2, y - 0.09, h]) cube([w + 0.4, 0.18, 0.18]);
+  // 屋顶
+  color([0.50, 0.26, 0.17]) wood() for (s = [-1, 1]) for (i = [0:3])
+    translate([-w/2 - 0.3 + i * (w + 0.6)/4, 0, h + 1.12]) rotate([s * 32, 0, 0])
+      translate([0, s > 0 ? -d/2 - 0.55 : 0, -0.06]) cube([(w + 0.6)/4 - 0.02, d/2 + 0.55, 0.07]);
+  wood() for (x = [-w/2, w/2]) translate([x - 0.07, -0.07, h]) cube([0.14, 0.14, 1.08]);
+  wood() for (x = [-w/2, w/2]) translate([x - 0.07, -d/2, h + 0.08]) cube([0.14, d, 0.14]);
+}
+asset brick_wall "砖墙" (n = 6, rows = 7) {
+  bw = 0.5; bh = 0.24;
+  for (r = [0:rows - 1]) for (i = [0:n - 1]) {
+    o = r % 2 == 0 ? 0 : bw / 2;
+    brick() if (r == 0) anchor() translate([(i - n/2) * bw + o, -0.12, 0]) cube([bw - 0.01, 0.24, bh]);
+            else translate([(i - n/2) * bw + o, -0.12, r * bh]) cube([bw - 0.01, 0.24, bh]);
+  }
+}
+asset iron_gate "铁栅栏" (w = 2.4, h = 2.2) {
+  for (x = [-w/2 - 0.3, w/2]) translate([x, -0.2, 0]) limestone() anchor() cube([0.3, 0.4, h + 0.3]);
+  iron() {
+    for (z = [0.3, h - 0.1]) translate([-w/2, -0.04, z]) cube([w, 0.08, 0.08]);
+    for (i = [1:8]) translate([-w/2 + i * w/9, 0, 0]) cylinder(h = h + 0.05, r = 0.028);
+  }
+}
+asset glass_house "玻璃花房" (w = 2.6, h = 2.1) {
+  for (x = [-1, 1]) for (y = [-1, 1]) translate([x * w/2 - 0.05, y * w/2 - 0.05, 0]) iron() anchor() cube([0.1, 0.1, h]);
+  glass() for (a = [0:90:270]) rotate(a) for (i = [0, 1]) for (j = [0, 1])
+    translate([w/2 - 0.015, -w/2 + 0.05 + i * (w/2 - 0.05), 0.02 + j * h/2]) cube([0.03, w/2 - 0.06, h/2 - 0.02]);
+  iron() for (a = [0:90:270]) rotate(a) translate([w/2 - 0.05, -w/2, h]) cube([0.1, w + 0.05, 0.08]);
+  glass() translate([-w/2, -w/2, h + 0.08]) cube([w, w, 0.03]);
+}
+asset bridge "吊桥" (l = 6.6) {
+  // 桥板只靠两侧的绳子拉住
+  for (x = [-l/2, l/2]) for (y = [-0.8, 0.7]) translate([x - 0.1, y, -0.7]) wood() anchor() cube([0.2, 0.12, 2.0]);
+  rope() for (y = [-0.72, 0.74]) translate([-l/2, y - 0.03, 1.05]) cube([l, 0.05, 0.05]);
+  for (i = [0:10]) translate([-l/2 + 0.12 + i * (l - 0.2)/11, 0, 0.12]) {
+    wood() translate([0, -0.78, 0]) cube([l/11 - 0.05, 1.6, 0.06]);
+    rope() for (y = [-0.72, 0.74]) translate([0.25, y - 0.02, 0.05]) cube([0.035, 0.035, 0.90]);
+  }
+}
+asset swing_lamp "吊灯" () {
+  wood() anchor() translate([-0.07, -0.07, 0]) cube([0.14, 0.14, 2.6]);
+  wood() translate([-0.07, -0.05, 2.46]) cube([1.1, 0.1, 0.12]);
+  ball(at = [0.9, 0, 2.46]) {
+    rope() translate([0.885, -0.015, 1.86]) cube([0.03, 0.03, 0.59]);
+    iron() translate([0.9, 0, 1.82]) cylinder(h = 0.05, r = 0.16);
+    color([1.0, 0.85, 0.5]) glass() translate([0.9, 0, 1.70]) sphere(0.12);
+  }
+}
+
+// ── 电 ──
+asset battery_box "电池" () {
+  stone() translate([-0.3, -0.25, 0]) cube([0.6, 0.5, 0.35]);
+  battery() copper() for (x = [-0.18, 0.18]) translate([x, 0, 0.35]) cylinder(h = 0.22, r = 0.06);
+  // 贴地的铜板，铁条往上一搭就通
+  battery() copper() translate([-0.55, -0.35, 0]) cube([0.25, 0.7, 0.05]);
+  battery() copper() translate([0.3, -0.35, 0]) cube([0.25, 0.7, 0.05]);
+}
+asset lamp_post "电灯柱" () {
+  stone() anchor() translate([-0.2, -0.2, 0]) cube([0.4, 0.4, 0.2]);
+  copper() translate([0, 0, 0.2]) cylinder(h = 1.7, r = 0.05);
+  copper() anchor() translate([-0.27, -0.27, 0]) cube([0.07, 0.54, 0.25]);
+  copper() translate([-0.27, -0.04, 0.25]) cube([0.28, 0.08, 0.05]);
+  copper() anchor() translate([-0.62, -0.35, 0]) cube([0.36, 0.7, 0.05]);
+  lamp() color([1.0, 0.92, 0.7]) copper() translate([0, 0, 2.05]) sphere(0.18);
+}
+asset power_door "电动铁门" (w = 1.5, h = 2.2) {
+  for (x = [-w/2 - 0.3, w/2]) translate([x, -0.15, 0]) stone() anchor() cube([0.3, 0.3, h + 0.25]);
+  stone() translate([-w/2 - 0.3, -0.15, h + 0.25]) cube([w + 0.6, 0.3, 0.25]);
+  copper() anchor() translate([-w/2 - 0.42, -0.06, 0]) cube([0.12, 0.12, 1.1]);
+  copper() anchor() translate([-w/2 - 0.8, -0.35, 0]) cube([0.4, 0.7, 0.05]);
+  hinge(at = [-w/2 + 0.02, 0, 0], axis = [0, 0, 1], min = 0, max = 100, powered = 95)
+    iron() translate([-w/2 + 0.04, -0.04, 0.06]) cube([w - 0.08, 0.08, h - 0.04]);
+}
+asset seesaw "跷跷板" () {
+  stone() anchor() translate([-0.15, -0.3, 0]) cube([0.3, 0.6, 0.45]);
+  hinge(at = [0, 0, 0.52], axis = [0, 1, 0], min = -18, max = 18)
+    wood() translate([-1.9, -0.25, 0.48]) cube([3.8, 0.5, 0.08]);
+}

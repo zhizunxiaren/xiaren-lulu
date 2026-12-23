@@ -1,0 +1,164 @@
+//! 存档：世界部分交给引擎，这里接着写玩家、人物和剧情，并负责校验和落盘。
+use std::rc::Rc;
+
+use engine::base::math::*;
+use engine::content::lang::Program;
+use engine::world::sim::Sim;
+use engine::world::store::{self, Bin};
+
+use crate::people::People;
+use crate::story::Story;
+use crate::wild::Wild;
+
+const MAGIC: u32 = 0x4c55_4c33;
+/// 第二阶段只有一座岛时的格式，仍然能读
+const OLD: u32 = 0x4c55_4c32;
+
+/// 是不是第二阶段留下的存档
+pub fn is_old(d: &[u8]) -> bool {
+    d.get(..4) == Some(&OLD.to_le_bytes())
+}
+
+pub struct Player {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub tool: usize,
+}
+
+fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, old: bool) {
+    let pg = s.pg.clone();
+    let map = store::names(b, &pg);
+    b.v3(&mut pl.pos);
+    b.f(&mut pl.yaw);
+    b.f(&mut pl.pitch);
+    b.n(&mut pl.tool);
+    if old {
+        store::old_world(b, s, &map);
+    } else {
+        // 存档之后材料表只能在后面添新的
+        b.bad |= !map.same();
+        store::world(b, s);
+    }
+    if !b.write && !b.bad {
+        s.arrive(pl.pos);
+    }
+    if b.bad {
+        return;
+    }
+
+    // ── 人物 ──
+    let nn = b.len(pp.npcs.len());
+    for k in 0..nn {
+        let (mut name, mut pos, mut work, mut eve) = Default::default();
+        if b.write {
+            let q = &pp.npcs[k];
+            (name, pos, work, eve) = (q.name.clone(), q.pos, q.work.clone(), q.eve.clone());
+        }
+        b.s(&mut name);
+        b.v3(&mut pos);
+        b.s(&mut work);
+        b.s(&mut eve);
+        if !b.write {
+            if let Some(j) = pp.npcs.iter().position(|q| q.name == name) {
+                pp.place_npc(s, j, pos);
+                pp.npcs[j].work = work;
+                pp.npcs[j].eve = eve;
+            }
+        }
+    }
+
+    // ── 剧情 ──
+    b.strs(&mut st.done);
+    b.strs(&mut st.thanks);
+    st.tools.iter_mut().for_each(|t| b.b(t));
+    let mut act: Vec<(String, f32)> = st.active.clone().into_iter().collect();
+    let n = b.len(act.len());
+    act.resize(n, (String::new(), 0.0));
+    for (q, t) in &mut act {
+        b.s(q);
+        b.f(t);
+    }
+    st.active = act.into_iter().collect();
+    let mut e = st.ending.unwrap_or(-1.0);
+    b.f(&mut e);
+    st.ending = (e >= 0.0).then_some(e);
+    b.f(&mut st.played);
+    let mut hap: Vec<String> = s.happened.iter().cloned().collect();
+    hap.sort();
+    b.strs(&mut hap);
+    s.happened = hap.into_iter().collect();
+    if old {
+        return;
+    }
+
+    // ── 野生动物：每群少了几只 ──
+    let mut lost: Vec<(u32, (u32, u32))> = wd.lost.iter().map(|l| (*l.0, *l.1)).collect();
+    let n = b.len(lost.len());
+    lost.resize(n, Default::default());
+    for (k, (a, t)) in &mut lost {
+        b.u(k);
+        b.u(a);
+        b.u(t);
+    }
+    wd.lost = lost.into_iter().collect();
+}
+
+pub fn pack(s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player) -> Vec<u8> {
+    let mut b = Bin::writer();
+    b.u(&mut { MAGIC });
+    walk(&mut b, s, pp, wd, st, pl, false);
+    b.u(&mut { MAGIC });
+    let h = digest(&table(&b.d), &b.d);
+    b.d.extend(h.to_le_bytes());
+    b.d
+}
+/// 文件开头的材料表
+fn table(d: &[u8]) -> Vec<String> {
+    let mut b = Bin::reader(d.to_vec());
+    let mut v = vec![];
+    b.u(&mut 0);
+    b.strs(&mut v);
+    v
+}
+/// 校验码，连同材料表一起算；存档坏了一个字节也能看出来
+fn digest(names: &[String], d: &[u8]) -> u64 {
+    let names = names.iter().flat_map(|m| m.bytes().chain([0]));
+    names.chain(d.iter().copied()).fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+pub fn unpack(pg: Rc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Story, Player), String> {
+    let n = d.len().saturating_sub(8);
+    let end = d.split_off(n);
+    if end != digest(&table(&d), &d).to_le_bytes() {
+        return Err("存档已损坏".into());
+    }
+    let mut b = Bin::reader(d);
+    let mut m = 0;
+    b.u(&mut m);
+    let old = m == OLD;
+    if m != MAGIC && !old {
+        return Err("存档是旧版本或已损坏".into());
+    }
+    let mut s = Sim::vacant(pg, "island");
+    let mut pp = People::new(&mut s);
+    let mut wd = Wild::new(&s);
+    let mut st = Story::new(false);
+    let mut pl = Player { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, tool: 0 };
+    walk(&mut b, &mut s, &mut pp, &mut wd, &mut st, &mut pl, old);
+    b.u(&mut m);
+    if b.bad || m != if old { OLD } else { MAGIC } {
+        return Err("存档不完整".into());
+    }
+    s.field.wake_all();
+    s.rebuild();
+    Ok((s, pp, wd, st, pl))
+}
+/// 先写临时文件再改名，写到一半断电也不会毁掉旧存档
+pub fn write(path: &str, d: &[u8]) -> std::io::Result<()> {
+    if let Some(p) = std::path::Path::new(path).parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, d)?;
+    std::fs::rename(&tmp, path)
+}

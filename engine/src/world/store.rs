@@ -1,0 +1,476 @@
+//! 世界存取：读和写共用同一份描述，避免两边对不上。
+//! 只记和原样不同的部分：动过的物体（和分区加载收起来的是同一种格式）、变过的地表。
+//! 游戏在同一个 Bin 里接着写自己的数据。
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use rapier3d::prelude::*;
+
+use crate::base::math::*;
+use crate::content::geom::{Hull, Shape as Geo};
+use crate::content::lang::{JointKind, Program};
+use crate::content::matter::MatId;
+use crate::world::field::*;
+use crate::world::sim::*;
+use crate::world::stream::Ghost;
+use crate::world::terrain::Tid;
+use crate::world::weather::Sky;
+
+pub struct Bin {
+    pub write: bool,
+    pub d: Vec<u8>,
+    at: usize,
+    /// 读到了不合理的内容
+    pub bad: bool,
+}
+impl Bin {
+    pub fn writer() -> Bin {
+        Bin { write: true, d: vec![], at: 0, bad: false }
+    }
+    pub fn reader(d: Vec<u8>) -> Bin {
+        Bin { write: false, d, at: 0, bad: false }
+    }
+    pub fn raw(&mut self, b: &mut [u8]) {
+        if self.write {
+            self.d.extend_from_slice(b);
+        } else if self.at + b.len() <= self.d.len() {
+            b.copy_from_slice(&self.d[self.at..self.at + b.len()]);
+            self.at += b.len();
+        } else {
+            self.bad = true;
+            b.fill(0);
+        }
+    }
+    pub fn u(&mut self, x: &mut u32) {
+        let mut b = x.to_le_bytes();
+        self.raw(&mut b);
+        *x = u32::from_le_bytes(b);
+    }
+    pub fn f(&mut self, x: &mut f32) {
+        let mut b = x.to_le_bytes();
+        self.raw(&mut b);
+        *x = f32::from_le_bytes(b);
+    }
+    pub fn n(&mut self, x: &mut usize) {
+        let mut u = *x as u32;
+        self.u(&mut u);
+        *x = u as usize;
+    }
+    pub fn b(&mut self, x: &mut bool) {
+        let mut u = [*x as u8];
+        self.raw(&mut u);
+        *x = u[0] != 0;
+    }
+    pub fn v3(&mut self, v: &mut Vec3) {
+        self.f(&mut v.x);
+        self.f(&mut v.y);
+        self.f(&mut v.z);
+    }
+    pub fn pose(&mut self, p: &mut Pose) {
+        self.v3(&mut p.translation);
+        let mut q = p.rotation.to_array();
+        q.iter_mut().for_each(|x| self.f(x));
+        p.rotation = Quat::from_array(q).normalize();
+        if !p.rotation.is_finite() {
+            p.rotation = Quat::IDENTITY;
+        }
+    }
+    pub fn s(&mut self, s: &mut String) {
+        let mut b = std::mem::take(s).into_bytes();
+        let n = self.len(b.len());
+        b.resize(n, 0);
+        self.raw(&mut b);
+        *s = String::from_utf8(b).unwrap_or_default();
+    }
+    /// 列表长度；读到离谱的数说明文件坏了
+    pub fn len(&mut self, n: usize) -> usize {
+        let mut n = n;
+        self.n(&mut n);
+        if !self.write && n > self.d.len() {
+            self.bad = true;
+            return 0;
+        }
+        n
+    }
+    pub fn strs(&mut self, v: &mut Vec<String>) {
+        let n = self.len(v.len());
+        v.resize(n, String::new());
+        v.iter_mut().for_each(|s| self.s(s));
+    }
+}
+
+/// 材料表：文件里的编号对应现在的哪种材料。按名字对应，内容改过也能读
+pub struct Names(Vec<MatId>);
+pub fn names(b: &mut Bin, pg: &Program) -> Names {
+    let mut names: Vec<String> = pg.lib.mats.iter().map(|m| m.name.clone()).collect();
+    b.strs(&mut names);
+    Names(names.iter().map(|n| pg.lib.find(n).unwrap_or(MatId(0))).collect())
+}
+impl Names {
+    /// 编号和现在的材料表一致（可以在后面添新材料）
+    pub fn same(&self) -> bool {
+        self.0.iter().enumerate().all(|(i, m)| m.0 as usize == i)
+    }
+}
+fn mat(b: &mut Bin, m: &mut MatId, map: &Names) {
+    let mut i = m.0 as usize;
+    b.n(&mut i);
+    if !b.write {
+        *m = map.0.get(i).copied().unwrap_or_else(|| {
+            b.bad = true;
+            MatId(0)
+        });
+    }
+}
+/// 收起来的物体在内存里用现在的材料编号
+fn plain(pg: &Program) -> Names {
+    Names((0..pg.lib.mats.len() as u16).map(MatId).collect())
+}
+/// 把一组部件写成字节
+pub(crate) fn freeze(s: &mut Sim, ids: &[usize]) -> Vec<u8> {
+    let mut b = Bin::writer();
+    let map = plain(&s.pg);
+    group(&mut b, s, ids, &map);
+    b.d
+}
+/// 把收起来的部件放回世界
+pub(crate) fn thaw(s: &mut Sim, blob: Vec<u8>) {
+    let map = plain(&s.pg);
+    let mut b = Bin::reader(blob);
+    group(&mut b, s, &[], &map);
+}
+
+fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], map: &Names) {
+    // 部件属于哪些物体
+    let mut ents: Vec<usize> = vec![];
+    for i in ids {
+        if !ents.contains(&s.parts[*i].ent) {
+            ents.push(s.parts[*i].ent);
+        }
+    }
+    let ne = b.len(ents.len());
+    for k in 0..ne {
+        let (mut name, mut title) = ents.get(k).map_or(Default::default(), |e| (s.ents[*e].name.clone(), s.ents[*e].title.clone()));
+        b.s(&mut name);
+        b.s(&mut title);
+        if !b.write {
+            ents.push(s.ents.len());
+            s.ents.push(Ent { name, title, ..Default::default() });
+        }
+    }
+    shapes(b, s, ids, &ents, map);
+}
+
+fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) {
+    let mut ids = ids.to_vec();
+    let np = b.len(ids.len());
+    let new: HashMap<usize, usize> = ids.iter().enumerate().map(|(k, i)| (*i, k)).collect();
+    let mut made: Vec<usize> = vec![];
+    let mut hs: Vec<RigidBodyHandle> = vec![];
+    if b.write {
+        for i in &ids {
+            if !hs.contains(&s.parts[*i].body) {
+                hs.push(s.parts[*i].body);
+            }
+        }
+    }
+    let hid: HashMap<RigidBodyHandle, usize> = hs.iter().enumerate().map(|(k, h)| (*h, k)).collect();
+    let nb = b.len(hs.len());
+    for k in 0..nb {
+        let (mut pose, mut v, mut w, mut fixed) = (Pose::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+        if b.write {
+            let r = &s.phys.bodies[hs[k]];
+            (pose, v, w, fixed) = (*r.position(), r.linvel(), r.angvel(), r.is_fixed());
+        }
+        b.pose(&mut pose);
+        b.v3(&mut v);
+        b.v3(&mut w);
+        b.b(&mut fixed);
+        if !b.write && !b.bad {
+            let h = s.new_body(pose, fixed);
+            s.phys.bodies[h].set_linvel(v, false);
+            s.phys.bodies[h].set_angvel(w, false);
+            hs.push(h);
+        }
+    }
+    if !b.write {
+        ids = (0..np).collect();
+    }
+    let blank = |body, geo, mat| Part {
+        alive: true, ent: 0, body, col: None, geo, size: Vec3::ONE, local: Pose::IDENTITY, mat, mass: 1.0, mass0: 1.0,
+        vol: 1.0, area: 1.0, scale: 1.0, t: 18.0, wet: 0.0, burning: false, char: 0.0, hp: 1.0, hp0: 1.0, bonds: vec![],
+        anchor: false, mix: None, battery: false, lamp: false, power: 0.0, color: None, seed: 0.0, level: 0, age: 0.0, float: 0.0,
+    };
+    for i in ids {
+        if b.bad {
+            return;
+        }
+        let mut bi = if b.write { hid[&s.parts[i].body] } else { 0 };
+        b.n(&mut bi);
+        // 形状
+        let mut kind = 0;
+        let mut taper = 1.0;
+        let mut hull = Hull::default();
+        if b.write {
+            match &s.parts[i].geo {
+                Geo::Box => {}
+                Geo::Cyl(t) => (kind, taper) = (1, *t),
+                Geo::Sph => kind = 2,
+                Geo::Hull(h) => (kind, hull) = (3, (**h).clone()),
+            }
+        }
+        b.n(&mut kind);
+        b.f(&mut taper);
+        if kind == 3 {
+            let n = b.len(hull.verts.len());
+            hull.verts.resize(n, Vec3::ZERO);
+            hull.verts.iter_mut().for_each(|v| b.v3(v));
+            let n = b.len(hull.faces.len());
+            hull.faces.resize(n, vec![]);
+            for f in &mut hull.faces {
+                let n = b.len(f.len());
+                f.resize(n, 0);
+                for x in f {
+                    let mut u = *x as u32;
+                    b.u(&mut u);
+                    *x = u as u16;
+                }
+            }
+        }
+        if !b.write {
+            let geo = match kind {
+                0 => Geo::Box,
+                1 => Geo::Cyl(taper),
+                2 => Geo::Sph,
+                _ => Geo::Hull(Arc::new(hull)),
+            };
+            let Some(h) = hs.get(bi) else {
+                b.bad = true;
+                return;
+            };
+            made.push(s.slot(blank(*h, geo, MatId(0))));
+        }
+        let i = if b.write { i } else { made[i] };
+        let p = &mut s.parts[i];
+        let mut e = ents.iter().position(|e| *e == p.ent).unwrap_or(0);
+        b.n(&mut e);
+        if !b.write {
+            p.ent = ents.get(e).copied().unwrap_or(0);
+        }
+        b.v3(&mut p.size);
+        b.pose(&mut p.local);
+        mat(b, &mut p.mat, map);
+        for x in [&mut p.mass, &mut p.mass0, &mut p.vol, &mut p.area, &mut p.scale, &mut p.t, &mut p.wet, &mut p.char, &mut p.hp, &mut p.hp0, &mut p.seed] {
+            b.f(x);
+        }
+        for x in [&mut p.burning, &mut p.anchor, &mut p.battery, &mut p.lamp] {
+            b.b(x);
+        }
+        let mut lv = p.level as u32;
+        b.u(&mut lv);
+        p.level = lv as u8;
+        let mut has = p.color.is_some();
+        b.b(&mut has);
+        if has {
+            let mut c = Vec3::from_array(p.color.unwrap_or([0.0; 3]));
+            b.v3(&mut c);
+            p.color = Some(c.to_array());
+        }
+        let mut has = p.mix.is_some();
+        b.b(&mut has);
+        if has {
+            let mut m = p.mix.clone().unwrap_or_default();
+            let n = b.len(m.items.len());
+            m.items.resize(n, (MatId(0), 0.0));
+            for (k, kg) in &mut m.items {
+                mat(b, k, map);
+                b.f(kg);
+            }
+            b.b(&mut m.open);
+            b.f(&mut m.r);
+            b.f(&mut m.h);
+            b.f(&mut m.gas);
+            p.mix = Some(m);
+        }
+        let mut bonds: Vec<(usize, f32)> = p.bonds.iter().filter_map(|x| Some((*new.get(&x.0)?, x.1))).collect();
+        let n = b.len(bonds.len());
+        bonds.resize(n, (0, 0.0));
+        for (j, k) in &mut bonds {
+            b.n(j);
+            b.f(k);
+        }
+        if !b.write {
+            p.bonds = bonds.into_iter().filter(|x| x.0 < np).collect();
+        }
+    }
+    // ── 铰链 ──
+    let mut js: Vec<Joint> = vec![];
+    if b.write {
+        js = s.joints.iter().filter(|j| new.contains_key(&j.a) && new.contains_key(&j.b)).map(|j| j.copy()).collect();
+        for j in &mut js {
+            (j.a, j.b) = (new[&j.a], new[&j.b]);
+        }
+    }
+    let n = b.len(js.len());
+    if !b.write {
+        js = (0..n).map(|_| Joint::blank()).collect();
+    }
+    for j in &mut js {
+        b.n(&mut j.a);
+        b.n(&mut j.b);
+        for v in [&mut j.la, &mut j.lb, &mut j.xa, &mut j.xb] {
+            b.v3(v);
+        }
+        let mut p = Pose::from_parts(Vec3::ZERO, j.ra);
+        b.pose(&mut p);
+        j.ra = p.rotation;
+        let (mut axis, mut lim, mut hinge) = (Vec3::Y, Vec3::ZERO, false);
+        let mut motor = false;
+        if let JointKind::Hinge { axis: a, min, max, powered } = &j.kind {
+            (axis, lim, hinge, motor) = (*a, vec3(*min, *max, powered.unwrap_or(0.0)), true, powered.is_some());
+        }
+        b.b(&mut hinge);
+        b.b(&mut motor);
+        b.v3(&mut axis);
+        b.v3(&mut lim);
+        j.kind = if hinge {
+            JointKind::Hinge { axis, min: lim.x, max: lim.y, powered: motor.then_some(lim.z) }
+        } else {
+            JointKind::Ball
+        };
+    }
+    if !b.write {
+        // 编号换成部件表里实际的位置，再接回刚体
+        for i in &made {
+            s.parts[*i].bonds.iter_mut().for_each(|x| x.0 = made[x.0]);
+        }
+        for i in &made {
+            let h = s.parts[*i].body;
+            s.adopt(h, *i);
+        }
+        if js.iter().any(|j| j.a >= np || j.b >= np) {
+            b.bad = true;
+            return;
+        }
+        for j in &mut js {
+            (j.a, j.b) = (made[j.a], made[j.b]);
+        }
+        s.joints.extend(js);
+    }
+
+}
+fn sky(b: &mut Bin, s: &mut Sim) {
+    b.f(&mut s.hour);
+    let mut sky = Sky::ALL.iter().position(|x| x.0 == s.sky.sky).unwrap();
+    b.n(&mut sky);
+    s.sky.sky = Sky::ALL[sky.min(3)].0;
+    b.b(&mut s.sky.hold);
+    b.f(&mut s.sky.next);
+    b.f(&mut s.sky.cloud);
+}
+fn tid(b: &mut Bin, t: &mut Tid) {
+    let (mut x, mut z) = (t.0 as u32, t.1 as u32);
+    b.u(&mut x);
+    b.u(&mut z);
+    *t = (x as i32, z as i32);
+}
+fn ghost(b: &mut Bin, g: &mut Ghost) {
+    let mut p = Pose::from_parts(g.pos, g.rot);
+    b.pose(&mut p);
+    (g.pos, g.rot) = (p.translation, p.rotation);
+    b.v3(&mut g.size);
+    let mut c = Vec3::from_array(g.color);
+    b.v3(&mut c);
+    g.color = c.to_array();
+    b.f(&mut g.taper);
+    b.f(&mut g.char);
+    b.u(&mut g.look);
+    let mut k = [g.kind, g.soft as u8];
+    b.raw(&mut k);
+    (g.kind, g.soft) = (k[0].min(2), k[1] != 0);
+}
+/// 世界里所有和原样不同的东西
+pub fn world(b: &mut Bin, s: &mut Sim) {
+    sky(b, s);
+    b.f(&mut s.field.soak);
+    b.f(&mut s.field.rain);
+    let (gone, mut naps, mut patches) = if b.write { s.snapshot() } else { Default::default() };
+    let mut gone: Vec<u64> = gone.into_iter().collect();
+    gone.sort_unstable();
+    let n = b.len(gone.len());
+    gone.resize(n, 0);
+    for g in &mut gone {
+        let mut x = g.to_le_bytes();
+        b.raw(&mut x);
+        *g = u64::from_le_bytes(x);
+    }
+    let n = b.len(naps.len());
+    naps.resize_with(n, || ((0, 0), vec![], vec![]));
+    for (t, blob, ghosts) in &mut naps {
+        tid(b, t);
+        let n = b.len(blob.len());
+        blob.resize(n, 0);
+        b.raw(blob);
+        let n = b.len(ghosts.len());
+        ghosts.resize(n, Ghost::default());
+        ghosts.iter_mut().for_each(|g| ghost(b, g));
+    }
+    let wide = 7 + s.field.liq.len();
+    let n = b.len(patches.len());
+    patches.resize_with(n, || ((0, 0), vec![]));
+    for (t, p) in &mut patches {
+        tid(b, t);
+        let n = b.len(p.len());
+        p.resize_with(n, || (0, vec![0.0; wide]));
+        for (k, v) in p {
+            let mut c = k.to_le_bytes();
+            b.raw(&mut c);
+            *k = u16::from_le_bytes(c);
+            b.bad |= *k as usize >= T * T;
+            v.iter_mut().for_each(|x| b.f(x));
+        }
+    }
+    if !b.write && !b.bad {
+        s.restore(gone.into_iter().collect::<HashSet<_>>(), naps, patches);
+    }
+}
+/// 第二阶段的存档：只有一座岛，所有物体都写在里面，地表按 401×401 的整块编号
+pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
+    sky(b, s);
+    let ne = b.len(0);
+    let mut ents = vec![];
+    for _ in 0..ne {
+        let mut e = Ent::default();
+        b.s(&mut e.name);
+        b.s(&mut e.title);
+        ents.push(s.ents.len());
+        s.ents.push(e);
+    }
+    shapes(b, s, &[], &ents, map);
+    let n = b.len(0);
+    let mut patches: HashMap<Tid, Patch> = HashMap::new();
+    for _ in 0..n {
+        let mut i = 0;
+        b.n(&mut i);
+        let (x, z) = ((i % 401) as i32 - 200, (i / 401) as i32 - 200);
+        let mut liq = vec![0.0; s.field.liq.len()];
+        liq.iter_mut().for_each(|x| b.f(x));
+        // 旧顺序：温度、冰、草、湿、火、焦
+        let mut v = vec![0.0; 7];
+        v[1..].iter_mut().for_each(|x| b.f(x));
+        if b.bad {
+            return;
+        }
+        v[0] = s.ground(x as f32 * CELL, z as f32 * CELL);
+        v.extend(liq);
+        let m = T as i32;
+        patches.entry((x.div_euclid(m), z.div_euclid(m))).or_default().push(((z.rem_euclid(m) * m + x.rem_euclid(m)) as u16, v));
+    }
+    patches.values_mut().for_each(|p| p.sort_by_key(|c| c.0));
+    b.f(&mut s.field.soak);
+    b.f(&mut s.field.rain);
+    if !b.bad {
+        s.restore(HashSet::new(), vec![], patches.into_iter().collect());
+        s.claim(100.0);
+    }
+}

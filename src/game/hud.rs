@@ -1,0 +1,496 @@
+//! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
+use super::{Game, Input, Mode, TOOLS};
+use engine::base::math::*;
+use engine::view::render::Ui;
+use crate::story::Stage;
+
+impl Game {
+    pub fn ui(&mut self, u: &mut Ui, input: &Input) {
+        u.q.clear();
+        let (w, h) = (u.w(), u.h());
+        let ink = [0.96, 0.95, 0.92, 1.0];
+        let dim = [0.78, 0.78, 0.75, 1.0];
+        let bg = [0.05, 0.055, 0.065, 0.62];
+        let gold = [0.98, 0.76, 0.36, 1.0];
+        if self.mode == Mode::Title {
+            return self.title(u, input);
+        }
+        if !self.hud {
+            return;
+        }
+        let story = self.mode == Mode::Island;
+        if self.cine().is_some() {
+            return self.over(u, input);
+        }
+        if story {
+            self.signs(u);
+        }
+        if self.story.talk.is_some() {
+            self.dialogue(u);
+            return self.over(u, input);
+        }
+        // 准星
+        if !self.menu {
+            u.rect(w / 2.0 - 3.0, h / 2.0 - 3.0, 6.0, 6.0, 3.0, [0.0, 0.0, 0.0, 0.45]);
+            u.rect(w / 2.0 - 2.0, h / 2.0 - 2.0, 4.0, 4.0, 2.0, [1.0, 1.0, 1.0, 0.9]);
+        }
+        // 工具栏
+        let bw = 74.0;
+        let own: Vec<usize> = (0..TOOLS.len()).filter(|i| self.story.tools[*i]).collect();
+        let x0 = w / 2.0 - bw * own.len() as f32 / 2.0;
+        let y0 = h - 66.0;
+        for (k, i) in own.iter().copied().enumerate() {
+            let t = TOOLS[i];
+            let x = x0 + k as f32 * bw;
+            let on = i == self.me.tool;
+            u.rect(x + 3.0, y0, bw - 6.0, 46.0, 8.0, if on { [0.93, 0.70, 0.30, 0.95] } else { bg });
+            let c = if on { [0.10, 0.08, 0.05, 1.0] } else { ink };
+            let tw = u.width(t.0, 19.0);
+            u.label(x + bw / 2.0 - tw / 2.0 + 5.0, y0 + 13.0, 19.0, c, t.0);
+            u.label(x + 10.0, y0 + 5.0, 12.0, if on { c } else { dim }, &format!("{}", i + 1));
+        }
+        let mut tip = TOOLS[self.me.tool].1.to_string();
+        if self.me.tool == 1 && self.me.soil > 0.05 {
+            tip = format!("{tip}　背着 {:.1} 方土", self.me.soil);
+        }
+        if self.me.tool == 6 {
+            tip = format!("{}　{}", self.placeable[self.place].1, tip);
+        }
+        self.shadow_text(u, y0 - 28.0, 16.0, ink, &tip);
+        // 体力：用掉一些才显示
+        if self.me.breath < 0.995 {
+            let (bw, y) = (180.0, y0 - 42.0);
+            u.rect(w / 2.0 - bw / 2.0 - 2.0, y - 2.0, bw + 4.0, 10.0, 5.0, [0.05, 0.055, 0.065, 0.62]);
+            let c = if self.me.breath < 0.25 { [0.90, 0.34, 0.22, 1.0] } else { [0.62, 0.82, 0.42, 1.0] };
+            u.rect(w / 2.0 - bw / 2.0, y, bw * self.me.breath.max(0.0), 6.0, 3.0, c);
+        }
+        // 开场只给一行提示，不挡人物
+        if self.time < 25.0 && !self.help && !self.menu {
+            self.shadow_text(u, y0 - 66.0, 18.0, gold, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
+        }
+        if story {
+            self.journal(u);
+        } else {
+            self.trials(u);
+        }
+        // 能说话的人
+        if let Some(k) = self.facing().filter(|_| !self.menu && !self.paused) {
+            let s = format!("E　和{}说话", self.people.npcs[k].title);
+            self.shadow_text(u, h * 0.62, 18.0, gold, &s);
+        }
+        // 眼前物体
+        if !self.menu && self.me.held.is_none() {
+            if let Some(a) = self.aim(6.0) {
+                let v = match a.part {
+                    Some(p) => self.sim.describe(p),
+                    None => self.ground_info(a.at),
+                };
+                let mut lines = vec![];
+                for l in &v {
+                    lines.extend(wrap(u, l, 15.0, 300.0));
+                }
+                let bw = lines.iter().map(|l| u.width(l, 15.0)).fold(0.0, f32::max) + 28.0;
+                let (x, y) = (w - bw - 18.0, h / 2.0 - lines.len() as f32 * 11.5 - 10.0);
+                u.rect(x, y, bw, lines.len() as f32 * 23.0 + 18.0, 10.0, bg);
+                for (k, l) in lines.iter().enumerate() {
+                    u.label(x + 14.0, y + 9.0 + k as f32 * 23.0, 15.0, if k == 0 { gold } else { ink }, l);
+                }
+            }
+        }
+        // 发生了什么
+        for (k, t) in self.toasts.iter().rev().enumerate() {
+            let a = ((6.0 - t.age) / 1.0).min(1.0) * (1.0 - k as f32 * 0.13);
+            let s = if t.n > 1 { format!("{} ×{}", t.text, t.n) } else { t.text.clone() };
+            let tw = u.width(&s, 16.0);
+            let y = h - 128.0 - k as f32 * 30.0;
+            u.rect(18.0, y - 5.0, tw + 24.0, 27.0, 7.0, [0.05, 0.055, 0.065, 0.55 * a]);
+            u.label(30.0, y - 1.0, 16.0, [ink[0], ink[1], ink[2], a], &s);
+        }
+        let r = format!("{}　F1 帮助", self.stats);
+        let tw = u.width(&r, 13.0);
+        u.rect(w - tw - 38.0, 14.0, tw + 22.0, 25.0, 7.0, [0.05, 0.055, 0.065, 0.45]);
+        u.label(w - tw - 27.0, 18.0, 13.0, dim, &r);
+        if let Some((t, age)) = self.cheer.clone() {
+            let a = (age * 4.0).min(1.0) * (4.0 - age).min(1.0);
+            let tw = u.width(&t, 28.0);
+            u.rect(w / 2.0 - tw / 2.0 - 30.0, h * 0.18, tw + 60.0, 58.0, 12.0, [0.05, 0.055, 0.065, 0.78 * a]);
+            u.label(w / 2.0 - tw / 2.0, h * 0.18 + 14.0, 28.0, [gold[0], gold[1], gold[2], a], &t);
+        }
+        self.over(u, input);
+        if !self.notice.is_empty() {
+            let n = self.notice.clone();
+            self.shadow_text(u, h * 0.11, 18.0, gold, &n);
+        }
+        if !self.errors.is_empty() {
+            let n = self.errors.len().min(8);
+            u.rect(w / 2.0 - 380.0, 90.0, 760.0, 70.0 + n as f32 * 23.0, 12.0, [0.20, 0.05, 0.04, 0.92]);
+            u.label(w / 2.0 - 356.0, 104.0, 18.0, gold, "content 里的文件有错，当前使用内置内容。改好后按 F5");
+            for (k, e) in self.errors.iter().take(n).enumerate() {
+                u.label(w / 2.0 - 356.0, 138.0 + k as f32 * 23.0, 15.0, ink, e);
+            }
+        }
+    }
+    /// 实验清单
+    fn trials(&self, u: &mut Ui) {
+        let ink = [0.96, 0.95, 0.92, 1.0];
+        let dim = [0.78, 0.78, 0.75, 1.0];
+        let bg = [0.05, 0.055, 0.065, 0.62];
+        let gold = [0.98, 0.76, 0.36, 1.0];
+        let pg = self.sim.pg.clone();
+        let n = pg.defs("experiment").count();
+        let (px, py) = (18.0, 18.0);
+        u.rect(px, py, 226.0, 42.0 + n as f32 * 25.0, 10.0, bg);
+        u.label(px + 14.0, py + 10.0, 16.0, gold, &format!("实验　{} / {}", self.done.len(), n));
+        for (k, e) in pg.defs("experiment").enumerate() {
+            let y = py + 38.0 + k as f32 * 25.0;
+            let ok = self.done.contains(&e.name);
+            u.rect(px + 14.0, y + 4.0, 12.0, 12.0, 6.0, if ok { [0.45, 0.80, 0.42, 1.0] } else { [1.0, 1.0, 1.0, 0.22] });
+            u.label(px + 34.0, y, 15.0, if ok { dim } else { ink }, &e.title);
+        }
+        // 没做完的第一个实验给出做法
+        let next = pg.defs("experiment").find(|e| !self.done.contains(&e.name));
+        if let Some(e) = next {
+            let lines = wrap(u, e.str("hint"), 15.0, 198.0);
+            let y = py + 52.0 + n as f32 * 25.0;
+            u.rect(px, y, 226.0, 38.0 + lines.len() as f32 * 21.0, 10.0, bg);
+            u.label(px + 14.0, y + 9.0, 15.0, gold, &e.title);
+            for (k, l) in lines.iter().enumerate() {
+                u.label(px + 14.0, y + 31.0 + k as f32 * 21.0, 15.0, ink, l);
+            }
+        }
+    }
+    /// 盖在最上面的菜单
+    fn over(&mut self, u: &mut Ui, input: &Input) {
+        if self.veil > 0.0 {
+            u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.0, 0.0, 0.0, self.veil.min(1.0)]);
+        }
+        if self.paused {
+            self.pause_menu(u, input);
+        } else if self.map {
+            self.map_page(u, input);
+        } else if self.menu {
+            self.palette(u, input);
+        } else if self.help {
+            self.help_box(u);
+        } else if self.story.ending.is_some_and(|t| t > 9.0 && t < 900.0) {
+            self.finale(u);
+        }
+    }
+    /// 一列按钮，返回点中的是第几个
+    fn buttons(&self, u: &mut Ui, input: &Input, x: f32, y: f32, names: &[String]) -> Option<usize> {
+        let m = input.mouse / u.scale;
+        let mut pick = None;
+        for (i, n) in names.iter().enumerate() {
+            let y = y + i as f32 * 58.0;
+            let hot = m.x >= x && m.x < x + 300.0 && m.y >= y && m.y < y + 48.0;
+            u.rect(x, y, 300.0, 48.0, 9.0, if hot { [0.93, 0.70, 0.30, 0.96] } else { [0.05, 0.055, 0.065, 0.72] });
+            u.label(x + 22.0, y + 13.0, 20.0, if hot { [0.10, 0.08, 0.05, 1.0] } else { [0.96, 0.95, 0.92, 1.0] }, n);
+            if hot && input.lmb_down {
+                pick = Some(i);
+            }
+        }
+        pick
+    }
+    fn title(&mut self, u: &mut Ui, input: &Input) {
+        let (w, h) = (u.w(), u.h());
+        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.10]);
+        let x = w * 0.09;
+        u.label(x + 2.0, h * 0.17 + 3.0, 76.0, [0.0, 0.0, 0.0, 0.5], "灰湾岛");
+        u.label(x, h * 0.17, 76.0, [0.99, 0.95, 0.86, 1.0], "灰湾岛");
+        u.label(x + 4.0, h * 0.17 + 98.0, 19.0, [0.94, 0.92, 0.86, 1.0], "火会蔓延，水会结冰，酸能蚀铁。办法由你来想。");
+        let mut list: Vec<(&str, String)> = vec![];
+        if self.has_save() {
+            list.push(("go", "继续".into()));
+        }
+        list.push(("new", if self.new_ask > 0.0 { "会覆盖旧存档，再点确认".into() } else { "新游戏".into() }));
+        list.push(("lab", "物性实验场".into()));
+        list.push(("quit", "退出".into()));
+        let names: Vec<String> = list.iter().map(|l| l.1.clone()).collect();
+        if let Some(i) = self.buttons(u, input, x, h * 0.17 + 156.0, &names) {
+            match list[i].0 {
+                "go" => self.resume(),
+                "new" if self.has_save() && self.new_ask <= 0.0 => self.new_ask = 4.0,
+                "new" => self.start_new(),
+                "lab" => self.start_lab(),
+                _ => self.quit = true,
+            }
+        }
+        for (k, t) in self.toasts.iter().rev().enumerate() {
+            u.label(x, h - 60.0 - k as f32 * 26.0, 16.0, [1.0, 0.86, 0.6, 1.0], &t.text);
+        }
+        for (k, e) in self.errors.iter().take(6).enumerate() {
+            u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);
+        }
+        u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.stats);
+    }
+    fn pause_menu(&mut self, u: &mut Ui, input: &Input) {
+        let (w, h) = (u.w(), u.h());
+        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.45]);
+        let x = w / 2.0 - 150.0;
+        u.label(x, h * 0.24, 40.0, [0.99, 0.95, 0.86, 1.0], "暂停");
+        let names = ["继续", "操作说明", "回主菜单", "退出游戏"].map(String::from);
+        let island = self.mode == Mode::Island;
+        match self.buttons(u, input, x, h * 0.24 + 76.0, &names) {
+            Some(0) => self.paused = false,
+            Some(1) => (self.paused, self.help) = (false, true),
+            Some(2) => self.to_title(),
+            Some(3) => {
+                self.save_now();
+                self.quit = true;
+            }
+            _ => {}
+        }
+        if island {
+            u.label(x, h * 0.24 + 318.0, 15.0, [0.85, 0.84, 0.80, 1.0], "进度已自动保存");
+        }
+    }
+    /// 世界坐标在屏幕上的位置；背后的点给出 None
+    fn project(&self, u: &Ui, p: Vec3) -> Option<Vec2> {
+        let v = self.view();
+        let r = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = r.cross(v.dir);
+        let d = p - v.eye;
+        let z = d.dot(v.dir);
+        let k = u.h() / 2.0 / (v.fov.to_radians() / 2.0).tan();
+        (z > 0.2).then(|| vec2(u.w() / 2.0 + d.dot(r) / z * k, u.h() / 2.0 - d.dot(up) / z * k))
+    }
+    /// 头顶的气泡、感叹号，和任务地点的指引
+    fn signs(&self, u: &mut Ui) {
+        let gold = [0.98, 0.76, 0.36, 1.0];
+        let pg = self.sim.pg.clone();
+        for n in &self.people.npcs {
+            let far = n.pos.distance(self.me.pos);
+            if far > 45.0 {
+                continue;
+            }
+            let Some(p) = self.project(u, n.pos + Vec3::Y * (1.05 * n.size)) else { continue };
+            if let (Some((s, _)), true) = (&n.say, far < 25.0) {
+                let tw = u.width(s, 16.0);
+                u.rect(p.x - tw / 2.0 - 12.0, p.y - 34.0, tw + 24.0, 28.0, 8.0, [0.97, 0.95, 0.90, 0.94]);
+                u.label(p.x - tw / 2.0, p.y - 29.0, 16.0, [0.12, 0.10, 0.08, 1.0], s);
+            } else if self.story.wants(&self.sim, &n.name) {
+                u.rect(p.x - 13.0, p.y - 34.0, 26.0, 26.0, 13.0, [0.93, 0.62, 0.16, 0.95]);
+                u.label(p.x - 3.0, p.y - 31.0, 19.0, [0.10, 0.07, 0.03, 1.0], "!");
+            } else if far < 7.0 && !n.beast {
+                let tw = u.width(&n.title, 15.0);
+                u.label(p.x - tw / 2.0 + 1.0, p.y - 23.0, 15.0, [0.0, 0.0, 0.0, 0.6], &n.title);
+                u.label(p.x - tw / 2.0, p.y - 24.0, 15.0, [0.98, 0.96, 0.90, 0.95], &n.title);
+            }
+        }
+        let main = self.story.main_quest(&self.sim).map(|q| q.0);
+        let side = pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0 && self.story.stage(q) == Stage::Active);
+        for (q, c) in main.into_iter().map(|q| (q, gold)).chain(side.map(|q| (q, [0.62, 0.82, 0.95, 1.0]))) {
+            let Some(at) = self.story.target(&self.sim, &self.people, q) else { continue };
+            let d = vec2(at.x - self.me.pos.x, at.z - self.me.pos.z).length();
+            // 近处的人头顶已经有感叹号
+            if d < 5.0 || d < 45.0 && self.story.stage(q) == Stage::Open {
+                continue;
+            }
+            let (w, h) = (u.w(), u.h());
+            let f = self.me.dir();
+            let behind = (at - self.me.pos).dot(vec3(f.x, 0.0, f.z)) < 0.0;
+            let mut p = self.project(u, at).unwrap_or(vec2(w / 2.0, h));
+            if behind {
+                // 在身后：贴着屏幕左右边缘指过去
+                let s = (at - self.me.pos).dot(self.me.right());
+                p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.5);
+            }
+            p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
+            for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
+                u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
+            }
+            let s = format!("{:.0} 米", d);
+            let tw = u.width(&s, 14.0);
+            u.label(p.x - tw / 2.0 + 1.0, p.y + 13.0, 14.0, [0.0, 0.0, 0.0, 0.65], &s);
+            u.label(p.x - tw / 2.0, p.y + 12.0, 14.0, c, &s);
+        }
+    }
+    /// 左上角的任务
+    fn journal(&self, u: &mut Ui) {
+        let ink = [0.96, 0.95, 0.92, 1.0];
+        let dim = [0.78, 0.78, 0.75, 1.0];
+        let bg = [0.05, 0.055, 0.065, 0.62];
+        let gold = [0.98, 0.76, 0.36, 1.0];
+        let pg = self.sim.pg.clone();
+        let mut y = 18.0;
+        let name = |n: &str| pg.def("npc", n).map_or(String::new(), |d| d.title.clone());
+        let main = self.story.main_quest(&self.sim);
+        let text = match &main {
+            Some((q, Stage::Active)) => q.str("hint").to_string(),
+            Some((q, _)) => format!("去找{}聊聊。", name(q.str("who"))),
+            None => "灯塔亮了。东北角的沙堤通往北岸，那边还有桦林、雪山、沙漠和沼泽。".into(),
+        };
+        let title = main.map_or("尾声".to_string(), |m| m.0.title.clone());
+        let lines = wrap(u, &text, 16.0, 262.0);
+        let hh = 48.0 + lines.len() as f32 * 23.0;
+        u.rect(18.0, y, 290.0, hh, 10.0, bg);
+        u.label(32.0, y + 11.0, 18.0, gold, &title);
+        for (k, l) in lines.iter().enumerate() {
+            u.label(32.0, y + 39.0 + k as f32 * 23.0, 16.0, ink, l);
+        }
+        y += hh + 8.0;
+        for q in pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0 && self.story.stage(q) == Stage::Active) {
+            let lines = wrap(u, q.str("hint"), 14.0, 262.0);
+            let hh = 38.0 + lines.len() as f32 * 20.0;
+            u.rect(18.0, y, 290.0, hh, 10.0, bg);
+            u.label(32.0, y + 9.0, 15.0, [0.62, 0.82, 0.95, 1.0], &q.title);
+            for (k, l) in lines.iter().enumerate() {
+                u.label(32.0, y + 31.0 + k as f32 * 20.0, 14.0, dim, l);
+            }
+            y += hh + 8.0;
+        }
+        let t = self.sim.hour;
+        let s = format!("{:02}:{:02}　{}", t as u32, (t.fract() * 60.0) as u32, self.sim.sky.sky.title());
+        u.label(33.0, y + 5.0, 15.0, [0.0, 0.0, 0.0, 0.6], &s);
+        u.label(32.0, y + 4.0, 15.0, ink, &s);
+    }
+    fn dialogue(&self, u: &mut Ui) {
+        let Some(t) = &self.story.talk else { return };
+        let (w, h) = (u.w(), u.h());
+        let bw = 760.0f32.min(w - 60.0);
+        let (x, y) = (w / 2.0 - bw / 2.0, h - 190.0);
+        u.rect(x, y, bw, 142.0, 14.0, [0.05, 0.055, 0.065, 0.86]);
+        u.label(x + 28.0, y + 18.0, 20.0, [0.98, 0.76, 0.36, 1.0], &self.people.npcs[t.npc].title);
+        let n = (t.age * 28.0) as usize;
+        let mut left = n;
+        for (k, l) in wrap(u, &t.lines[t.at], 20.0, bw - 56.0).iter().enumerate() {
+            let part: String = l.chars().take(left).collect();
+            left = left.saturating_sub(l.chars().count());
+            u.label(x + 28.0, y + 52.0 + k as f32 * 29.0, 20.0, [0.96, 0.95, 0.92, 1.0], &part);
+        }
+        if n >= t.lines[t.at].chars().count() {
+            u.label(x + bw - 90.0, y + 112.0, 15.0, [0.78, 0.78, 0.75, 1.0], "E 继续");
+        }
+    }
+    fn finale(&self, u: &mut Ui) {
+        let (w, h) = (u.w(), u.h());
+        let t = self.story.ending.unwrap_or(0.0) - 9.0;
+        let a = (t * 0.8).min(1.0);
+        u.rect(0.0, 0.0, w, h, 0.0, [0.01, 0.02, 0.04, 0.38 * a]);
+        let sides = self.sim.pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0);
+        let (all, got) = sides.fold((0, 0), |n, q| (n.0 + 1, n.1 + (self.story.stage(q) == Stage::Done) as u32));
+        let rows = [
+            (46.0, "灯塔又亮了".to_string()),
+            (19.0, "那条船绕过礁石，慢慢驶进了灰湾。".to_string()),
+            (19.0, "船头站着的人，正朝着光挥手。".to_string()),
+            (16.0, format!("用时 {:.0} 分钟　支线 {got} / {all}", self.story.played / 60.0)),
+            (16.0, "按 E 留在岛上。“放置”已经解锁，按 7 使用，Tab 选物体。".to_string()),
+        ];
+        let mut y = h * 0.09;
+        for (k, (px, s)) in rows.iter().enumerate() {
+            let a = ((t - k as f32 * 0.7) * 1.2).clamp(0.0, 1.0);
+            let tw = u.width(s, *px);
+            let c = if k == 0 { [0.99, 0.85, 0.55, a] } else { [0.96, 0.95, 0.92, a] };
+            u.label(w / 2.0 - tw / 2.0, y, *px, c, s);
+            y += px * 1.9 + if k == 0 || k == 2 { 22.0 } else { 0.0 };
+        }
+    }
+    fn shadow_text(&self, u: &mut Ui, y: f32, px: f32, c: [f32; 4], s: &str) {
+        let tw = u.width(s, px);
+        let x = u.w() / 2.0 - tw / 2.0;
+        u.rect(x - 12.0, y - 4.0, tw + 24.0, px + 11.0, 7.0, [0.05, 0.055, 0.065, 0.5]);
+        u.label(x, y, px, c, s);
+    }
+    fn ground_info(&self, at: Vec3) -> Vec<String> {
+        let f = &self.sim.field;
+        let lib = self.sim.lib();
+        let Some(c) = self.sim.field.cell(at.x, at.z) else { return vec![] };
+        if f.depth(c) > 0.004 {
+            let t = f.main_liquid(c).map_or("液体", |m| lib.get(m).title.as_str());
+            let mut v = vec![t.to_string(), format!("{:.0} ℃　深 {:.0} cm", f.t[c], f.depth(c) * 100.0)];
+            if f.ice[c] > 0.003 {
+                v.push(format!("冰层 {:.0} cm", (f.ice[c] * 100.0).max(1.0)));
+            }
+            return v;
+        }
+        let kind = if f.soot[c] > 0.5 { "焦土" } else if f.air[c] < -2.0 { "雪地" } else if f.grass[c] > 0.4 { "草地" } else { "泥土" };
+        let mut v = vec![kind.to_string(), format!("{:.0} ℃", f.t[c])];
+        if f.fire[c] > 0.0 {
+            v.push("燃烧中".into());
+        } else if f.damp[c] > 0.2 {
+            v.push("潮湿".into());
+        }
+        v
+    }
+    fn palette(&mut self, u: &mut Ui, input: &Input) {
+        let (cols, cw, ch) = (6usize, 150.0, 44.0);
+        let n = self.placeable.len();
+        let rows = n.div_ceil(cols);
+        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 74.0);
+        let (x0, y0) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 20.0);
+        u.rect(x0, y0, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
+        u.label(x0 + 20.0, y0 + 16.0, 20.0, [0.98, 0.76, 0.36, 1.0], "选一个物体放进世界");
+        let m = input.mouse / u.scale;
+        let mut pick = None;
+        for (i, (_, t)) in self.placeable.iter().enumerate() {
+            let (x, y) = (x0 + 16.0 + (i % cols) as f32 * cw, y0 + 56.0 + (i / cols) as f32 * ch);
+            let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + ch;
+            let c = if hot {
+                [0.93, 0.70, 0.30, 0.95]
+            } else if i == self.place {
+                [1.0, 1.0, 1.0, 0.24]
+            } else {
+                [1.0, 1.0, 1.0, 0.08]
+            };
+            u.rect(x + 3.0, y + 3.0, cw - 6.0, ch - 6.0, 7.0, c);
+            let tw = u.width(t, 16.0);
+            u.label(x + cw / 2.0 - tw / 2.0, y + 12.0, 16.0, if hot { [0.1, 0.08, 0.05, 1.0] } else { [0.96, 0.95, 0.92, 1.0] }, t);
+            if hot && input.lmb_down {
+                pick = Some(i);
+            }
+        }
+        if let Some(i) = pick {
+            self.place = i;
+            self.me.tool = 6;
+            self.menu = false;
+        }
+    }
+    fn help_box(&self, u: &mut Ui) {
+        let rows = [
+            ("W A S D", "走动，Shift 跑，空格跳，面朝陡壁按住空格往上爬"),
+            ("鼠标", "转镜头，左键使用工具"),
+            ("方向键", "不用鼠标也能转镜头"),
+            ("-  =", "调鼠标灵敏度"),
+            ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
+            ("E", "和人说话，拿起东西，或从锅里取出一份"),
+            ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),
+            ("M", "看地图，回到走到过的路碑"),
+            ("Tab", "打开物体清单"),
+            ("V", "切换背后视角和第一人称"),
+            ("Q", "慢动作"),
+            ("T", "时间往后三小时（实验场）"),
+            ("R 按两次", "复原实验场"),
+            ("F5", "重新载入 content 文件夹（实验场）"),
+            ("F3  F11", "换画质，全屏"),
+            ("Esc", "暂停，也能回主菜单"),
+        ];
+        let (bw, bh) = (600.0, rows.len() as f32 * 29.0 + 118.0);
+        let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
+        u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
+        u.label(x + 28.0, y + 20.0, 24.0, [0.98, 0.76, 0.36, 1.0], "操作");
+        for (k, (a, b)) in rows.iter().enumerate() {
+            let yy = y + 64.0 + k as f32 * 29.0;
+            u.label(x + 28.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
+            u.label(x + 150.0, yy, 16.0, [0.96, 0.95, 0.92, 1.0], b);
+        }
+        u.label(x + 28.0, y + bh - 38.0, 16.0, [0.78, 0.78, 0.75, 1.0], "按 F1 关闭");
+    }
+}
+pub(crate) fn wrap(u: &mut Ui, s: &str, px: f32, max: f32) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut w = 0.0;
+    for c in s.chars() {
+        let cw = u.width(c.encode_utf8(&mut [0; 4]), px);
+        // 行首不留标点
+        if w + cw > max && !"，。、：；）".contains(c) {
+            out.push(String::new());
+            w = 0.0;
+            if c == '　' {
+                continue;
+            }
+        }
+        out.last_mut().unwrap().push(c);
+        w += cw;
+    }
+    out
+}

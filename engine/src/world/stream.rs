@@ -1,0 +1,790 @@
+//! 分区加载：物理世界只有玩家周围一圈。窗口跟着玩家走，离开的区块收起来，新来的区块放出来。
+//! 没被动过的东西直接丢掉，回来时照原样重摆；动过的连同温度、裂缝、位置一起收好。
+//!
+//! - 地表：13×13 个区块（208 米见方）实时计算
+//! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use rapier3d::parry::utils::Array2;
+use rapier3d::prelude::*;
+
+use crate::base::math::*;
+use crate::content::geom::Shape as Geo;
+use crate::content::lang::{Built, Placement, Prim};
+use crate::world::field::*;
+use crate::world::sim::*;
+use crate::world::store;
+use crate::world::terrain::{tile_of, Plant, Terrain, Tid, FORMS};
+
+/// 真实物体、真实草木离中心最多几个区块
+const NEAR: i32 = 5;
+const GREEN: i32 = 3;
+const HALF_TILES: i32 = TILES as i32 / 2;
+
+/// 只画不算的东西
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ghost {
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub size: Vec3,
+    /// 0 盒 1 圆柱 2 球
+    pub kind: u8,
+    pub taper: f32,
+    pub color: [f32; 3],
+    pub look: u32,
+    pub char: f32,
+    pub soft: bool,
+}
+/// 收起来的一组物体
+pub(crate) struct Nap {
+    pub blob: Vec<u8>,
+    pub ghosts: Vec<Ghost>,
+}
+/// 一种长相的植物：怎么造，近看和远看怎么画
+struct Form {
+    built: Built,
+    near: Vec<Ghost>,
+    far: Vec<Ghost>,
+}
+/// 动过的摆放、收起来的物体、变过的地表
+pub(crate) type Snapshot = (HashSet<u64>, Vec<(Tid, Vec<u8>, Vec<Ghost>)>, Vec<(Tid, Patch)>);
+pub struct Stream {
+    /// 每个新建的世界都不同，画面据此决定要不要全部重画
+    pub uid: u32,
+    pub terrain: Arc<Terrain>,
+    /// 只有地形，不放任何物体
+    pub(crate) bare: bool,
+
+    forms: Vec<(String, Vec<Form>)>,
+    placed: Vec<(u64, Placement)>,
+    plan: HashMap<Tid, Vec<usize>>,
+    centre: Option<Tid>,
+    live: HashSet<Tid>,
+    green: HashSet<Tid>,
+    /// 等着放出来的区块；true 表示草木
+    queue: Vec<(Tid, bool)>,
+    /// 摆放编号对应现在的哪个物体
+    src: HashMap<u64, usize>,
+    /// 动过的摆放，不再照原样重摆
+    pub(crate) gone: HashSet<u64>,
+    pub(crate) asleep: HashMap<Tid, Vec<Nap>>,
+    pub(crate) patches: HashMap<Tid, Patch>,
+    grounds: HashMap<Tid, ColliderHandle>,
+    pub(crate) dug: HashSet<Tid>,
+    ice: HashMap<Tid, Vec<ColliderHandle>>,
+    iced: HashSet<u32>,
+    thaw: HashSet<Tid>,
+    /// 每个区块的画面版本，变了就要重画远处的样子
+    pub rev: HashMap<Tid, u32>,
+    pub revs: u32,
+    /// 地表变过、需要更新远景的区块
+    pub faded: Vec<Tid>,
+}
+fn plant_id(c: Tid, k: usize) -> u64 {
+    1 << 63 | ((c.0 + 4096) as u64) << 32 | ((c.1 + 4096) as u64) << 8 | k as u64
+}
+fn place_id(p: &Placement, used: &mut HashSet<u64>) -> u64 {
+    let b = p.asset.bytes().chain(p.pos[0].to_le_bytes()).chain(p.pos[1].to_le_bytes()).chain(p.z.to_le_bytes());
+    let mut h = b.fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) >> 1;
+    while !used.insert(h) {
+        h += 1;
+    }
+    h
+}
+fn ring(a: Tid, b: Tid) -> i32 {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs())
+}
+
+impl Stream {
+    pub(crate) fn new(terrain: Arc<Terrain>) -> Stream {
+        static IDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        Stream {
+            uid: IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            terrain,
+            bare: true,
+
+            forms: vec![],
+            placed: vec![],
+            plan: HashMap::new(),
+            centre: None,
+            live: HashSet::new(),
+            green: HashSet::new(),
+            queue: vec![],
+            src: HashMap::new(),
+            gone: HashSet::new(),
+            asleep: HashMap::new(),
+            patches: HashMap::new(),
+            grounds: HashMap::new(),
+            dug: HashSet::new(),
+            ice: HashMap::new(),
+            iced: HashSet::new(),
+            thaw: HashSet::new(),
+            rev: HashMap::new(),
+            revs: 0,
+            faded: vec![],
+        }
+    }
+    fn mark(&mut self, c: Tid) {
+        *self.rev.entry(c).or_insert(0) += 1;
+        self.revs += 1;
+    }
+    /// 世界上某处的原样被改过之后留下的记录
+    fn patched(&self, p: Vec3) -> Option<&Vec<f32>> {
+        let c = tile_of(p.x, p.z);
+        let k = |v: f32, c: i32| (v / CELL - (c * T as i32) as f32) as usize;
+        let k = (k(p.z, c.1) * T + k(p.x, c.0)) as u16;
+        let v = self.patches.get(&c)?;
+        v.binary_search_by_key(&k, |x| x.0).ok().map(|i| &v[i].1)
+    }
+}
+impl Sim {
+    /// 当地气温
+    pub fn air(&self, p: Vec3) -> f32 {
+        self.field.cell(p.x, p.z).map_or(AMBIENT, |c| self.field.air[c])
+    }
+    /// 地面高度，世界上任何地方都能问
+    pub fn ground(&self, x: f32, z: f32) -> f32 {
+        if self.field.cell(x, z).is_some() {
+            return self.field.ground(x, z);
+        }
+        match self.stream.patched(vec3(x, 0.0, z)) {
+            Some(v) => v[0],
+            None => self.stream.terrain.at(x, z).h,
+        }
+    }
+    /// 脚下这片土地的原样
+    pub fn terrain(&self) -> Arc<Terrain> {
+        self.stream.terrain.clone()
+    }
+    /// 这里原本的地形和地貌
+    pub fn wild_spot(&self, p: Vec2) -> crate::world::terrain::Spot {
+        self.stream.terrain.at(p.x, p.y)
+    }
+    /// 不深的地方，地面有多高；只看地形，不管上面放了什么
+    pub fn wade(&self, p: Vec2) -> Option<f32> {
+        let h = self.ground(p.x, p.y);
+        let deep = match self.field.cell(p.x, p.y) {
+            Some(c) => if self.field.ice[c] > 0.08 { 0.0 } else { self.field.depth(c) },
+            None => {
+                let s = self.stream.terrain.at(p.x, p.y);
+                if s.zone[0] > 0.5 { 0.0 } else { (s.h + s.water - h).max(-h) }
+            }
+        };
+        (deep < 0.45 && p.x.abs().max(p.y.abs()) < self.field.bound - 3.0).then_some(h)
+    }
+    /// 动物能不能踩这里：近处连同摆着的东西一起看，远处只看地形
+    pub fn pace(&mut self, p: Vec2) -> Option<f32> {
+        match self.field.cell(p.x, p.y) {
+            Some(c) if self.awake_at(p) => self.stand(c),
+            _ => self.wade(p),
+        }
+    }
+    /// 这里的物体现在是不是真的在算
+    pub fn awake_at(&self, p: Vec2) -> bool {
+        self.stream.live.contains(&tile_of(p.x, p.y))
+    }
+    /// 把内容里的场景排进各个区块，并准备好会自然生长的植物
+    pub(crate) fn furnish(&mut self, name: &str) {
+        let pg = self.pg.clone();
+        let mut used = HashSet::new();
+        for p in pg.scene(name).unwrap_or_default() {
+            let c = tile_of(p.pos[0], p.pos[1]);
+            self.stream.plan.entry(c).or_default().push(self.stream.placed.len());
+            self.stream.placed.push((place_id(&p, &mut used), p));
+        }
+        let grow = self.stream.terrain.land.as_ref().map_or(vec![], |l| l.grow.clone());
+        for (k, g) in grow.iter().enumerate() {
+            let forms = (0..FORMS).filter_map(|f| {
+                let built = pg.build(&g.asset, 1 + (k * 31 + f * 7) as u32).ok()?;
+                let near = self.ghosts_of(&built, Pose::IDENTITY);
+                let far = simple(&near);
+                Some(Form { built, near, far })
+            });
+            let forms: Vec<Form> = forms.collect();
+            self.stream.forms.push((g.asset.clone(), forms));
+        }
+        self.stream.bare = false;
+    }
+    fn ghosts_of(&self, b: &Built, root: Pose) -> Vec<Ghost> {
+        let lib = self.lib();
+        b.parts
+            .iter()
+            .filter(|p| p.fill.is_none())
+            .map(|p| {
+                let at = root * Pose::from_parts(p.pos, p.rot);
+                let m = lib.get(p.mat);
+                Ghost {
+                    pos: at.translation,
+                    rot: at.rotation,
+                    size: p.size,
+                    kind: match p.prim {
+                        Prim::Box => 0,
+                        Prim::Cyl => 1,
+                        Prim::Sph => 2,
+                    },
+                    taper: p.taper,
+                    color: p.color.unwrap_or(m.color),
+                    look: m.look as u32,
+                    char: 0.0,
+                    soft: m.soft,
+                }
+            })
+            .collect()
+    }
+    /// 一个区块里只画不算的东西。far 时用最简单的样子
+    pub fn ghosts(&self, c: Tid, far: bool, out: &mut Vec<Ghost>) {
+        let s = &self.stream;
+        if s.bare {
+            return;
+        }
+        if !s.green.contains(&c) {
+            for (k, p) in s.terrain.plants(c).iter().enumerate() {
+                let id = plant_id(c, k);
+                if s.gone.contains(&id) || s.src.contains_key(&id) {
+                    continue;
+                }
+                let Some(f) = s.forms.get(p.kind as usize).and_then(|f| f.1.get(p.form as usize)) else { continue };
+                let burnt = self.scorched(p.at);
+                let q = Quat::from_rotation_y(p.yaw);
+                for g in if far { &f.far } else { &f.near } {
+                    if burnt && g.soft {
+                        continue;
+                    }
+                    out.push(Ghost { pos: p.at + q * g.pos, rot: q * g.rot, char: if burnt { 0.9 } else { 0.0 }, ..*g });
+                }
+            }
+        }
+        if s.live.contains(&c) && !s.queue.contains(&(c, false)) {
+            return;
+        }
+        for (id, p) in s.plan.get(&c).into_iter().flatten().map(|i| &s.placed[*i]) {
+            if !s.gone.contains(id) && !s.src.contains_key(id) {
+                let y = s.terrain.at(p.pos[0], p.pos[1]).h.max(if self.sea { 0.0 } else { -99.0 }) + p.z;
+                out.extend(self.ghosts_of(&p.built, Pose::from_parts(vec3(p.pos[0], y, p.pos[1]), Quat::from_rotation_y(p.yaw))));
+            }
+        }
+        for n in s.asleep.get(&c).into_iter().flatten() {
+            out.extend(n.ghosts.iter().copied());
+        }
+    }
+    /// 这一带烧过
+    fn scorched(&self, p: Vec3) -> bool {
+        match self.field.cell(p.x, p.z) {
+            Some(i) => self.field.soot[i] > 0.5 || self.field.fire[i] > 0.0,
+            None => self.stream.patched(p).is_some_and(|v| v[6] > 0.5 || v[5] > 0.0),
+        }
+    }
+
+    // ───────────── 窗口移动 ─────────────
+    /// 每步开始时调用：必要时移动窗口，再放出一小批物体
+    pub(crate) fn follow(&mut self) {
+        let f = self.focus;
+        let c = tile_of(f.x, f.z);
+        let slack = TILE / 2.0;
+        let stay = self.stream.centre.is_some_and(|c| {
+            let (x, z) = (f.x - c.0 as f32 * TILE, f.z - c.1 as f32 * TILE);
+            x > -slack && z > -slack && x < TILE + slack && z < TILE + slack
+        });
+        if !stay {
+            self.recentre(c);
+        }
+        if !self.stream.queue.is_empty() {
+            // 平时一步只放一个区块；脚边的立刻放
+            let q = &mut self.stream.queue;
+            q.sort_by_key(|(t, green)| (ring(*t, c), *green));
+            let n = q.iter().take_while(|(t, _)| ring(*t, c) <= 1).count().max(1);
+            for (t, green) in self.stream.queue.drain(..n).collect::<Vec<_>>() {
+                self.wake_tile(t, green);
+            }
+        } else if self.ticks % 60 == 30 {
+            self.sweep();
+        }
+        if !self.stream.dug.is_empty() {
+            self.resurface();
+        }
+    }
+    /// 物体清单刚准备好：下次移动窗口时重新排队
+    pub(crate) fn stream_reset(&mut self) {
+        self.stream.centre = None;
+    }
+    /// 立刻把玩家周围全部准备好（开局、读档、传送）
+    pub fn arrive(&mut self, focus: Vec3) {
+        self.focus = focus;
+        self.recentre(tile_of(focus.x, focus.z));
+        let c = self.stream.centre.unwrap();
+        let mut q = std::mem::take(&mut self.stream.queue);
+        q.sort_by_key(|(t, green)| (ring(*t, c), *green, *t));
+        for (t, green) in q {
+            self.wake_tile(t, green);
+        }
+        self.resurface();
+    }
+    pub(crate) fn recentre(&mut self, c: Tid) {
+        let first = self.stream.centre.is_none();
+        if self.stream.centre == Some(c) {
+            return;
+        }
+        self.stream.centre = Some(c);
+        let corner = (c.0 - HALF_TILES, c.1 - HALF_TILES);
+        // 先收起要离开的东西，那时脚下的地还在
+        self.stream.live.retain(|t| ring(*t, c) <= NEAR);
+        self.stream.green.retain(|t| ring(*t, c) <= GREEN);
+        self.stream.queue.retain(|(t, green)| ring(*t, c) <= if *green { GREEN } else { NEAR });
+        self.sweep();
+        let terrain = self.stream.terrain.clone();
+        let old: Vec<Tid> = if first && self.stream.grounds.is_empty() { vec![] } else { self.field.tiles().collect() };
+        let stays = |t: &Tid| ring(*t, c) <= HALF_TILES;
+        for t in old.iter().filter(|t| !stays(t)) {
+            let p = self.field.patch(&terrain, *t);
+            let had = self.stream.patches.remove(t).is_some();
+            if !p.is_empty() {
+                self.stream.patches.insert(*t, p);
+                self.stream.faded.push(*t);
+            } else if had {
+                self.stream.faded.push(*t);
+            }
+            self.stream.mark(*t);
+            for h in self.stream.ice.remove(t).into_iter().flatten() {
+                self.phys.remove_collider(h);
+            }
+        }
+        self.stream.iced.retain(|g| {
+            let t = ((((g & 0xffff) as i32) - 4096).div_euclid(T as i32), (((g >> 16) as i32) - 4096).div_euclid(T as i32));
+            ring(t, c) <= HALF_TILES
+        });
+        self.field.shift(corner);
+        for t in self.field.tiles().filter(|t| !old.contains(t)).collect::<Vec<_>>() {
+            self.field.load(&terrain, t, self.stream.patches.get(&t));
+            for i in self.field.cells(t).filter(|i| self.field.ice[*i] >= ICE_HOLD) {
+                self.stream.iced.insert(self.field.global(i));
+                self.stream.thaw.insert(t);
+            }
+        }
+        self.cold_snap = self.field.air.iter().any(|a| (a - AMBIENT).abs() > 1.0);
+        self.nav.reset(self.field.at);
+        // 地面碰撞体要用到右边和下边的邻居，所以最外一排没有
+        let solid = |t: Tid| t.0 >= corner.0 && t.1 >= corner.1 && t.0 < corner.0 + TILES as i32 - 1 && t.1 < corner.1 + TILES as i32 - 1;
+        let drop: Vec<Tid> = self.stream.grounds.keys().copied().filter(|t| !solid(*t)).collect();
+        for t in drop {
+            let h = self.stream.grounds.remove(&t).unwrap();
+            self.phys.remove_collider(h);
+        }
+        for t in self.field.tiles().filter(|t| solid(*t)).collect::<Vec<_>>() {
+            if !self.stream.grounds.contains_key(&t) {
+                self.lay(t);
+            }
+        }
+        self.freeze_over();
+        if !self.stream.bare {
+            for t in self.field.tiles().collect::<Vec<_>>() {
+                if ring(t, c) <= NEAR && self.stream.live.insert(t) {
+                    self.stream.queue.push((t, false));
+                }
+                if ring(t, c) <= GREEN && !self.stream.green.contains(&t) && !self.stream.queue.contains(&(t, true)) {
+                    self.stream.queue.push((t, true));
+                }
+            }
+        }
+        let r = HALF_TILES + 2;
+        terrain.ask((-r..=r).flat_map(|z| (-r..=r).map(move |x| (c.0 + x, c.1 + z))).filter(|t| ring(*t, c) > HALF_TILES));
+    }
+    /// 一个区块的地面碰撞体
+    fn lay(&mut self, t: Tid) {
+        let o = self.field.corner();
+        let a = ((t.1 - o.1) as usize * N + (t.0 - o.0) as usize) * T;
+        let hs = Array2::new(T + 1, T + 1, (0..=T).flat_map(|x| (0..=T).map(move |z| (x, z))).map(|(x, z)| self.field.h[a + z * N + x]).collect());
+        let at = vec3((t.0 as f32 + 0.5) * TILE, 0.0, (t.1 as f32 + 0.5) * TILE);
+        let c = ColliderBuilder::heightfield(hs, vec3(TILE, 1.0, TILE))
+            .translation(at)
+            .friction(0.8)
+            .collision_groups(groups(G_TERRAIN, u32::MAX))
+            .user_data(u128::MAX);
+        let h = self.phys.insert_collider(c, None);
+        if let Some(old) = self.stream.grounds.insert(t, h) {
+            self.phys.remove_collider(old);
+        }
+    }
+    /// 地形被挖过、炸过之后更新碰撞体
+    fn resurface(&mut self) {
+        let dug = std::mem::take(&mut self.stream.dug);
+        let mut all = HashSet::new();
+        for t in dug {
+            // 边上的点和左边、上边的邻居共用
+            all.extend([t, (t.0 - 1, t.1), (t.0, t.1 - 1), (t.0 - 1, t.1 - 1)]);
+        }
+        let mut all: Vec<Tid> = all.into_iter().filter(|t| self.stream.grounds.contains_key(t)).collect();
+        all.sort_unstable();
+        all.into_iter().for_each(|t| self.lay(t));
+    }
+    /// 改变地面高度：dh 为中心处的变化（米，挖为负），返回挖走的体积（立方米）
+    pub fn reshape(&mut self, at: Vec3, r: f32, dh: f32) -> f32 {
+        let terrain = self.stream.terrain.clone();
+        let mut vol = 0.0;
+        for i in self.field.around(vec2(at.x, at.z), r) {
+            let p = self.field.pos(i);
+            let k = 1.0 - (p.distance(vec2(at.x, at.z)) / r).powi(2);
+            let raw = terrain.at(p.x, p.y).h;
+            // 一处最多挖下去、堆上来几米，免得挖穿世界
+            let to = (self.field.h[i] + dh * k).clamp(raw - 4.0, raw + 3.0);
+            vol += (self.field.h[i] - to) * AREA;
+            self.field.h[i] = to;
+            if dh < 0.0 {
+                self.field.grass[i] *= 1.0 - k.min(1.0);
+            }
+            self.field.wake(i);
+            self.stream.dug.insert(tile_of(p.x, p.y));
+        }
+        let (a, b) = (at - Vec3::splat(r + 0.5), at + Vec3::splat(r + 0.5));
+        self.nav.touch(a, b, self.ticks as u32 + 2);
+        self.wake_box(a - Vec3::Y, b + Vec3::Y * 2.0);
+        vol
+    }
+
+    // ───────────── 冰面 ─────────────
+    /// 冻住的水面生成可以站立的碰撞体，相邻的格子并成长条
+    pub(crate) fn sync_ice(&mut self) {
+        let mut born = 0;
+        for i in self.field.live() {
+            let (hold, g) = (self.field.ice[i] >= ICE_HOLD, self.field.global(i));
+            if hold == self.stream.iced.contains(&g) {
+                continue;
+            }
+            let q = self.field.pos(i);
+            self.nav.touch(vec3(q.x, 0.0, q.y), vec3(q.x, 0.0, q.y), self.ticks as u32 + 2);
+            self.stream.thaw.insert(tile_of(q.x, q.y));
+            if hold {
+                self.stream.iced.insert(g);
+                born += 1;
+            } else {
+                self.stream.iced.remove(&g);
+                let y = self.field.h[i];
+                self.wake_box(vec3(q.x - 0.5, y - 2.0, q.y - 0.5), vec3(q.x + 0.5, y + 6.0, q.y + 0.5));
+            }
+        }
+        self.frost += born;
+        if born > 0 && self.frost >= 6 {
+            self.event("freeze");
+        }
+        self.freeze_over();
+    }
+    fn freeze_over(&mut self) {
+        let mut list: Vec<Tid> = self.stream.thaw.drain().collect();
+        list.sort_unstable();
+        for t in list {
+            for h in self.stream.ice.remove(&t).into_iter().flatten() {
+                self.phys.remove_collider(h);
+            }
+            if !self.field.has(t) {
+                continue;
+            }
+            let cells: Vec<usize> = self.field.cells(t).collect();
+            let top = |i: usize| self.field.h[i] + self.field.depth(i);
+            let mut made = vec![];
+            for row in cells.chunks(T) {
+                let mut k = 0;
+                while k < T {
+                    let a = k;
+                    while k < T && self.field.ice[row[k]] >= ICE_HOLD && (top(row[k]) - top(row[a])).abs() < 0.01 {
+                        k += 1;
+                    }
+                    if k == a {
+                        k += 1;
+                        continue;
+                    }
+                    let (p, q) = (self.field.pos(row[a]), self.field.pos(row[k - 1]));
+                    let c = ColliderBuilder::cuboid((k - a) as f32 * CELL / 2.0, 0.05, CELL / 2.0)
+                        .translation(vec3((p.x + q.x) / 2.0, top(row[a]) - 0.05, p.y))
+                        .friction(0.06)
+                        .collision_groups(groups(G_TERRAIN, u32::MAX))
+                        .user_data(u128::MAX);
+                    made.push(c);
+                }
+            }
+            let made = made.into_iter().map(|c| self.phys.insert_collider(c, None)).collect();
+            self.stream.ice.insert(t, made);
+        }
+    }
+
+    // ───────────── 收起和放出 ─────────────
+    fn wake_tile(&mut self, t: Tid, green: bool) {
+        if green {
+            if !self.stream.green.insert(t) {
+                return;
+            }
+            let terrain = self.stream.terrain.clone();
+            for (k, p) in terrain.plants(t).iter().enumerate() {
+                self.plant(plant_id(t, k), p);
+            }
+        } else {
+            for i in self.stream.plan.get(&t).cloned().unwrap_or_default() {
+                let (id, p) = self.stream.placed[i].clone();
+                if self.stream.gone.contains(&id) || self.stream.src.contains_key(&id) {
+                    continue;
+                }
+                let at = self.rest(&p.built, vec2(p.pos[0], p.pos[1]), p.yaw, p.z);
+                let e = self.spawn_at(&p.asset, &p.built, at);
+                self.settle(e, id);
+            }
+            for n in self.stream.asleep.remove(&t).unwrap_or_default() {
+                store::thaw(self, n.blob);
+            }
+        }
+        self.stream.mark(t);
+        self.rebuild();
+    }
+    fn plant(&mut self, id: u64, p: &Plant) {
+        if self.stream.gone.contains(&id) || self.stream.src.contains_key(&id) {
+            return;
+        }
+        let Some(f) = self.stream.forms.get(p.kind as usize) else { return };
+        let (name, Some(built)) = (f.0.clone(), f.1.get(p.form as usize).map(|f| f.built.clone())) else { return };
+        let burnt = self.scorched(p.at);
+        let y = self.field.ground(p.at.x, p.at.z);
+        let e = self.spawn_at(&name, &built, Pose::from_parts(vec3(p.at.x, y, p.at.z), Quat::from_rotation_y(p.yaw)));
+        self.settle(e, id);
+        if burnt {
+            // 火从远处烧过来过：只剩焦黑的树干
+            for i in self.ents[e].parts.clone() {
+                if self.pg.lib.get(self.parts[i].mat).soft {
+                    self.remove(i);
+                } else {
+                    self.parts[i].char = 0.9;
+                }
+            }
+        }
+    }
+    /// 记住这件东西是照哪条摆放来的，刚摆好时是什么样
+    fn settle(&mut self, e: usize, id: u64) {
+        self.stream.src.insert(id, e);
+        let parts = self.ents[e].parts.clone();
+        self.ents[e].src = Some(id);
+        self.ents[e].was = parts.iter().map(|i| (self.pos(*i), self.parts[*i].bonds.len())).collect();
+        // 刚摆出来时会轻轻落稳，这一下不算磕碰
+        self.ents[e].born = self.ticks;
+    }
+    /// 和刚摆好时一样，没有必要记住
+    fn pristine(&self, e: usize) -> bool {
+        let x = &self.ents[e];
+        x.src.is_some()
+            && x.parts.iter().zip(&x.was).all(|(i, (at, bonds))| {
+                let p = &self.parts[*i];
+                p.alive
+                    && p.ent == e
+                    && !p.burning
+                    && p.char < 0.01
+                    && p.hp >= p.hp0 * 0.999
+                    && p.bonds.len() == *bonds
+                    && (p.mass - p.mass0).abs() < p.mass0 * 0.01
+                    && p.mix.as_ref().is_none_or(|m| m.items.len() <= 1 && (m.mass().max(0.001) - p.mass0).abs() < 0.5)
+                    && p.power <= 0.0
+                    && self.pos(*i).distance(*at) < 0.06
+            })
+    }
+    fn home(&self, id: u64) -> Tid {
+        if id >> 63 == 1 {
+            return ((id >> 32 & 0x7fffffff) as i32 - 4096, (id >> 8 & 0xffffff) as i32 - 4096);
+        }
+        self.stream.placed.iter().find(|p| p.0 == id).map_or((0, 0), |p| tile_of(p.1.pos[0], p.1.pos[1]))
+    }
+    /// 把跑到加载范围外的东西收起来
+    fn sweep(&mut self) {
+        let mut off: Vec<(u64, usize, Tid)> = self.stream.src.iter().map(|(id, e)| (*id, *e, self.home(*id))).collect();
+        off.sort_unstable();
+        let mut fresh = HashSet::new();
+        for (id, e, t) in off {
+            let near = if id >> 63 == 1 { self.stream.green.contains(&t) } else { self.stream.live.contains(&t) };
+            let same = self.pristine(e);
+            if same && !near {
+                let mut hs: Vec<RigidBodyHandle> = self.ents[e].parts.iter().map(|i| self.parts[*i].body).collect();
+                hs.dedup();
+                self.vanish(&hs);
+                self.stream.src.remove(&id);
+                self.ents[e].src = None;
+                self.stream.mark(t);
+            } else if same {
+                fresh.insert(e);
+            } else if !near && !self.stream.live.contains(&t) {
+                self.stream.src.remove(&id);
+                self.stream.gone.insert(id);
+                self.ents[e].src = None;
+            }
+        }
+        // 剩下的按现在的位置决定去留
+        let held = self.held;
+        let away: HashSet<RigidBodyHandle> = self
+            .body_parts()
+            .filter(|(h, ps)| Some(**h) != held && !ps.is_empty() && !ps.iter().any(|i| fresh.contains(&self.parts[*i].ent)))
+            .filter(|(h, _)| self.phys.bodies.get(**h).is_some_and(|b| !self.stream.live.contains(&tile_of(b.translation().x, b.translation().z))))
+            .map(|(h, _)| *h)
+            .collect();
+        if away.is_empty() || self.stream.bare {
+            return;
+        }
+        for (t, ids) in self.bundles(&away) {
+            let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).collect();
+            let blob = store::freeze(self, &ids);
+            let mut hs: Vec<RigidBodyHandle> = ids.iter().map(|i| self.parts[*i].body).collect();
+            hs.sort_by_key(|h| h.into_raw_parts());
+            hs.dedup();
+            for i in &ids {
+                if let Some(id) = self.ents[self.parts[*i].ent].src.take() {
+                    self.stream.src.remove(&id);
+                    self.stream.gone.insert(id);
+                }
+            }
+            self.vanish(&hs);
+            self.stream.asleep.entry(t).or_default().push(Nap { blob, ghosts });
+            self.stream.mark(t);
+        }
+    }
+    fn ghost(&self, i: usize) -> Option<Ghost> {
+        let (p, at) = (&self.parts[i], self.pose(i));
+        if p.mix.is_some() {
+            return None;
+        }
+        let m = self.lib().get(p.mat);
+        let (kind, taper, size) = match &p.geo {
+            Geo::Box => (0, 2.0, p.size),
+            Geo::Cyl(t) => (1, *t, p.size),
+            Geo::Sph => (2, 3.0, p.size),
+            g => (0, 2.0, crate::content::geom::half_extents(g, p.size) * 0.8),
+        };
+        Some(Ghost { pos: at.translation, rot: at.rotation, size: size * p.scale, kind, taper, color: p.color.unwrap_or(m.color), look: m.look as u32, char: p.char, soft: m.soft })
+    }
+    /// 用铰链连着的刚体算一组，按所在区块分好
+    fn bundles(&self, set: &HashSet<RigidBodyHandle>) -> Vec<(Tid, Vec<usize>)> {
+        let mut left: Vec<RigidBodyHandle> = set.iter().copied().collect();
+        left.sort_by_key(|h| h.into_raw_parts());
+        let mut seen = HashSet::new();
+        let mut out = vec![];
+        for h in left {
+            if !seen.insert(h) {
+                continue;
+            }
+            let (mut q, mut k) = (vec![h], 0);
+            while k < q.len() {
+                for j in &self.joints {
+                    let (a, b) = (self.parts[j.a].body, self.parts[j.b].body);
+                    for (x, y) in [(a, b), (b, a)] {
+                        if x == q[k] && Some(y) != self.held && seen.insert(y) {
+                            q.push(y);
+                        }
+                    }
+                }
+                k += 1;
+            }
+            let at = self.phys.bodies[h].translation();
+            let ids: Vec<usize> = q.iter().flat_map(|h| self.parts_of(*h).to_vec()).collect();
+            if !ids.is_empty() {
+                out.push((tile_of(at.x, at.z), ids));
+            }
+        }
+        out
+    }
+    /// 存档用：现在的世界里所有动过的东西，不影响正在运行的世界
+    pub(crate) fn snapshot(&mut self) -> Snapshot {
+        let mut gone = self.stream.gone.clone();
+        let mut fresh = HashSet::new();
+        for (id, e) in &self.stream.src {
+            if self.pristine(*e) {
+                fresh.insert(*e);
+            } else {
+                gone.insert(*id);
+            }
+        }
+        let set = self.body_parts().filter(|(_, ps)| !ps.is_empty() && !ps.iter().any(|i| fresh.contains(&self.parts[*i].ent))).map(|x| *x.0).collect();
+        let mut naps: Vec<_> = self.bundles(&set).into_iter().map(|(t, ids)| (t, store::freeze(self, &ids), ids.iter().filter_map(|i| self.ghost(*i)).collect())).collect();
+        naps.extend(self.stream.asleep.iter().flat_map(|(t, v)| v.iter().map(|n| (*t, n.blob.clone(), n.ghosts.clone()))));
+        let mut patches: HashMap<Tid, Patch> = self.stream.patches.clone();
+        for t in self.field.tiles() {
+            let p = self.field.patch(&self.stream.terrain, t);
+            if p.is_empty() {
+                patches.remove(&t);
+            } else {
+                patches.insert(t, p);
+            }
+        }
+        let mut patches: Vec<_> = patches.into_iter().collect();
+        patches.sort_by_key(|p| p.0);
+        naps.sort_by(|a, b| a.0.cmp(&b.0));
+        (gone, naps, patches)
+    }
+    pub(crate) fn restore(&mut self, gone: HashSet<u64>, naps: Vec<(Tid, Vec<u8>, Vec<Ghost>)>, patches: Vec<(Tid, Patch)>) {
+        self.stream.gone = gone;
+        for (t, blob, ghosts) in naps {
+            self.stream.asleep.entry(t).or_default().push(Nap { blob, ghosts });
+            self.stream.mark(t);
+        }
+        self.stream.faded = patches.iter().map(|p| p.0).collect();
+        self.stream.patches = patches.into_iter().collect();
+        // 已经摆进窗口的地表重来一遍
+        let terrain = self.stream.terrain.clone();
+        for t in self.field.tiles().collect::<Vec<_>>() {
+            if self.stream.patches.contains_key(&t) {
+                self.field.load(&terrain, t, self.stream.patches.get(&t));
+                self.stream.dug.insert(t);
+                self.stream.thaw.insert(t);
+                for i in self.field.cells(t).collect::<Vec<_>>() {
+                    let g = self.field.global(i);
+                    if self.field.ice[i] >= ICE_HOLD {
+                        self.stream.iced.insert(g);
+                    } else {
+                        self.stream.iced.remove(&g);
+                    }
+                }
+            }
+        }
+        self.freeze_over();
+        self.field.id += 1;
+    }
+    /// 旧存档里小岛上的东西都是现成的，内容里的摆放不再重复
+    pub(crate) fn claim(&mut self, r: f32) {
+        for (id, p) in &self.stream.placed {
+            if p.pos[0].abs().max(p.pos[1].abs()) < r {
+                self.stream.gone.insert(*id);
+            }
+        }
+    }
+    /// 区块地表的平均样子，远景用：地面、水面、草和焦土
+    pub fn faded(&self, t: Tid) -> Vec<(usize, usize, [f32; 4])> {
+        let base = self.stream.terrain.tile(t);
+        let mut h = base.h.clone();
+        let mut soot = vec![0.0; T * T];
+        let mut lv: Vec<f32> = (0..T * T).map(|k| if base.water[k] > 0.0 { base.h[k] + base.water[k] } else { base.h[k] - 0.5 }).collect();
+        let mut grass = base.grass.clone();
+        for (k, v) in self.stream.patches.get(&t).into_iter().flatten() {
+            let k = *k as usize;
+            let d: f32 = v[7..].iter().sum();
+            (h[k], grass[k], soot[k], lv[k]) = (v[0], v[3], v[6], if d > 0.05 { v[0] + d } else { v[0] - 0.5 });
+        }
+        (0..16).map(|i| (i % 4, i / 4)).map(|(x, z)| {
+            let k = z * 8 * T + x * 8;
+            (x, z, [h[k], lv[k], grass[k], soot[k]])
+        }).collect()
+    }
+}
+/// 远看的样子：树冠并成一个，树干并成一个
+fn simple(g: &[Ghost]) -> Vec<Ghost> {
+    let mut out = vec![];
+    for soft in [true, false] {
+        let v: Vec<&Ghost> = g.iter().filter(|x| x.soft == soft).collect();
+        let Some(first) = v.first() else { continue };
+        let span = |x: &Ghost| aabb(x.pos, x.rot, x.size);
+        let (lo, hi) = v.iter().map(|x| span(x)).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let (mid, half) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
+        let r = if soft { half.x.max(half.z) } else { first.size.x };
+        // 灌木和小石头远了看不见
+        if half.max_element() < 0.6 {
+            continue;
+        }
+        out.push(Ghost {
+            pos: if soft { mid } else { vec3(first.pos.x, mid.y, first.pos.z) },
+            rot: Quat::IDENTITY,
+            size: vec3(r, half.y, r) * if first.kind == 2 && soft { 0.88 } else { 1.0 },
+            taper: if soft && first.kind == 1 { 0.08 } else { first.taper },
+            ..**first
+        });
+    }
+    out
+}

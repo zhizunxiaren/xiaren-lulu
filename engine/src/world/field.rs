@@ -1,0 +1,452 @@
+//! 地表场：0.5 m 一格，记录高度、液体、冰、草和温度。水会流、会冻、会蒸发，草会着火。
+//! 只保存玩家周围的一个窗口；窗口移动时，离开的区块把变化交出去，新来的区块从原样加上旧变化恢复。
+use crate::base::math::*;
+use crate::content::matter::*;
+pub use crate::world::terrain::{AMBIENT, CELL, T, TILE};
+use crate::world::terrain::{Terrain, Tid};
+
+/// 活动窗口：玩家周围这么多格是实时计算的，窗口跟着玩家走
+pub const TILES: usize = 13;
+pub const N: usize = T * TILES;
+pub const AREA: f32 = CELL * CELL;
+/// 冰达到这个厚度（米）才能承重，液体也不再流动
+pub const ICE_HOLD: f32 = 0.04;
+/// 活动区块边长（格）。没有变化的区块不计算，也不重新上传给显卡
+pub const B: usize = 16;
+pub const NB: usize = N.div_ceil(B);
+const AWAKE: u8 = 30;
+
+#[derive(Clone)]
+pub struct Field {
+    /// 窗口左上角的格子坐标（世界上第几格）
+    pub at: (i32, i32),
+    pub h: Vec<f32>,
+    /// 液体种类与各自深度（米）
+    pub kinds: Vec<MatId>,
+    pub liq: Vec<Vec<f32>>,
+    pub t: Vec<f32>,
+    pub ice: Vec<f32>,
+    pub grass: Vec<f32>,
+    pub damp: Vec<f32>,
+    pub fire: Vec<f32>,
+    pub soot: Vec<f32>,
+    /// 当地气温和地貌
+    pub air: Vec<f32>,
+    pub zone: Vec<u32>,
+    /// 风（米/秒，世界坐标 x、z）
+    pub wind: Vec2,
+    /// 雨的大小 0..1，以及全岛土壤的湿度
+    pub rain: f32,
+    pub soak: f32,
+    pub bound: f32,
+    /// 水是第几种液体
+    water: Option<usize>,
+    /// 每个区块还要保持活动多少步
+    pub awake: Vec<u8>,
+    /// 每次重建地形都不同，画面据此决定是否整张重传
+    pub id: u32,
+    tick: u32,
+}
+
+/// 一个区块里和原样不同的格子：格号，然后是高度、温度、冰、草、湿、火、焦，最后是各种液体
+pub type Patch = Vec<(u16, Vec<f32>)>;
+
+/// 二维数组整体平移，露出来的部分留着旧值，由调用者重新填
+fn slide<V: Copy>(v: &mut [V], n: usize, dx: i32, dz: i32) {
+    let m = n as i32;
+    if dx.abs() >= m || dz.abs() >= m {
+        return;
+    }
+    let (from, to, len) = (dx.max(0) as usize, (-dx).max(0) as usize, (m - dx.abs()) as usize);
+    let mut row = |z: i32| {
+        let a = (z + dz) as usize * n + from;
+        v.copy_within(a..a + len, z as usize * n + to);
+    };
+    if dz >= 0 {
+        (0..m - dz).for_each(&mut row);
+    } else {
+        (-dz..m).rev().for_each(&mut row);
+    }
+}
+/// 冷的地方，水面本来就冻着
+fn frozen(air: f32, water: f32) -> f32 {
+    if air < -2.0 { water.min(0.3) } else { 0.0 }
+}
+
+/// 冰下的水停在冰点附近，不会跟着空气一直冷下去
+fn settled(air: f32, water: f32) -> f32 {
+    if water > 0.005 { air.max(-0.6) } else { air }
+}
+
+impl Field {
+    pub fn pos(&self, i: usize) -> Vec2 {
+        vec2((self.at.0 + (i % N) as i32) as f32, (self.at.1 + (i / N) as i32) as f32) * CELL
+    }
+    pub fn cell(&self, x: f32, z: f32) -> Option<usize> {
+        let (i, j) = ((x / CELL).round() as i32 - self.at.0, (z / CELL).round() as i32 - self.at.1);
+        (i >= 0 && j >= 0 && i < N as i32 && j < N as i32).then(|| j as usize * N + i as usize)
+    }
+    /// 不随窗口移动的格子编号
+    pub fn global(&self, i: usize) -> u32 {
+        ((self.at.0 + (i % N) as i32 + 4096) as u32) | ((self.at.1 + (i / N) as i32 + 4096) as u32) << 16
+    }
+    pub fn local(&self, g: u32) -> Option<usize> {
+        let (x, z) = ((g & 0xffff) as i32 - 4096 - self.at.0, (g >> 16) as i32 - 4096 - self.at.1);
+        (x >= 0 && z >= 0 && x < N as i32 && z < N as i32).then(|| z as usize * N + x as usize)
+    }
+    pub fn new(lib: &Matter, terrain: &Terrain, corner: Tid) -> Field {
+        let kinds: Vec<_> =
+            (0..lib.mats.len() as u16).map(MatId).filter(|m| lib.get(*m).phase == Phase::Liquid).collect();
+        let n = N * N;
+        let mut f = Field {
+            at: (corner.0 * T as i32, corner.1 * T as i32),
+            h: vec![0.0; n],
+            liq: vec![vec![0.0; n]; kinds.len()],
+            kinds,
+            t: vec![AMBIENT; n],
+            ice: vec![0.0; n],
+            grass: vec![0.0; n],
+            damp: vec![0.0; n],
+            fire: vec![0.0; n],
+            soot: vec![0.0; n],
+            air: vec![AMBIENT; n],
+            zone: vec![0; n],
+            wind: Vec2::ZERO,
+            rain: 0.0,
+            soak: 0.0,
+            bound: terrain.bound(),
+            water: None,
+            awake: vec![AWAKE; NB * NB],
+            id: 0,
+            tick: 0,
+        };
+        f.water = lib.find("water").and_then(|w| f.slot(w));
+        f
+    }
+    /// 窗口里的区块
+    pub fn tiles(&self) -> impl Iterator<Item = Tid> {
+        let c = self.corner();
+        (0..TILES as i32).flat_map(move |z| (0..TILES as i32).map(move |x| (c.0 + x, c.1 + z)))
+    }
+    pub fn corner(&self) -> Tid {
+        (self.at.0 / T as i32, self.at.1 / T as i32)
+    }
+    pub fn has(&self, c: Tid) -> bool {
+        let o = self.corner();
+        (0..TILES as i32).contains(&(c.0 - o.0)) && (0..TILES as i32).contains(&(c.1 - o.1))
+    }
+    /// 区块里各格的窗口下标
+    pub(crate) fn cells(&self, c: Tid) -> impl Iterator<Item = usize> {
+        let o = self.corner();
+        let a = ((c.1 - o.1) as usize * N + (c.0 - o.0) as usize) * T;
+        (0..T * T).map(move |k| a + k / T * N + k % T)
+    }
+    /// 窗口整体移动；留在窗口里的数据跟着挪
+    pub fn shift(&mut self, corner: Tid) {
+        let to = (corner.0 * T as i32, corner.1 * T as i32);
+        let (dx, dz) = (to.0 - self.at.0, to.1 - self.at.1);
+        self.at = to;
+        self.id += 1;
+        slide(&mut self.zone, N, dx, dz);
+        for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air] {
+            slide(v, N, dx, dz);
+        }
+        self.liq.iter_mut().for_each(|v| slide(v, N, dx, dz));
+        slide(&mut self.awake, NB, dx / B as i32, dz / B as i32);
+    }
+    /// 区块恢复成原样，再加上以前留下的变化
+    pub fn load(&mut self, terrain: &Terrain, c: Tid, patch: Option<&Patch>) {
+        let t = terrain.tile(c);
+        for (k, i) in self.cells(c).enumerate() {
+            (self.h[i], self.grass[i], self.air[i], self.t[i], self.zone[i]) = (t.h[k], t.grass[k], t.air[k], settled(t.air[k], t.water[k]), t.zone[k]);
+            self.liq.iter_mut().for_each(|l| l[i] = 0.0);
+            (self.damp[i], self.fire[i], self.soot[i]) = (0.0, 0.0, 0.0);
+            self.ice[i] = 0.0;
+            if let Some(w) = self.water {
+                self.liq[w][i] = t.water[k];
+                self.ice[i] = frozen(t.air[k], t.water[k]);
+            }
+        }
+        for (k, v) in patch.into_iter().flatten() {
+            let i = self.cells(c).nth(*k as usize).unwrap();
+            for (a, x) in self.layers().into_iter().zip(v) {
+                a[i] = *x;
+            }
+        }
+        let o = self.corner();
+        for k in 0..4 {
+            let (bx, bz) = ((c.0 - o.0) as usize * 2 + k % 2, (c.1 - o.1) as usize * 2 + k / 2);
+            self.awake[bz * NB + bx] = if patch.is_some() { AWAKE } else { 1 };
+        }
+    }
+    fn layers(&mut self) -> Vec<&mut Vec<f32>> {
+        let mut v = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot];
+        v.extend(self.liq.iter_mut());
+        v
+    }
+    /// 区块里和原样不同的格子
+    pub fn patch(&self, terrain: &Terrain, c: Tid) -> Patch {
+        let t = terrain.tile(c);
+        let mut out = vec![];
+        for (k, i) in self.cells(c).enumerate() {
+            let e = |x: f32, y: f32| (x - y).abs() < 1e-4;
+            let w = |l: usize| if Some(l) == self.water { t.water[k] } else { 0.0 };
+            let same = e(self.h[i], t.h[k])
+                && (self.t[i] - settled(t.air[k], t.water[k])).abs() < 0.6
+                && e(self.ice[i], frozen(t.air[k], t.water[k]))
+                && e(self.grass[i], t.grass[k])
+                && self.damp[i].max(self.fire[i]).max(self.soot[i]) < 1e-4
+                && (0..self.liq.len()).all(|l| (self.liq[l][i] - w(l)).abs() < 2e-3);
+            if !same {
+                let mut v = vec![self.h[i], self.t[i], self.ice[i], self.grass[i], self.damp[i], self.fire[i], self.soot[i]];
+                v.extend(self.liq.iter().map(|l| l[i]));
+                out.push((k as u16, v));
+            }
+        }
+        out
+    }
+    /// 有变化的格子所在的区块要继续算
+    pub fn wake(&mut self, i: usize) {
+        self.awake[i / N / B * NB + i % N / B] = AWAKE;
+    }
+    pub fn wake_all(&mut self) {
+        self.awake.fill(AWAKE);
+    }
+    /// 所有活动区块里的格子
+    pub fn live(&self) -> Vec<usize> {
+        let mut v = vec![];
+        for (b, _) in self.awake.iter().enumerate().filter(|b| *b.1 > 0) {
+            v.extend(Self::block(b));
+        }
+        v
+    }
+    pub fn block(b: usize) -> impl Iterator<Item = usize> {
+        let (x0, z0) = (b % NB * B, b / NB * B);
+        (z0..(z0 + B).min(N)).flat_map(move |z| (x0..(x0 + B).min(N)).map(move |x| z * N + x))
+    }
+    /// 某点周围 r 米内的格子
+    pub fn around(&self, p: Vec2, r: f32) -> Vec<usize> {
+        let (x0, z0) = (self.at.0 as f32, self.at.1 as f32);
+        let clip = |v: f32| v.clamp(0.0, (N - 1) as f32) as usize;
+        let mut v = vec![];
+        for z in clip((p.y - r) / CELL - z0)..=clip((p.y + r) / CELL - z0 + 1.0) {
+            for x in clip((p.x - r) / CELL - x0)..=clip((p.x + r) / CELL - x0 + 1.0) {
+                if self.pos(z * N + x).distance(p) <= r {
+                    v.push(z * N + x);
+                }
+            }
+        }
+        v
+    }
+    /// 土壤湿度：局部泼水和全岛下雨取大的
+    pub fn moist(&self, i: usize) -> f32 {
+        self.damp[i].max(self.soak)
+    }
+    pub fn slot(&self, m: MatId) -> Option<usize> {
+        self.kinds.iter().position(|k| *k == m)
+    }
+    pub fn depth(&self, i: usize) -> f32 {
+        self.liq.iter().map(|l| l[i]).sum()
+    }
+    pub fn ground(&self, x: f32, z: f32) -> f32 {
+        let (u, v) = (
+            (x / CELL - self.at.0 as f32).clamp(0.0, (N - 2) as f32 + 0.999),
+            (z / CELL - self.at.1 as f32).clamp(0.0, (N - 2) as f32 + 0.999),
+        );
+        let (i, j) = (u as usize, v as usize);
+        let (fx, fz) = (u - i as f32, v - j as f32);
+        let g = |a: usize, b: usize| self.h[(j + b) * N + i + a];
+        (g(0, 0) * (1.0 - fx) + g(1, 0) * fx) * (1.0 - fz) + (g(0, 1) * (1.0 - fx) + g(1, 1) * fx) * fz
+    }
+    /// 液面高度；没有液体时返回 None
+    pub fn level(&self, x: f32, z: f32) -> Option<(f32, usize)> {
+        let i = self.cell(x, z)?;
+        let d = self.depth(i);
+        (d > 0.015).then(|| (self.h[i] + d, i))
+    }
+    /// 部件底面附近最深的液体，薄液膜也算接触
+    pub fn contact(&self, lo: Vec3, hi: Vec3) -> Option<(f32, usize)> {
+        let c = (lo + hi) / 2.0;
+        [(c.x, c.z), (lo.x, c.z), (hi.x, c.z), (c.x, lo.z), (c.x, hi.z)]
+            .into_iter()
+            .filter_map(|(x, z)| self.cell(x, z))
+            .map(|i| (self.depth(i), i))
+            .filter(|x| x.0 > 0.002)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(d, i)| (self.h[i] + d, i))
+    }
+    pub fn main_liquid(&self, i: usize) -> Option<MatId> {
+        let k = (0..self.kinds.len()).max_by(|a, b| self.liq[*a][i].total_cmp(&self.liq[*b][i]))?;
+        (self.liq[k][i] > 0.0).then(|| self.kinds[k])
+    }
+    fn capacity(&self, i: usize, lib: &Matter) -> f32 {
+        // 只有表层 0.15 m 参与快速换热，地面按 2 cm 土壤计
+        let d = self.depth(i);
+        let k = if d > 0.15 { 0.15 / d } else { 1.0 };
+        let l: f32 = self
+            .kinds
+            .iter()
+            .zip(&self.liq)
+            .map(|(m, l)| l[i] * k * AREA * lib.get(*m).density * lib.get(*m).cp)
+            .sum();
+        l + 0.02 * AREA * 1500.0
+    }
+    pub fn add_liquid(&mut self, lib: &Matter, p: Vec3, m: MatId, kg: f32, t: f32) {
+        let Some(k) = self.slot(m) else { return };
+        let md = lib.get(m);
+        // 摊在 3×3 格上
+        let cells: Vec<usize> = (-1..=1)
+            .flat_map(|a| (-1..=1).map(move |b| (a, b)))
+            .filter_map(|(a, b)| self.cell(p.x + a as f32 * CELL, p.z + b as f32 * CELL))
+            .collect();
+        let each = kg / cells.len().max(1) as f32;
+        for i in cells {
+            let c = self.capacity(i, lib);
+            let q = each * md.cp;
+            self.t[i] = (self.t[i] * c + t * q) / (c + q);
+            self.liq[k][i] += each / md.density / AREA;
+            self.damp[i] = 1.0;
+            self.wake(i);
+        }
+    }
+    /// 给一格加热（kJ，可为负），处理沸腾和结冰；返回蒸发的蒸汽质量
+    pub fn heat(&mut self, lib: &Matter, i: usize, q: f32) -> f32 {
+        self.wake(i);
+        let c = self.capacity(i, lib);
+        let mut t = self.t[i] + q / c;
+        let mut steam = 0.0;
+        for k in 0..self.kinds.len() {
+            let m = lib.get(self.kinds[k]);
+            let d = self.liq[k][i];
+            if d <= 0.0 {
+                continue;
+            }
+            let kg = d * AREA * m.density;
+            if t > m.boil {
+                let x = ((t - m.boil) * c / m.latent_boil).min(kg);
+                t -= x * m.latent_boil / c;
+                self.liq[k][i] -= x / m.density / AREA;
+                steam += x;
+            }
+            if m.freeze > -100.0 && m.freeze < 100.0 {
+                // 水结成冰仍计入深度，ice 记录已冻厚度
+                if t < m.freeze && self.ice[i] < d.min(0.3) {
+                    let x = ((m.freeze - t) * c / m.latent / m.density / AREA).min(d.min(0.3) - self.ice[i]);
+                    self.ice[i] += x;
+                    t += x * m.latent * m.density * AREA / c;
+                } else if t > m.freeze && self.ice[i] > 0.0 {
+                    let x = ((t - m.freeze) * c / m.latent / m.density / AREA).min(self.ice[i]);
+                    self.ice[i] -= x;
+                    t -= x * m.latent * m.density * AREA / c;
+                }
+                self.ice[i] = self.ice[i].min(self.liq[k][i]);
+            }
+        }
+        self.t[i] = t.clamp(-60.0, 2600.0);
+        steam
+    }
+    pub fn ignite(&mut self, i: usize) {
+        if self.grass[i] > 0.12 && self.fire[i] <= 0.0 && self.moist(i) < 0.35 && self.depth(i) < 0.01 {
+            self.wake(i);
+            self.fire[i] = 0.05;
+        }
+    }
+    pub fn wet(&mut self, i: usize, k: f32) {
+        self.wake(i);
+        self.damp[i] = (self.damp[i] + k).min(1.0);
+        if self.damp[i] > 0.4 {
+            self.fire[i] = 0.0;
+        }
+    }
+    pub fn step(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
+        self.tick += 1;
+        let nk = self.kinds.len();
+        self.soak = (self.soak + dt * if self.rain > 0.05 { 0.03 * self.rain } else { -0.004 }).clamp(0.0, 1.0);
+        // 轮流叫醒一个区块兜底
+        let b = self.tick as usize % (NB * NB);
+        self.awake[b] = self.awake[b].max(1);
+        let mut cells = self.live();
+        for a in &mut self.awake {
+            *a = a.saturating_sub(1);
+        }
+        if self.tick % 2 == 1 {
+            cells.reverse();
+        }
+        for i in cells {
+            let (x, z) = (i % N, i / N);
+            let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
+            let d = self.depth(i);
+            // 流动：向更低的邻格按液面差输送，留一层薄膜
+            if d > 0.005 && !edge && self.ice[i] < ICE_HOLD {
+                for j in [i - 1, i + 1, i - N, i + N] {
+                    if self.ice[j] >= ICE_HOLD {
+                        continue;
+                    }
+                    let (a, b) = (self.depth(i), self.depth(j));
+                    let diff = self.h[i] + a - self.h[j] - b;
+                    if diff > 0.002 && a > 0.005 {
+                        let mv = (diff * 0.22).min((a - 0.004) * 0.25);
+                        let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
+                        for k in 0..nk {
+                            let q = self.liq[k][i] / a * mv;
+                            self.liq[k][i] -= q;
+                            self.liq[k][j] += q;
+                        }
+                        let w = (mv / a * ca).min(cb);
+                        self.t[j] = (self.t[j] * cb + self.t[i] * w) / (cb + w);
+                        self.damp[j] = 1.0;
+                        if mv > 4e-5 {
+                            self.wake(i);
+                            self.wake(j);
+                        }
+                    }
+                }
+            }
+            // 薄水膜蒸发、散热
+            if d > 0.0 && d < 0.006 {
+                self.wake(i);
+                for k in 0..nk {
+                    if self.liq[k][i] > 0.0 && lib.get(self.kinds[k]).boil < 1000.0 {
+                        self.liq[k][i] = (self.liq[k][i] - 0.0001 * dt).max(0.0);
+                    }
+                }
+            } else if d <= 0.0 {
+                if self.damp[i] > 0.0 {
+                    self.wake(i);
+                }
+                self.damp[i] = (self.damp[i] - 0.01 * dt).max(0.0);
+                self.ice[i] = 0.0;
+            }
+            let air = settled(self.air[i], d);
+            if (self.t[i] - air).abs() > 0.5 {
+                let k = |t: f32| (t + 273.0).max(0.0).powi(4);
+                let loss = 0.02 * (self.t[i] - air) + 5.67e-11 * (k(self.t[i]) - k(air));
+                let c = self.capacity(i, lib);
+                let q = (loss * AREA * dt * 8.0).abs().min((self.t[i] - air).abs() * c * 0.5);
+                self.heat(lib, i, -q * (self.t[i] - air).signum());
+            }
+            // 草火
+            if self.fire[i] > 0.0 {
+                self.wake(i);
+                self.fire[i] = (self.fire[i] + dt * 1.5).min(1.0);
+                self.grass[i] -= dt * 0.16;
+                self.soot[i] = (self.soot[i] + dt * 0.4).min(1.0);
+                if self.grass[i] <= 0.05 || self.damp[i] > 0.5 || self.soak > 0.4 && rng.f() < dt * 0.5 {
+                    self.fire[i] = 0.0;
+                    self.grass[i] = self.grass[i].max(0.0);
+                } else if !edge && self.fire[i] > 0.5 {
+                    let dir = [i - 1, i + 1, i - N, i + N, i - N - 1, i - N + 1, i + N - 1, i + N + 1];
+                    let j = dir[(rng.next() % 8) as usize];
+                    // 顺风蔓延得快，逆风慢
+                    let to = (self.pos(j) - self.pos(i)).normalize_or_zero();
+                    let k = (1.0 + to.dot(self.wind) * 0.28).clamp(0.15, 3.5);
+                    if rng.f() < dt * 0.42 * k * self.grass[j] * (1.0 - self.moist(j)) {
+                        self.ignite(j);
+                    }
+                }
+            } else if self.t[i] > 260.0 {
+                self.ignite(i);
+            }
+        }
+    }
+}

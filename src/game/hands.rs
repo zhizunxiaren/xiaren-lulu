@@ -1,0 +1,322 @@
+//! 手和工具：抓起、端着、扔出、锤砸、放电、放置、从锅里舀。
+//! 只通过引擎公开的操作改变世界，结果由物理和化学决定。
+use engine::base::math::*;
+use engine::content::matter::Phase;
+use engine::view::audio::Voice;
+use engine::world::sim::{groups, DT, G_SOLID, G_TERRAIN};
+use rapier3d::prelude::QueryFilter;
+
+use super::camera::Aim;
+use super::player::Held;
+use super::{Game, Input};
+
+impl Game {
+    /// 手里的东西烧没了、碎了或进了锅，就当作已经松手
+    pub(super) fn check_held(&mut self) {
+        if self.me.held.as_ref().is_some_and(|h| !self.sim.parts[h.part].alive) {
+            self.me.held = None;
+            self.sim.held = None;
+        }
+    }
+    pub(super) fn carry(&mut self) {
+        let Some(h) = &self.me.held else { return };
+        let i = h.part;
+        if !self.sim.parts[i].alive || self.sim.is_fixed(i) {
+            self.me.held = None;
+            return;
+        }
+        let m = self.sim.body_mass(i);
+        let at = self.sim.pose(i).transform_point(h.local);
+        let mut to = self.cam.origin(&self.me) + self.me.dir() * h.dist;
+        if self.cam.third {
+            // 稍低于准星，不挡视线
+            to.y -= 0.22;
+        }
+        // 低头时也不往地里按
+        to.y = to.y.max(self.sim.field.ground(to.x, to.z) + 0.3);
+        let d = to - at;
+        // 被门框、树枝挂住了：手边有空位就直接拿过来
+        let stuck = if d.length() > 1.2 { h.stuck + DT } else { 0.0 };
+        if stuck > 0.35 && m < 100.0 && self.fits(i, d) {
+            let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
+            let p = b.translation() + d;
+            b.set_translation(p, true);
+            b.set_linvel(self.me.vel, true);
+            if let Some(h) = &mut self.me.held {
+                h.stuck = 0.0;
+            }
+            return;
+        }
+        if let Some(h) = &mut self.me.held {
+            h.stuck = stuck;
+        }
+        let Some(h) = &self.me.held else { return };
+        // 猛一转身时东西跟得慢，等一会儿再算脱手
+        if h.stuck > 0.8 && d.length() > if h.long.is_some() { 4.5 } else { 3.2 } {
+            self.me.held = None;
+            return;
+        }
+        let part = &self.sim.parts[i];
+        let b = &mut self.sim.phys.bodies[part.body];
+        b.wake_up(true);
+        if m < 100.0 {
+            // 轻的东西直接跟手
+            b.set_linvel((d * 11.0).clamp_length_max(9.0), true);
+            let w = match h.long {
+                // 长条顺着视线端平，一头伸向前方，方便搭桥和进门
+                Some((l, t)) => {
+                    let f = vec3(-self.me.yaw.sin(), (self.me.pitch * 0.35).clamp(-0.3, 0.3), -self.me.yaw.cos()).normalize();
+                    let r = b.rotation() * part.local.rotation;
+                    let (a, c) = (r * l, r * t);
+                    let up = (Vec3::Y - f * f.y).normalize();
+                    let c = if c.dot(up) < 0.0 { -c } else { c };
+                    ((a.cross(f) + if a.dot(f) < -0.9 { Vec3::Y * 0.5 } else { Vec3::ZERO }) * 7.0 + f * c.cross(up).dot(f) * 7.0).clamp_length_max(6.0)
+                }
+                None => b.angvel() * 0.86,
+            };
+            b.set_angvel(w, true);
+        } else {
+            // 重的东西只能拖
+            let f = (d * 900.0 - b.linvel() * 160.0).clamp_length_max(700.0);
+            b.apply_impulse_at_point(f * DT, at, true);
+        }
+    }
+    /// 整个物体平移 d 之后会不会撞到别的东西
+    fn fits(&self, i: usize, d: Vec3) -> bool {
+        let phys = &self.sim.phys;
+        let body = self.sim.parts[i].body;
+        let f = QueryFilter::default().groups(groups(u32::MAX, G_TERRAIN | G_SOLID)).exclude_rigid_body(body);
+        phys.bodies[body].colliders().iter().all(|c| {
+            let c = &phys.colliders[*c];
+            let mut p = *c.position();
+            p.translation += d;
+            phys.intersect_shape(p, c.shape(), f).next().is_none()
+        })
+    }
+    /// 传送玩家时把手里的东西一起带走（检查脚本用）
+    pub fn bring(&mut self) {
+        let to = self.cam.origin(&self.me) + self.me.dir() * 1.6;
+        if let Some(h) = &self.me.held {
+            let b = &mut self.sim.phys.bodies[self.sim.parts[h.part].body];
+            b.set_translation(to, true);
+            b.set_linvel(Vec3::ZERO, true);
+        }
+    }
+    pub(super) fn use_tool(&mut self, i: &Input) {
+        let (eye, dir) = (self.cam.origin(&self.me), self.me.dir());
+        match self.me.tool {
+            0 => {
+                if i.wheel != 0.0 {
+                    if let Some(h) = &mut self.me.held {
+                        h.dist = (h.dist + i.wheel * 0.25).clamp(1.1, 4.0);
+                    }
+                }
+                if let Some(h) = &self.me.held {
+                    if i.rmb_down {
+                        let p = h.part;
+                        let m = self.sim.body_mass(p);
+                        let v = (13.0 * (14.0 / m.max(1.0)).sqrt()).clamp(2.5, 13.0);
+                        let b = &mut self.sim.phys.bodies[self.sim.parts[p].body];
+                        b.set_linvel(dir * v + Vec3::Y * 1.2, true);
+                        self.me.held = None;
+                        self.audio.play(Voice { freq: 500.0, noise: 1.0, decay: 0.07, gain: 0.25, pan: 0.0 });
+                    } else if i.lmb_down {
+                        self.me.held = None;
+                    }
+                } else if i.lmb_down {
+                    self.grab();
+                }
+            }
+            1 if i.lmb_down && self.me.swing > 0.8 => {
+                self.me.swing = 0.0;
+                self.me.strike = true;
+            }
+            1 if i.rmb_down && self.me.swing > 0.8 => {
+                self.me.swing = 0.0;
+                self.me.strike = true;
+                self.me.dig = true;
+            }
+            1 if self.me.strike && self.me.dig && self.me.swing > 0.48 => {
+                (self.me.strike, self.me.dig) = (false, false);
+                self.dig(i.run);
+            }
+            1 if self.me.strike && self.me.swing > 0.48 => {
+                // 锤头落到身前的那一刻才算砸中
+                self.me.strike = false;
+                let front = self.me.pos + dir * 1.3;
+                if self.wild.hurt(front, 1.5, 75.0) {
+                    self.fx.shake = self.fx.shake.max(0.12);
+                }
+                match self.aim(3.4) {
+                    Some(Aim { part: Some(p), at, .. }) => {
+                        self.sim.tool_hit(p, at, dir);
+                        self.fx.shake = self.fx.shake.max(0.16);
+                    }
+                    _ => self.audio.play(Voice { freq: 600.0, noise: 1.0, decay: 0.06, gain: 0.2, pan: 0.0 }),
+                }
+            }
+            5 if i.lmb_down && self.me.zap <= 0.0 => {
+                self.me.zap = 0.35;
+                let a = self.aim(26.0);
+                let at = a.as_ref().map_or(eye + dir * 14.0, |a| a.at);
+                self.sim.tool_zap(self.muzzle(), at, a.and_then(|a| a.part));
+                self.wild.hurt(at, 1.6, 140.0);
+                self.wild.scare(at, 22.0);
+            }
+            6 => {
+                if i.wheel != 0.0 {
+                    let n = self.placeable.len() as i32;
+                    self.place = (self.place as i32 - i.wheel.signum() as i32).rem_euclid(n) as usize;
+                }
+                if i.lmb_down {
+                    if let Some(a) = self.aim(9.0) {
+                        let n = self.placeable[self.place].0.clone();
+                        // 对着墙放时往外让开，免得嵌进墙里
+                        let mut p = a.at + Vec3::Y * 0.03;
+                        if a.n.y < 0.6 {
+                            let away = vec3(a.n.x, 0.0, a.n.z).normalize_or(-dir);
+                            p += away * 0.6;
+                            p.y = p.y.min(self.sim.field.ground(p.x, p.z) + 1.2);
+                        }
+                        match self.sim.spawn_asset(&n, p, self.me.yaw) {
+                            Ok(_) => self.audio.play(Voice { freq: 220.0, noise: 0.7, decay: 0.05, gain: 0.4, pan: 0.0 }),
+                            Err(e) => self.say(e),
+                        }
+                    }
+                }
+                if i.rmb_down {
+                    if let Some(p) = self.aim(9.0).and_then(|a| a.part) {
+                        // 固定物整件移走，散件只移走眼前这一块
+                        for j in self.sim.siblings(p).to_vec() {
+                            self.sim.remove(j);
+                        }
+                        self.sim.rebuild();
+                    }
+                }
+            }
+            _ => {}
+        }
+        if i.take && self.facing().is_none() {
+            if self.eat() {
+            } else if self.me.held.is_some() {
+                self.me.held = None;
+            } else if !self.take_out() {
+                self.grab();
+            }
+        }
+    }
+    /// 锤子的另一头：刨开地面、砸开冰；fill 时把背着的土填回去
+    fn dig(&mut self, fill: bool) {
+        let Some(a) = self.aim(3.6) else { return };
+        if a.part.is_some() {
+            self.audio.play(Voice { freq: 900.0, noise: 0.6, decay: 0.04, gain: 0.3, pan: 0.0 });
+            return self.say("这不是地面，刨不动");
+        }
+        self.fx.shake = self.fx.shake.max(0.10);
+        if self.sim.crack(a.at, 1.0) {
+            self.audio.play(Voice { freq: 1800.0, noise: 0.8, decay: 0.10, gain: 0.4, pan: 0.0 });
+            return;
+        }
+        if fill {
+            if self.me.soil < 0.4 {
+                return self.say("没有土可填，先挖一些");
+            }
+            self.me.soil += self.sim.reshape(a.at, 1.3, 0.5);
+        } else {
+            self.me.soil = (self.me.soil + self.sim.reshape(a.at, 1.3, -0.65)).min(12.0);
+        }
+        self.me.soil = self.me.soil.max(0.0);
+        self.fx.dust(a.at, 9);
+        self.audio.play(Voice { freq: 180.0, noise: 1.0, decay: 0.09, gain: 0.45, pan: 0.0 });
+    }
+    /// 吃掉手里的烤肉
+    fn eat(&mut self) -> bool {
+        let Some(p) = self.me.held.as_ref().map(|h| h.part) else { return false };
+        match self.sim.lib().get(self.sim.parts[p].mat).name.as_str() {
+            "roast" => {
+                self.me.held = None;
+                self.sim.held = None;
+                self.sim.remove(p);
+                self.sim.rebuild();
+                (self.me.breath, self.me.fed) = (1.0, 240.0);
+                self.say("吃饱了，四分钟内攀爬更省力");
+                true
+            }
+            "meat" => {
+                self.say("还是生的，找火烤一烤");
+                false
+            }
+            _ => false,
+        }
+    }
+    fn grab(&mut self) {
+        let Some(Aim { part: Some(p), at, dist, .. }) = self.aim(4.2) else { return };
+        if self.sim.is_fixed(p) {
+            self.say("它是固定住的，砸断或烧断才拿得走");
+            return;
+        }
+        if self.sim.body_mass(p) > 900.0 {
+            self.say("太重了，搬不动");
+            return;
+        }
+        let mut local = self.sim.pose(p).inverse_transform_point(at);
+        let long = self.long_axis(p).map(|(l, t, half)| {
+            // 握住靠近自己的一头，另一头朝前
+            let r = self.sim.pose(p).rotation;
+            let l = if (r * l).dot(self.me.dir()) < 0.0 { -l } else { l };
+            local = -l * (half - 0.35).max(0.0);
+            (l, t)
+        });
+        let dist = if long.is_some() { 1.5 } else { dist.clamp(1.3, 3.0) };
+        self.me.held = Some(Held { part: p, local, dist, long, stuck: 0.0 });
+        self.me.tool = 0;
+        self.audio.play(Voice { freq: 320.0, noise: 0.9, decay: 0.03, gain: 0.2, pan: 0.0 });
+    }
+    /// 单独一根的长条：长轴、薄轴和半长
+    fn long_axis(&self, i: usize) -> Option<(Vec3, Vec3, f32)> {
+        if self.sim.siblings(i).len() != 1 || self.sim.body_mass(i) >= 100.0 {
+            return None;
+        }
+        let p = &self.sim.parts[i];
+        let s = engine::content::geom::half_extents(&p.geo, p.size * p.scale);
+        let a = (0..3).max_by(|a, b| s[*a].total_cmp(&s[*b]))?;
+        let c = (0..3).min_by(|a, b| s[*a].total_cmp(&s[*b]))?;
+        let mid = s.x + s.y + s.z - s[a] - s[c];
+        (s[a] > 0.7 && s[a] > mid * 2.5).then(|| (Vec3::AXES[a], Vec3::AXES[c], s[a]))
+    }
+    /// 从眼前的敞口容器里舀出最多的一种固体
+    fn take_out(&mut self) -> bool {
+        let Some(Aim { part: Some(p), at, .. }) = self.aim(3.2) else { return false };
+        let pg = self.sim.pg.clone();
+        let pot = self.sim.siblings(p).iter().copied().find(|j| {
+            self.sim.parts[*j].mix.as_ref().is_some_and(|x| x.open && !x.items.is_empty()) && self.sim.pos(*j).distance(at) < 1.0
+        });
+        let Some(j) = pot else { return false };
+        let t = self.sim.parts[j].t;
+        let x = self.sim.parts[j].mix.as_mut().unwrap();
+        let best = (0..x.items.len())
+            .filter(|k| !matches!(pg.lib.get(x.items[*k].0).phase, Phase::Liquid | Phase::Gas))
+            .max_by(|a, b| x.items[*a].1.total_cmp(&x.items[*b].1));
+        let Some(k) = best else {
+            self.say("里面只有液体，舀不出来");
+            return true;
+        };
+        let (m, all) = x.items[k];
+        let kg = all.min(12.0);
+        if all - kg < 0.05 {
+            x.items.remove(k);
+        } else {
+            x.items[k].1 -= kg;
+        }
+        let at = self.cam.origin(&self.me) + self.me.dir() * 0.9;
+        let id = self.sim.spawn_loose(m, kg, at, Vec3::ZERO, t);
+        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 1.1, long: None, stuck: 0.0 });
+        self.sim.held = Some(self.sim.parts[id].body);
+        self.me.tool = 0;
+        self.say(format!("取出{} {:.1} kg", pg.lib.get(m).title, kg));
+        true
+    }
+    pub(super) fn muzzle(&self) -> Vec3 {
+        self.me.hero.tip
+    }
+}

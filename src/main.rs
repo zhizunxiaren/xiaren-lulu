@@ -1,0 +1,336 @@
+//! 窗口、输入和主循环。
+#![windows_subsystem = "windows"]
+use std::sync::Arc;
+use std::time::Instant;
+
+use lulu::game::{Game, Input, Mode, TOOLS};
+use engine::base::math::*;
+use engine::view::render::{instance, Renderer, Ui};
+use winit::application::ApplicationHandler;
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+
+const QUALITY: [(&str, f32); 4] = [("自动", 1.0), ("高", 1.0), ("中", 0.75), ("低", 0.5)];
+
+struct App {
+    win: Option<Arc<Window>>,
+    surface: Option<wgpu::Surface<'static>>,
+    cfg: Option<wgpu::SurfaceConfiguration>,
+    r: Option<Renderer>,
+    game: Game,
+    input: Input,
+    keys: std::collections::HashSet<KeyCode>,
+    lmb: bool,
+    grabbed: bool,
+    focused: bool,
+    mouse: engine::host::look::Mouse,
+    /// 鼠标灵敏度倍数
+    sense: f32,
+    last: Instant,
+    /// 平均帧时间与模拟时间（毫秒）
+    frame: f32,
+    sim: f32,
+    slow_for: f32,
+    quality: usize,
+    auto: f32,
+    age: f32,
+}
+const SENSE: &str = "save/mouse.txt";
+impl App {
+    fn tune(&mut self, by: f32) {
+        self.sense = ((self.sense + by) * 10.0).round().clamp(2.0, 40.0) / 10.0;
+        self.game.say(format!("鼠标灵敏度 {:.1}", self.sense));
+        let _ = std::fs::create_dir_all("save").and_then(|_| std::fs::write(SENSE, self.sense.to_string()));
+    }
+    fn grab(&mut self, on: bool) {
+        let Some(w) = &self.win else { return };
+        if on {
+            let _ = w.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| w.set_cursor_grab(CursorGrabMode::Confined));
+        } else {
+            let _ = w.set_cursor_grab(CursorGrabMode::None);
+        }
+        w.set_cursor_visible(!on);
+        self.grabbed = on;
+        self.mouse.reset();
+        self.keys.clear();
+        self.lmb = false;
+    }
+    fn frame(&mut self, el: &ActiveEventLoop) {
+        let dt = self.last.elapsed().as_secs_f32();
+        self.last = Instant::now();
+        self.age += dt;
+        let k = |c: KeyCode| self.keys.contains(&c);
+        let ax = |a, b| (k(a) as i32 - k(b) as i32) as f32;
+        let mut i = std::mem::take(&mut self.input);
+        i.fwd = ax(KeyCode::KeyW, KeyCode::KeyS);
+        i.side = ax(KeyCode::KeyD, KeyCode::KeyA);
+        i.jump = k(KeyCode::Space);
+        i.run = k(KeyCode::ShiftLeft);
+        i.lmb = self.lmb;
+        // 方向键也能转镜头，不靠鼠标
+        i.look += vec2(ax(KeyCode::ArrowRight, KeyCode::ArrowLeft) * 2.2, ax(KeyCode::ArrowDown, KeyCode::ArrowUp) * 1.3) * dt.min(0.1);
+        if self.grabbed {
+            i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.sense;
+        }
+        self.input.mouse = i.mouse;
+        let t = Instant::now();
+        self.game.update(&i, dt);
+        self.sim += (t.elapsed().as_secs_f32() * 1000.0 - self.sim) * 0.05;
+        if dt < 0.5 {
+            self.frame += (dt * 1000.0 - self.frame) * 0.05;
+        }
+        let Some(r) = &mut self.r else { return };
+        // 自动画质：显卡跟不上时降低内部分辨率，界面保持清晰
+        if self.quality == 0 && self.age > 4.0 && self.frame > 21.0 && self.sim < self.frame * 0.5 {
+            self.slow_for += dt;
+            if self.slow_for > 1.2 && self.auto > 0.5 {
+                self.auto = (self.auto - 0.12).max(0.5);
+                self.slow_for = 0.0;
+            }
+        } else {
+            self.slow_for = 0.0;
+        }
+        r.scale = if self.quality == 0 { self.auto } else { QUALITY[self.quality].1 };
+        self.game.stats = format!(
+            "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
+            1000.0 / self.frame.max(0.1),
+            self.sim,
+            QUALITY[self.quality].0,
+            if self.quality == 0 && self.auto < 1.0 { format!(" {:.0}%", self.auto * 100.0) } else { String::new() },
+            r.adapter
+        );
+        let (Some(s), Some(cfg), Some(win)) = (&self.surface, &self.cfg, &self.win) else { return };
+        let size = win.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        use wgpu::CurrentSurfaceTexture as C;
+        let tex = match s.get_current_texture() {
+            C::Success(t) | C::Suboptimal(t) => t,
+            C::Outdated | C::Lost => {
+                s.configure(&r.dev, cfg);
+                return;
+            }
+            _ => return,
+        };
+        let v = tex.texture.create_view(&Default::default());
+        r.ui.size = vec2(cfg.width as f32, cfg.height as f32);
+        r.ui.scale = (cfg.height as f32 / 900.0).max(0.6);
+        let (view, l, fx) = self.game.render(r);
+        let mut u = std::mem::replace(&mut r.ui, Ui::empty());
+        self.game.ui(&mut u, &i);
+        r.ui = u;
+        r.draw(&self.game.sim, &view, &l, &fx, &v, cfg.width, cfg.height);
+        win.pre_present_notify();
+        r.queue.present(tex);
+        // 菜单出现时放开鼠标，关掉后收回
+        if self.grabbed == self.game.free() && self.focused {
+            self.grab(!self.game.free());
+        }
+        if self.game.quit {
+            el.exit();
+        }
+    }
+}
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.win.is_some() {
+            return;
+        }
+        let a = Window::default_attributes()
+            .with_title("灰湾岛")
+            .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0));
+        let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
+        // 优先 Vulkan，不行再用 DirectX 12
+        let mut why = String::new();
+        let found = [wgpu::Backends::VULKAN, wgpu::Backends::DX12, wgpu::Backends::GL].into_iter().find_map(|b| {
+            let inst = instance(Some(Box::new(el.owned_display_handle())), b);
+            let r = inst
+                .create_surface(win.clone())
+                .map_err(|e| e.to_string())
+                .and_then(|s| Renderer::new(Some(&s), &inst, None).map(|r| (s, r)));
+            r.map_err(|e| why += &format!("{b:?}：{e}\n")).ok()
+        });
+        let Some((s, r)) = found else { panic!("显卡无法运行这个程序，请先更新显卡驱动。\n{why}") };
+        let size = win.inner_size();
+        let caps = s.get_capabilities(&r.adapter_h);
+        let mut cfg = s.get_default_config(&r.adapter_h, size.width.max(1), size.height.max(1)).expect("显示器不支持");
+        cfg.format = r.format;
+        cfg.view_formats = vec![];
+        cfg.desired_maximum_frame_latency = 2;
+        cfg.present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            wgpu::PresentMode::AutoVsync
+        };
+        s.configure(&r.dev, &cfg);
+        self.surface = Some(s);
+        self.cfg = Some(cfg);
+        self.r = Some(r);
+        self.win = Some(win);
+        self.last = Instant::now();
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        match e {
+            WindowEvent::CloseRequested => {
+                self.game.save_now();
+                el.exit()
+            }
+            WindowEvent::Resized(s) => {
+                if let (Some(cfg), Some(sf), Some(r)) = (&mut self.cfg, &self.surface, &self.r) {
+                    if s.width > 0 && s.height > 0 {
+                        cfg.width = s.width.min(8192);
+                        cfg.height = s.height.min(8192);
+                        sf.configure(&r.dev, cfg);
+                    }
+                }
+            }
+            WindowEvent::Focused(on) => {
+                self.focused = on;
+                if !on {
+                    self.game.paused |= self.game.mode != Mode::Title;
+                    self.grab(false);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => self.input.mouse = vec2(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let down = state == ElementState::Pressed;
+                match button {
+                    MouseButton::Left => {
+                        self.lmb = down;
+                        self.input.lmb_down |= down;
+                    }
+                    MouseButton::Right => self.input.rmb_down |= down,
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.input.wheel += match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(c) = event.physical_key else { return };
+                if event.state == ElementState::Released {
+                    self.keys.remove(&c);
+                    return;
+                }
+                if event.repeat {
+                    return;
+                }
+                self.keys.insert(c);
+                if c == KeyCode::Minus || c == KeyCode::Equal {
+                    return self.tune(if c == KeyCode::Equal { 0.1 } else { -0.1 });
+                }
+                let i = &mut self.input;
+                let digits = [
+                    KeyCode::Digit1,
+                    KeyCode::Digit2,
+                    KeyCode::Digit3,
+                    KeyCode::Digit4,
+                    KeyCode::Digit5,
+                    KeyCode::Digit6,
+                    KeyCode::Digit7,
+                ];
+                if let Some(n) = digits.iter().take(TOOLS.len()).position(|d| *d == c) {
+                    i.tool = Some(n);
+                }
+                match c {
+                    KeyCode::KeyE => i.take = true,
+                    KeyCode::KeyR => i.reset = true,
+                    KeyCode::KeyT => i.later = true,
+                    KeyCode::KeyQ => i.slow = true,
+                    KeyCode::KeyV => i.camera = true,
+                    KeyCode::KeyM => i.map = true,
+                    KeyCode::KeyH => i.hide = true,
+                    KeyCode::Tab => i.tab = true,
+                    KeyCode::F1 => i.help = true,
+                    KeyCode::F5 => i.reload = true,
+                    KeyCode::F3 => {
+                        self.quality = (self.quality + 1) % QUALITY.len();
+                        self.auto = 1.0;
+                    }
+                    KeyCode::F11 => {
+                        if let Some(w) = &self.win {
+                            let f = w.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
+                            w.set_fullscreen(f);
+                        }
+                    }
+                    KeyCode::Escape => i.esc = true,
+                    _ => {}
+                }
+            }
+            WindowEvent::RedrawRequested => self.frame(el),
+            _ => {}
+        }
+    }
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta } = e {
+            if self.grabbed {
+                let m = self.win.as_ref().and_then(|w| w.current_monitor()).map_or(vec2(1920.0, 1080.0), |m| vec2(m.size().width as f32, m.size().height as f32));
+                self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), m) * 0.0021 * self.sense;
+            }
+        }
+    }
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // 走到这里说明排队的输入都处理完了，这时再算再画，按键不会积压
+        self.frame(el);
+    }
+}
+
+/// 出错时把原因写到程序旁边，并弹窗告诉玩家
+fn report(msg: &str) {
+    let _ = std::fs::write("lulu-error.log", msg);
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(h: *mut std::ffi::c_void, t: *const u16, c: *const u16, u: u32) -> i32;
+        }
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (t, c) = (w(&format!("{msg}\n\n详情已写入 lulu-error.log")), w("Lulu 遇到问题"));
+        unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
+    }
+    #[cfg(not(windows))]
+    eprintln!("{msg}");
+}
+
+fn main() {
+    // 双击启动时工作目录不一定是程序所在目录
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
+        if d.join("content").is_dir() {
+            let _ = std::env::set_current_dir(d);
+        }
+    }
+    std::panic::set_hook(Box::new(|i| {
+        report(&i.to_string());
+        std::process::exit(1);
+    }));
+    let el = EventLoop::new().expect("无法启动窗口系统");
+    el.set_control_flow(ControlFlow::Poll);
+    let mut app = App {
+        win: None,
+        surface: None,
+        cfg: None,
+        r: None,
+        game: Game::new(true),
+        input: Input::default(),
+        keys: Default::default(),
+        lmb: false,
+        grabbed: false,
+        focused: true,
+        mouse: Default::default(),
+        sense: std::fs::read_to_string(SENSE).ok().and_then(|s| s.trim().parse::<f32>().ok()).filter(|v| (0.2..=4.0).contains(v)).unwrap_or(1.0),
+        last: Instant::now(),
+        frame: 16.0,
+        sim: 1.0,
+        slow_for: 0.0,
+        quality: 0,
+        auto: 1.0,
+        age: 0.0,
+    };
+    el.run_app(&mut app).expect("窗口异常退出");
+}

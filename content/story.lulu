@@ -1,0 +1,83 @@
+// 人物、主线和支线。
+// when 是完成条件，只看世界的状态，不管玩家用了什么办法：
+//   burning(地点)  有火在烧        link(地点, 地点)  人能走过去
+//   iron(地点, kg) 地上有这么多铁   hot(地点, ℃)     锅里的水有多热
+//   calm(地点)     没有火了         lit(地点)        灯亮着，或塔顶有火
+//   flock(地点)    羊都在里面     wet(地点, 比例) 地里有这么大一片是湿的
+//   thawed(地点)   冰化开了        用 & 连起来表示都要满足
+
+npc ahe "阿禾" { home = "home_he"; work = "camp"; eve = "camp"; size = 0.84; coat = [0.72, 0.42, 0.20]; hair = [0.16, 0.10, 0.08]; hat = "none";
+  lines = ["海浪把你冲上来的时候，你怀里还抱着那根法杖。", "师父说，火怕水，水怕冷，冷怕火。你说对不对？", "我数过，岛上一共有七只海鸥，都叫阿白。"]; }
+npc song "老松" { home = "home_song"; work = "south"; eve = "fire_square"; coat = [0.40, 0.30, 0.18]; hair = [0.55, 0.52, 0.48]; hat = "straw";
+  lines = ["木头会漂，也会烧。桥这东西，两头都得小心。", "想放倒一棵树，就砸它的根。站远点，别让它砸着你。"]; }
+npc haipo "海婆" { home = "home_hai"; work = "square"; eve = "fire_square"; size = 0.92; coat = [0.34, 0.26, 0.42]; hair = [0.80, 0.80, 0.78]; hat = "none";
+  lines = ["灯塔灭了以后，已经有三条船绕着岛走了。", "我年轻时，海湾冬天会结冰，大家推着车过海。"]; }
+npc tiesheng "铁生" { home = "forge"; work = "anvil"; eve = "fire_square"; size = 1.06; coat = [0.26, 0.26, 0.28]; hair = [0.12, 0.10, 0.09]; hat = "band";
+  lines = ["铁锈配铝粉，点着了比炉子还烫，人要站远。", "铁能导电，铜也能，水也能。所以我从不在雨里打铁。"]; }
+npc xiaoman "小满" { home = "home_man"; work = "farm"; eve = "farm"; size = 0.95; coat = [0.52, 0.56, 0.30]; hair = [0.36, 0.20, 0.10]; hat = "straw";
+  lines = ["羊怕火，也怕人追，可它们看见干草就走不动路。", "这两天风大，火要是起来，顺着风跑得比羊还快。"]; }
+npc laodeng "老灯" { home = "keeper"; work = "yard"; eve = "yard"; coat = [0.20, 0.30, 0.46]; hair = [0.70, 0.70, 0.68]; hat = "cap";
+  lines = ["四十年了，这座塔只灭过这一次。", "风车还在转，电是有的，只是到不了塔上。"]; }
+npc ahai "阿海" { home = "dock"; work = "dock"; eve = "dock"; coat = [0.30, 0.46, 0.50]; hair = [0.20, 0.16, 0.12]; hat = "band";
+  lines = ["今天的鱼都躲在深水里。", "往水里放寒气？那我可以走着去钓鱼了。", "东北角有一道沙堤，能一直走到北岸。那边大得很，走几天都走不完。"]; }
+npc sheep1 "羊" { home = "hill"; beast = 1; }
+npc sheep2 "羊" { home = "hill"; beast = 1; }
+npc sheep3 "羊" { home = "hill"; beast = 1; }
+
+quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
+  say = ["你醒啦！我是阿禾。昨晚的风暴把你的船打翻了。", "你的法杖我捡回来了。火的那一头还亮着，别的都暗了。", "我想把营火生起来，可是柴都湿透了，怎么也点不着。你能帮忙吗？"];
+  begin = "give fire";
+  stock = ["hay -5 -63", "crate 6.6 -57.5"];
+  hint = "让南滩的营火烧起来。湿木头要先烤干，也可以搬干草或木箱来引火。";
+  when = "burning(fire_camp)";
+  done = ["着了着了！好暖和。", "咦，你的法杖又亮了一截，冒着白气，好冷！", "老松在断桥那边发愁呢，就在北边，你去看看他吧。"];
+  finish = "give cold"; }
+quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
+  say = ["风暴把桥冲断了，我回不了村，阿禾也回不了家。", "木板堆在路边，岸边也有几棵大树。你有什么办法，随便用。", "只要人能走过去就行，桥长什么样我不挑。"];
+  stock = ["plank -3.6 -47", "plank -3.6 -46.4"];
+  hint = "让人能从南滩走到村子。可以搭木板、把树放倒横在水上，或者把水面冻住。";
+  when = "link(south, village)";
+  done = ["嘿，真能走人了！这法子我可想不出来。", "你的法杖尖在滴水，看来又醒了一样本事。", "走，我们回村。海婆在广场，她有事要找人帮忙。"];
+  finish = "give water; move song shop; move ahe square"; }
+quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
+  say = ["你就是阿禾说的那个学徒？来得正好。", "灯塔灭了，船不敢靠岸。修灯要铁，铁在西边的矿坑里。", "可矿口的铁栅锁死了，钥匙早就丢了。旁边放着酸液和一桶火药，你看着办，小心别伤着自己。"];
+  stock = ["acid_jar -29 8.6", "powder_keg -25.8 12"];
+  hint = "打通村子到矿坑的路。铁栅怕酸和高温，门柱是石灰岩做的，也可以炸开。";
+  when = "reach(village, mine)";
+  done = ["矿口通了？我在这儿都听见动静了。", "去找铁生吧，他的铺子在村子东边。"];
+  finish = ""; }
+quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
+  say = ["灯座断了，我得重铸一个。给我八公斤铁，放到铁砧旁边就行。", "矿坑里有铁锈和铝粉，锅也有现成的。不想炼铁，去捡现成的也行，码头那条破船边上好像就有。"];
+  stock = ["ship_anchor -30.5 -22.5", "rust_pile -50.6 23.4", "rust_pile -49.8 22.6", "rust_pile -51.4 24", "aluminum_pile -54.5 24", "aluminum_pile -55.3 23.4"];
+  hint = "把 8 公斤铁放到铁匠铺的铁砧旁。可以用铁锈和铝粉炼，也可以拆现成的铁。";
+  when = "iron(anvil, 8)";
+  done = ["好铁！灯座交给我，一会儿就送到塔上去。", "剩下的料我打了两根铁条，放在铁砧边，修电缆用得上。", "对了，刚才你的法杖冒了火花，电的那一截也醒了。"];
+  finish = "give zap; spawn iron_bar 30 3; spawn iron_bar 30 4"; }
+quest q5 "雷火" { who = "xiaoman"; after = "q4"; at = "hayfield"; wait = 8;
+  say = ["你看海上那片云，要变天了，我的草垛还没盖好。", "这种天最怕干打雷，草垛一点就着……等等，你听！"];
+  begin = "hour 17.4; sky cloudy; strike 45.2 -17.5; strike 46.1 -19.4; say xiaoman 雷劈中草垛了，快帮我灭火！";
+  hint = "扑灭草垛场的火。可以浇水、放寒气，或者把没着火的草垛搬开。";
+  when = "calm(hayfield)";
+  done = ["火灭了……谢谢你，差一点整个牧场都没了。", "风暴今晚就到。老灯在灯塔那边等你，天黑前快去吧，往北一直走。"];
+  finish = "hour 18.6; sky storm; move tiesheng yard"; }
+quest q6 "点亮灯塔" { who = "laodeng"; after = "q5"; at = "beacon";
+  say = ["你可算来了。灯座装好了，可电缆断了一截，风车的电送不过来。", "海上有一条船，灯火忽明忽暗，它在找我们。", "接上电也好，在塔顶生一堆大火也好，让它看见光！"];
+  begin = "sky storm";
+  stock = ["iron_bar 30 3", "iron_bar 30 4", "hay -8.6 66", "crate -1.6 58.6"];
+  hint = "让灯塔亮起来。用铁条接上断开的铜缆，或者把能烧的东西搬上塔顶点着。";
+  when = "lit(beacon)";
+  done = ["亮了！亮了！看，船在转向！", "四十年来，这是我见过最亮的一次。", "你师父要是在船上，一定认得出这是谁干的。"];
+  finish = "end"; }
+
+quest s1 "走丢的羊" { who = "xiaoman"; after = "q2"; side = 1; at = "pen";
+  say = ["我的三只羊跑到东山上去了，就在北边那片坡上。", "它们怕人，你一靠近就跑。不过要是你抱着干草，它们会跟着你走。"];
+  stock = ["hay 42 -14"];
+  hint = "把东山上的三只羊带回牧场的羊圈。抱着干草引路，或者从后面赶。";
+  when = "flock(pen)";
+  done = ["一只、两只、三只，都回来了！你真厉害。"]; finish = ""; }
+quest s2 "热汤" { who = "ahai"; after = "q2"; side = 1; at = "soup";
+  say = ["忙了一早上，就想喝口热的。", "汤锅里连水都没有。火我怕，你的法杖不怕，帮我弄一锅热汤吧。"];
+  stock = ["quicklime_pile -23 -14.6"];
+  hint = "往码头的汤锅里加水，再烧到 70 ℃ 以上。旁边的生石灰遇水也会发热。";
+  when = "hot(soup, 70)";
+  done = ["呼，好烫！鲜。你坐，这碗给你。"]; finish = ""; }

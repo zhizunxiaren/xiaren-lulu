@@ -1,0 +1,57 @@
+// 物性实验场。坐标：x 向东，y 向北，出生点在原点附近，水池在西北。
+scene lab {
+  // 炼药区
+  at([4.5, 5]) cauldron();
+  at([2.4, 6.6]) saltpeter_pile();
+  at([3.2, 7.1]) saltpeter_pile();
+  at([4.2, 7.3]) sulfur_pile();
+  at([5.2, 7.2]) charcoal_pile();
+  at([6.1, 6.8]) rust_pile();
+  at([6.8, 6.1]) aluminum_pile();
+  at([7.0, 5.2]) quicklime_pile();
+  at([7.1, 4.2]) sodium_block();
+  at([6.6, 3.2]) acid_jar();
+
+  // 结构区
+  at([-6, 13]) hut();
+  at([5, 15]) brick_wall();
+  at([10.5, 15]) iron_gate();
+  at([15, 11]) glass_house();
+  at([-13, 3], rot = 90, z = 1.95) bridge();
+
+  // 桶和箱子
+  at([1.0, 11.5]) powder_keg();
+  at([12.5, 3.5]) oil_barrel();
+  at([13.4, 3.9]) oil_barrel();
+  at([-3.5, 5.5]) empty_barrel();
+  for (r = [0:3]) for (i = [0:3 - r]) at([-9 + i * 0.86 + r * 0.43, 7.5], z = r * 0.81) crate();
+
+  // 电
+  at([10, -2]) battery_box();
+  at([13, -2]) lamp_post();
+  at([10, -6]) power_door();
+  at([11.4, -3.6]) iron_bar();
+
+  // 其他
+  at([-2.5, 8.8]) boulder();
+  at([-0.5, 5.8]) ice_block();
+  at([8.8, 8.6]) lime_block();
+  at([1.6, 3.6]) iron_ball();
+  at([-5, 0], rot = 30) seesaw();
+  at([-3, 2.5]) swing_lamp();
+  at([-8.4, 11]) hay();
+  at([-3.4, 11.3], rot = 70) hay();
+  for (p = [[-13, 14], [-15, 10], [-11, 17], [0, 19], [8, 20], [17, 17], [18, 7], [-17, 17], [-4, 20], [14, 21]])
+    at(p, rot = rand(0, 360)) pine(h = rand(4.6, 6.6));
+}
+
+experiment float "木头会漂" { hint = "把木箱或空木桶抓起来，扔进水池。"; when = "float"; }
+experiment dry "湿木头要先烤干" { hint = "用水淋湿一个木箱，再用火烧它。"; when = "dried"; }
+experiment collapse "烧掉柱子，房子会塌" { hint = "烧断或砸断木屋的两根柱子。"; when = "collapse"; }
+experiment gunpowder "配火药" { hint = "把硝石、木炭和硫磺扔进炼药锅。"; when = "make_gunpowder"; }
+experiment thermite "铝热熔铁" { hint = "把铁锈和铝粉放进锅里，用火烧锅。"; when = "thermite"; }
+experiment slake "用水点火" { hint = "把生石灰放到草垛旁，从另一侧浇水，别淋湿草垛。"; when = "slake"; }
+experiment sodium "钠不能碰水" { hint = "把钠块扔进水池，离远一点。"; when = "burn_hydrogen"; }
+experiment acid "酸能开门" { hint = "把酸液罐砸在石灰石或铁上。"; when = "acid_lime,acid_iron"; }
+experiment freeze "在水面上走路" { hint = "对着水池用寒气，冻出一条路。"; when = "freeze"; }
+experiment circuit "接通电路" { hint = "用铁条把电池和灯柱或铁门连起来。"; when = "circuit"; }

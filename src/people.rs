@@ -1,0 +1,584 @@
+//! 村民和动物：按作息走动，用和玩家相同的世界规则感知火、水、雨和路。
+use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier3d::parry::shape::Capsule;
+use rapier3d::prelude::*;
+
+use engine::base::math::*;
+use engine::world::nav::{Route, Search};
+use engine::world::sim::*;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mood {
+    Calm,
+    /// 躲火
+    Flee,
+    /// 躲雨
+    Shelter,
+    /// 泡在水里
+    Swim,
+}
+pub struct Npc {
+    pub name: String,
+    pub title: String,
+    /// 胶囊中心
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub mood: Mood,
+    pub beast: bool,
+    pub size: f32,
+    /// 三个去处：白天、傍晚、夜里
+    pub work: String,
+    pub eve: String,
+    pub home: String,
+    /// 头顶冒出的话，和剩余秒数
+    pub say: Option<(String, f32)>,
+    /// 正在和玩家说话，站住别动
+    pub busy: f32,
+    pub col: Option<ColliderHandle>,
+    pub grounded: bool,
+    pub shy: f32,
+    route: Vec<Vec3>,
+    search: Option<Search>,
+    goal: Option<Vec3>,
+    think: f32,
+    rest: f32,
+    stuck: f32,
+    fall: f32,
+    /// 到不了目的地的次数
+    lost: u32,
+    cool: f32,
+    /// 离玩家很远，只按作息在地图上移动，不算碰撞
+    away: bool,
+}
+/// 地点
+#[derive(Debug, Clone)]
+pub struct Spot {
+    pub name: String,
+    pub title: String,
+    pub at: Vec2,
+    pub r: f32,
+    /// 有路碑，走到过就能直接回来
+    pub way: bool,
+}
+const FEET: f32 = 0.87;
+
+/// 岛上所有人、动物、地点，和任务关心的“两地能否走通”
+#[derive(Default)]
+pub struct People {
+    pub npcs: Vec<Npc>,
+    pub spots: Vec<Spot>,
+    links: Vec<Link>,
+}
+
+impl People {
+    /// 按内容里的定义放置人物和地点
+    pub fn new(w: &mut Sim) -> People {
+        let mut p = People::default();
+        p.populate(w);
+        p
+    }
+    fn populate(&mut self, w: &mut Sim) {
+        let pg = w.pg.clone();
+        self.spots = pg
+            .defs("place")
+            .map(|d| {
+                let a = d.nums("at").unwrap_or(Vec3::ZERO);
+                Spot { name: d.name.clone(), title: d.title.clone(), at: vec2(a.x, -a.y), r: d.num("r", 4.0), way: d.num("way", 0.0) > 0.0 }
+            })
+            .collect();
+        for (k, d) in pg.defs("npc").enumerate() {
+            let or = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
+            let home = d.str("home").to_string();
+            // 开局时人在白天的去处
+            let start = or(d.str("work"), &home);
+            let s = self.spot(&start).cloned().unwrap();
+            let a = k as f32 * 2.4;
+            let p = s.at + vec2(a.cos(), a.sin()) * (s.r * 0.35).min(1.5);
+            let y = w.ground(p.x, p.y) + FEET + 0.05;
+            let col = ColliderBuilder::capsule_y(0.5, 0.28)
+                .translation(vec3(p.x, y, p.y))
+                .collision_groups(groups(G_PLAYER, G_SOLID | G_PLAYER))
+                .user_data(AGENT + k as u128);
+            let col = w.phys.insert_collider(col, None);
+            self.npcs.push(Npc {
+                name: d.name.clone(),
+                title: d.title.clone(),
+                pos: vec3(p.x, y, p.y),
+                vel: Vec3::ZERO,
+                yaw: a,
+                mood: Mood::Calm,
+                beast: d.num("beast", 0.0) > 0.0,
+                size: d.num("size", 1.0),
+                work: or(d.str("work"), &home),
+                eve: or(d.str("eve"), &or(d.str("work"), &home)),
+                home,
+                say: None,
+                busy: 0.0,
+                col: Some(col),
+                grounded: true,
+                shy: 0.0,
+                route: vec![],
+                search: None,
+                goal: None,
+                think: k as f32 * 0.13,
+                rest: 2.0 + k as f32,
+                stuck: 0.0,
+                fall: 0.0,
+                lost: 0,
+                cool: 0.0,
+                away: false,
+            });
+        }
+    }
+    pub fn spot(&self, n: &str) -> Option<&Spot> {
+        self.spots.iter().find(|s| s.name == n)
+    }
+    pub fn npc(&self, n: &str) -> Option<&Npc> {
+        self.npcs.iter().find(|s| s.name == n)
+    }
+    pub fn place_npc(&mut self, w: &mut Sim, k: usize, p: Vec3) {
+        self.npcs[k].pos = p;
+        self.npcs[k].route.clear();
+        self.npcs[k].goal = None;
+        self.npcs[k].search = None;
+        if let Some(c) = self.npcs[k].col.and_then(|c| w.phys.colliders.get_mut(c)) {
+            c.set_translation(p);
+        }
+    }
+    /// 被东西砸到
+    fn bump(&mut self, tick: u64, k: usize, e: f32) {
+        let Some(n) = self.npcs.get_mut(k) else { return };
+        if e > 12.0 && n.cool <= 0.0 {
+            n.cool = 4.0;
+            if !n.beast {
+                n.say = Some((["哎哟！", "看着点！", "别乱扔东西！"][tick as usize % 3].into(), 2.5));
+            }
+        }
+    }
+    fn people_say(&mut self, k: usize, s: &str) {
+        let n = &mut self.npcs[k];
+        if n.cool <= 0.0 && !n.beast {
+            n.say = Some((s.into(), 3.0));
+            n.cool = 9.0;
+        }
+    }
+    /// 世界走完一步之后，人再走一步
+    pub fn step(&mut self, w: &mut Sim) {
+        // 编号更大的是野生动物，留给它们自己处理
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut w.bumps).into_iter().partition(|b| b.0 < self.npcs.len());
+        w.bumps = rest;
+        for (k, e) in mine {
+            self.bump(w.ticks, k, e);
+        }
+        if self.npcs.is_empty() {
+            return;
+        }
+        if w.ticks % 20 == 0 {
+            w.nav_watch();
+        }
+        self.links_step(w);
+        // 找路的计算量由所有人平分
+        let busy = self.npcs.iter().filter(|n| n.search.is_some()).count().max(1);
+        for k in 0..self.npcs.len() {
+            if self.distant(w, k) {
+                continue;
+            }
+            if let Some(mut s) = self.npcs[k].search.take() {
+                w.advance(&mut s, (260 / busy).max(40));
+                match s.done.take() {
+                    Some(r) => self.set_route(k, r),
+                    None => self.npcs[k].search = Some(s),
+                }
+            }
+            self.think(w, k);
+            self.stroll(w, k);
+        }
+    }
+    /// 远处的人不找路也不碰撞，只记着走到哪了；玩家走近时再落到地上
+    fn distant(&mut self, w: &mut Sim, k: usize) -> bool {
+        let p = self.npcs[k].pos;
+        let here = vec2(p.x, p.z);
+        if w.awake_at(here) {
+            if self.npcs[k].away {
+                let spot = w.field.around(here, 6.0).into_iter().filter(|c| w.stand(*c).is_some()).collect::<Vec<_>>();
+                let near = spot.into_iter().min_by(|a, b| w.field.pos(*a).distance(here).total_cmp(&w.field.pos(*b).distance(here)));
+                let to = near.map_or(vec3(p.x, w.ground(p.x, p.z), p.z), |c| {
+                    let q = w.field.pos(c);
+                    vec3(q.x, w.stand(c).unwrap(), q.y)
+                });
+                self.place_npc(w, k, to + Vec3::Y * (FEET + 0.03));
+                self.npcs[k].away = false;
+                self.show(w, k, true);
+            }
+            return false;
+        }
+        if !self.npcs[k].away {
+            let n = &mut self.npcs[k];
+            (n.away, n.search, n.goal, n.say, n.vel, n.mood) = (true, None, None, None, Vec3::ZERO, Mood::Calm);
+            n.route.clear();
+            self.show(w, k, false);
+        }
+        if (w.ticks + k as u64 * 7) % 60 == 0 && !self.npcs[k].beast {
+            let want = self.schedule(w, k);
+            if let Some(s) = self.spot(&want).cloned() {
+                let d = s.at - here;
+                if d.length() > s.r * 0.5 {
+                    let q = here + d.clamp_length_max(1.7);
+                    self.npcs[k].pos = vec3(q.x, w.ground(q.x, q.y).max(-0.3) + FEET, q.y);
+                }
+            }
+        }
+        true
+    }
+    fn show(&self, w: &mut Sim, k: usize, on: bool) {
+        if let Some(c) = self.npcs[k].col.and_then(|c| w.phys.colliders.get_mut(c)) {
+            c.set_enabled(on);
+        }
+    }
+    /// 这个钟点该去哪
+    fn schedule(&self, w: &Sim, k: usize) -> String {
+        let n = &self.npcs[k];
+        let h = w.hour;
+        if !(6.0..21.0).contains(&h) || w.field.rain > 0.25 { n.home.clone() } else if h < 18.0 { n.work.clone() } else { n.eve.clone() }
+    }
+    fn set_route(&mut self, k: usize, r: Route) {
+        let n = &mut self.npcs[k];
+        if r.ok {
+            n.route = r.pts;
+            n.lost = 0;
+        } else {
+            n.route.clear();
+            n.goal = None;
+            n.lost += 1;
+            n.rest = 3.0 + n.lost.min(6) as f32 * 2.0;
+        }
+    }
+    fn go(&mut self, w: &mut Sim, k: usize, to: Vec2, r: f32) {
+        let from = self.npcs[k].pos - Vec3::Y * FEET;
+        let s = w.seek(from, to, r);
+        let n = &mut self.npcs[k];
+        n.goal = Some(vec3(to.x, 0.0, to.y));
+        n.search = Some(s);
+    }
+    fn think(&mut self, w: &mut Sim, k: usize) {
+        let n = &mut self.npcs[k];
+        n.think -= DT;
+        n.rest -= DT;
+        n.busy -= DT;
+        n.cool -= DT;
+        if let Some(s) = &mut n.say {
+            s.1 -= DT;
+            if s.1 < 0.0 {
+                n.say = None;
+            }
+        }
+        if n.think > 0.0 {
+            return;
+        }
+        n.think = 0.4;
+        let (pos, beast) = (n.pos, n.beast);
+        let feet = pos - Vec3::Y * FEET;
+        // 掉进深水：往最近的家游
+        let deep = w.field.level(pos.x, pos.z).map_or(0.0, |l| l.0 - feet.y);
+        if deep > 0.95 {
+            if self.npcs[k].mood != Mood::Swim {
+                self.npcs[k].mood = Mood::Swim;
+                self.npcs[k].route.clear();
+                self.npcs[k].search = None;
+                self.people_say(k, "救命，水好冷！");
+            }
+            return;
+        }
+        if self.npcs[k].mood == Mood::Swim {
+            self.npcs[k].mood = Mood::Calm;
+        }
+        // 附近着火就跑开
+        let near = w.nav.fires.iter().copied().filter(|f| f.distance(feet) < if beast { 7.0 } else { 3.2 });
+        let near: Vec<Vec3> = near.collect();
+        // 自家营火不怕，只要不贴着
+        let camp = self.spots.iter().any(|s| s.name.starts_with("fire") && near.iter().all(|f| vec2(f.x, f.z).distance(s.at) < 1.3));
+        let close = near.iter().map(|f| f.distance(feet)).fold(9.0, f32::min);
+        if !near.is_empty() && (!camp || close < 1.7) {
+            let away = near.iter().map(|f| (feet - *f).normalize_or(Vec3::X)).sum::<Vec3>();
+            if self.npcs[k].mood != Mood::Flee || self.npcs[k].route.is_empty() && self.npcs[k].search.is_none() {
+                let d = vec2(away.x, away.z).normalize_or(vec2(1.0, 0.0));
+                let mut best = None;
+                for a in [0.0f32, 0.6, -0.6, 1.2, -1.2, 2.0, -2.0] {
+                    let to = vec2(pos.x, pos.z) + Vec2::from_angle(a).rotate(d) * if camp { 2.5 } else { 8.0 };
+                    if let Some(c) = w.field.cell(to.x, to.y) {
+                        if w.stand(c).is_some() {
+                            best = Some(to);
+                            break;
+                        }
+                    }
+                }
+                if let Some(to) = best {
+                    self.go(w, k, to, 1.0);
+                }
+                if !camp {
+                    self.people_say(k, "着火了，快离开！");
+                }
+            }
+            self.npcs[k].mood = Mood::Flee;
+            return;
+        }
+        if self.npcs[k].mood == Mood::Flee {
+            self.npcs[k].mood = Mood::Calm;
+            self.npcs[k].rest = 2.0;
+        }
+        if beast {
+            return self.graze(w, k);
+        }
+        // 说话时面向玩家
+        if self.npcs[k].busy > 0.0 {
+            self.npcs[k].route.clear();
+            self.npcs[k].search = None;
+            return;
+        }
+        // 作息
+        let wet = w.field.rain > 0.25;
+        let want = self.schedule(w, k);
+        let n = &self.npcs[k];
+        let mood = if wet { Mood::Shelter } else { Mood::Calm };
+        if wet && n.mood == Mood::Calm && w.open_sky(pos + Vec3::Y * 1.1) {
+            self.people_say(k, "下雨了，回屋去。");
+        }
+        self.npcs[k].mood = mood;
+        let Some(s) = self.spot(&want).cloned() else { return };
+        let here = vec2(pos.x, pos.z);
+        let n = &self.npcs[k];
+        if n.search.is_some() {
+            return;
+        }
+        if here.distance(s.at) > s.r + 1.0 {
+            // 换地方；走不通就隔一会儿再试
+            if n.route.is_empty() && n.rest <= 0.0 || n.goal.is_some_and(|g| vec2(g.x, g.z).distance(s.at) > s.r + 1.0) && n.rest <= 0.0 {
+                self.go(w, k, s.at, (s.r * 0.6).max(0.8));
+            }
+        } else if n.route.is_empty() && n.rest <= 0.0 {
+            let (a, d) = (w.rng.r(0.0, std::f32::consts::TAU), w.rng.f().sqrt() * s.r);
+            let to = s.at + vec2(a.cos(), a.sin()) * d;
+            self.npcs[k].rest = w.rng.r(5.0, 14.0);
+            if w.field.cell(to.x, to.y).is_some_and(|c| w.stand(c).is_some()) {
+                self.go(w, k, to, 0.4);
+            }
+        }
+    }
+    /// 羊：怕火，怕人靠太近，看见干草就跟着走
+    fn graze(&mut self, w: &mut Sim, k: usize) {
+        let pos = self.npcs[k].pos;
+        let d = pos - w.focus;
+        let straw = w.lib().find("straw");
+        let bait = w.held.and_then(|h| w.parts.iter().position(|p| p.alive && p.body == h && Some(p.mat) == straw));
+        let l = vec2(d.x, d.z).length();
+        let here = vec2(pos.x, pos.z);
+        self.npcs[k].shy -= 0.4;
+        if let (Some(b), true) = (bait, l < 12.0) {
+            let b = w.pos(b);
+            if l > 2.4 {
+                let me = vec2(w.focus.x, w.focus.z);
+                if self.npcs[k].search.is_none() {
+                    self.go(w, k, me, 1.7);
+                }
+            } else {
+                self.npcs[k].route.clear();
+                let d = b - pos;
+                self.npcs[k].yaw = (-d.x).atan2(-d.z);
+            }
+            self.npcs[k].shy = 1.0;
+            return;
+        }
+        if l < 3.0 && self.npcs[k].search.is_none() && self.npcs[k].shy < 0.0 {
+            let u = vec2(d.x, d.z).normalize_or(vec2(1.0, 0.0));
+            for a in [0.0f32, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6] {
+                let to = here + Vec2::from_angle(a).rotate(u) * 5.5;
+                if w.field.cell(to.x, to.y).is_some_and(|c| w.stand(c).is_some()) {
+                    self.go(w, k, to, 0.8);
+                    self.npcs[k].shy = 0.6;
+                    break;
+                }
+            }
+            return;
+        }
+        if self.npcs[k].route.is_empty() && self.npcs[k].rest <= 0.0 && self.npcs[k].search.is_none() {
+            let to = here + vec2(w.rng.r(-3.0, 3.0), w.rng.r(-3.0, 3.0));
+            self.npcs[k].rest = w.rng.r(4.0, 11.0);
+            let home = self.spot(&self.npcs[k].home).map_or(here, |s| s.at);
+            let to = to.lerp(home, if home.distance(here) > 14.0 { 0.0 } else { 0.12 });
+            if w.field.cell(to.x, to.y).is_some_and(|c| w.stand(c).is_some()) {
+                self.go(w, k, to, 0.6);
+            }
+        }
+    }
+    /// 沿路线走，处理台阶、重力和卡住
+    fn stroll(&mut self, w: &mut Sim, k: usize) {
+        let pos = self.npcs[k].pos;
+        let feet = pos - Vec3::Y * FEET;
+        let deep = w.field.level(pos.x, pos.z).map_or(0.0, |l| l.0 - feet.y);
+        let swim = deep > 0.95;
+        // 离得很远又静止的人不用算
+        if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.length() < 0.05 && (w.ticks + k as u64) % 30 != 0 {
+            if self.npcs[k].busy > 0.0 {
+                let d = w.focus - pos;
+                let want = (-d.x).atan2(-d.z);
+                turn(&mut self.npcs[k].yaw, want, 0.12);
+            }
+            return;
+        }
+        let mut want = Vec3::ZERO;
+        let scared = self.npcs[k].mood == Mood::Flee;
+        let speed = match self.npcs[k].mood {
+            Mood::Flee => 4.2,
+            Mood::Shelter => 3.0,
+            _ if self.npcs[k].beast => if self.npcs[k].shy > 0.0 { 2.6 } else { 1.0 },
+            _ => 1.7,
+        };
+        if swim {
+            let home = self.spots.iter().map(|s| s.at).min_by(|a, b| {
+                let p = vec2(pos.x, pos.z);
+                a.distance(p).total_cmp(&b.distance(p))
+            });
+            if let Some(h) = home {
+                let d = h - vec2(pos.x, pos.z);
+                want = vec3(d.x, 0.0, d.y).normalize_or_zero() * 1.4;
+            }
+        } else if let Some(t) = self.npcs[k].route.first().copied() {
+            let d = vec3(t.x - pos.x, 0.0, t.z - pos.z);
+            if d.length() < 0.35 {
+                self.npcs[k].route.remove(0);
+                self.npcs[k].stuck = 0.0;
+            } else {
+                want = d.normalize() * speed;
+            }
+            // 前面忽然着火或者路断了，重新找
+            if w.ticks % 15 == k as u64 % 15 && !scared {
+                let ahead = pos + want.normalize_or_zero() * 0.9;
+                let c = w.field.cell(ahead.x, ahead.z);
+                let bad = w.too_hot(ahead - Vec3::Y * FEET) || c.is_some_and(|c| w.stand(c).is_none_or(|y| (y - feet.y).abs() > 1.3));
+                if bad {
+                    self.npcs[k].route.clear();
+                    self.npcs[k].goal = None;
+                    self.npcs[k].rest = 1.0;
+                    want = Vec3::ZERO;
+                }
+            }
+        }
+        let n = &mut self.npcs[k];
+        let a = 1.0 - (-DT * 9.0f32).exp();
+        n.vel.x += (want.x - n.vel.x) * a;
+        n.vel.z += (want.z - n.vel.z) * a;
+        if swim {
+            n.vel.y += ((deep - 1.15) * 2.5 - n.vel.y) * 0.08;
+        } else {
+            n.vel.y = if n.grounded { -1.0 } else { n.vel.y - 18.0 * DT };
+        }
+        if want.length() > 0.1 {
+            let y = (-n.vel.x).atan2(-n.vel.z);
+            turn(&mut n.yaw, y, 0.14);
+        }
+        let (vel, col) = (n.vel, n.col);
+        let cc = KinematicCharacterController {
+            offset: CharacterLength::Absolute(0.02),
+            autostep: Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(0.45),
+                min_width: CharacterLength::Absolute(0.12),
+                include_dynamic_bodies: true,
+            }),
+            snap_to_ground: (!swim).then_some(CharacterLength::Absolute(0.3)),
+            max_slope_climb_angle: 1.0,
+            ..Default::default()
+        };
+        let mut q = QueryFilter::default().groups(groups(G_PLAYER, G_TERRAIN | G_SOLID));
+        if let Some(c) = col {
+            q = q.exclude_collider(c);
+        }
+        let qp = w.phys.query_pipeline_with_filter(q);
+        let mv = cc.move_shape(DT, &qp, &Capsule::new_y(0.55, 0.26), &Pose::from_translation(pos), vel * DT, |_| {});
+        let mut p = pos + mv.translation;
+        let floor = w.field.ground(p.x, p.z) + 0.85;
+        let mut ground = mv.grounded;
+        if p.y < floor {
+            p.y = floor;
+            ground = true;
+        }
+        let n = &mut self.npcs[k];
+        n.fall = if ground { 0.0 } else { n.fall + DT };
+        if want.length() > 0.1 && (p - pos).length() < want.length() * DT * 0.25 {
+            n.stuck += DT;
+        } else {
+            n.stuck = (n.stuck - DT * 0.5).max(0.0);
+        }
+        n.pos = p;
+        n.grounded = ground;
+        if n.stuck > 1.2 {
+            n.stuck = 0.0;
+            n.lost += 1;
+            let next = n.route.first().copied();
+            n.route.clear();
+            n.goal = None;
+            n.rest = 0.3;
+            // 反复卡在同一处就直接跨过去
+            if n.lost > 3 {
+                n.lost = 0;
+                if let Some(t) = next {
+                    n.pos = vec3(t.x, t.y + FEET + 0.05, t.z);
+                }
+            }
+        }
+        let p = n.pos;
+        if let Some(c) = col.and_then(|c| w.phys.colliders.get_mut(c)) {
+            c.set_translation(p);
+        }
+    }
+
+    // ───────────── 两地连通 ─────────────
+    /// 两个地点之间现在能不能走通。结果由后台搜索持续更新
+    pub fn linked(&mut self, a: &str, b: &str) -> bool {
+        match self.links.iter().find(|l| l.a == a && l.b == b) {
+            Some(l) => l.ok,
+            None => {
+                self.links.push(Link { a: a.into(), b: b.into(), ok: false, search: None, next: 0.0 });
+                false
+            }
+        }
+    }
+    fn links_step(&mut self, w: &mut Sim) {
+        for k in 0..self.links.len() {
+            let l = &mut self.links[k];
+            l.next -= DT;
+            if let Some(mut s) = l.search.take() {
+                w.advance(&mut s, 220);
+                match s.done.take() {
+                    Some(r) => {
+                        self.links[k].ok = r.ok;
+                        self.links[k].next = 1.5;
+                    }
+                    None => self.links[k].search = Some(s),
+                }
+            } else if l.next <= 0.0 {
+                let (a, b) = (l.a.clone(), l.b.clone());
+                let (Some(a), Some(b)) = (self.spot(&a).cloned(), self.spot(&b).cloned()) else { continue };
+                // 有一头不在眼前就判断不了，保留上次的结论
+                if !w.awake_at(a.at) || !w.awake_at(b.at) {
+                    self.links[k].next = 1.5;
+                    continue;
+                }
+                let y = w.field.ground(a.at.x, a.at.y);
+                self.links[k].search = Some(w.seek(vec3(a.at.x, y, a.at.y), b.at, b.r * 0.6));
+            }
+        }
+    }
+}
+pub struct Link {
+    a: String,
+    b: String,
+    ok: bool,
+    search: Option<Search>,
+    next: f32,
+}
+fn turn(a: &mut f32, to: f32, k: f32) {
+    let t = std::f32::consts::TAU;
+    let d = (to - *a + t / 2.0).rem_euclid(t) - t / 2.0;
+    *a += d * k;
+}
