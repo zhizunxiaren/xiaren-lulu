@@ -56,11 +56,16 @@ impl Renderer {
             c.formats.iter().copied().find(|f| *f == f.remove_srgb_suffix()).or(c.formats.first().copied())
         });
         let fmt = fmt.ok_or("显示器不支持所需的颜色格式")?;
-        let (dev, queue) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
-            required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }
-                .using_resolution(ad.limits()),
-            ..Default::default()
-        }))
+        let open = |f: wgpu::Features| {
+            pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
+                required_features: f,
+                required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }
+                    .using_resolution(ad.limits()),
+                ..Default::default()
+            }))
+        };
+        // 计时只是锦上添花，开不了就不要
+        let (dev, queue) = open(Clock::wants(&ad)).or_else(|_| open(wgpu::Features::empty()))
         .map_err(|e| format!("显卡初始化失败：{e}"))?;
         let buf = |n: usize, u: wgpu::BufferUsages| {
             dev.create_buffer(&wgpu::BufferDescriptor {
@@ -303,10 +308,17 @@ impl Renderer {
             fxaa: pipe(&post, &l_post, "vs", Some(("fxaa", fmt, None)), &[], Z::Off, false, false),
             ui: pipe(&post, &l_post, "vs_ui", Some(("fs_ui", fmt, Some(over))), &quads, Z::Off, false, true),
         };
-        let (mut mv, ranges) = meshes(18, 5, 4);
-        let (lv, low) = meshes(7, 1, 1);
-        let low = low.map(|r| r.start + mv.len() as u32..r.end + mv.len() as u32);
-        mv.extend(lv);
+        let (mut mv, mut mi) = (vec![], vec![]);
+        let [cube, tube, ball] = share(meshes(18, 5, 4), &mut mv, &mut mi);
+        let [_, _, mid] = share(meshes(18, 5, 3), &mut mv, &mut mi);
+        let [_, _, small] = share(meshes(18, 5, 2), &mut mv, &mut mi);
+        let ranges = [cube, tube, ball, mid, small];
+        let low = share(meshes(7, 1, 1), &mut mv, &mut mi);
+        let corners = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&mi),
+            usage: U::INDEX,
+        });
         let mesh = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&mv),
@@ -314,7 +326,12 @@ impl Renderer {
         });
         let grid = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: bytemuck::cast_slice(&grid()),
+            contents: bytemuck::cast_slice(&cells(1)),
+            usage: U::INDEX,
+        });
+        let sparse = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&cells(2)),
             usage: U::INDEX,
         });
         let r = Renderer {
@@ -335,8 +352,10 @@ impl Renderer {
             bg_ui,
             smp,
             mesh,
+            corners,
             ranges,
             grid,
+            sparse,
             seen: (0, 0),
             corner: (0, 0),
             blocks: vec![(0.0, 0.0, false); NB * NB],
@@ -352,6 +371,10 @@ impl Renderer {
             ui: Ui { q: vec![], text: Text::new(), size: Vec2::ONE, scale: 1.0 },
             scale: 1.0,
             tier: None,
+            clock: Clock::new(&dev, &queue),
+            gpu: Meter::default(),
+            every: 8,
+            turn: 0,
             extra: vec![],
             globals,
             globals_ui,

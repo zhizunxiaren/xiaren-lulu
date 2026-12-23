@@ -4,7 +4,7 @@
 //! 看动作用连拍：`film 文件 每几帧一格 从哪边看（度）[距离]` 开始，`cut` 结束，拼成一张图，从左到右、从上到下。
 //! 例：shot "island; at 0 58; cam 1; face 0 0; film run.png 3 90; do 0.8 w run; wait 0.5; cut"
 //! 角度是绕世界竖轴的方位：人朝 face 0 时，90 是右侧面，0 是背后，180 是正面。
-//! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`eye` 固定机位，`bench 帧数` 量画一帧的耗时。
+//! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`eye` 固定机位，`bench 帧数` 量画一帧的耗时，`meter 帧数` 量每一段的耗时。
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
@@ -13,6 +13,7 @@
 use lulu::game::{Game, Input};
 use lulu::hero;
 use engine::base::math::*;
+use engine::base::meter::{self, Meter};
 use engine::view::audio::{Tape, Tune, Volume};
 use engine::view::render::{all, instance, shot_format, Renderer};
 use engine::world::sim::Fx;
@@ -344,12 +345,30 @@ fn main() {
             // 固定时刻画 n 帧，量平均耗时。软件渲染的数字只能前后对比，不能当成显卡上的耗时
             "bench" => {
                 let (v, l, fx) = g.render(&mut r);
+                r.every = 0;
                 r.shot(&g.sim, &v, &l, &fx, w, h);
                 let t = std::time::Instant::now();
                 for _ in 0..n(1) as usize {
                     r.shot(&g.sim, &v, &l, &fx, w, h);
                 }
                 println!("画一帧平均 {:.1} 毫秒，粒子 {}", t.elapsed().as_secs_f32() * 1000.0 / n(1), fx.len());
+            }
+            // 固定时刻画 n 帧，量显卡和处理器每一段的耗时（平均/最长，毫秒）
+            "meter" => {
+                let (v, l, fx) = g.render(&mut r);
+                r.every = 0;
+                r.shot(&g.sim, &v, &l, &fx, w, h);
+                r.gpu = Default::default();
+                r.every = 1;
+                let mut cpu = Meter::default();
+                meter::take();
+                for _ in 0..n(1) as usize {
+                    r.shot(&g.sim, &v, &l, &fx, w, h);
+                    cpu.frame(&meter::take());
+                }
+                // 最后一帧的时间戳在下一次画的时候才收
+                r.shot(&g.sim, &v, &l, &fx, w, h);
+                println!("显卡 {}\n处理器 {}", if r.timed() { r.gpu.report() } else { "不支持计时".into() }, cpu.report());
             }
             // 只放爆炸的画面，不炸坏东西
             "boom" => {

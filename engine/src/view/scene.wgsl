@@ -36,8 +36,13 @@ fn at(x: i32, z: i32) -> i32 { return ((z + i32(G.org.w)) % N) * N + (x + i32(G.
 fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32); return fract((q.x + q.y) * q.z); }
 fn noise(p: vec3f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(h31(i), h31(i + vec3f(1,0,0)), u.x), mix(h31(i + vec3f(0,1,0)), h31(i + vec3f(1,1,0)), u.x), u.y),
-             mix(mix(h31(i + vec3f(0,0,1)), h31(i + vec3f(1,0,1)), u.x), mix(h31(i + vec3f(0,1,1)), h31(i + vec3f(1,1,1)), u.x), u.y), u.z);
+  // 八个角的 h31 一起算：每个轴只有两种取值，乘积和小数部分共用
+  let a = fract(i * 0.1031); let b = fract((i + 1.0) * 0.1031);
+  let x = vec4f(a.x, b.x, a.x, b.x); let y = vec4f(a.y, a.y, b.y, b.y);
+  let xy = x * 31.32 + y * (y + 31.32);
+  let d0 = xy + a.z * (2.0 * x + 31.32); let d1 = xy + b.z * (2.0 * x + 31.32);
+  let h0 = fract((x + y + 2.0 * d0) * (a.z + d0)); let h1 = fract((x + y + 2.0 * d1) * (b.z + d1));
+  let h = mix(h0, h1, u.z); let g = mix(h.xy, h.zw, u.y); return mix(g.x, g.y, u.x);
 }
 fn fbm(p: vec3f) -> f32 { return noise(p) * 0.5 + noise(p * 2.03 + 11.0) * 0.27 + noise(p * 4.1 + 5.0) * 0.15 + noise(p * 8.3) * 0.08; }
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -107,9 +112,11 @@ fn shade_wide(p: vec3f, n: vec3f) -> f32 {
   return mix(s * 0.25, 1.0, smoothstep(0.80, 0.99, e));
 }
 fn shade_shadow(p: vec3f, n: vec3f) -> f32 {
-  let wide = shade_wide(p, n);
   let q0 = G.svp * vec4f(p, 1.0);
   let e = max(abs(q0.x), abs(q0.y));
+  // 粗阴影只在近处阴影的边缘和外面才用得上
+  var wide = 1.0;
+  if (e > 0.85 || q0.z > 1.0) { wide = shade_wide(p, n); }
   if (e > 0.99 || q0.z > 1.0) { return wide; }
   let a = h31(vec3f(floor(p * 90.0))) * 6.28;
   var rad = 0.035;  // 半影半径（米）
@@ -140,10 +147,12 @@ fn light(p: vec3f, n: vec3f, s: Surf) -> vec3f {
   let v = normalize(G.cam.xyz - p);
   let f0 = mix(vec3f(0.04), s.alb, s.metal);
   let dif = s.alb * (1.0 - s.metal);
-  let sh = shade_shadow(p, n);
   let l = G.sun.xyz;
   let nl = max(dot(n, l), 0.0);
   let wrap = max((dot(n, l) + 0.45) / 1.45, 0.0) * s.trans;
+  // 背光面本来就照不到，不用查影子
+  var sh = 0.0;
+  if (max(nl, wrap) > 0.0) { sh = shade_shadow(p, n); }
   let hv = normalize(l + v);
   let a = max(s.rough * s.rough, 0.02);
   let nh = max(dot(n, hv), 0.0);
@@ -159,8 +168,11 @@ fn light(p: vec3f, n: vec3f, s: Surf) -> vec3f {
   let fe = f0 + (max(vec3f(1.0 - s.rough), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   // 倒影：上半是天，下半是地
   let ground = G.amb.xyz * vec3f(0.36, 0.38, 0.26) + G.sunc.xyz * G.sun.w * G.sun.y * vec3f(0.07, 0.08, 0.035);
-  let env = mix(mix(ground, skyd(vec3f(r.x, abs(r.y) + 0.02, r.z), 0.0), smoothstep(-0.12 - s.rough * 0.5, 0.12 + s.rough * 0.5, r.y)), G.amb.xyz, s.rough * 0.7);
-  c += fe * env * max(1.0 - s.rough * 1.15, 0.0);
+  let gloss = max(1.0 - s.rough * 1.15, 0.0);
+  if (gloss > 0.0) {
+    let env = mix(mix(ground, skyd(vec3f(r.x, abs(r.y) + 0.02, r.z), 0.0), smoothstep(-0.12 - s.rough * 0.5, 0.12 + s.rough * 0.5, r.y)), G.amb.xyz, s.rough * 0.7);
+    c += fe * env * gloss;
+  }
   var pl = vec3f(0.0);
   for (var i = 0; i < i32(G.amb.w); i++) {
     let q = G.lp[i].xyz - p; let dd = length(q); let rr = G.lp[i].w;
@@ -351,16 +363,19 @@ fn surface(o: VO, foot: f32) -> Skin {
     default: { c *= 0.88 + 0.2 * fbm(l * 8.0); }
     case 11u: { c = pow(o.ct.xyz, vec3f(1.7)) * 1.08; s.rough = 0.30; } // 光面塑料：颜色干净，没有纹理
   }
-  let burnt = noise(l * 9.0);
-  let k = smoothstep(burnt * 0.7, burnt * 0.7 + 0.3, ch);
-  c = mix(c, vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), k); s.metal *= 1.0 - k * 0.7;
+  var k = 0.0;
+  if (ch > 0.0) {
+    let burnt = noise(l * 9.0);
+    k = smoothstep(burnt * 0.7, burnt * 0.7 + 0.3, ch);
+    c = mix(c, vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), k); s.metal *= 1.0 - k * 0.7;
+  }
   c *= 1.0 - wet * 0.45; s.rough = mix(s.rough, 0.22, wet * 0.7);
   let t = o.ct.w;
   let frost = smoothstep(0.0, -25.0, t) * step(f32(look), 8.5);
-  c = mix(c, vec3f(0.86, 0.93, 0.98), frost * (0.45 + 0.4 * noise(l * 16.0)));
+  if (frost > 0.0) { c = mix(c, vec3f(0.86, 0.93, 0.98), frost * (0.45 + 0.4 * noise(l * 16.0))); }
   // 高温发光；木炭表面的余烬有明暗
   var e = blackbody(t);
-  if (look != 3u && look != 10u) { e *= pow(noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0)), 2.0) * 1.3 * (0.12 + k); }
+  if (t > 480.0 && look != 3u && look != 10u) { e *= pow(noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0)), 2.0) * 1.3 * (0.12 + k); }
   s.emit = e + o.ct.xyz * o.st.w * 7.0;
   s.alb = c;
   return Skin(s, h);
@@ -661,6 +676,8 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
   let soft = clamp((zs - zw) / gap, 0.0, 1.0) * clamp((zw - 0.15) / 0.4, 0.0, 1.0);
   if (o.k.x < 0.5 && o.k.x > -0.5) {
     let y = o.uv.y * 0.5 + 0.5; let sd = o.k.z * 37.0;
+    // 火舌最胖也到不了这里，不用算噪声
+    if (abs(o.uv.x) - 0.65 * y > 1.42 * mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y)) { discard; }
     let wob = (noise(vec3f(sd, y * 2.6 - o.k.w * 3.4, o.k.w)) - 0.5) * 1.3 * y;
     let n = fbm(vec3f(o.uv.x * 2.0 + sd, y * 2.6 - o.k.w * 3.4, sd));
     let wid = mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y) * (0.62 + n * 0.8);
@@ -681,6 +698,7 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
     // 越老越散：边缘先化开
     let body = smoothstep(0.12 + 0.22 * o.k.y, 0.62 + 0.25 * o.k.y, (1.0 - r) + (n - 0.5) * 1.15);
     let m = body * o.c.a * soft;
+    if (m < 0.002) { discard; }
     return vec4f(fog(o.c.rgb * puff(o, n, body), o.p) * m, m);
   }
   if (o.k.x < 2.5) { let m = pow(1.0 - r, 2.2) * o.c.a * soft; return vec4f(o.c.rgb * m, 0.0); }
@@ -694,6 +712,7 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
     let n = fbm(vec3f(o.uv * 1.6 + o.k.z * 31.0, o.k.w * 0.9 + o.k.z * 7.0));
     let body = smoothstep(0.10 + 0.2 * o.k.y, 0.50 + 0.3 * o.k.y, (1.0 - r) + (n - 0.5) * 1.2);
     let m = body * o.c.a * soft;
+    if (m < 0.002) { discard; }
     // 缝里最后凉下来
     let t = mix(1650.0, 250.0, clamp(o.k.y * 2.4 + (n - 0.5) * 1.3 + r * 0.25, 0.0, 1.0));
     return vec4f((fog(o.c.rgb * puff(o, n, body), o.p) + blackbody(t) * 0.75) * m, m);

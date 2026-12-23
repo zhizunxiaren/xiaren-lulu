@@ -101,15 +101,21 @@ impl Renderer {
                 continue;
             }
             let r = (b * B * B * 6) as u32..((b + 1) * B * B * 6) as u32;
-            for (on, l) in [(true, &mut o.land), (*wet, &mut o.pools)] {
-                if on {
-                    match l.last_mut() {
-                        Some(q) if q.end == r.start => q.end = r.end,
-                        _ => l.push(r.clone()),
-                    }
+            // 地面从近到远一块一块画，山后面的不用上色；水面连成一段
+            o.land.push(r.clone());
+            if *wet {
+                match o.pools.last_mut() {
+                    Some(q) if q.end == r.start => q.end = r.end,
+                    _ => o.pools.push(r),
                 }
             }
         }
+        let far = |r: &Range<u32>| {
+            let b = r.start as usize / (B * B * 6);
+            let mid = f.org + vec2((b % NB) as f32 + 0.5, (b / NB) as f32 + 0.5) * (B as f32 * CELL);
+            (mid.distance(vec2(f.eye.x, f.eye.z)) * 8.0) as u32
+        };
+        o.land.sort_by_cached_key(far);
         o
     }
 }
