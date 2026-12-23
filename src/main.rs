@@ -287,6 +287,7 @@ impl ApplicationHandler for App {
                 }
                 match c {
                     KeyCode::KeyE => i.take = true,
+                    KeyCode::KeyG => i.tie = true,
                     KeyCode::KeyR => i.reset = true,
                     KeyCode::KeyT => i.later = true,
                     KeyCode::KeyQ => i.slow = true,
