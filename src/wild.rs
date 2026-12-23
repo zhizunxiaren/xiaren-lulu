@@ -115,6 +115,9 @@ pub struct Wild {
     next: usize,
     /// 有狼扑到玩家，往这个方向撞
     pub bite: Option<Vec3>,
+    /// 夜里狼从多远找上人，和举着火时离多远就逃（米）
+    pub reach: f32,
+    pub dread: f32,
     booms: usize,
     meat: Option<MatId>,
     roast: Option<MatId>,
@@ -130,7 +133,7 @@ fn flat(p: Vec3) -> Vec2 {
 
 impl Wild {
     pub fn new(w: &Sim) -> Wild {
-        Wild { kinds: w.pg.defs("animal").map(Kind::of).collect(), meat: w.lib().find("meat"), roast: w.lib().find("roast"), ..Default::default() }
+        Wild { kinds: w.pg.defs("animal").map(Kind::of).collect(), meat: w.lib().find("meat"), roast: w.lib().find("roast"), reach: 17.0, dread: 13.0, ..Default::default() }
     }
     /// 玩家附近该有哪些种群。keep 是村子之类不该有野兽的地方
     pub fn populate(&mut self, w: &mut Sim, keep: &[Vec2]) {
@@ -304,7 +307,7 @@ impl Wild {
         }
         let fire = w.nav.fires.iter().copied().filter(|f| f.distance(p) < 15.0).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
         let mut from = fire;
-        if torch && to_me < if k.hunter { 13.0 } else { k.shy } {
+        if torch && to_me < if k.hunter { self.dread } else { k.shy } {
             from = Some(me);
         }
         let shy = k.shy * if still { 0.45 } else { 1.0 };
@@ -393,7 +396,7 @@ impl Wild {
         let prey = |b: &&Beast| !self.kinds[b.kind].hunter && b.pos.distance(p) < 55.0;
         let prey = self.beasts.iter().filter(prey).min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p))).map(|b| (b.id, b.pos));
         let me = w.focus - Vec3::Y * 0.9;
-        if night && me.distance(p) < 17.0 && prey.is_none_or(|q| q.1.distance(p) > me.distance(p)) {
+        if night && me.distance(p) < self.reach && prey.is_none_or(|q| q.1.distance(p) > me.distance(p)) {
             let b = &mut self.beasts[i];
             (b.mood, b.goal, b.rest) = (Mood::Hunt, Some(flat(me)), 1.0);
             if me.distance(p) < 1.7 {
@@ -485,6 +488,12 @@ impl Wild {
                 w.rebuild();
             }
         }
+    }
+    /// 有狼正冲着站在 me 的人来
+    pub fn stalks(&self, me: Vec2) -> bool {
+        self.beasts.iter().any(|b| {
+            self.kinds[b.kind].hunter && b.mood == Mood::Hunt && flat(b.pos).distance(me) < 26.0 && b.goal.is_some_and(|g| g.distance(me) < 4.0)
+        })
     }
     /// 伤到 at 周围 r 米内的动物
     pub fn hurt(&mut self, at: Vec3, r: f32, e: f32) -> bool {

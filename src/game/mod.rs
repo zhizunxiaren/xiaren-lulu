@@ -8,14 +8,18 @@
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
 //! - guide.rs  开头的引导：下一步该做什么
 //! - hud.rs    界面
+//! - settings.rs 设置页，和难度改了什么
+//! - mood.rs   什么时候放什么音乐
 pub mod camera;
 mod cues;
 mod guide;
 mod hands;
 mod hud;
 mod map;
+mod mood;
 pub mod player;
 mod scene;
+pub mod settings;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -113,8 +117,11 @@ pub struct Game {
     pub audio: Audio,
     pub fx: Effects,
     guide: guide::Guide,
+    nerves: mood::Nerves,
     scene: Scene,
     // ── 界面 ──
+    pub settings: settings::Settings,
+    page: settings::Page,
     pub paused: bool,
     /// 玩家选了退出
     pub quit: bool,
@@ -189,7 +196,10 @@ impl Game {
             audio: Audio::new(sound),
             fx: Effects::new(),
             guide: Default::default(),
+            nerves: Default::default(),
             scene: Scene::default(),
+            settings: Default::default(),
+            page: Default::default(),
             paused: false,
             quit: false,
             menu: false,
@@ -220,6 +230,8 @@ impl Game {
         self.sim.focus = self.me.pos;
         self.fx = Effects::new();
         self.guide = Default::default();
+        self.nerves = Default::default();
+        self.apply_settings();
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
         self.menu = false;
@@ -350,7 +362,12 @@ impl Game {
         self.veil -= dt * 1.6;
         self.toasts.iter_mut().for_each(|t| t.age += dt);
         self.toasts.retain(|t| t.age < 6.0);
+        if i.esc && self.page.open {
+            self.page.open = false;
+            return;
+        }
         if self.mode == Mode::Title {
+            self.audio.music(self.tune());
             return self.backdrop(dt);
         }
         if i.esc {
@@ -558,6 +575,8 @@ impl Game {
     }
     fn walk(&mut self, i: &Input, dt: f32) {
         let shove = std::mem::take(&mut self.fx.push);
+        self.feel(shove.length(), dt);
+        self.audio.music(self.tune());
         self.me.walk(&mut self.sim, &self.people, i, shove, dt);
         self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
         let act = self.act();

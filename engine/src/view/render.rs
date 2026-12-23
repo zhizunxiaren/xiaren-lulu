@@ -194,7 +194,7 @@ pub struct Text {
     uploads: Vec<(u32, u32, u32, u32, Vec<u8>)>,
 }
 impl Text {
-    fn new() -> Text {
+    pub fn new() -> Text {
         let mut fonts = vec![];
         let mut add = |b: &[u8]| {
             if let Ok(f) = fontdue::Font::from_bytes(b, fontdue::FontSettings { scale: 40.0, ..Default::default() }) {

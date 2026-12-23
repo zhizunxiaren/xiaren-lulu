@@ -1604,3 +1604,25 @@ fn w6_ice() {
         b.until("w6", 25.0)
     });
 }
+/// 真人玩到这里停住了：人在汤锅旁 5 米，背对着它。接着照提示做，两个任务都要能走通
+#[test]
+fn player_save_goes_on() {
+    let mut b = Bot::new("player");
+    std::fs::copy("tests/data/player5.sav", &b.g.save_path).unwrap();
+    b.g.resume();
+    b.wait(0.5);
+    let r = b.led("s2", 40).and_then(|_| b.led("q3", 60));
+    run(&mut b, "接着玩家的存档玩", r);
+}
+/// 选了最难的一档，照样爬得上最高的山
+#[test]
+fn hard_mode_reaches_the_peak() {
+    boxed("hard", |b| {
+        b.g.settings.ease = lulu::game::settings::Ease::Hard;
+        b.g.keep_settings();
+        b.put(-22.0, 648.0);
+        b.wait(0.5);
+        b.talk("xueweng")?;
+        b.led("w5", 200)
+    });
+}
