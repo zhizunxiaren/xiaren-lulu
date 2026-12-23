@@ -115,6 +115,7 @@ impl Sim {
     }
     pub fn tool_zap(&mut self, from: Vec3, at: Vec3, hit: Option<usize>) {
         self.fx.push(Fx::Spark { a: from, b: at });
+        self.jolt(from, at, 30.0);
         if let Some(i) = hit {
             self.heat_part(i, 500.0 * self.parts[i].area.min(1.0));
             self.ignite_part(i);

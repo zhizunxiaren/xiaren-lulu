@@ -446,6 +446,7 @@ fn main() {
                 let mut i = idle.clone();
                 match v[1] {
                     "e" => i.take = true,
+                    "g" => i.tie = true,
                     "tab" => i.tab = true,
                     "m" => i.map = true,
                     "f1" => i.help = true,

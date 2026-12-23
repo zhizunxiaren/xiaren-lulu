@@ -6,11 +6,14 @@ use engine::content::lang::Program;
 use engine::world::sim::Sim;
 use engine::world::store::{self, Bin};
 
+use crate::body::Body;
 use crate::people::People;
 use crate::story::Story;
 use crate::wild::Wild;
 
-const MAGIC: u32 = 0x4c55_4c35;
+const MAGIC: u32 = 0x4c55_4c36;
+/// 0.6 到 0.8 的格式：没有身体状况
+const BODILESS: u32 = 0x4c55_4c35;
 /// 0.4 和 0.5 的格式：没有记房子塌到了哪一步
 const UNFALLEN: u32 = 0x4c55_4c34;
 /// 第三阶段的格式：没有记下每个地方是什么时候离开的
@@ -20,7 +23,7 @@ const OLD: u32 = 0x4c55_4c32;
 
 /// 是不是以前的版本留下的、现在仍能读的存档
 pub fn is_old(d: &[u8]) -> bool {
-    [OLD, UNTIMED, UNFALLEN].iter().any(|m| d.starts_with(&m.to_le_bytes()))
+    [OLD, UNTIMED, UNFALLEN, BODILESS].iter().any(|m| d.starts_with(&m.to_le_bytes()))
 }
 
 pub struct Player {
@@ -28,8 +31,12 @@ pub struct Player {
     pub yaw: f32,
     pub pitch: f32,
     pub tool: usize,
+    pub state: Body,
 }
 
+fn frame(b: &mut Bin, x: &mut Body) {
+    x.kept().into_iter().for_each(|v| b.f(v));
+}
 fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, magic: u32) {
     let old = magic == OLD;
     let pg = s.pg.clone();
@@ -38,12 +45,15 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
     b.f(&mut pl.yaw);
     b.f(&mut pl.pitch);
     b.n(&mut pl.tool);
+    if magic >= MAGIC {
+        frame(b, &mut pl.state);
+    }
     if old {
         store::old_world(b, s, &map);
     } else {
         // 存档之后材料表只能在后面添新的
         b.bad |= !map.same();
-        b.unfallen = magic != MAGIC;
+        b.unfallen = magic < BODILESS;
         store::world(b, s, magic != UNTIMED);
     }
     if !b.write && !b.bad {
@@ -65,11 +75,16 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
         b.v3(&mut pos);
         b.s(&mut work);
         b.s(&mut eve);
+        let mut body = if b.write { pp.npcs[k].body } else { Body::default() };
+        if magic >= MAGIC {
+            frame(b, &mut body);
+        }
         if !b.write {
             if let Some(j) = pp.npcs.iter().position(|q| q.name == name) {
                 pp.place_npc(s, j, pos);
                 pp.npcs[j].work = work;
                 pp.npcs[j].eve = eve;
+                pp.npcs[j].body = body;
             }
         }
     }
@@ -142,14 +157,14 @@ pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, St
     let mut m = 0;
     b.u(&mut m);
     let magic = m;
-    if ![MAGIC, UNFALLEN, UNTIMED, OLD].contains(&magic) {
+    if ![MAGIC, BODILESS, UNFALLEN, UNTIMED, OLD].contains(&magic) {
         return Err("存档是旧版本或已损坏".into());
     }
     let mut s = Sim::vacant(pg, "island");
     let mut pp = People::new(&mut s);
     let mut wd = Wild::new(&s);
     let mut st = Story::new(false);
-    let mut pl = Player { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, tool: 0 };
+    let mut pl = Player { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, tool: 0, state: Body::default() };
     walk(&mut b, &mut s, &mut pp, &mut wd, &mut st, &mut pl, magic);
     b.u(&mut m);
     if b.bad || m != magic {

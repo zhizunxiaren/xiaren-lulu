@@ -89,8 +89,8 @@ fn far_changes_stay() {
 fn old_save_opens() {
     match std::env::var("OLD_SAVE") {
         Ok(p) => reopen(&p, 100),
-        // 第二阶段的存档停在村里，第三阶段的停在野外，身边的东西少一些
-        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
+        // 第二阶段的存档停在村里，第三阶段的停在野外，身边的东西少一些；0.8 的停在营火边
+        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200), ("tests/data/stage8.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
     }
 }
 fn reopen(path: &str, least: usize) {
@@ -459,7 +459,7 @@ fn land(g: &mut Game) -> usize {
 }
 /// 这一局的全部内容：存档，加上存档里不写的每件东西的位置和温度
 fn all_of(g: &mut Game) -> (Vec<u8>, String) {
-    let mut p = lulu::save::Player { pos: g.me.pos, yaw: g.me.yaw, pitch: g.me.pitch, tool: g.me.tool };
+    let mut p = lulu::save::Player { pos: g.me.pos, yaw: g.me.yaw, pitch: g.me.pitch, tool: g.me.tool, state: g.me.state };
     let d = lulu::save::pack(&mut g.sim, &mut g.people, &mut g.wild, &mut g.story, &mut p);
     let s = &g.sim;
     let parts = (0..s.parts.len()).map(|i| format!("{:?} {:?} {} {} {}\n", s.pose(i), s.parts[i].mat, s.parts[i].mass, s.parts[i].t, s.parts[i].alive)).collect();

@@ -155,6 +155,10 @@ impl Sim {
             } else {
                 self.thermal(i, ct);
             }
+            self.note_warm(i);
+        }
+        if turn == 3 {
+            self.turn_warm();
         }
         if self.ticks % 16 == 0 {
             let src: Vec<usize> =

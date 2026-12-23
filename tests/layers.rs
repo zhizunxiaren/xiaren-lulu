@@ -38,13 +38,14 @@ fn layers_point_down() {
     only("engine/src/host", &["base", "host"], &mut bad);
     // 游戏
     only("src/content.rs", &[], &mut bad);
-    only("src/people.rs", &[], &mut bad);
-    only("src/wild.rs", &[], &mut bad);
+    only("src/body.rs", &[], &mut bad);
+    only("src/people.rs", &["body"], &mut bad);
+    only("src/wild.rs", &["body"], &mut bad);
     only("src/hero.rs", &[], &mut bad);
     only("src/hero", &[], &mut bad);
     only("src/story.rs", &["people"], &mut bad);
-    only("src/save.rs", &["people", "wild", "story"], &mut bad);
-    only("src/game", &["content", "people", "wild", "hero", "story", "save"], &mut bad);
+    only("src/save.rs", &["body", "people", "wild", "story"], &mut bad);
+    only("src/game", &["body", "content", "people", "wild", "hero", "story", "save"], &mut bad);
     // 玩家不知道镜头，两者都不知道声音和界面
     for (f, no) in [("player", ["camera", "audio", "Story"]), ("camera", ["hands", "audio", "Story"])] {
         let s = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/game/{f}.rs"))).unwrap();

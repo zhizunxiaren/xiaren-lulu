@@ -10,7 +10,7 @@ use engine::world::sim::DT;
 
 use super::cues::{ailment, Ear, Voicing};
 use super::{Game, Input, Mode};
-use crate::hero::{self, smooth, Act, Beat, Hero, Plight};
+use crate::hero::{self, smooth, Act, Beat, Hero};
 use crate::people::{Mood, People};
 use crate::wild;
 
@@ -231,7 +231,7 @@ impl Game {
                 glide: false,
                 climb: false,
                 brake: None,
-                plight: Plight::default(),
+                plight: super::player::plight(&n.body),
             };
             h.update(&act, dt);
             if still {

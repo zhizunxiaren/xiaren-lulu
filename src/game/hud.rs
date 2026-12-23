@@ -65,6 +65,9 @@ impl Game {
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
         }
+        if let (Some(s), true) = (self.rope_tip(), self.rope.holding()) {
+            tip = s;
+        }
         self.shadow_text(u, y0 - 28.0, 16.0, ink, &tip);
         // 体力：用掉一些才显示
         if self.me.breath < 0.995 {
@@ -90,6 +93,12 @@ impl Game {
             let s = format!("E　和{}说话", self.people.npcs[k].title);
             self.shadow_text(u, h * 0.62, 18.0, gold, &s);
         }
+        // 身上怎么样了
+        self.plight(u, y0 - 74.0);
+        let rope = if self.menu || self.paused { None } else { self.rope_tip() };
+        if let (Some(s), false) = (&rope, self.rope.holding()) {
+            self.shadow_text(u, h * 0.62, 17.0, gold, s);
+        }
         // 眼前物体
         if !self.menu && self.me.held.is_none() {
             if let Some(a) = self.aim(6.0) {
@@ -99,7 +108,7 @@ impl Game {
                 };
                 // 够得着又搬得动的东西，说明怎么拿
                 let hand = |p: usize| self.me.tool == 0 && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
-                if let (Some(_), Some(n), None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing()) {
+                if let (Some(_), Some(n), None, None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing(), &rope) {
                     self.shadow_text(u, h * 0.62, 17.0, ink, &format!("左键　拿起{}", n.split('　').next().unwrap_or(n)));
                 }
                 let mut lines = vec![];
@@ -174,6 +183,25 @@ impl Game {
             for (k, l) in lines.iter().enumerate() {
                 u.label(px + 14.0, y + 31.0 + k as f32 * 21.0, 15.0, ink, l);
             }
+        }
+    }
+    /// 身上的状况，有事才显示。湿着不碍事，只有又湿又冷时才提
+    fn plight(&self, u: &mut Ui, y: f32) {
+        let b = &self.me.state;
+        let all = [
+            (b.burn, "着火", [0.95, 0.42, 0.16, 1.0]),
+            (if b.shock > 0.0 { 1.0 } else { 0.0 }, "触电", [0.98, 0.88, 0.36, 1.0]),
+            (b.cold, "发冷", [0.62, 0.84, 0.98, 1.0]),
+            (b.choke, "呛烟", [0.80, 0.78, 0.72, 1.0]),
+            (if b.cold > 0.15 { b.wet } else { 0.0 }, "湿透", [0.45, 0.68, 0.95, 1.0]),
+        ];
+        let on: Vec<_> = all.into_iter().filter(|a| a.0 > 0.2).collect();
+        let mut x = u.w() / 2.0 - on.len() as f32 * 39.0 + 3.0;
+        for (v, name, c) in on {
+            u.rect(x, y, 72.0, 24.0, 7.0, [0.05, 0.055, 0.065, 0.62]);
+            u.rect(x + 7.0, y + 19.0, 58.0 * v.min(1.0), 2.5, 1.2, c);
+            u.label(x + 21.0, y + 2.0, 14.5, c, name);
+            x += 78.0;
         }
     }
     /// 盖在最上面的菜单
@@ -525,6 +553,7 @@ impl Game {
             ("-  =", "调鼠标灵敏度，设置里也能调"),
             ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
             ("E", "和人说话，拿起东西，或从锅里取出一份"),
+            ("G", "系绳子：对准一处按一下，走到另一处再按一下。对着绳子按就是解开"),
             ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),
             ("J", "手上有好几件事时，换一个看"),
             ("M", "看地图，回到走到过的路碑"),
