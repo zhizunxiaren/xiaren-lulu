@@ -1,9 +1,24 @@
-//! 声音全部实时合成：撞击按材质变调，火、水、寒气是随距离变化的持续噪声。
+//! 声音全部实时合成，不用录音文件。这里是混音台和对外接口：
+//! - `play`、`puff`、`knock`、`crunch`、`rumble` 发一次就完的声音；
+//! - `around` 每帧说一次耳朵周围有什么，风、浪、雨、鸟虫自己跟上；
+//! - `music` 换音乐，`done` 放完成曲，`volume` 调音量；
+//! - `tape` 不用声卡，把同样的声音录成一段数字，给测试和导出用。
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::base::math::Rng;
+
+mod dsp;
+mod music;
+mod nature;
+mod struck;
+pub use music::Tune;
+pub use nature::{Ambient, Src};
+pub use struck::{Crunch, Knock, Rumble, Stuff};
+
+use dsp::*;
+use struck::Sound;
 
 /// 一次性声音：带通噪声加几个衰减的谐振
 #[derive(Clone, Copy)]
@@ -31,19 +46,29 @@ pub struct Puff {
     /// 人声里嗓音的占比：0 只有气声，1 是闷哼；None 不是人声
     pub throat: Option<f32>,
 }
-#[derive(Clone, Copy, Default)]
-pub struct Loops {
-    pub fire: f32,
-    pub water: f32,
-    pub hiss: f32,
-    pub wind: f32,
-    pub rain: f32,
+/// 音量，都是 0 到 1。环境声算在 sound 里
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volume {
+    pub all: f32,
+    pub music: f32,
+    pub sound: f32,
+}
+impl Default for Volume {
+    fn default() -> Volume {
+        Volume { all: 1.0, music: 1.0, sound: 1.0 }
+    }
 }
 #[derive(Default)]
 struct Shared {
     new: Vec<Voice>,
     puffs: Vec<Puff>,
-    loops: Loops,
+    knocks: Vec<Knock>,
+    crunches: Vec<Crunch>,
+    rumbles: Vec<Rumble>,
+    around: Ambient,
+    tune: Tune,
+    done: bool,
+    volume: Volume,
 }
 pub struct Audio {
     shared: Arc<Mutex<Shared>>,
@@ -52,23 +77,12 @@ pub struct Audio {
 struct Playing {
     v: Voice,
     t: f32,
-    lp: f32,
-    bp: f32,
+    band: Band,
 }
-/// 状态变量滤波器的两个状态，取带通输出
-#[derive(Clone, Copy, Default)]
-struct Band {
-    lp: f32,
-    bp: f32,
-}
-impl Band {
-    fn go(&mut self, x: f32, freq: f32, damp: f32, dt: f32) -> f32 {
-        let f = (2.0 * (std::f32::consts::PI * (freq * dt).min(0.15)).sin()).min(0.9);
-        let hp = x - self.lp - self.bp * damp;
-        self.bp += f * hp;
-        self.lp += f * self.bp;
-        self.bp
-    }
+/// 按材料合成的声音，外面套上远近带来的发闷和回声
+struct Struck {
+    s: Box<dyn Sound>,
+    soft: [Soft; 2],
 }
 struct Puffing {
     p: Puff,
@@ -106,59 +120,97 @@ struct Synth {
     shared: Arc<Mutex<Shared>>,
     on: Vec<Playing>,
     puffs: Vec<Puffing>,
-    cur: Loops,
+    struck: Vec<Struck>,
+    nature: nature::Nature,
+    music: music::Music,
+    hall: Hall,
+    limit: Limit,
+    around: Ambient,
+    /// 音乐和音效各自的音量，已经乘上总音量
+    level: [Glide; 2],
     rate: f32,
     rng: Rng,
-    lp: [f32; 4],
-    crackle: f32,
     k: u32,
 }
+/// 每隔多少个采样看一次有没有新声音
+const POLL: u32 = 256;
 impl Synth {
     fn new(shared: Arc<Mutex<Shared>>, rate: f32) -> Synth {
-        Synth { shared, on: vec![], puffs: vec![], cur: Loops::default(), rate, rng: Rng::new(7), lp: [0.0; 4], crackle: 0.0, k: 0 }
+        let v = shared.lock().map(|s| s.volume).unwrap_or_default();
+        let g = |x: f32| Glide { now: x * v.all, to: x * v.all };
+        Synth {
+            shared,
+            on: vec![],
+            puffs: vec![],
+            struck: vec![],
+            nature: nature::Nature::new(),
+            music: music::Music::new(),
+            hall: Hall::new(rate),
+            limit: Limit::new(),
+            around: Ambient::default(),
+            level: [g(v.music), g(v.sound)],
+            rate,
+            rng: Rng::new(7),
+            k: 0,
+        }
     }
-    fn next(&mut self) -> [f32; 2] {
-        if self.k % 256 == 0 {
-            if let Ok(mut s) = self.shared.try_lock() {
-                for v in s.new.drain(..) {
-                    if self.on.len() < 32 {
-                        self.on.push(Playing { v, t: 0.0, lp: 0.0, bp: 0.0 });
-                    }
-                }
-                for p in s.puffs.drain(..) {
-                    if self.puffs.len() < 16 {
-                        self.puffs.push(Puffing::new(p));
-                    }
-                }
-                let (c, l) = (&mut self.cur, s.loops);
-                for (a, b) in [
-                    (&mut c.fire, l.fire),
-                    (&mut c.water, l.water),
-                    (&mut c.hiss, l.hiss),
-                    (&mut c.wind, l.wind),
-                    (&mut c.rain, l.rain),
-                ] {
-                    *a += (b - *a) * 0.12;
+    fn poll(&mut self) {
+        let dt = 1.0 / self.rate;
+        if let Ok(mut s) = self.shared.try_lock() {
+            for v in s.new.drain(..) {
+                if self.on.len() < 32 {
+                    self.on.push(Playing { v, t: 0.0, band: Band::default() });
                 }
             }
+            for p in s.puffs.drain(..) {
+                if self.puffs.len() < 16 {
+                    self.puffs.push(Puffing::new(p));
+                }
+            }
+            let mut add = |b: Box<dyn Sound>| {
+                if self.struck.len() < 40 {
+                    self.struck.push(Struck { s: b, soft: Default::default() });
+                }
+            };
+            for r in s.rumbles.drain(..) {
+                add(Box::new(struck::Rumbling::new(r)));
+            }
+            for k in s.knocks.drain(..) {
+                add(Box::new(struck::Knocking::new(k, &mut self.rng, dt)));
+            }
+            for c in s.crunches.drain(..) {
+                add(Box::new(struck::Crunching::new(c)));
+            }
+            self.around = s.around;
+            self.music.switch(s.tune);
+            if std::mem::take(&mut s.done) {
+                self.music.done();
+            }
+            self.level[0].to = s.volume.music * s.volume.all;
+            self.level[1].to = s.volume.sound * s.volume.all;
+        }
+        let secs = POLL as f32 * dt;
+        self.nature.tick(self.around, secs, &mut self.rng);
+        self.music.tick(secs, &mut self.rng);
+    }
+    fn next(&mut self) -> [f32; 2] {
+        if self.k % POLL == 0 {
+            self.poll();
         }
         self.k = self.k.wrapping_add(1);
         let dt = 1.0 / self.rate;
         let mut out = [0.0f32; 2];
+        let mut wet = 0.0;
         for p in &mut self.on {
             p.t += dt;
             let env = (-p.t / p.v.decay).exp() * (p.t * 900.0).min(1.0);
-            let n = self.rng.r(-1.0, 1.0);
-            // 状态变量滤波
-            let f = (2.0 * (std::f32::consts::PI * (p.v.freq * dt).min(0.15)).sin()).min(0.9);
-            let hp = n - p.lp - p.bp * 0.7;
-            p.bp += f * hp;
-            p.lp += f * p.bp;
+            p.band.go(self.rng.r(-1.0, 1.0), p.v.freq, 0.7, dt);
             let w = std::f32::consts::TAU * p.v.freq * p.t;
             let tone = w.sin() * 0.6 + (w * 2.76).sin() * 0.3 * env + (w * 5.4).sin() * 0.2 * env * env;
-            let s = ((p.bp + p.lp * 0.7) * p.v.noise * 1.6 + tone * (1.0 - p.v.noise)) * env * p.v.gain;
+            let s = ((p.band.bp + p.band.lp * 0.7) * p.v.noise * 1.6 + tone * (1.0 - p.v.noise)) * env * p.v.gain;
             out[0] += s * (1.0 - p.v.pan.max(0.0) * 0.7);
             out[1] += s * (1.0 + p.v.pan.min(0.0) * 0.7);
+            wet += s * 0.06;
         }
         self.on.retain(|p| p.t < p.v.decay * 7.0);
         for p in &mut self.puffs {
@@ -167,22 +219,33 @@ impl Synth {
             out[1] += s * (1.0 + p.p.pan.min(0.0) * 0.7);
         }
         self.puffs.retain(|p| p.t < p.p.time);
-        let n = self.rng.r(-1.0, 1.0);
-        let l = &mut self.lp;
-        l[0] += (n - l[0]) * 0.015;
-        l[1] += (n - l[1]) * 0.18;
-        l[2] += (n - l[2]) * 0.004;
-        l[3] += (l[2] - l[3]) * 0.02;
-        if self.rng.f() < self.cur.fire * 26.0 * dt {
-            self.crackle = self.rng.r(0.3, 1.0);
+        for p in &mut self.struck {
+            let cut = struck::dull(p.s.far());
+            let s = p.s.next(&mut self.rng, dt);
+            let s = p.soft[0].go(s, cut, dt);
+            let s = p.soft[1].go(s, cut * 1.6, dt);
+            let g = spread(p.s.pan());
+            out[0] += s * g[0];
+            out[1] += s * g[1];
+            wet += s * struck::echo(p.s.far());
         }
-        self.crackle *= 1.0 - 700.0 * dt;
-        let s = self.cur.fire * (l[0] * 2.2 + self.crackle * n * 0.35)
-            + self.cur.water * l[1] * 0.35
-            + self.cur.hiss * (n - l[1]) * 0.09
-            + self.cur.wind * l[3] * 5.0
-            + self.cur.rain * (l[1] * 0.20 + (n - l[1]) * 0.05);
-        [(out[0] + s).tanh() * 0.7, (out[1] + s).tanh() * 0.7]
+        self.struck.retain(|p| !p.s.over());
+        let (n, nw) = self.nature.next(&mut self.rng, dt);
+        let (m, mw) = self.music.next(&mut self.rng, dt);
+        let [gm, gs] = [self.level[0].go(0.08, dt), self.level[1].go(0.08, dt)];
+        let h = self.hall.go((wet + nw) * gs + mw * gm, dt);
+        let mix = |i: usize| ((out[i] + n[i]) * gs + m[i] * gm + h[i]) * 0.7;
+        self.limit.go([mix(0), mix(1)], dt)
+    }
+}
+/// 不经过声卡，直接把声音录下来
+pub struct Tape(Synth);
+impl Tape {
+    /// 每秒多少个采样
+    pub const RATE: u32 = 48000;
+    /// 接着往下录几秒，左右声道
+    pub fn roll(&mut self, secs: f32) -> Vec<[f32; 2]> {
+        (0..(secs * Tape::RATE as f32) as usize).map(|_| self.0.next()).collect()
     }
 }
 
@@ -245,10 +308,57 @@ impl Audio {
             }
         }
     }
-    pub fn loops(&self, l: Loops) {
+    /// 敲、撞、断
+    pub fn knock(&self, k: Knock) {
         if let Ok(mut s) = self.shared.lock() {
-            s.loops = l;
+            if s.knocks.len() < 16 {
+                s.knocks.push(k);
+            }
         }
+    }
+    /// 踩碎、散落的细响
+    pub fn crunch(&self, c: Crunch) {
+        if let Ok(mut s) = self.shared.lock() {
+            if s.crunches.len() < 12 {
+                s.crunches.push(c);
+            }
+        }
+    }
+    /// 雷和爆炸
+    pub fn rumble(&self, r: Rumble) {
+        if let Ok(mut s) = self.shared.lock() {
+            if s.rumbles.len() < 6 {
+                s.rumbles.push(r);
+            }
+        }
+    }
+    /// 耳朵周围有什么。每帧说一次
+    pub fn around(&self, a: Ambient) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.around = a;
+        }
+    }
+    /// 现在该放哪段音乐。每帧调用也没关系，和上次相同就什么都不变
+    pub fn music(&self, t: Tune) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.tune = t;
+        }
+    }
+    /// 放一小段完成曲，正在放的音乐会自己让开
+    pub fn done(&self) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.done = true;
+        }
+    }
+    pub fn volume(&self, v: Volume) {
+        let c = |x: f32| if x.is_finite() { x.clamp(0.0, 1.0) } else { 1.0 };
+        if let Ok(mut s) = self.shared.lock() {
+            s.volume = Volume { all: c(v.all), music: c(v.music), sound: c(v.sound) };
+        }
+    }
+    /// 录音机：同样的声音，不经过声卡
+    pub fn tape(&self) -> Tape {
+        Tape(Synth::new(self.shared.clone(), Tape::RATE as f32))
     }
 }
 
@@ -257,8 +367,7 @@ mod tests {
     use super::*;
     /// 渲染一段声音，返回左声道
     fn hear(a: &Audio, secs: f32) -> Vec<f32> {
-        let mut s = Synth::new(a.shared.clone(), 48000.0);
-        (0..(secs * 48000.0) as usize).map(|_| s.next()[0]).collect()
+        a.tape().roll(secs).into_iter().map(|v| v[0]).collect()
     }
     fn loud(v: &[f32]) -> f32 {
         (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt()
@@ -298,5 +407,95 @@ mod tests {
         // 闷哼在音高的整数倍上有能量，气声没有
         let ratio = |v: &[f32]| tone(v, 450.0) / tone(v, 525.0);
         assert!(ratio(&hum) > 4.0, "听不出音高 {}", ratio(&hum));
+    }
+    fn all(v: &[[f32; 2]]) -> (f32, f32, f32) {
+        let sum = |i: usize| (v.iter().map(|x| x[i] * x[i]).sum::<f32>() / v.len() as f32).sqrt();
+        (sum(0), sum(1), v.iter().map(|x| x[0].abs().max(x[1].abs())).fold(0.0, f32::max))
+    }
+    /// 音量推到 0 就真的没有声音，音乐和音效互不影响
+    #[test]
+    fn volume_is_obeyed() {
+        let one = |music, sound, all_v| {
+            let a = Audio::new(false);
+            a.volume(Volume { all: all_v, music, sound });
+            a.around(Ambient { wind: 6.0, rain: 0.8, ..Default::default() });
+            a.music(Tune::Danger);
+            all(&a.tape().roll(3.0)).0
+        };
+        let (none, m, s, off) = (one(0.0, 0.0, 1.0), one(1.0, 0.0, 1.0), one(0.0, 1.0, 1.0), one(1.0, 1.0, 0.0));
+        println!("全关 {none:.5}，只有音乐 {m:.4}，只有音效 {s:.4}，总音量关 {off:.5}");
+        assert!(none < 1e-4 && off < 1e-4 && m > 0.01 && s > 0.01);
+    }
+    /// 所有声音一起来也不削顶
+    #[test]
+    fn never_clips() {
+        let a = Audio::new(false);
+        a.around(Ambient { wind: 14.0, leaves: 1.0, rain: 1.0, fire: Src { gain: 1.2, pan: 0.0 }, sea: Src { gain: 1.0, pan: 0.5 }, jet: 1.0, ..Default::default() });
+        a.music(Tune::Danger);
+        let mut t = a.tape();
+        let mut worst = 0.0f32;
+        for i in 0..24 {
+            for stuff in [Stuff::Stone, Stuff::Metal, Stuff::Wood] {
+                a.knock(Knock { stuff, size: 1.0, hard: 1.0, gain: 1.4, pan: 0.0, far: 1.0, wait: 0.0 });
+            }
+            if i % 6 == 0 {
+                a.rumble(Rumble { gain: 2.0, pan: 0.0, far: 4.0, time: 2.0, crack: 1.0, wait: 0.0 });
+            }
+            worst = worst.max(all(&t.roll(0.2)).2);
+        }
+        println!("最响 {worst:.3}");
+        assert!(worst > 0.4 && worst <= CEIL, "{worst}");
+    }
+    /// 左边的声音在左边响
+    #[test]
+    fn sides_are_right() {
+        for pan in [-0.8, 0.8] {
+            let a = Audio::new(false);
+            a.around(Ambient { sea: Src { gain: 1.0, pan }, ..Default::default() });
+            let (l, r, _) = all(&a.tape().roll(12.0));
+            println!("浪在 {pan}：左 {l:.4} 右 {r:.4}");
+            assert!(if pan < 0.0 { l > r * 1.4 } else { r > l * 1.4 });
+        }
+    }
+    /// 铁响得久，石头和积木响得短，布最闷
+    #[test]
+    fn stuff_sounds_different() {
+        let one = |stuff| {
+            let a = Audio::new(false);
+            a.knock(Knock { stuff, size: 0.35, hard: 0.8, gain: 0.6, pan: 0.0, far: 1.0, wait: 0.0 });
+            let v = hear(&a, 1.0);
+            // 能量过去九成要多久；每秒过零多少次
+            let e: f32 = v.iter().map(|x| x * x).sum();
+            let mut s = 0.0;
+            let long = v.iter().position(|x| { s += x * x; s > e * 0.9 }).unwrap() as f32 / 48000.0;
+            let n = (long * 48000.0) as usize;
+            let bright = v[..n].windows(2).filter(|w| w[0] * w[1] < 0.0).count() as f32 / long / 2.0;
+            println!("{stuff:?} 长 {long:.3} 亮 {bright:.0}");
+            (long, bright)
+        };
+        let [wood, stone, metal, glass, soft, brick] = [Stuff::Wood, Stuff::Stone, Stuff::Metal, Stuff::Glass, Stuff::Soft, Stuff::Brick].map(one);
+        assert!(metal.0 > wood.0 * 3.0 && metal.0 > stone.0 * 3.0 && wood.0 > stone.0);
+        assert!(glass.1 > stone.1 * 1.3 && stone.1 > wood.1 && brick.1 > wood.1 && [stone.1, metal.1, glass.1, brick.1].iter().all(|b| *b > soft.1 * 1.3));
+    }
+    /// 换曲时声音不断开、不跳变
+    #[test]
+    fn tunes_hand_over() {
+        let a = Audio::new(false);
+        let mut t = a.tape();
+        a.music(Tune::Calm);
+        let calm = t.roll(14.0);
+        a.music(Tune::Danger);
+        let danger = t.roll(6.0);
+        a.music(Tune::Calm);
+        let back = t.roll(12.0);
+        let (c, d, b) = (all(&calm[8 * 48000..]).0, all(&danger[2 * 48000..]).0, all(&back[7 * 48000..]).0);
+        println!("平静 {c:.4}，危险 {d:.4}，回来 {b:.4}");
+        assert!(c > 0.008 && d > c && b > 0.004);
+        // 危险一秒内就要听得出来
+        assert!(all(&danger[..48000]).0 > c * 1.3);
+        let v: Vec<f32> = calm.iter().chain(&danger).chain(&back).map(|x| x[0]).collect();
+        let jump = v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        println!("相邻采样最大跳变 {jump:.3}");
+        assert!(jump < 0.25, "换曲有爆音 {jump}");
     }
 }

@@ -2,13 +2,12 @@
 use std::collections::HashMap;
 
 use engine::base::math::*;
-use engine::view::audio::{Puff, Voice};
-use engine::view::fx::Effects;
+use engine::view::audio::{Ambient, Crunch, Knock, Puff, Src, Stuff};
 use engine::view::render::{Extra, FxInst, Light, Renderer, Ui, View};
 use engine::world::sim::DT;
 
 use super::{Game, Input, Mode};
-use crate::hero::{self, Act, Beat, Hero};
+use crate::hero::{self, smooth, Act, Beat, Hero};
 use crate::people::{Mood, People};
 use crate::wild;
 
@@ -25,6 +24,29 @@ pub(super) struct Scene {
     pub lights: Vec<Light>,
     /// 到这个时刻之前不再哼声
     hush: f32,
+    ears: Ears,
+}
+/// 朝几个方向听
+const WAYS: usize = 12;
+/// 耳朵周围的地貌。每帧只看一个方向，一圈下来五分之一秒
+#[derive(Default)]
+struct Ears {
+    turn: usize,
+    /// 每个方向上：海有多响、溪水和水塘有多响、树有多密
+    ways: [[f32; 3]; WAYS],
+    /// 头顶有没有东西挡着
+    roof: f32,
+}
+/// 踩在什么上面
+#[derive(Clone, Copy, PartialEq)]
+enum Floor {
+    Water,
+    Snow,
+    Mud,
+    Grass,
+    Sand,
+    Dirt,
+    On(Stuff),
 }
 impl Scene {
     pub fn new(p: &People) -> Scene {
@@ -47,7 +69,7 @@ impl Game {
         let right = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
         self.fx.consume(&mut self.sim, &self.audio, v.eye, right);
         self.scene.lights = self.fx.update(&self.sim, dt, self.time, v.eye).0;
-        Effects::sounds(&self.audio, 0.0, None, 0.0, 1.0);
+        self.listen(v.eye, right, 0.0, None);
     }
     /// 村民和羊的身体
     pub(super) fn bodies(&mut self, dt: f32) {
@@ -120,37 +142,116 @@ impl Game {
             self.scene.crowd.extend(h.build(&act, |x, z| f.ground(x, z), false));
         }
     }
-    /// 踩在什么上面：每一层是（频率，噪声占比，衰减，音量），最后是会不会扬尘
-    fn floor(&self, part: Option<usize>, at: Vec3) -> (&'static [(f32, f32, f32, f32)], bool) {
+    fn floor(&self, part: Option<usize>, at: Vec3) -> Floor {
         let f = &self.sim.field;
         if f.level(at.x, at.z).is_some_and(|l| l.0 - at.y > 0.02) {
-            return (&[(620.0, 1.0, 0.10, 1.0), (1700.0, 1.0, 0.05, 0.45)], false);
+            return Floor::Water;
         }
         if let Some(p) = part {
-            return match self.sim.lib().get(self.sim.parts[p].mat).look {
-                1 => (&[(150.0, 0.45, 0.045, 1.1), (900.0, 1.0, 0.012, 0.5)], false),
-                3 => (&[(430.0, 0.35, 0.09, 0.6), (1900.0, 1.0, 0.012, 0.4)], false),
-                4 | 9 => (&[(1700.0, 0.5, 0.03, 0.5), (220.0, 0.9, 0.03, 0.6)], false),
-                5 | 6 | 8 => (&[(480.0, 1.0, 0.05, 0.7)], false),
-                _ => (&[(180.0, 0.9, 0.03, 0.8), (1500.0, 1.0, 0.014, 0.6)], false),
-            };
+            return Floor::On(Stuff::of(self.sim.lib().get(self.sim.parts[p].mat).look));
         }
         let cell = f.cell(at.x, at.z);
         if cell.is_some_and(|c| f.ice[c] > 0.08) {
-            return (&[(1700.0, 0.5, 0.03, 0.5), (220.0, 0.9, 0.03, 0.6)], false);
+            return Floor::On(Stuff::Ice);
         }
         let s = self.sim.wild_spot(vec2(at.x, at.z));
         if s.zone[0] > 0.5 {
-            // 雪嘎吱响
-            (&[(1300.0, 1.0, 0.055, 0.7), (380.0, 1.0, 0.06, 0.8)], false)
+            Floor::Snow
         } else if s.zone[3] > 0.5 || cell.is_some_and(|c| f.moist(c) > 0.5) {
-            // 湿泥
-            (&[(300.0, 1.0, 0.07, 1.0), (850.0, 1.0, 0.03, 0.35)], false)
+            Floor::Mud
+        } else if s.zone[1] > 0.5 || (self.sim.sea && s.h < 1.2 && s.grass < 0.3) {
+            Floor::Sand
         } else if s.grass > 0.4 {
-            (&[(120.0, 0.9, 0.035, 0.7), (1000.0, 1.0, 0.045, 0.38)], true)
+            Floor::Grass
         } else {
-            (&[(150.0, 0.95, 0.035, 0.9), (650.0, 1.0, 0.04, 0.55)], true)
+            Floor::Dirt
         }
+    }
+    /// 听听周围：风、浪、水、雨、火和虫鸟，按地方、天气、时刻和方向
+    pub(super) fn listen(&mut self, eye: Vec3, right: Vec3, fire: f32, jet: Option<usize>) {
+        let sim = &mut self.sim;
+        let e = &mut self.scene.ears;
+        let gale = sim.field.wind.length();
+        let flat = vec2(right.x, right.z).normalize_or(Vec2::X);
+        // 室内实验场没有野外
+        if !sim.sea {
+            let fire = Src { gain: fire, pan: 0.0 };
+            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
+            return;
+        }
+        let way = |k: usize| Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
+        let mut look = |sim: &engine::world::sim::Sim, k: usize| {
+            let mut w = [0.0f32; 3];
+            for d in [4.0, 11.0, 24.0, 48.0, 90.0] {
+                let p = vec2(eye.x, eye.z) + way(k) * d;
+                let s = sim.wild_spot(p);
+                let far = vec2(d, eye.y - s.h.max(0.0)).length();
+                if s.water > 0.06 {
+                    // 水面贴着海平面的是海，高出来的是溪水和水塘
+                    let sea = s.h + s.water < 0.12;
+                    let near = if sea { 1.0 / (1.0 + (far / 26.0).powi(2)) } else { 1.0 / (1.0 + (far / 6.0).powi(2)) };
+                    w[!sea as usize] = w[!sea as usize].max(near);
+                }
+                w[2] = w[2].max(s.woods * (1.0 - s.bare) * (1.0 - d / 70.0).max(0.0));
+            }
+            e.ways[k] = w;
+        };
+        if e.turn == 0 {
+            (0..WAYS).for_each(|k| look(sim, k));
+        } else {
+            look(sim, e.turn % WAYS);
+        }
+        if e.turn % 10 == 0 {
+            let up = sim.ray(eye + Vec3::Y * 0.3, Vec3::Y, 14.0);
+            // 树冠不算屋顶
+            let solid = up.and_then(|h| h.0).is_some_and(|p| sim.lib().get(sim.parts[p].mat).look != 5);
+            e.roof = solid as u8 as f32;
+        }
+        e.turn += 1;
+        // 一种水的响度取最近的方向，左右按各个方向平均
+        let water = |i: usize| {
+            let (mut most, mut sum, mut side) = (0.0f32, 0.0, 0.0);
+            for (k, w) in e.ways.iter().enumerate() {
+                most = most.max(w[i]);
+                sum += w[i];
+                side += w[i] * way(k).dot(flat);
+            }
+            Src { gain: most, pan: side / (sum + 0.05) }
+        };
+        let (sea, brook) = (water(0), water(1));
+        let trees = e.ways.iter().map(|w| w[2]).sum::<f32>() / WAYS as f32;
+        let s = sim.wild_spot(vec2(eye.x, eye.z));
+        let [snow, sand, ash, marsh] = s.zone;
+        let wild = (1.0 - snow).max(0.0) * (1.0 - sand).max(0.0) * (1.0 - ash).max(0.0);
+        let h = sim.hour;
+        let day = smooth(4.6, 5.6, h) * (1.0 - smooth(18.6, 19.8, h));
+        // 天刚亮时鸟叫得最热闹
+        let dawn = 1.0 + 0.9 * smooth(4.8, 5.6, h) * (1.0 - smooth(7.0, 9.0, h));
+        let night = 1.0 - smooth(4.2, 5.4, h) * (1.0 - smooth(18.8, 20.2, h));
+        // 站得越高风越大
+        let high = 1.0 + ((eye.y - 12.0) / 40.0).clamp(0.0, 0.8);
+        let blaze = self.fx.blaze - eye;
+        let green = (trees * 1.6 + s.grass * 0.35).min(1.0);
+        self.audio.around(Ambient {
+            wind: gale * high,
+            leaves: (trees * 1.5).min(1.0) * wild,
+            grass: s.grass * wild,
+            snow,
+            sand,
+            ash,
+            sea,
+            brook,
+            rain: sim.field.rain * (1.0 - snow * 0.85),
+            roof: e.roof,
+            fire: Src { gain: fire, pan: blaze.dot(right) / (blaze.length() + 1.0) },
+            jet: (jet == Some(1)) as u8 as f32,
+            hiss: (jet == Some(2)) as u8 as f32,
+            birds: day * dawn * green * wild * (1.0 - 0.6 * e.roof),
+            gulls: day * sea.gain * (1.0 - ash) * (1.0 - snow * 0.5),
+            crickets: night * (0.25 + 0.75 * s.grass) * wild * (1.0 - 0.5 * e.roof),
+            owls: night * trees.min(1.0) * wild,
+            frogs: marsh.max(brook.gain * 0.35 * wild) * (0.25 + 0.75 * night),
+        });
     }
     /// 量出脚底下真正的高度，让靴子贴着它；返回踩着的部件
     fn sole(&mut self, foot: usize) -> (Option<usize>, Vec3) {
@@ -162,14 +263,56 @@ impl Game {
         (f.at.y, f.sure) = (p.y, true);
         (part, f.at)
     }
+    /// 一只脚踩下去。返回会不会扬尘
     fn tread(&mut self, part: Option<usize>, at: Vec3, gain: f32, pan: f32) -> bool {
-        let (layers, dusty) = self.floor(part, at);
+        let floor = self.floor(part, at);
         // 每一步都略有不同，不像机器
-        let (tune, gain) = (self.fx.roll(0.88, 1.14), gain * self.fx.roll(0.8, 1.15));
-        for (freq, noise, decay, k) in layers {
-            self.audio.play(Voice { freq: freq * tune, noise: *noise, decay: *decay, gain: gain * k, pan });
+        let (tune, gain) = (self.fx.roll(0.86, 1.16), gain * self.fx.roll(0.8, 1.15));
+        let au = &self.audio;
+        let knock = |stuff, size: f32, hard, k: f32| au.knock(Knock { stuff, size: size * tune, hard, gain: gain * k, pan, far: 1.2, wait: 0.0 });
+        let crunch = |freq: f32, grains, time, k: f32, wait| au.crunch(Crunch { freq: freq * tune, grains, time, gain: gain * k, pan, far: 1.2, wait });
+        match floor {
+            Floor::Water => {
+                crunch(650.0, 2600.0, 0.20, 1.5, 0.0);
+                crunch(1900.0, 300.0, 0.28, 0.7, 0.05);
+            }
+            // 雪嘎吱响，先压实再滑一下
+            Floor::Snow => {
+                knock(Stuff::Soft, 0.30, 0.2, 0.7);
+                crunch(1500.0, 520.0, 0.17, 1.7, 0.0);
+                crunch(2600.0, 260.0, 0.10, 0.6, 0.09);
+            }
+            Floor::Mud => {
+                knock(Stuff::Soft, 0.45, 0.2, 1.1);
+                crunch(420.0, 3000.0, 0.15, 1.5, 0.01);
+                crunch(980.0, 180.0, 0.09, 0.6, 0.11);
+            }
+            Floor::Grass => {
+                knock(Stuff::Soft, 0.40, 0.3, 1.0);
+                crunch(2900.0, 700.0, 0.13, 0.55, 0.01);
+            }
+            Floor::Sand => {
+                knock(Stuff::Soft, 0.45, 0.1, 0.7);
+                crunch(1150.0, 5000.0, 0.18, 1.0, 0.0);
+            }
+            Floor::Dirt => {
+                knock(Stuff::Grain, 0.35, 0.4, 0.9);
+                crunch(1500.0, 240.0, 0.12, 0.8, 0.015);
+            }
+            Floor::On(stuff) => {
+                // 地板比手里的东西大得多，声音也低；鞋底是软的，不会敲得很亮
+                let (size, k) = match stuff {
+                    Stuff::Wood => (0.75, 1.0),
+                    Stuff::Metal => (0.60, 0.45),
+                    Stuff::Glass | Stuff::Ice => (0.70, 0.6),
+                    Stuff::Soft | Stuff::Grain => (0.40, 1.2),
+                    _ => (0.50, 0.8),
+                };
+                knock(stuff, size, 0.25, k);
+                knock(Stuff::Soft, 0.30, 0.3, 0.6);
+            }
         }
-        dusty
+        matches!(floor, Floor::Grass | Floor::Dirt | Floor::Sand)
     }
     /// 使劲时的喘气和闷哼。刚出过声就不再出，免得一直哼
     fn grunt(&mut self, pitch: f32, time: f32, throat: f32, gain: f32) {
@@ -202,7 +345,7 @@ impl Game {
                     self.sole(0);
                     let part = self.sole(1).0;
                     let dusty = self.tread(part, feet, 0.16 + 0.30 * hard, 0.0);
-                    self.audio.play(Voice { freq: 75.0, noise: 0.75, decay: 0.06, gain: 0.10 + 0.40 * hard, pan: 0.0 });
+                    self.audio.knock(Knock { stuff: Stuff::Grain, size: 0.9, hard: 0.5, gain: 0.12 + 0.45 * hard, pan: 0.0, far: 1.2, wait: 0.0 });
                     if dusty {
                         self.fx.dust(feet, 2 + (hard * 7.0) as usize);
                     }
@@ -218,7 +361,7 @@ impl Game {
                 Beat::Skid => {
                     self.audio.puff(Puff { from: 1000.0, time: 0.20, gain: 0.13, ..rub });
                     let part = self.sim.ray(feet + Vec3::Y * 0.45, Vec3::NEG_Y, 0.9).and_then(|h| h.0);
-                    if self.floor(part, feet).1 {
+                    if matches!(self.floor(part, feet), Floor::Grass | Floor::Dirt | Floor::Sand) {
                         self.fx.dust(feet, 4);
                     }
                 }

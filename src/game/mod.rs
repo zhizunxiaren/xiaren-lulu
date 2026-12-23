@@ -512,8 +512,7 @@ impl Game {
             self.scene.lights.truncate(16);
         }
         self.shelter();
-        let rain = self.sim.field.rain * if self.roof(self.me.pos) > self.me.pos.y + 1.0 { 0.45 } else { 1.0 };
-        Effects::sounds(&self.audio, loud, jet, rain, self.sim.field.wind.length());
+        self.listen(eye, right, loud, jet);
         for s in std::mem::take(&mut self.sim.log) {
             self.say(s);
         }
