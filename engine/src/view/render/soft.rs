@@ -276,7 +276,7 @@ mod tests {
             assert_eq!(a.len() - b.len(), lost);
             assert!(b.iter().all(|v| v.ins.z == 0.0), "撕开的口子不该有焦边");
             let mut burnt = s.clone();
-            [8, 9, 14, 15].map(|k| burnt.char[k] = 0.5);
+            [8, 9, 14, 15].iter().for_each(|k| burnt.char[*k] = 0.5);
             b.clear();
             cloth(&burnt, fine, &mut b);
             assert!(b.iter().any(|v| v.ins.z > 0.8), "烧穿的洞边没有焦");
