@@ -1,0 +1,217 @@
+//! 天光、镜头和阴影的取景：每帧算一次，后面的步骤都照着它来。
+use super::*;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Globals {
+    pub vp: Mat4,
+    pub ivp: Mat4,
+    pub svp: Mat4,
+    pub cam: Vec4,
+    pub sun: Vec4,
+    pub sunc: Vec4,
+    pub amb: Vec4,
+    pub screen: Vec4,
+    pub right: Vec4,
+    pub up: Vec4,
+    /// 云量、雨量、地面湿度、闪光
+    pub env: Vec4,
+    /// 风、是不是海岛
+    pub wind: Vec4,
+    /// 地表窗口左上角的坐标（米），和它在循环缓冲里的位置（格）
+    pub org: Vec4,
+    pub lp: [Vec4; 16],
+    pub lc: [Vec4; 16],
+    /// 大范围的粗阴影
+    pub svp2: Mat4,
+    /// 清晨的程度、太阳有多低、低处薄雾、画质档
+    pub mood: Vec4,
+    /// 天顶颜色、光柱强度
+    pub zen: Vec4,
+    /// 地平线颜色、饱和度
+    pub hor: Vec4,
+    /// 调色、曝光
+    pub grade: Vec4,
+}
+/// 一个时刻的天光。画面的气氛全在这张表里调
+struct Mood {
+    sun: Vec3,
+    amb: Vec3,
+    zen: Vec3,
+    hor: Vec3,
+    tint: Vec3,
+    sat: f32,
+    mist: f32,
+}
+impl Mood {
+    const NOON: Mood = Mood {
+        sun: vec3(1.0, 0.93, 0.80),
+        amb: vec3(0.36, 0.49, 0.72),
+        zen: vec3(0.075, 0.25, 0.66),
+        hor: vec3(0.50, 0.74, 0.92),
+        tint: vec3(1.0, 1.0, 1.0),
+        sat: 1.16,
+        mist: 0.0,
+    };
+    const DAWN: Mood = Mood {
+        sun: vec3(1.0, 0.66, 0.47),
+        amb: vec3(0.37, 0.43, 0.62),
+        zen: vec3(0.20, 0.34, 0.62),
+        hor: vec3(1.0, 0.72, 0.62),
+        tint: vec3(1.01, 0.99, 1.03),
+        sat: 1.08,
+        mist: 1.0,
+    };
+    const DUSK: Mood = Mood {
+        sun: vec3(1.18, 0.52, 0.19),
+        amb: vec3(0.35, 0.30, 0.45),
+        zen: vec3(0.13, 0.16, 0.43),
+        hor: vec3(1.15, 0.50, 0.21),
+        tint: vec3(1.05, 0.98, 0.94),
+        sat: 1.18,
+        mist: 0.18,
+    };
+    const NIGHT: Mood = Mood {
+        sun: vec3(0.17, 0.25, 0.44),
+        amb: vec3(0.060, 0.092, 0.175),
+        zen: vec3(0.006, 0.012, 0.036),
+        hor: vec3(0.030, 0.050, 0.105),
+        tint: vec3(0.95, 1.0, 1.07),
+        sat: 1.02,
+        mist: 0.25,
+    };
+    fn mix(&self, b: &Mood, k: f32) -> Mood {
+        let f = |a: f32, b: f32| a + (b - a) * k;
+        Mood {
+            sun: self.sun.lerp(b.sun, k),
+            amb: self.amb.lerp(b.amb, k),
+            zen: self.zen.lerp(b.zen, k),
+            hor: self.hor.lerp(b.hor, k),
+            tint: self.tint.lerp(b.tint, k),
+            sat: f(self.sat, b.sat),
+            mist: f(self.mist, b.mist),
+        }
+    }
+}
+/// 粗阴影盖住镜头周围多远（米）
+const WIDE: f32 = 115.0;
+/// 近处阴影图盖住的半宽（米）
+const NEAR: f32 = 27.0;
+
+/// 这一帧从哪里看、光从哪里来
+pub(super) struct Frame {
+    pub tier: u8,
+    pub eye: Vec3,
+    fwd: Vec3,
+    /// 视锥的四个侧面，法线朝里
+    planes: [Vec3; 4],
+    pub sun: Vec3,
+    /// 近处阴影和粗阴影对准的地面点
+    near: Vec3,
+    wide: Vec3,
+    /// 光柱强度，太弱就不画
+    pub shaft: f32,
+    /// 地表窗口的角（米）
+    pub org: Vec2,
+}
+impl Frame {
+    /// 球在不在画面里
+    pub fn sees(&self, p: Vec3, r: f32) -> bool {
+        self.planes.iter().all(|n| n.dot(p - self.eye) > -r) && self.fwd.dot(p - self.eye) > -r
+    }
+    /// 太远太小、在画面里不到一个像素的不画
+    pub fn shows(&self, p: Vec3, r: f32) -> bool {
+        r > p.distance(self.eye) * 0.0011 && self.sees(p, r)
+    }
+    /// 会不会往近处的阴影图里投影子
+    pub fn casts(&self, p: Vec3, r: f32) -> bool {
+        let d = p - self.near;
+        (d - self.sun * d.dot(self.sun)).length() < NEAR * 1.42 + r && d.dot(self.sun) > -60.0
+    }
+    /// 会不会往粗阴影图里投影子
+    pub fn broad(&self, p: Vec3, r: f32) -> bool {
+        let d = p - self.wide;
+        self.tier > 0 && r > 0.25 && (d - self.sun * d.dot(self.sun)).length() < WIDE * 1.42 + r
+    }
+}
+/// 算出这一帧的取景和传给着色器的全局量
+pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, w: u32, h: u32) -> (Frame, Globals) {
+    let up = Vec3::Y;
+    let fwd = view.dir.normalize();
+    let right = fwd.cross(up).normalize();
+    let cup = right.cross(fwd);
+    let pers = proj::perspective(view.fov.to_radians(), w as f32 / h as f32, 0.05, FAR);
+    let vp = pers * look_to_mat4(view.eye, fwd, up);
+    let a = (view.hour - 6.0) / 12.0 * std::f32::consts::PI;
+    let raw = vec3(a.cos() * 0.8, a.sin(), 0.45).normalize();
+    let night = (1.0 - (raw.y + 0.06) / 0.16).clamp(0.0, 1.0);
+    let moon = vec3(-0.45, 0.62, 0.40).normalize();
+    let sun = if night > 0.5 { moon } else { vec3(raw.x, raw.y.max(0.06), raw.z).normalize() };
+    let low = (1.0 - (raw.y - 0.05) / 0.55).clamp(0.0, 1.0);
+    let dawn = if view.hour < 12.0 { 1.0 } else { 0.0 };
+    let day = Mood::NOON.mix(if dawn > 0.5 { &Mood::DAWN } else { &Mood::DUSK }, low * low * (3.0 - 2.0 * low));
+    let mood = day.mix(&Mood::NIGHT, night);
+    // 日月交替时直射光先暗下去再亮起来，影子换方向才不显眼
+    let sc = if night > 0.5 { Mood::NIGHT.sun * ((night - 0.5) * 2.0) } else { day.sun * (1.0 - night * 2.0) };
+    // 云遮住太阳，光变散变暗；闪电一瞬间照亮一切
+    let (cloud, rain) = (sim.sky.cloud, sim.field.rain);
+    let sc = sc * (1.0 - 0.9 * cloud);
+    let amb = mood.amb;
+    let grey = Vec3::splat(amb.dot(vec3(0.3, 0.5, 0.2))) * vec3(0.90, 1.0, 1.12) * (1.0 - 0.18 * rain * (1.0 - night)) * (1.0 + 0.25 * night);
+    let amb = amb.lerp(grey, cloud * 0.85) + vec3(0.8, 0.88, 1.0) * sim.sky.flash * 0.9;
+    // 对着太阳看时才有光柱
+    let shaft = if tier > 1 { fwd.dot(sun).max(0.0) * (0.10 + 0.50 * low) * (1.0 - cloud) * (1.0 - night).max(0.25) } else { 0.0 };
+    let sea = if sim.sea { 1.0 } else { 0.0 };
+    let c = view.eye + vec3(fwd.x, 0.0, fwd.z).normalize_or_zero() * 14.0;
+    let c = vec3(c.x, 0.0, c.z);
+    let su = if sun.y > 0.98 { Vec3::X } else { Vec3::Y };
+    let sv = look_to_mat4(c + sun * 60.0, -sun, su);
+    // 按纹素对齐，移动时阴影边缘不闪
+    let o = sv.transform_point3(Vec3::ZERO);
+    let tx = 2.0 * NEAR / 2048.0;
+    let snap = Mat4::from_translation(vec3((o.x / tx).round() * tx - o.x, (o.y / tx).round() * tx - o.y, 0.0));
+    let svp = proj::orthographic(-NEAR, NEAR, -NEAR, NEAR, 1.0, 130.0) * snap * sv;
+    // 粗阴影：山坡、树林和房子的长影子
+    let c2 = vec3(view.eye.x + fwd.x * 45.0, 0.0, view.eye.z + fwd.z * 45.0);
+    let sv2 = look_to_mat4(c2 + sun * 220.0, -sun, su);
+    let o = sv2.transform_point3(Vec3::ZERO);
+    let tx = 2.0 * WIDE / 2048.0;
+    let snap = Mat4::from_translation(vec3((o.x / tx).round() * tx - o.x, (o.y / tx).round() * tx - o.y, 0.0));
+    let svp2 = proj::orthographic(-WIDE, WIDE, -WIDE, WIDE, 1.0, 440.0) * snap * sv2;
+    let mut g = Globals {
+        svp2,
+        mood: vec4(dawn, low, mood.mist * (1.0 - 0.6 * cloud), tier as f32),
+        zen: mood.zen.extend(shaft),
+        hor: mood.hor.extend(mood.sat * (1.0 - 0.16 * cloud)),
+        grade: mood.tint.lerp(vec3(0.97, 1.0, 1.04), cloud).extend(1.0),
+        vp,
+        ivp: vp.inverse(),
+        svp,
+        cam: view.eye.extend(view.time),
+        sun: sun.extend(3.3),
+        sunc: sc.extend(night),
+        amb: amb.extend(lights.len().min(16) as f32),
+        screen: vec4(w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32),
+        right: right.extend(0.0),
+        up: cup.extend(0.0),
+        env: vec4(cloud, sim.field.rain, sim.field.soak, sim.sky.flash),
+        wind: vec4(sim.field.wind.x, sim.field.wind.y, sea, sim.wild_spot(vec2(view.eye.x, view.eye.z)).zone[3]),
+        org: vec4(
+            sim.field.at.0 as f32 * CELL,
+            sim.field.at.1 as f32 * CELL,
+            sim.field.at.0.rem_euclid(N as i32) as f32,
+            sim.field.at.1.rem_euclid(N as i32) as f32,
+        ),
+        lp: [Vec4::ZERO; 16],
+        lc: [Vec4::ZERO; 16],
+    };
+    for (i, l) in lights.iter().take(16).enumerate() {
+        g.lp[i] = l.p.extend(l.r);
+        g.lc[i] = l.c.extend(0.0);
+    }
+    // 视锥的四个侧面，法线朝里
+    let (tv, th) = ((view.fov.to_radians() / 2.0).tan(), (view.fov.to_radians() / 2.0).tan() * w as f32 / h as f32);
+    let planes = [fwd * th + right, fwd * th - right, fwd * tv + cup, fwd * tv - cup].map(|n| n.normalize());
+    let org = vec2(g.org.x, g.org.y);
+    (Frame { tier, eye: view.eye, fwd, planes, sun, near: c, wide: c2, shaft, org }, g)
+}
