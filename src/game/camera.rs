@@ -106,7 +106,7 @@ impl Camera {
             let v = turn * d;
             let c = head + turn * r * side * k + Vec3::Y * (0.10 * k - 0.15 * (1.0 - k));
             let l = self.boom + (2.3 - self.boom) * (1.0 - k);
-            let l = (Camera::clear(sim, c, -v, l + 0.2) - 0.2).clamp(0.3, l);
+            let l = (Camera::clear(sim, c, -v, l + 0.2) - 0.2).max(0.3).min(l);
             let mut eye = c - v * l;
             eye.y = eye.y.max(sim.field.ground(eye.x, eye.z) + 0.15);
             (eye, v)

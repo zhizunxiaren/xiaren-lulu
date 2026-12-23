@@ -17,7 +17,7 @@ impl Held {
     /// 最近能收到哪（沿准星方向的距离）
     fn near(&self) -> f32 {
         match self.bulk {
-            Some(b) => (GAP + b.x - 0.25).max(0.3),
+            Some(b) => (GAP + b.x - 0.25).clamp(0.3, 4.0),
             None if self.long.is_some() => 0.6,
             None => 1.1,
         }
