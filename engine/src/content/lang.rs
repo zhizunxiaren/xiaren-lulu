@@ -335,6 +335,17 @@ impl Parser<'_> {
         }
         Ok(Stmt::Block(v))
     }
+    /// 一段花括号里的每一句，连同它原来的写法（不管空格、换行和注释）
+    fn lines(&mut self) -> Res<Vec<(String, Stmt)>> {
+        self.want("{")?;
+        let mut v = vec![];
+        while !self.eat("}") {
+            let a = self.i;
+            let s = self.stmt()?;
+            v.push((self.t[a..self.i].iter().map(|t| t.0.to_string()).collect(), s));
+        }
+        Ok(v)
+    }
     fn stmt(&mut self) -> Res<Stmt> {
         if self.is("{") {
             return self.block();
@@ -506,29 +517,10 @@ pub struct Placement {
     pub pos: [f32; 2],
     pub z: f32,
     pub yaw: f32,
-    /// 写到这一句时的随机数，朝向和里面随机的部分都由它决定
-    dice: Rng,
     pub built: Built,
 }
-/// 每件摆放用过的随机数，按种类和位置记
-pub type Seeds = HashMap<(String, [u32; 3]), Rng>;
-fn spot(asset: &str, x: f32, y: f32, z: f32) -> (String, [u32; 3]) {
-    (asset.into(), [x, y, z].map(f32::to_bits))
-}
-/// 记下这些摆放的随机数
-pub fn seeds<'a>(all: impl Iterator<Item = &'a Placement>) -> Seeds {
-    let mut out = Seeds::new();
-    let mut twice = vec![];
-    for p in all {
-        let k = spot(&p.asset, p.pos[0], p.pos[1], p.z);
-        if out.insert(k.clone(), p.dice.clone()).is_some() {
-            twice.push(k);
-        }
-    }
-    // 同一处叠着两件一样的，分不清谁是谁
-    twice.iter().for_each(|k| drop(out.remove(k)));
-    out
-}
+/// 场景里每一句开始时的随机数，按写的字记（同样的第二句另算）
+pub type Dice = HashMap<(String, usize), Rng>;
 
 #[derive(Clone)]
 struct Ctx {
@@ -645,8 +637,8 @@ pub struct Program {
     pub assets: HashMap<String, Arc<Asset>>,
     pub order: Vec<String>,
     funcs: HashMap<String, (Vec<(String, Option<Expr>)>, Expr)>,
-    /// (场景名, 文件, 内容)
-    scene: Vec<(String, String, Stmt)>,
+    /// (场景名, 文件, 一句句的写法和内容)
+    scene: Vec<(String, String, Vec<(String, Stmt)>)>,
     globals: Env,
 }
 
@@ -660,8 +652,6 @@ struct Eval<'a> {
     cavity: Option<Cavity>,
     rng: Rng,
     depth: u32,
-    /// 原来就在的摆放接着用原来的随机数
-    seeds: Option<&'a Seeds>,
     place: Option<Vec<Placement>>,
 }
 
@@ -1105,16 +1095,8 @@ impl Eval<'_> {
                 let Some(Stmt::Call { name: asset, .. }) = child else {
                     return self.err(line, "at(...) 后面要跟一个资产");
                 };
-                let mut dice = self.rng.clone();
-                let mut v = a!("p", "rot", "z");
-                let at = |v: &[Option<Val>]| (v[0].as_ref().and_then(|v| v.vec3()).unwrap_or(Vec3::ZERO), num(&v[2], 0.0));
-                let (p, z) = at(&v);
-                if let Some(old) = self.seeds.and_then(|s| s.get(&spot(asset, p.x, -p.y, z))) {
-                    // 这一件原来就有：随机数回到当时，连带后面的也对得上
-                    (self.rng, dice) = (old.clone(), old.clone());
-                    v = a!("p", "rot", "z");
-                }
-                let (p, z) = at(&v);
+                let v = a!("p", "rot", "z");
+                let p = v[0].as_ref().and_then(|v| v.vec3()).unwrap_or(Vec3::ZERO);
                 let mut sub = Eval {
                     pg: self.pg,
                     file: self.file.clone(),
@@ -1124,7 +1106,6 @@ impl Eval<'_> {
                     cavity: None,
                     rng: Rng::new(self.rng.next()),
                     depth: 0,
-                    seeds: None,
                     place: None,
                 };
                 sub.stmt(child.unwrap(), env, &Ctx::new())?;
@@ -1132,8 +1113,7 @@ impl Eval<'_> {
                 self.place.as_mut().unwrap().push(Placement {
                     asset: asset.clone(),
                     pos: [p.x, -p.y],
-                    z,
-                    dice,
+                    z: num(&v[2], 0.0),
                     yaw: num(&v[1], 0.0).to_radians(),
                     built,
                 });
@@ -1352,7 +1332,7 @@ impl Program {
                         }
                         "scene" => {
                             let name = p.ident()?;
-                            pg.scene.push((name, file.clone(), p.block()?));
+                            pg.scene.push((name, file.clone(), p.lines()?));
                         }
                         k if k == "land" || schema.kinds.iter().any(|d| d.0 == k) => defs.push((file.clone(), kw.clone(), p.fields()?)),
                         k => return p.err(format!("顶层不能写 `{k}`")),
@@ -1498,7 +1478,6 @@ impl Program {
             cavity: None,
             rng: Rng::new(seed),
             depth: 0,
-            seeds: None,
             place: None,
         }
     }
@@ -1521,17 +1500,26 @@ impl Program {
         self.defs.iter().filter(move |d| d.kind == kind)
     }
     pub fn scene(&self, name: &str) -> Res<Vec<Placement>> {
-        self.scene_like(name, &Seeds::new())
+        Ok(self.scene_like(name, &Dice::new())?.0)
     }
-    /// 还在原处的摆放沿用这些随机数：在中间加一件、删一件，后面的不会跟着换样子
-    pub fn scene_like(&self, name: &str, old: &Seeds) -> Res<Vec<Placement>> {
-        let mut all = vec![];
-        for (_, file, s) in self.scene.iter().filter(|s| s.0 == name) {
+    /// 没改过的句子沿用上次的随机数：在中间加一件、删一件，后面的不会跟着换样子。连同这次的随机数一起返回
+    pub fn scene_like(&self, name: &str, old: &Dice) -> Res<(Vec<Placement>, Dice)> {
+        let (mut all, mut dice) = (vec![], Dice::new());
+        for (_, file, list) in self.scene.iter().filter(|s| s.0 == name) {
             let mut ev = self.evaluator(file, 7);
-            (ev.place, ev.seeds) = (Some(vec![]), Some(old));
-            ev.stmt(s, &mut Env::new(), &Ctx::new())?;
+            ev.place = Some(vec![]);
+            let mut env = Env::new();
+            for (text, s) in list {
+                let n = (0..).find(|n| !dice.contains_key(&(text.clone(), *n))).unwrap();
+                let key = (text.clone(), n);
+                if let Some(d) = old.get(&key) {
+                    ev.rng = d.clone();
+                }
+                dice.insert(key, ev.rng.clone());
+                ev.stmt(s, &mut env, &Ctx::new())?;
+            }
             all.extend(ev.place.unwrap());
         }
-        Ok(all)
+        Ok((all, dice))
     }
 }

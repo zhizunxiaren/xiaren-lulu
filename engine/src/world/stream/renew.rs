@@ -2,7 +2,7 @@
 //! 没动过的东西按新内容重新摆；动过的（挪了、烧了、砸了、拿在手里）是这一局的经历，留着。
 //! 新内容先在后台排好（Draft），`Sim::renew` 只做替换，所以一帧就能换完。
 use super::*;
-use crate::content::lang::{seeds, Error, Program, Seeds};
+use crate::content::lang::{Dice, Error, Program};
 use crate::content::matter::Matter;
 use crate::world::terrain::Tile;
 
@@ -27,7 +27,7 @@ pub struct Base {
     from: Arc<Terrain>,
     centre: Tid,
     patched: Vec<Tid>,
-    seeds: Seeds,
+    dice: Dice,
 }
 /// 有些改动不能在玩到一半时换，说明是哪一处
 pub fn fits(old: &Program, new: &Program, land: &str) -> Vec<Error> {
@@ -48,8 +48,7 @@ impl Draft {
     /// 要花些时间，放在后台做
     pub fn new(pg: Arc<Program>, base: Base) -> Draft {
         let mut sim = Sim::on(pg, &base.land);
-        let all = sim.pg.scene_like(&base.land, &base.seeds).unwrap_or_default();
-        sim.furnish(all);
+        sim.furnish(&base.land, &base.dice);
         let t = &sim.stream.terrain;
         if !Arc::ptr_eq(t, &base.from) {
             t.wide();
@@ -84,7 +83,7 @@ fn same_forms(a: &(String, Vec<Form>), b: &(String, Vec<Form>)) -> bool {
 impl Sim {
     pub fn base(&self) -> Base {
         let s = &self.stream;
-        Base { land: self.land.clone(), from: s.terrain.clone(), centre: s.centre.unwrap_or_default(), patched: s.patches.keys().copied().collect(), seeds: seeds(s.placed.iter().map(|p| &p.1)) }
+        Base { land: self.land.clone(), from: s.terrain.clone(), centre: s.centre.unwrap_or_default(), patched: s.patches.keys().copied().collect(), dice: s.dice.clone() }
     }
     /// 改过的东西都摆出来了；远处的树一步摆一块，要过一会儿
     pub fn unpacked(&self) -> bool {
@@ -118,6 +117,7 @@ impl Sim {
         let forms: Vec<bool> = self.stream.forms.iter().zip(&d.sim.stream.forms).map(|(a, b)| same_forms(a, b)).collect();
         let regrown = forms.len() != d.sim.stream.forms.len() || forms.iter().any(|f| !f);
         std::mem::swap(&mut self.stream.placed, &mut d.sim.stream.placed);
+        std::mem::swap(&mut self.stream.dice, &mut d.sim.stream.dice);
         std::mem::swap(&mut self.stream.plan, &mut d.sim.stream.plan);
         std::mem::swap(&mut self.stream.built_up, &mut d.sim.stream.built_up);
         std::mem::swap(&mut self.stream.forms, &mut d.sim.stream.forms);

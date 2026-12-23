@@ -399,5 +399,13 @@ fn only_what_changed() {
         d.wait();
         assert!(d.g.said("拿走 1 件") && !d.g.said("改了"));
         assert!(d.all().len() == was.len() && was.iter().all(|x| new.contains(x)));
+        // 加在结尾一堆随机摆放的前面、再挪走，也一样
+        let last = if lab { "at([-3.4, 11.3], rot = 70) hay();" } else { "at([-1.6, 58.6], rot = 70) crate();" };
+        d.edit(file, last, &format!("{last} at([3, -12]) crate();"));
+        d.wait();
+        assert!(d.g.said("新摆 1 件") && !d.g.said("改了"));
+        d.edit(file, "at([3, -12]) crate();", "at([4, -12]) crate();");
+        d.wait();
+        assert!(d.g.said("改了 1 件"));
     }
 }

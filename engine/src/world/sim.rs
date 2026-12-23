@@ -299,8 +299,7 @@ impl Sim {
     /// 物体都排好了，但一件还没放出来；接着用 arrive 指定从哪里开始
     pub fn vacant(pg: Arc<Program>, name: &str) -> Sim {
         let mut s = Sim::on(pg, name);
-        let all = s.pg.scene(name).unwrap_or_default();
-        s.furnish(all);
+        s.furnish(name, &Default::default());
         s.stream_reset();
         s
     }
