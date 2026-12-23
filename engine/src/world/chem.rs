@@ -131,7 +131,10 @@ impl Sim {
                 self.touch_liquids(ct);
                 self.contacts(ct);
             }
-            1 => self.gases(dt),
+            1 => {
+                self.gases(dt);
+                self.soft_chemistry(dt);
+            }
             2 => {
                 let pg = self.pg.clone();
                 let mut rng = self.rng.clone();
@@ -250,7 +253,7 @@ impl Sim {
         self.ignite_near(i, 0.0)
     }
     /// 紧挨着比燃点热得多的东西时，局部先着火，整体不必都到燃点
-    fn ignite_near(&mut self, i: usize, source: f32) {
+    pub(crate) fn ignite_near(&mut self, i: usize, source: f32) {
         let p = &self.parts[i];
         if !p.alive || p.burning || p.mix.is_some() {
             return;

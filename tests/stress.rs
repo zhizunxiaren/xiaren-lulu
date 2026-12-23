@@ -261,3 +261,59 @@ fn same_wreck_twice() {
     assert!(a.len() > 60);
     assert_eq!(a, b);
 }
+const CAMP: &str = r#"
+asset t_tent "帐篷" () {
+  wood() anchor() for (x = [-1.2, 1.2]) for (y = [-1, 1]) translate([x - 0.05, y - 0.05, 0]) cube([0.1, 0.1, 1.8]);
+  wood() for (y = [-1, 1]) translate([-1.15, y - 0.05, 1.7]) cube([2.3, 0.1, 0.1]);
+  cloth() translate([-1.2, -1, 1.8]) drape(u = [2.4, 0, 0], v = [0, 2, 0], step = 0.2);
+}
+asset t_span "吊桥" () {
+  wood() anchor() for (x = [-4, 4]) for (y = [-0.6, 0.6]) translate([x - 0.1, y - 0.1, 0]) cube([0.2, 0.2, 2.4]);
+  rope() for (y = [-0.6, 0.6]) cord(from = [-4, y, 2.3], to = [4, y, 2.3], r = 0.02, len = 8.15, hold = 1);
+  wood() for (i = [0:14]) translate([-3.6 + i * 0.5, -0.65, 2.0]) cube([0.4, 1.3, 0.06]);
+}
+asset t_lamp "吊灯" () {
+  wood() anchor() translate([-0.08, -0.08, 0]) cube([0.16, 0.16, 2.6]);
+  wood() translate([0, -0.05, 2.5]) cube([0.9, 0.1, 0.1]);
+  rope() cord(from = [0.8, 0, 2.5], to = [0.8, 0, 1.8]);
+  iron() translate([0.65, -0.15, 1.5]) cube([0.3, 0.3, 0.3]);
+}
+asset t_banner "旗" () {
+  wood() anchor() translate([-0.05, -0.05, 0]) cube([0.1, 0.1, 3]);
+  cloth() translate([0, 0, 2]) drape(u = [0, 0, 0.9], v = [1.4, 0, 0], r = 0.001);
+}
+"#;
+/// 一片营地：十顶帐篷、十面旗、十盏吊灯、四座吊桥，风里一直在动，最后全点着
+#[test]
+fn camp_in_the_wind() {
+    let mut f = lulu::content::builtin();
+    f.push(("测试.lulu".into(), CAMP.into()));
+    let pg = lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0]));
+    let mut s = Sim::empty(Arc::new(pg));
+    s.focus = vec3(0.0, 1.0, 0.0);
+    s.sky.hold = true;
+    s.field.wind = vec2(5.0, 2.0);
+    for i in 0..10 {
+        let x = i as f32 * 4.0 - 18.0;
+        put(&mut s, "t_tent", x, 0.0, -8.0, 0.0);
+        put(&mut s, "t_banner", x, 0.0, -4.0, 0.0);
+        put(&mut s, "t_lamp", x, 0.0, 0.0, 0.0);
+    }
+    for i in 0..4 {
+        put(&mut s, "t_span", i as f32 * 10.0 - 15.0, 0.0, 6.0, 0.0);
+    }
+    let mut a = Log::default();
+    a.run(&mut s, 6.0);
+    let calm = a.report("营地吹风");
+    for i in 0..10 {
+        let at = vec3(i as f32 * 4.0 - 18.0, s.ground(i as f32 * 4.0 - 18.0, -8.0) + 1.8, -8.0);
+        s.tool_fire(at, 1.0);
+    }
+    let mut b = Log::default();
+    b.run(&mut s, 20.0);
+    let fire = b.report("营地着火");
+    let left = s.sheets().len();
+    eprintln!("剩下 {left} 块布、{} 根绳子", s.strands().len());
+    assert!(left <= 10, "帐篷布没烧光");
+    assert!(calm < 8.0 && fire < 8.0, "太慢：{calm:.1}、{fire:.1} 毫秒");
+}

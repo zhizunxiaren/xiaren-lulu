@@ -25,7 +25,7 @@ pub struct Touch {
     pub smoke: f32,
 }
 /// 身边值得留意的热东西：化学每轮记一遍，问的人多时不用各自去找
-struct Warm {
+pub(crate) struct Warm {
     /// 所在的 `TILE` 米见方
     tile: (i32, i32),
     part: usize,
@@ -37,6 +37,12 @@ struct Warm {
     fire: bool,
     /// 烧出来的是毒气，不往上走，围着它漫开
     reek: bool,
+}
+impl Warm {
+    /// 绳子、布上的一个火苗
+    pub(crate) fn flame(lo: Vec3, hi: Vec3, flux: f32, area: f32) -> Warm {
+        Warm { tile: tile((lo + hi) / 2.0), part: usize::MAX, lo, hi, flux, area, fire: true, reek: false }
+    }
 }
 /// 一次通电：哪些部件、哪几格液体，到什么时候，碰到的人每步受多少 J
 struct Live {
@@ -87,6 +93,24 @@ impl Sim {
         let lib = self.lib();
         let reek = fire && lib.find("so2").is_some_and(|g| lib.solo.get(&p.mat).is_some_and(|r| lib.reactions[*r].out.iter().any(|o| o.0 == g)));
         self.aura.next.push(Warm { tile: tile((lo + hi) / 2.0), part: i, lo, hi, flux, area, fire, reek });
+    }
+    pub(crate) fn warm_extra(&mut self, w: Warm) {
+        self.aura.next.push(w);
+    }
+    /// 一片地方里的热东西：外接盒、放热、面积、是不是火
+    pub(crate) fn warm_in(&self, lo: Vec3, hi: Vec3) -> Vec<(Vec3, Vec3, f32, f32, bool)> {
+        if self.aura.warm.is_empty() {
+            return vec![];
+        }
+        let (a, b, v) = (tile(lo - 1.0), tile(hi + 1.0), &self.aura.warm);
+        let mut out = vec![];
+        for x in a.0..=b.0 {
+            let row = &v[v.partition_point(|w| w.tile < (x, a.1))..v.partition_point(|w| w.tile < (x, b.1 + 1))];
+            // 绳和布自己的火苗另算，不在这里重复
+            let hit = row.iter().filter(|w| w.part != usize::MAX && w.lo.cmplt(hi).all() && w.hi.cmpgt(lo).all());
+            out.extend(hit.map(|w| (w.lo, w.hi, w.flux, w.area, w.fire)));
+        }
+        out
     }
     /// 一轮算完，换上新的一份
     pub(crate) fn turn_warm(&mut self) {
