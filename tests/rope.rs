@@ -10,6 +10,7 @@ struct Fake {
     things: Vec<Option<Vec3>>,
     tied: Vec<(Knot, Knot, f32)>,
     fussy: bool,
+    hauled: Vec<Vec3>,
 }
 impl Ropes for Fake {
     fn tie(&mut self, a: Knot, b: Knot, len: f32) -> Option<usize> {
@@ -27,6 +28,10 @@ impl Ropes for Fake {
     }
     fn strand_at(&self, _: Vec3, _: Vec3, _: f32) -> Option<(usize, Vec3)> {
         None
+    }
+    fn haul(&mut self, id: usize, end: usize, at: Vec3) -> bool {
+        self.hauled.push(at);
+        end == 1 && id < self.tied.len()
     }
     fn at(&self, part: usize, local: Vec3) -> Option<Vec3> {
         self.things[part].map(|p| p + local)
@@ -74,6 +79,24 @@ fn too_far_and_refused() {
     r.press(&mut w, spot(Some(0), Vec3::ZERO));
     w.things[0] = None;
     assert!(!r.keep(&w, Vec3::ZERO));
+}
+/// 拽着走：攥紧时系一根临时的，松开就没了，再系别处不会多出一根
+#[test]
+fn pull_and_let_go() {
+    let mut w = Fake { things: vec![Some(Vec3::ZERO)], ..Default::default() };
+    let mut r = Rope::default();
+    r.press(&mut w, spot(Some(0), Vec3::ZERO));
+    assert!(r.grip(&mut w, vec3(3.0, 0.0, 0.0)) && r.pulling() == Some(3.0));
+    assert!(r.tug(&mut w, vec3(3.5, 0.0, 0.0)) && w.hauled.len() == 1);
+    r.ease(&mut w);
+    assert!(w.tied.is_empty() && r.holding());
+    r.grip(&mut w, vec3(3.0, 0.0, 0.0));
+    assert_eq!(r.press(&mut w, spot(None, vec3(0.0, 0.0, 4.0))), Did::Tied(0));
+    assert!(w.tied.len() == 1 && !r.holding());
+    // 拉得太狠，脱手
+    r.press(&mut w, spot(Some(0), Vec3::ZERO));
+    r.grip(&mut w, vec3(3.0, 0.0, 0.0));
+    assert!(!r.tug(&mut w, vec3(5.0, 0.0, 0.0)) && !r.holding() && w.tied.len() == 1);
 }
 /// 在真的游戏里：看着地面按 G 拿起绳子，有提示，右键收起来，不会顺带用了手里的工具
 #[test]

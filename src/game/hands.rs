@@ -178,6 +178,10 @@ impl Game {
                 if self.wild.hurt(front, 1.5, 75.0) {
                     self.fx.shake = self.fx.shake.max(0.12);
                 }
+                if self.sever(3.4) {
+                    self.cue(Cue::Snap);
+                    return;
+                }
                 match self.aim(3.4) {
                     Some(Aim { part: Some(p), at, .. }) => {
                         self.sim.tool_hit(p, at, dir);

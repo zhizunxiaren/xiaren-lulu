@@ -301,6 +301,8 @@ impl Game {
             return;
         }
         self.since = 0.0;
+        // 拽着的那根是临时的，不写进存档；左键还按着，下一帧又攥住
+        self.rope.ease(&mut self.sim);
         let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state };
         let d = save::pack(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         if let Err(e) = self.desk.send(&self.save_path, d) {
@@ -470,7 +472,7 @@ impl Game {
         self.me.pitch = (self.me.pitch - i.look.y).clamp(-1.54, 1.54);
         self.me.using -= dt;
         self.check_held();
-        if (1..=5).contains(&self.me.tool) && (i.lmb || i.lmb_down) || self.me.strike {
+        if (1..=5).contains(&self.me.tool) && (i.lmb || i.lmb_down) && !self.rope.holding() || self.me.strike {
             self.me.using = 0.25;
         }
         self.cam.trail(&mut self.me, &self.sim, i, dt);
@@ -479,9 +481,9 @@ impl Game {
         // 绳子在手里时，滚轮和右键归绳子用
         let busy = self.rope.holding();
         self.rope_step(i);
-        let spare = Input { rmb_down: false, wheel: 0.0, ..i.clone() };
+        let spare = Input { lmb: false, lmb_down: false, rmb_down: false, wheel: 0.0, ..i.clone() };
         time("·用工具", || self.use_tool(if busy { &spare } else { i }));
-        let jet = (i.lmb && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
+        let jet = (i.lmb && !busy && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
             let reach = [7.0, 9.0, 8.0][k];
             let to = self.aim(reach).map_or(self.cam.origin(&self.me) + self.me.dir() * reach, |a| a.at);
@@ -503,6 +505,7 @@ impl Game {
                 break;
             }
             self.carry();
+            self.tug();
             if let Some(k) = jet {
                 if let Some(a) = self.aim([7.0, 9.0, 8.0][k]) {
                     match k {

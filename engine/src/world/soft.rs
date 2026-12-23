@@ -50,6 +50,18 @@ impl Sim {
     pub fn strand_at(&self, _o: Vec3, _d: Vec3, _max: f32) -> Option<(usize, Vec3)> {
         None
     }
+    /// 准星碰到的布
+    pub fn sheet_at(&self, _o: Vec3, _d: Vec3, _max: f32) -> Option<(usize, Vec3)> {
+        None
+    }
+    /// 砍断绳子或撕开布
+    pub fn cut(&mut self, _id: usize, _at: Vec3) -> bool {
+        false
+    }
+    /// 把没系在部件上的那一头挪到 at，end 是 0 或 1
+    pub fn haul(&mut self, _id: usize, _end: usize, _at: Vec3) -> bool {
+        false
+    }
     pub fn strands(&self) -> Vec<Strand> {
         vec![]
     }
