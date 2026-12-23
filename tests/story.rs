@@ -246,7 +246,7 @@ impl Bot {
                 break;
             }
             self.tick(&Input { wheel: 1.0, ..Default::default() });
-            self.wait(0.1);
+            self.wait(0.3);
         }
         for _ in 0..60 {
             self.face(p);
@@ -913,14 +913,14 @@ fn camera_follows_softly() {
 fn held_close() {
     let mut b = Bot::new("held");
     b.wait(0.3);
-    for (name, mat) in [("hay", "straw"), ("empty_barrel", "wood"), ("bench", "wood")] {
+    for (name, mat) in [("crate", "wood"), ("hay", "straw"), ("empty_barrel", "wood"), ("bench", "wood")] {
         b.put(0.0, -56.0);
         b.g.me.yaw = 0.0;
         let p = b.g.me.pos;
         b.g.sim.spawn_asset(name, p + vec3(0.0, -0.8, -2.6), 0.0).unwrap();
         b.wait(0.8);
         let i = b.part(name, mat, 0.0, -53.4).unwrap();
-        assert!(b.g.sim.body_mass(i) < 100.0, "{name} 太重，不归这条测试管");
+        assert!(b.g.sim.body_mass(i) < 130.0, "{name} 太重，不归这条测试管");
         b.grab(i).unwrap();
         for pitch in [-0.1, -0.9, 0.5] {
             b.g.me.pitch = pitch;
@@ -1042,7 +1042,13 @@ impl Bot {
         } else if has("按右键扔出去") {
             self.throw(bars + Vec3::Y * 0.3);
             self.until("q3", 60.0)?;
-        } else if !has("你过来了") {
+        } else if has("你过来了") {
+            // 回头把近岸的薄冰补厚
+            let me = self.g.me.pos;
+            for d in [1.6, 2.4, 3.2] {
+                self.spray(4, vec3(3.6, 0.0, me.z + d), 2.0);
+            }
+        } else {
             return Err("机器人不知道怎么照做".into());
         }
         Ok(())

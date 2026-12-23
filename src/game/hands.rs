@@ -10,6 +10,8 @@ use super::camera::Aim;
 use super::player::Held;
 use super::{Game, Input};
 
+/// 比这轻的端得起来（公斤），再重只能拖。木箱约 115
+const LIGHT: f32 = 130.0;
 /// 端着东西时，东西表面和身体中轴之间留多少：身体半径加一点空
 const GAP: f32 = 0.42;
 
@@ -61,7 +63,7 @@ impl Game {
         let d = to - at;
         // 被门框、树枝挂住了：手边有空位就直接拿过来
         let stuck = if d.length() > 1.2 { h.stuck + DT } else { 0.0 };
-        if stuck > 0.35 && m < 100.0 && self.fits(i, d) {
+        if stuck > 0.35 && m < LIGHT && self.fits(i, d) {
             let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
             let p = b.translation() + d;
             b.set_translation(p, true);
@@ -83,7 +85,7 @@ impl Game {
         let part = &self.sim.parts[i];
         let b = &mut self.sim.phys.bodies[part.body];
         b.wake_up(true);
-        if m < 100.0 {
+        if m < LIGHT {
             // 轻的东西直接跟手
             b.set_linvel((d * 11.0).clamp_length_max(9.0), true);
             let w = match h.long {
@@ -293,7 +295,7 @@ impl Game {
         });
         // 搬得动的端在手边，拖不动的保持原来的距离
         let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, stuck: 0.0 };
-        if held.long.is_none() && self.sim.body_mass(p) < 100.0 {
+        if held.long.is_none() && self.sim.body_mass(p) < LIGHT {
             let (mid, half) = self.extent(p);
             held.local = self.sim.pose(p).inverse_transform_point(mid);
             held.bulk = Some(self.thick(half));
@@ -331,7 +333,7 @@ impl Game {
     }
     /// 单独一根的长条：长轴、薄轴和半长
     fn long_axis(&self, i: usize) -> Option<(Vec3, Vec3, f32)> {
-        if self.sim.siblings(i).len() != 1 || self.sim.body_mass(i) >= 100.0 {
+        if self.sim.siblings(i).len() != 1 || self.sim.body_mass(i) >= LIGHT {
             return None;
         }
         let p = &self.sim.parts[i];
