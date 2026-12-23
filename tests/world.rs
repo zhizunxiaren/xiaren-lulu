@@ -1,6 +1,9 @@
 //! 开放世界：远处的改变能留下，走动时没有长停顿，野生动物按世界的规则活动，新的身手管用。
 use engine::base::math::*;
 use lulu::game::{Game, Input, Mode};
+use engine::view::audio::Tune;
+use engine::view::render::{Text, Ui};
+use lulu::game::settings::{Ease, Settings};
 use lulu::wild::{Beast, Mood};
 
 fn island(name: &str) -> Game {
@@ -314,4 +317,125 @@ fn far_fire_shows() {
     for (kind, what) in [(0.0, "火舌"), (1.0, "烟"), (2.0, "火光")] {
         assert!(fx.iter().any(|f| f.k[0] == kind && f.ps[2] < -300.0), "远处没有{what}");
     }
+}
+
+/// 点一下或拖一下设置页，坐标是页面上的
+fn poke(g: &mut Game, u: &mut Ui, x: f32, y: f32, down: bool) {
+    let i = Input { mouse: vec2(x, y), lmb: true, lmb_down: down, ..Default::default() };
+    g.ui(u, &i);
+    g.ui(u, &Input { mouse: vec2(x, y), ..Default::default() });
+}
+#[test]
+fn settings_page_changes_and_remembers() {
+    let dir = std::env::temp_dir().join(format!("lulu-set-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.txt").to_string_lossy().to_string();
+    // 以前的版本只有鼠标灵敏度，要接过来
+    std::fs::write(dir.join("mouse.txt"), "1.7").unwrap();
+    let mut g = island("set");
+    g.load_settings(&path);
+    assert_eq!(g.settings.sense, 1.7);
+    let mut u = Ui { text: Text::new(), size: vec2(1600.0, 900.0), ..Ui::empty() };
+    tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
+    assert!(g.paused);
+    // 暂停菜单第二个按钮进设置
+    poke(&mut g, &mut u, 700.0, 216.0 + 76.0 + 58.0 + 20.0, true);
+    let (x, y) = (480.0, 215.0);
+    // 音乐拖到最左，音效点在中间
+    poke(&mut g, &mut u, x + 160.0, y + 94.0, true);
+    poke(&mut g, &mut u, x + 170.0 + 170.0, y + 144.0, true);
+    // 画质选最后一档，难度选最后一档
+    poke(&mut g, &mut u, x + 170.0 + 360.0, y + 250.0, true);
+    poke(&mut g, &mut u, x + 170.0 + 360.0, y + 300.0, true);
+    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard };
+    assert_eq!(g.settings, want);
+    // Esc 先回暂停菜单，再按才回到游戏
+    tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
+    assert!(g.paused);
+    tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
+    assert!(!g.paused);
+    // 换一局、重开程序都还在
+    g.start_new();
+    assert_eq!(g.settings, want);
+    let mut g = island("set2");
+    g.load_settings(&path);
+    assert_eq!(g.settings, want);
+    // 被改坏的文件不会让游戏打不开，也不会给出离谱的值
+    std::fs::write(&path, "music = 9\nsound = 很响\nmouse = NaN\nquality = 77\nease = -3\n乱写").unwrap();
+    g.load_settings(&path);
+    assert_eq!(g.settings, Settings { music: 1.0, quality: 3, ease: Ease::Easy, ..Default::default() });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+/// 难度只改狼找不找人、爬山多累
+#[test]
+fn difficulty_changes_wolves_and_stamina() {
+    let mut near = vec![];
+    for ease in Ease::ALL {
+        let mut g = island("ease");
+        g.settings.ease = ease;
+        g.keep_settings();
+        let p = find(&mut g, "wolf", &WOODS);
+        g.sim.hour = 23.0;
+        put(&mut g, p.x + 12.0, -p.z);
+        let me = vec2(g.me.pos.x, g.me.pos.z);
+        g.wild.beasts.retain(|b| g.wild.kinds[b.kind].name == "wolf");
+        let mut hunted = false;
+        for _ in 0..40 {
+            g.sim.hour = 23.0;
+            tick(&mut g, &Input::default(), 0.25);
+            hunted |= g.wild.stalks(me);
+        }
+        near.push(hunted);
+    }
+    assert_eq!(near, [false, true, true], "轻松时狼不找人，另外两档会");
+    let spend = |ease: Ease| {
+        let mut g = island("tire");
+        g.settings.ease = ease;
+        g.keep_settings();
+        g.me.tire
+    };
+    assert!(spend(Ease::Easy) < spend(Ease::Normal) && spend(Ease::Normal) < spend(Ease::Hard));
+}
+/// 白天平静，夜里换一段，有危险时紧张，过去几秒才缓下来，结局有自己的曲子
+#[test]
+fn music_follows_the_mood() {
+    let mut g = island("tune");
+    let idle = Input::default();
+    tick(&mut g, &idle, 1.0);
+    assert_eq!(g.tune(), Tune::Calm);
+    g.sim.hour = 23.0;
+    tick(&mut g, &idle, 0.1);
+    assert_eq!(g.tune(), Tune::Night);
+    // 站在营火边不算危险
+    g.sim.hour = 12.0;
+    let camp = g.sim.ground(4.0, 61.0);
+    g.me.pos = vec3(4.0, camp + 0.95, 63.0);
+    for _ in 0..180 {
+        g.sim.tool_fire(vec3(4.0, camp + 0.2, 61.0), 1.0 / 60.0);
+    }
+    tick(&mut g, &idle, 2.0);
+    assert_eq!(g.tune(), Tune::Calm, "营火不该让人紧张");
+    // 被爆炸推开
+    g.fx.push = vec3(4.0, 2.0, 0.0);
+    tick(&mut g, &idle, 0.1);
+    assert_eq!(g.tune(), Tune::Danger);
+    tick(&mut g, &idle, 4.0);
+    assert_eq!(g.tune(), Tune::Danger, "危险刚过就换回去了");
+    tick(&mut g, &idle, 3.0);
+    assert_eq!(g.tune(), Tune::Calm);
+    // 草火烧到身边
+    let (x, z) = (g.me.pos.x, g.me.pos.z);
+    let near = g.sim.field.around(vec2(x, z), 5.0);
+    for c in near {
+        g.sim.field.fire[c] = 1.0;
+    }
+    let mut seen = false;
+    for _ in 0..12 {
+        tick(&mut g, &idle, 0.1);
+        seen |= g.tune() == Tune::Danger;
+    }
+    assert!(seen, "草火烧到身边也不紧张");
+    g.story.ending = Some(3.0);
+    tick(&mut g, &idle, 0.1);
+    assert_eq!(g.tune(), Tune::Ending);
 }

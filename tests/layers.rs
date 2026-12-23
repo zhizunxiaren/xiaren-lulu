@@ -56,7 +56,8 @@ fn layers_point_down() {
     let mut files = vec![];
     walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
     for f in files.iter().filter(|f| !f.ends_with("cues.rs") && !f.ends_with("scene.rs")) {
-        if std::fs::read_to_string(f).unwrap().contains("Voice {") {
+        let s = std::fs::read_to_string(f).unwrap();
+        if ["Voice {", "Knock {", "Crunch {", "Rumble {", "Puff {"].iter().any(|v| s.contains(v)) {
             bad.push(format!("{} 不该自己写音色，用 Cue", f.display()));
         }
     }

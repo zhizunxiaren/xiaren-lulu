@@ -1,0 +1,361 @@
+//! 环境声：风、树叶、海浪、溪水、雨、火，和鸟、虫、蛙的叫声。
+//! 游戏每帧告诉这里“耳朵周围有什么”（Ambient），声音自己慢慢跟上。
+use super::dsp::*;
+use crate::base::math::Rng;
+use std::f32::consts::TAU;
+
+/// 一处声源：多响，在左还是在右
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Src {
+    pub gain: f32,
+    pub pan: f32,
+}
+/// 耳朵周围有什么。都是 0..1，除非另外说明
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Ambient {
+    /// 风速，米每秒
+    pub wind: f32,
+    /// 树叶多不多、草多不多
+    pub leaves: f32,
+    pub grass: f32,
+    /// 雪原和山顶的呼啸、沙漠的沙沙声、火山地的闷响
+    pub snow: f32,
+    pub sand: f32,
+    pub ash: f32,
+    pub sea: Src,
+    pub brook: Src,
+    pub rain: f32,
+    /// 头顶有没有遮挡
+    pub roof: f32,
+    pub fire: Src,
+    /// 法杖的水流和寒气
+    pub jet: f32,
+    pub hiss: f32,
+    /// 白天的鸟、海鸥、夜里的虫、猫头鹰、沼泽的蛙
+    pub birds: f32,
+    pub gulls: f32,
+    pub crickets: f32,
+    pub owls: f32,
+    pub frogs: f32,
+}
+impl Ambient {
+    fn list(&mut self) -> [&mut f32; 21] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, birds, gulls, crickets, owls, frogs } = self;
+        [
+            wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
+            crickets, owls, frogs,
+        ]
+    }
+    /// 朝目标走一小步
+    pub(super) fn follow(&mut self, mut to: Ambient, k: f32) {
+        for (a, b) in self.list().into_iter().zip(to.list()) {
+            *a += (*b - *a) * k;
+        }
+    }
+}
+
+/// 一种叫声：几个音节，每个音节从多高滑到多高
+#[derive(Clone, Copy)]
+struct Note {
+    at: f32,
+    len: f32,
+    from: f32,
+    to: f32,
+    /// 颤音：每秒几下、多深
+    trill: (f32, f32),
+}
+struct Call {
+    notes: Vec<Note>,
+    t: f32,
+    phase: f32,
+    gain: f32,
+    pan: f32,
+    far: f32,
+    /// 二次谐波多少，0 是纯哨音，大了发粗
+    rough: f32,
+}
+impl Call {
+    fn next(&mut self, dt: f32) -> f32 {
+        self.t += dt;
+        let t = self.t;
+        let Some(n) = self.notes.iter().find(|n| t >= n.at && t < n.at + n.len) else { return 0.0 };
+        let k = (t - n.at) / n.len;
+        let f = n.from + (n.to - n.from) * k + n.from * n.trill.1 * (TAU * n.trill.0 * t).sin();
+        self.phase = (self.phase + f * dt).fract();
+        let w = TAU * self.phase;
+        let env = (k * 8.0).min(1.0) * ((1.0 - k) * 4.0).min(1.0);
+        (w.sin() + (2.0 * w).sin() * self.rough + (3.0 * w).sin() * self.rough * self.rough) * env * env * self.gain
+    }
+    fn over(&self) -> bool {
+        self.notes.last().is_none_or(|n| self.t > n.at + n.len)
+    }
+}
+/// 一只鸟一辈子只会几种唱法：由种子决定，听久了能认出它
+fn bird(kind: usize, rng: &mut Rng) -> Vec<Note> {
+    let mut v = vec![];
+    let mut at = 0.0;
+    let mut add = |at: &mut f32, len: f32, from: f32, to: f32, trill: (f32, f32), gap: f32| {
+        v.push(Note { at: *at, len, from, to, trill });
+        *at += len + gap;
+    };
+    let p = rng.r(0.94, 1.07);
+    match kind {
+        // 山雀：高低两声，重复几遍
+        0 => {
+            for _ in 0..2 + (rng.f() * 2.5) as usize {
+                add(&mut at, 0.13, 4300.0 * p, 4150.0 * p, (0.0, 0.0), 0.05);
+                add(&mut at, 0.17, 3350.0 * p, 3250.0 * p, (0.0, 0.0), 0.12);
+            }
+        }
+        // 莺：先慢后快，一串往下滑
+        1 => {
+            let n = 7 + (rng.f() * 4.0) as usize;
+            for i in 0..n {
+                let k = i as f32 / n as f32;
+                let f = (5200.0 - 1700.0 * k) * p;
+                add(&mut at, 0.085 - 0.03 * k, f, f * 0.80, (0.0, 0.0), 0.055 - 0.025 * k);
+            }
+            add(&mut at, 0.16, 3100.0 * p, 4300.0 * p, (0.0, 0.0), 0.0);
+        }
+        // 画眉：几个圆润的长音，每次顺序不同
+        2 => {
+            for _ in 0..3 + (rng.f() * 3.0) as usize {
+                let f = [2100.0, 2360.0, 2650.0, 3150.0, 1880.0][(rng.f() * 4.99) as usize] * p;
+                let t = if rng.f() < 0.3 { (28.0, 0.035) } else { (0.0, 0.0) };
+                let (len, bend, gap) = (rng.r(0.12, 0.26), rng.r(0.93, 1.10), rng.r(0.05, 0.13));
+                add(&mut at, len, f, f * bend, t, gap);
+            }
+        }
+        // 布谷：远远的两声
+        3 => {
+            for _ in 0..2 + (rng.f() * 2.0) as usize {
+                add(&mut at, 0.20, 720.0 * p, 700.0 * p, (0.0, 0.0), 0.13);
+                add(&mut at, 0.32, 570.0 * p, 560.0 * p, (0.0, 0.0), 0.85);
+            }
+        }
+        // 短促的叽喳
+        _ => {
+            for _ in 0..2 + (rng.f() * 4.0) as usize {
+                let f = rng.r(3600.0, 5200.0);
+                let gap = rng.r(0.04, 0.16);
+                add(&mut at, 0.045, f, f * 1.28, (0.0, 0.0), gap);
+            }
+        }
+    }
+    v
+}
+
+/// 一道浪：涌起、拍下、沙沙地退回去
+#[derive(Clone, Copy, Default)]
+struct Wave {
+    t: f32,
+    len: f32,
+    big: f32,
+    pan: f32,
+    cut: Soft,
+    fizz: Soft,
+}
+pub(super) struct Nature {
+    now: Ambient,
+    calls: Vec<Call>,
+    waves: [Wave; 3],
+    /// 左右各一套噪声，听起来才开阔
+    wind: [[Band; 2]; 2],
+    low: [Soft; 2],
+    leaf: [Band; 2],
+    gust: [Glide; 3],
+    clock: [f32; 3],
+    rain: [Soft; 4],
+    drip: [(f32, f32, f32); 2],
+    fire: [Soft; 2],
+    pop: (f32, f32),
+    bubble: [(f32, f32, f32, f32); 3],
+    brook: Soft,
+    ash: [Soft; 2],
+    jet: Soft,
+    t: f32,
+}
+impl Nature {
+    pub fn new() -> Nature {
+        let w = |t: f32| Wave { t, len: 9.0, big: 0.8, ..Default::default() };
+        Nature {
+            now: Ambient::default(),
+            calls: vec![],
+            waves: [w(0.0), w(3.4), w(6.6)],
+            wind: Default::default(),
+            low: Default::default(),
+            leaf: Default::default(),
+            gust: [Glide { now: 0.6, to: 0.6 }; 3],
+            clock: [0.0; 3],
+            rain: Default::default(),
+            drip: [(0.0, 0.0, 0.0); 2],
+            fire: Default::default(),
+            pop: (0.0, 0.0),
+            bubble: [(0.0, 0.0, 600.0, 0.0); 3],
+            brook: Soft::default(),
+            ash: Default::default(),
+            jet: Soft::default(),
+            t: 0.0,
+        }
+    }
+    /// 每 256 个采样调用一次：跟上周围的变化，决定谁该叫了
+    pub fn tick(&mut self, to: Ambient, secs: f32, rng: &mut Rng) {
+        self.now.follow(to, (secs / 0.7).min(1.0));
+        // 火和法杖要跟得快
+        let k = (secs / 0.09).min(1.0);
+        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss)] {
+            *a += (b - *a) * k;
+        }
+        for i in 0..3 {
+            self.clock[i] -= secs;
+            if self.clock[i] < 0.0 {
+                self.clock[i] = rng.r(0.9, 3.6);
+                self.gust[i].to = rng.r(0.25, 1.0);
+            }
+        }
+        if self.calls.len() >= 6 {
+            return;
+        }
+        let n = self.now;
+        let hush = (1.0 - n.rain * 1.6).max(0.0) * (1.0 - (n.wind - 4.0).max(0.0) * 0.25).max(0.0);
+        let mut call = |rng: &mut Rng, rate: f32, notes: &mut dyn FnMut(&mut Rng) -> Vec<Note>, gain: f32, rough: f32, near: f32| {
+            if rng.f() < rate * secs {
+                let far = near * rng.r(1.0, 4.5);
+                let (v, pan) = (notes(rng), rng.r(-0.9, 0.9));
+                self.calls.push(Call { notes: v, t: 0.0, phase: 0.0, gain: gain * near / (near + far * 0.6), pan, far, rough });
+            }
+        };
+        call(rng, n.birds * hush * 0.42, &mut |r| { let k = (r.f() * 7.0) as usize; bird(match k { 0 | 1 => 0, 2 => 1, 3 | 4 => 2, 5 if r.f() < 0.4 => 3, _ => 4 }, r) }, 0.085, 0.05, 14.0);
+        call(rng, n.gulls * hush * 0.13, &mut |r| {
+            let (p, m) = (r.r(0.9, 1.1), 2 + (r.f() * 4.0) as usize);
+            (0..m).map(|i| Note { at: i as f32 * 0.42, len: 0.33, from: 1500.0 * p, to: 980.0 * p, trill: (17.0, 0.02) }).collect()
+        }, 0.075, 0.55, 26.0);
+        call(rng, n.owls * hush * 0.045, &mut |r| {
+            let p = r.r(0.93, 1.05);
+            [(0.0, 0.42), (0.85, 0.16), (1.08, 0.60)].map(|(at, len)| Note { at, len, from: 372.0 * p, to: 350.0 * p, trill: (5.5, 0.012) }).to_vec()
+        }, 0.16, 0.10, 24.0);
+        call(rng, n.frogs * (1.0 - n.wind * 0.05).max(0.0) * 0.8, &mut |r| {
+            let (p, m) = (r.r(0.75, 1.25), 1 + (r.f() * 4.0) as usize);
+            (0..m).map(|i| Note { at: i as f32 * 0.36, len: 0.24, from: 330.0 * p, to: 410.0 * p, trill: (46.0, 0.30) }).collect()
+        }, 0.075, 0.6, 9.0);
+    }
+    /// 返回左右两声道，和送去混响的量
+    pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
+        let a = self.now;
+        self.t += dt;
+        let t = self.t;
+        let (mut o, mut wet) = ([0.0f32; 2], 0.0);
+        let n = [rng.r(-1.0, 1.0), rng.r(-1.0, 1.0)];
+        let gust = [self.gust[0].go(1.1, dt), self.gust[1].go(1.1, dt)];
+        let whistle = self.gust[2].go(1.6, dt);
+        let inside = 1.0 - 0.55 * a.roof;
+        // ── 风 ──
+        let blow = (a.wind.min(1.0) * 0.10 + a.wind * 0.085) * (1.0 + 0.7 * a.snow + 0.3 * a.sand) * inside;
+        for i in 0..2 {
+            let g = gust[i];
+            let x = self.low[i].go(n[i], 900.0, dt);
+            let body = self.wind[i][0].go(x, 150.0 + 190.0 * g + a.wind * 14.0, 0.75, dt);
+            o[i] += body * blow * g * 1.05;
+            if a.snow > 0.01 {
+                o[i] += self.wind[i][1].go(x, 520.0 + 420.0 * whistle, 0.09, dt) * blow * a.snow * whistle * whistle * 0.55;
+            }
+            // 树叶和草沙沙响，跟着阵风走
+            let rustle = (a.leaves * 0.75 + a.grass * 0.20 + a.sand * 0.45) * (0.04 + a.wind * 0.050) * g * g;
+            if rustle > 1e-4 {
+                self.leaf[i].go(n[i], if a.sand > 0.5 { 2700.0 } else { 3600.0 }, 1.1, dt);
+                o[i] += self.leaf[i].bp * rustle * 0.42 * inside;
+            }
+        }
+        // ── 海浪 ──
+        if a.sea.gain > 1e-3 {
+            for w in &mut self.waves {
+                w.t += dt;
+                if w.t > w.len {
+                    *w = Wave { t: 0.0, len: rng.r(7.5, 12.5), big: rng.r(0.5, 1.0), pan: rng.r(-0.45, 0.45), cut: w.cut, fizz: w.fizz };
+                }
+                let k = w.t / w.len;
+                let up = (k / 0.36).min(1.0);
+                let swell = if k < 0.36 { up * up * up } else { (-(k - 0.36) * 6.5).exp() };
+                let fizz = if k < 0.33 { 0.0 } else { ((k - 0.33) * 9.0).min(1.0) * (1.0 - k).powi(2) };
+                let x = rng.r(-1.0, 1.0);
+                let low = w.cut.go(x, 260.0 + 1500.0 * swell, dt);
+                let hi = x - w.fizz.go(x, 2600.0, dt);
+                let s = (low * swell * 0.95 + hi * fizz * 0.085) * w.big * a.sea.gain * 0.55 * inside;
+                let p = spread(a.sea.pan * 0.8 + w.pan * (1.0 - a.sea.pan.abs()));
+                (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+            }
+        }
+        // ── 溪水：许多大小不一的气泡 ──
+        if a.brook.gain > 1e-3 {
+            let mut s = self.brook.go(n[0], 900.0, dt) * 0.10;
+            for b in &mut self.bubble {
+                if rng.f() < 11.0 * dt {
+                    *b = (0.0, rng.r(0.3, 1.0), rng.r(420.0, 1350.0), rng.r(0.018, 0.055));
+                }
+                if b.1 > 0.0 {
+                    b.0 += dt;
+                    let e = (-b.0 / b.3.max(0.01)).exp() * (b.0 * 900.0).min(1.0);
+                    s += (TAU * b.2 * b.0 * (1.0 + b.0 * 3.0)).sin() * e * b.1 * 0.13;
+                }
+            }
+            let p = spread(a.brook.pan);
+            (o[0], o[1]) = (o[0] + s * a.brook.gain * p[0], o[1] + s * a.brook.gain * p[1]);
+        }
+        // ── 雨：外面是一片沙沙声，屋檐下变成顶上的闷响和滴答 ──
+        if a.rain > 1e-3 {
+            for i in 0..2 {
+                let l = self.rain[i].go(n[i], 5200.0, dt);
+                let m = self.rain[i + 2].go(n[i], 700.0, dt);
+                o[i] += ((l - m) * (0.125 * (1.0 - 0.62 * a.roof)) + m * (0.10 + 0.42 * a.roof)) * a.rain;
+                let d = &mut self.drip[i];
+                if rng.f() < (10.0 + 26.0 * a.roof) * a.rain * dt {
+                    *d = (0.0, rng.r(0.2, 1.0), if a.roof > 0.5 { rng.r(320.0, 900.0) } else { rng.r(1400.0, 4200.0) });
+                }
+                d.0 += dt;
+                o[i] += (TAU * d.2 * d.0).sin() * (-d.0 * 90.0).exp() * d.1 * 0.045 * (d.0 * 2000.0).min(1.0);
+            }
+        }
+        // ── 火：低低的呼呼声，加上噼啪 ──
+        if a.fire.gain > 1e-3 {
+            let roar = self.fire[0].go(n[0], 190.0, dt);
+            let roar = self.fire[1].go(roar, 420.0, dt) * (0.75 + 0.25 * (TAU * 3.1 * t).sin() * gust[0]);
+            if rng.f() < (4.0 + a.fire.gain * 20.0) * dt {
+                self.pop = (rng.r(0.12, 1.0).powi(2), rng.r(260.0, 1100.0));
+            }
+            self.pop.0 *= 1.0 - self.pop.1 * dt;
+            let s = (roar * 2.3 + self.pop.0 * n[1] * 0.42) * a.fire.gain;
+            let p = spread(a.fire.pan * 0.8);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+        }
+        if a.ash > 1e-3 {
+            let s = self.ash[0].go(n[0], 46.0, dt);
+            let s = self.ash[1].go(s, 60.0, dt) * (0.4 + 0.6 * whistle) * a.ash * 3.6;
+            (o[0], o[1]) = (o[0] + s, o[1] + s);
+        }
+        let l = self.jet.go(n[0], 1500.0, dt);
+        let s = a.jet * l * 0.42 + a.hiss * (n[0] - l) * 0.075;
+        (o[0], o[1]) = (o[0] + s, o[1] + s);
+        // ── 虫：左右两群，快慢略微不同 ──
+        if a.crickets > 1e-3 && a.rain < 0.3 {
+            for (i, (f, r, slow)) in [(4350.0, 15.2, 0.37), (4720.0, 13.4, 0.29)].into_iter().enumerate() {
+                let on = ((TAU * slow * t + i as f32 * 1.9).sin() * 3.0 + 1.2).clamp(0.0, 1.0);
+                let pulse = (TAU * r * t).sin().max(0.0).powi(2);
+                let s = (TAU * f * t).sin() * pulse * on * a.crickets * 0.017;
+                o[i] += s;
+                o[1 - i] += s * 0.35;
+                wet += s * 0.3;
+            }
+        }
+        for c in &mut self.calls {
+            let s = c.next(dt);
+            let p = spread(c.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+            wet += s * (0.25 + c.far * 0.012).min(0.9);
+        }
+        self.calls.retain(|c| !c.over());
+        if self.t > 4096.0 {
+            self.t -= 4096.0;
+        }
+        (o, wet)
+    }
+}

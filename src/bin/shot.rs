@@ -7,11 +7,13 @@
 //! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`eye` 固定机位，`bench 帧数` 量画一帧的耗时，`meter 帧数` 量每一段的耗时。
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
 //! `meet 名字 [距离]`：站到这个人面前
+//! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|night|danger|ending|quiet` 换音乐，`stop` 存盘
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Input};
 use lulu::hero;
 use engine::base::math::*;
 use engine::base::meter::{self, Meter};
+use engine::view::audio::{Tape, Tune, Volume};
 use engine::view::render::{all, instance, shot_format, Renderer};
 use engine::world::sim::Fx;
 
@@ -59,6 +61,26 @@ impl Film {
     }
 }
 
+/// 存成 16 位立体声 wav
+fn wav(path: &str, v: &[[f32; 2]]) {
+    let (rate, n) = (Tape::RATE, v.len() as u32 * 4);
+    let mut b: Vec<u8> = vec![];
+    b.extend(b"RIFF");
+    b.extend((36 + n).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend([1, 0, 2, 0]);
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 4).to_le_bytes());
+    b.extend([4, 0, 16, 0]);
+    b.extend(b"data");
+    b.extend(n.to_le_bytes());
+    for x in v.iter().flatten() {
+        b.extend(((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(path, b).expect("写不了 wav");
+}
+
 fn main() {
     let script = std::env::args().nth(1).expect("缺少脚本");
     let mut g = if script.contains("island") || script.contains("title") { Game::new(false) } else { Game::lab(false) };
@@ -72,6 +94,8 @@ fn main() {
     let idle = Input::default();
     let mut last = Input::default();
     let mut film: Option<Film> = None;
+    let mut rec: Option<(String, Tape, Vec<[f32; 2]>)> = None;
+    let mut tune = None;
     for c in script.split(';') {
         let v: Vec<&str> = c.split_whitespace().collect();
         let n = |i: usize| v.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
@@ -81,11 +105,17 @@ fn main() {
             for _ in 0..n {
                 let t = std::time::Instant::now();
                 g.update(&i, 1.0 / 60.0);
+                if let Some(t) = tune {
+                    g.audio.music(t);
+                }
                 let ms = t.elapsed().as_secs_f32() * 1000.0;
                 sum += ms;
                 max = max.max(ms);
                 if let Some(f) = &mut film {
                     f.frame(g, &mut r);
+                }
+                if let Some((_, t, v)) = &mut rec {
+                    v.extend(t.roll(1.0 / 60.0 + 1e-6));
                 }
                 i.lmb_down = false;
                 i.rmb_down = false;
@@ -181,6 +211,29 @@ fn main() {
                 g.me.pos = at + vec3(-yaw.sin(), 0.15, -yaw.cos()) * far;
                 g.me.vel = Vec3::ZERO;
                 g.me.yaw = yaw + std::f32::consts::PI;
+            }
+            "rec" => rec = Some((v[1].into(), g.audio.tape(), vec![])),
+            "mix" => g.audio.volume(Volume { all: 1.0, music: n(1), sound: n(2) }),
+            "tune" => {
+                tune = Some(match v[1] {
+                    "calm" => Tune::Calm,
+                    "night" => Tune::Night,
+                    "danger" => Tune::Danger,
+                    "ending" => Tune::Ending,
+                    _ => Tune::Quiet,
+                })
+            }
+            // 只放音乐，不推进游戏：hum 秒
+            "hum" => {
+                g.audio.music(tune.unwrap_or_default());
+                let (_, t, v) = rec.as_mut().expect("先 rec");
+                v.extend(t.roll(n(1)));
+            }
+            "fanfare" => g.audio.done(),
+            "stop" => {
+                let (path, _, v) = rec.take().expect("先 rec");
+                wav(&path, &v);
+                println!("{path} {:.1} 秒", v.len() as f32 / Tape::RATE as f32);
             }
             "cut" => film.take().unwrap().save(),
             "back" => go(&mut g, &Input { fwd: -1.0, ..idle.clone() }, n(1)),

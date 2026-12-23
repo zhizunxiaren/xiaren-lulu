@@ -1,0 +1,571 @@
+//! 音乐：谱子写在这里，乐器现场合成。
+//! 换曲在小节线上接；同一首回来时从上次离开的段落接着走；每一遍的配器和伴奏都会换。
+use super::dsp::*;
+use crate::base::math::Rng;
+use std::f32::consts::TAU;
+
+/// 现在该放哪段音乐。由玩法决定
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tune {
+    /// 不放音乐，只留环境声
+    #[default]
+    Quiet,
+    /// 平静探索
+    Calm,
+    Night,
+    Danger,
+    Ending,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    /// 拇指琴：短、圆
+    Thumb,
+    /// 八音盒：亮、长
+    Chime,
+    Flute,
+    /// 弦乐长音
+    Strings,
+    /// 铺底的长音
+    Pad,
+    Bass,
+    /// 低音弦的短促重复
+    Pulse,
+    Horn,
+    Drum,
+    Tick,
+}
+/// 正在响的一个音
+struct Tone {
+    tool: Tool,
+    f: f32,
+    /// 负数表示还没到时候
+    t: f32,
+    len: f32,
+    gain: f32,
+    pan: f32,
+    phase: [f32; 2],
+    lp: [Soft; 2],
+}
+impl Tone {
+    fn next(&mut self, rng: &mut Rng, dt: f32) -> f32 {
+        self.t += dt;
+        let t = self.t;
+        if t < 0.0 {
+            return 0.0;
+        }
+        let f = self.f;
+        for (p, d) in self.phase.iter_mut().zip([1.0, 1.0045]) {
+            *p = (*p + f * d * dt).fract();
+        }
+        let [a, b] = self.phase;
+        let (w, v) = (a * TAU, b * TAU);
+        // 长音的包络：起音多久、收尾多久
+        let hold = |up: f32, down: f32| (t / up).min(1.0) * (1.0 - (t - self.len) / down).clamp(0.0, 1.0).powi(2);
+        let on = (t * 700.0).min(1.0);
+        let s = match self.tool {
+            Tool::Thumb => {
+                let d = 0.75 * (330.0 / f).powf(0.35);
+                on * (w.sin() * (-t / d).exp() + (w * 2.0).sin() * 0.16 * (-t / (d * 0.5)).exp() + (w * 5.42).sin() * 0.20 * (-t * 26.0).exp())
+            }
+            Tool::Chime => {
+                let d = 1.5 * (660.0 / f).powf(0.4);
+                on * (w.sin() * (-t / d).exp() * 0.8 + (w * 3.01).sin() * 0.20 * (-t / (d * 0.32)).exp() + (w * 6.27).sin() * 0.10 * (-t * 14.0).exp())
+            }
+            Tool::Flute => {
+                // 颤音慢慢加进来
+                let vib = (TAU * 5.1 * t).sin() * 0.0035 * ((t - 0.35) * 2.0).clamp(0.0, 1.0);
+                self.phase[0] = (a + f * vib * dt).fract();
+                let air = self.lp[0].go(rng.r(-1.0, 1.0), f * 2.0, dt) * 0.10;
+                (w.sin() + (w * 2.0).sin() * 0.20 + (w * 3.0).sin() * 0.07 + air) * hold(0.075, 0.22) * (0.88 + 0.12 * (TAU * 5.1 * t).sin().abs()) * 0.8
+            }
+            Tool::Strings | Tool::Horn | Tool::Pulse => {
+                let saw = (a - 0.5) + (b - 0.5);
+                let (up, down, open) = match self.tool {
+                    Tool::Strings => (0.40, 0.9, 1500.0),
+                    Tool::Horn => (0.07, 0.35, 700.0 + 900.0 * (-t * 5.0).exp()),
+                    _ => (0.006, 0.09, 260.0 + 900.0 * (-t * 22.0).exp()),
+                };
+                let x = self.lp[0].go(saw, open, dt);
+                self.lp[1].go(x, open * 1.3, dt) * hold(up, down) * 0.9
+            }
+            Tool::Pad => {
+                let slow = 0.5 + 0.5 * (TAU * 0.11 * t + f).sin();
+                (w.sin() + v.sin() + ((w * 2.0).sin() + (v * 2.0).sin()) * 0.22 * slow + (w * 3.0).sin() * 0.10 * slow) * hold(1.1, 1.8) * 0.45
+            }
+            Tool::Bass => (w.sin() + (w * 2.0).sin() * 0.30 * (-t * 3.0).exp()) * (t * 90.0).min(1.0) * hold(0.01, 0.3) * (-t * 0.7).exp(),
+            Tool::Drum => {
+                // 音高一下子掉下来的鼓皮
+                let p = f * t + f * 0.9 / 24.0 * (1.0 - (-t * 24.0).exp());
+                let skin = self.lp[0].go(rng.r(-1.0, 1.0), 900.0, dt) * (-t * 45.0).exp();
+                ((TAU * p).sin() * (-t * 5.5).exp() + skin * 0.9) * on
+            }
+            Tool::Tick => {
+                let n = rng.r(-1.0, 1.0);
+                (n - self.lp[0].go(n, 5200.0, dt)) * (t * 90.0).min(1.0) * (-t * 42.0).exp() * 0.7
+            }
+        };
+        s * self.gain
+    }
+    fn over(&self) -> bool {
+        self.t > match self.tool {
+            Tool::Thumb => 4.0,
+            Tool::Chime => 6.0,
+            Tool::Drum => 1.3,
+            Tool::Tick => 0.2,
+            Tool::Pad => self.len + 1.8,
+            Tool::Strings => self.len + 0.9,
+            _ => self.len + 0.36,
+        }
+    }
+}
+
+/// 一个段落的谱子。和弦一小节一个，第一个音是低音，后面是上面的声部
+#[derive(Clone, Copy)]
+struct Part {
+    chords: &'static str,
+    /// 主旋律：音名和拍数轮流写，“-”是休止
+    lead: &'static str,
+}
+/// 段落里用哪些乐器
+#[derive(Clone, Copy)]
+struct Dress {
+    part: usize,
+    /// 谁来唱主旋律
+    lead: Option<Tool>,
+    lead_gain: f32,
+    pad: f32,
+    strings: f32,
+    /// 分解和弦由谁弹、多响
+    arp: Option<(Tool, f32)>,
+    bass: f32,
+    beat: f32,
+    /// 整段升高几个半音
+    up: f32,
+}
+const BARE: Dress = Dress { part: 0, lead: None, lead_gain: 0.0, pad: 0.0, strings: 0.0, arp: None, bass: 0.0, beat: 0.0, up: 0.0 };
+struct Score {
+    bpm: f32,
+    /// 一小节几拍
+    beats: usize,
+    parts: &'static [Part],
+    form: &'static [Dress],
+    /// 整首走完后安静多久（秒）
+    rest: (f32, f32),
+    /// 淡入、淡出（秒）
+    fade: (f32, f32),
+    gain: f32,
+}
+use Tool::*;
+const CALM: Score = Score {
+    bpm: 76.0,
+    beats: 4,
+    parts: &[
+        Part {
+            chords: "D2 A3 D4 E4 F#4|B1 A3 D4 F#4 A4|G1 B3 D4 F#4 A4|A1 A3 C#4 E4 A4|F#1 A3 D4 E4 A4|B1 B3 D4 F#4 A4|E2 B3 D4 G4 B4|A1 A3 D4 E4 A4",
+            lead: "A4 1 D5 1 F#5 2 E5 1 D5 1 B4 2 B4 1 D5 1 E5 1 D5 1 A4 3 - 1 A4 1 D5 1 F#5 1 A5 1 F#5 1.5 E5 .5 D5 2 E5 1 G5 1 F#5 1 E5 1 E5 3 - 1",
+        },
+        Part {
+            chords: "G1 B3 D4 F#4 B4|A1 A3 C#4 E4 A4|F#1 A3 C#4 F#4 A4|B1 B3 D4 F#4 B4|G1 B3 D4 G4 B4|A1 A3 C#4 E4 G4|D2 A3 D4 F#4 A4|D2 A3 D4 E4 A4",
+            lead: "B5 2 A5 1 G5 1 A5 1.5 G5 .5 E5 2 F#5 1 A5 1 C#6 1 A5 1 B5 3 - 1 G5 1 F#5 1 E5 1 D5 1 E5 1 F#5 1 E5 1 C#5 1 D5 4 - 4",
+        },
+        // 中间换到小调，云飘过来一会儿
+        Part {
+            chords: "E2 B3 D4 G4 B4|B1 B3 D4 F#4 A4|C2 G3 C4 E4 B4|G1 B3 D4 G4 A4|E2 G3 B3 E4 G4|F#1 A3 C#4 E4 A4|G1 B3 D4 F#4 B4|A1 A3 D4 E4 A4",
+            lead: "- 2 G5 1 F#5 1 D5 3 - 1 E5 1 G5 1 B5 2 A5 3 - 1 - 2 G5 1 E5 1 C#5 3 - 1 D5 1 F#5 1 A5 2 E5 3 - 1",
+        },
+    ],
+    form: &[
+        Dress { pad: 0.7, arp: Some((Thumb, 0.7)), ..BARE },
+        Dress { lead: Some(Flute), lead_gain: 0.8, pad: 0.8, arp: Some((Thumb, 0.75)), bass: 0.7, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.8, pad: 0.8, strings: 0.35, arp: Some((Thumb, 0.75)), bass: 0.8, beat: 0.35, ..BARE },
+        Dress { part: 2, lead: Some(Chime), lead_gain: 0.65, pad: 1.0, bass: 0.5, ..BARE },
+        Dress { lead: Some(Thumb), lead_gain: 1.0, pad: 0.7, strings: 0.40, arp: Some((Thumb, 0.5)), bass: 0.8, beat: 0.35, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.75, pad: 0.8, strings: 0.5, arp: Some((Chime, 0.35)), bass: 0.8, ..BARE },
+    ],
+    rest: (45.0, 80.0),
+    fade: (4.0, 3.5),
+    gain: 1.0,
+};
+const NIGHT: Score = Score {
+    bpm: 60.0,
+    beats: 3,
+    parts: &[
+        Part {
+            chords: "A1 E3 A3 B3 C4|F1 F3 A3 C4 E4|C2 E3 G3 C4 D4|E1 E3 G3 B3 D4|D2 F3 A3 C4 E4|A1 E3 A3 C4 E4|F1 F3 A3 C4 G4|E1 E3 A3 B3 E4",
+            lead: "E5 2 A5 1 C6 2 A5 1 G5 3 - 1 B4 1 E5 1 F5 2 E5 1 C5 2 E5 1 A4 3 - 3",
+        },
+        Part {
+            chords: "F1 F3 A3 C4 E4|G1 G3 B3 D4 E4|A1 E3 A3 C4 E4|A1 E3 G3 B3 E4|D2 F3 A3 C4 D4|G1 F3 G3 B3 D4|C2 E3 G3 B3 E4|E1 E3 A3 B3 E4",
+            lead: "C5 1 F5 1 A5 1 B5 2 G5 1 A5 3 - 3 F5 1 A5 1 D6 1 C6 1 B5 1 G5 1 E5 3 - 1 B4 2",
+        },
+    ],
+    form: &[
+        Dress { lead: Some(Chime), lead_gain: 0.75, pad: 0.8, ..BARE },
+        Dress { part: 1, lead: Some(Chime), lead_gain: 0.75, pad: 0.9, bass: 0.5, ..BARE },
+        Dress { pad: 0.9, arp: Some((Chime, 0.35)), bass: 0.4, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.5, pad: 0.9, strings: 0.3, bass: 0.5, ..BARE },
+    ],
+    rest: (50.0, 95.0),
+    fade: (5.0, 3.5),
+    gain: 0.95,
+};
+const DANGER: Score = Score {
+    bpm: 132.0,
+    beats: 4,
+    parts: &[
+        Part {
+            chords: "C2 G3 C4 Eb4 G4|C2 G3 C4 Eb4 F#4|Ab1 Ab3 C4 Eb4 G4|G1 G3 B3 D4 F4|C2 G3 C4 Eb4 G4|C2 Ab3 C4 Eb4 F#4|Db2 Ab3 Db4 F4 Ab4|G1 G3 B3 D4 F4",
+            lead: "C4 1.5 Eb4 .5 D4 1 C4 1 G4 3 F#4 1 Ab4 2 G4 1 Eb4 1 D4 3 - 1 C4 1.5 Eb4 .5 G4 1 C5 1 Bb4 1 Ab4 1 F#4 2 F4 2 Ab4 1 F4 1 D4 3 - 1",
+        },
+        Part {
+            chords: "F1 Ab3 C4 F4 Ab4|C2 G3 C4 Eb4 G4|F1 Ab3 C4 F4 Ab4|C2 G3 C4 Eb4 G4|Db2 Ab3 Db4 F4 Ab4|Ab1 Ab3 C4 Eb4 Ab4|D2 Ab3 C4 D4 F#4|G1 G3 B3 D4 F4",
+            lead: "- 4 - 2 G4 1 C5 1 Ab4 3 G4 1 Eb4 4 F4 1 F4 .5 Ab4 .5 Db5 2 C5 2 Ab4 2 F#4 2 A4 2 G4 3 - 1",
+        },
+    ],
+    form: &[
+        Dress { bass: 1.0, beat: 1.0, strings: 0.35, ..BARE },
+        Dress { lead: Some(Horn), lead_gain: 0.9, bass: 1.0, beat: 1.0, strings: 0.5, ..BARE },
+        Dress { part: 1, lead: Some(Horn), lead_gain: 0.9, bass: 1.0, beat: 1.0, strings: 0.7, ..BARE },
+        Dress { bass: 0.8, beat: 0.6, strings: 0.6, up: 2.0, ..BARE },
+        Dress { part: 1, lead: Some(Horn), lead_gain: 1.0, bass: 1.0, beat: 1.0, strings: 0.8, up: 2.0, ..BARE },
+    ],
+    rest: (0.0, 0.0),
+    fade: (0.25, 2.6),
+    gain: 0.95,
+};
+/// 结局用的是平静探索的旋律，从一架八音盒慢慢长成整个乐队，最后升一个调
+const ENDING: Score = Score {
+    bpm: 72.0,
+    beats: 4,
+    parts: &[
+        CALM.parts[0],
+        CALM.parts[1],
+        Part { chords: "G1 B3 D4 F#4 B4|A1 A3 C#4 E4 A4|D2 A3 D4 F#4 A4|D2 A3 D4 F#4 D5", lead: "B5 1 A5 1 G5 1 F#5 1 E5 2 C#5 2 D5 4 - 4" },
+    ],
+    form: &[
+        Dress { lead: Some(Chime), lead_gain: 0.85, pad: 0.5, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.85, pad: 0.8, strings: 0.5, arp: Some((Thumb, 0.7)), bass: 0.8, ..BARE },
+        Dress { lead: Some(Strings), lead_gain: 0.9, pad: 0.8, strings: 0.8, arp: Some((Chime, 0.45)), bass: 1.0, beat: 0.6, up: 2.0, ..BARE },
+        Dress { part: 1, lead: Some(Strings), lead_gain: 1.0, pad: 0.9, strings: 1.0, arp: Some((Chime, 0.45)), bass: 1.0, beat: 0.7, up: 2.0, ..BARE },
+        Dress { part: 2, lead: Some(Chime), lead_gain: 0.8, pad: 1.0, strings: 0.6, bass: 0.7, up: 2.0, ..BARE },
+    ],
+    rest: (14.0, 20.0),
+    fade: (1.2, 4.0),
+    gain: 1.05,
+};
+/// 分解和弦的几种走法，一小节八个，数字是第几个声部，9 是不弹
+const ROLLS: [[usize; 8]; 5] = [[0, 2, 3, 1, 2, 3, 1, 2], [0, 1, 2, 3, 9, 2, 1, 2], [0, 9, 2, 1, 3, 9, 2, 9], [3, 2, 1, 0, 9, 1, 2, 3], [0, 2, 9, 3, 1, 9, 2, 3]];
+
+/// 音名变成半音编号，A4 是 69
+fn pitch(s: &str) -> Option<f32> {
+    let b = s.as_bytes();
+    let base = match b[0] {
+        b'C' => 0,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        b'B' => 11,
+        _ => return None,
+    };
+    let shift = match b[1] {
+        b'#' => 1,
+        b'b' => -1,
+        _ => 0,
+    };
+    let oct = (b[b.len() - 1] - b'0') as i32;
+    Some((base + shift + 12 * (oct + 1)) as f32)
+}
+fn hz(n: f32) -> f32 {
+    440.0 * ((n - 69.0) / 12.0).exp2()
+}
+struct Ready {
+    /// 每小节：低音，和上面的声部
+    bars: Vec<(f32, Vec<f32>)>,
+    /// 第几拍开始、几拍长、什么音
+    lead: Vec<(f32, f32, f32)>,
+}
+fn read(p: &Part) -> Ready {
+    let bars = p.chords.split('|').map(|b| {
+        let v: Vec<f32> = b.split_whitespace().filter_map(pitch).collect();
+        (v[0], v[1..].to_vec())
+    });
+    let (mut lead, mut at) = (vec![], 0.0);
+    let mut w = p.lead.split_whitespace();
+    while let (Some(n), Some(l)) = (w.next(), w.next()) {
+        let l: f32 = l.parse().unwrap_or(1.0);
+        if let Some(n) = pitch(n) {
+            lead.push((at, l, n));
+        }
+        at += l;
+    }
+    Ready { bars: bars.collect(), lead }
+}
+/// 一首正在放、正在淡出或者停着的曲子
+struct Deck {
+    score: &'static Score,
+    parts: Vec<Ready>,
+    tones: Vec<Tone>,
+    gain: Glide,
+    /// 在走谱子
+    going: bool,
+    /// 走到第几段、第几小节，离下一小节还有多久
+    form: usize,
+    bar: usize,
+    left: f32,
+    roll: usize,
+    lead: Option<Tool>,
+}
+impl Deck {
+    fn new(score: &'static Score) -> Deck {
+        Deck { score, parts: score.parts.iter().map(read).collect(), tones: vec![], gain: Glide::default(), going: false, form: 0, bar: 0, left: 0.0, roll: 0, lead: None }
+    }
+    fn add(&mut self, tool: Tool, note: f32, wait: f32, len: f32, gain: f32, pan: f32) {
+        if self.tones.len() < 64 {
+            self.tones.push(Tone { tool, f: hz(note), t: -wait.max(0.0), len, gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+        }
+    }
+    /// 把下一小节的音都排好
+    fn play_bar(&mut self, rng: &mut Rng) {
+        let sc = self.score;
+        let d = sc.form[self.form];
+        let beat = 60.0 / sc.bpm;
+        let n = sc.beats as f32;
+        if self.bar == 0 {
+            self.roll = (rng.f() * ROLLS.len() as f32) as usize % ROLLS.len();
+            // 主旋律偶尔换个乐器来唱
+            self.lead = match d.lead {
+                Some(Flute) if rng.f() < 0.25 => Some(Thumb),
+                Some(Thumb) if rng.f() < 0.35 => Some(Chime),
+                l => l,
+            };
+        }
+        let (bass, chord) = self.parts[d.part].bars[self.bar].clone();
+        let last = self.bar + 1 == self.parts[d.part].bars.len();
+        let long = beat * n;
+        for (i, c) in chord.iter().enumerate() {
+            let pan = [-0.5, 0.4, -0.2, 0.6][i % 4];
+            if d.pad > 0.0 {
+                self.add(Pad, c + d.up, 0.0, long * 0.96, d.pad * 0.052, pan);
+            }
+            if d.strings > 0.0 && i > 0 {
+                self.add(Strings, c + d.up, 0.02 * i as f32, long * 0.94, d.strings * 0.070, -pan);
+            }
+        }
+        if sc.bpm > 110.0 {
+            // 紧张的低音：八分音符不停，重音错开
+            for i in 0..8 {
+                let hit = matches!(i, 0 | 3 | 6);
+                let up = if i == 7 || (i == 5 && self.bar % 2 == 1) { 12.0 } else { 0.0 };
+                self.add(Pulse, bass + 12.0 + up + d.up, i as f32 * beat * 0.5, beat * 0.30, d.bass * if hit { 0.30 } else { 0.17 }, 0.0);
+            }
+        } else if d.bass > 0.0 {
+            self.add(Bass, bass + 12.0 + d.up, 0.0, long * 0.8, d.bass * 0.17, 0.0);
+            if rng.f() < 0.45 && sc.beats == 4 {
+                self.add(Bass, bass + 19.0 + d.up, beat * 2.5, beat * 1.2, d.bass * 0.10, 0.0);
+            }
+        }
+        if let Some((tool, g)) = d.arp {
+            for i in 0..sc.beats * 2 {
+                let k = ROLLS[self.roll][i];
+                if k < chord.len() && rng.f() < 0.92 {
+                    let late = rng.r(0.0, 0.012);
+                    self.add(tool, chord[k] + 12.0 + d.up, i as f32 * beat * 0.5 + late, 0.5, g * rng.r(0.085, 0.125), [-0.45, -0.15, 0.2, 0.5][k]);
+                }
+            }
+        }
+        if let Some(tool) = self.lead {
+            let from = (self.bar * sc.beats) as f32;
+            let g = d.lead_gain * match tool { Flute => 0.155, Thumb => 0.25, Chime => 0.19, Horn => 0.20, _ => 0.16 };
+            let up = d.up + if tool == Horn { 0.0 } else if tool == Strings { -12.0 } else { 0.0 };
+            for (at, len, note) in self.parts[d.part].lead.clone() {
+                if at < from || at >= from + n {
+                    continue;
+                }
+                let wait = (at - from) * beat + rng.r(0.0, 0.015);
+                self.add(tool, note + up, wait, len * beat * 0.92, g * rng.r(0.85, 1.05), 0.08);
+                if tool == Strings {
+                    self.add(Strings, note + up + 12.0, wait, len * beat * 0.92, g * 0.55, -0.15);
+                } else if matches!(tool, Thumb | Chime) && len >= 2.0 && rng.f() < 0.4 {
+                    // 长音后面轻轻应一声
+                    self.add(tool, note + up + 12.0, wait + beat, 0.5, g * 0.30, -0.4);
+                }
+            }
+        }
+        if d.beat > 0.0 {
+            let g = d.beat;
+            if sc.bpm > 110.0 {
+                let hits: &[(f32, f32, f32)] = match (last, self.bar % 2) {
+                    (true, _) => &[(0.0, 58.0, 0.42), (1.0, 72.0, 0.26), (2.0, 82.0, 0.28), (2.5, 82.0, 0.30), (3.0, 96.0, 0.33), (3.25, 96.0, 0.28), (3.5, 96.0, 0.36), (3.75, 96.0, 0.30)],
+                    (_, 0) => &[(0.0, 58.0, 0.42), (1.5, 58.0, 0.28), (2.0, 82.0, 0.26), (3.0, 58.0, 0.34)],
+                    _ => &[(0.0, 58.0, 0.42), (0.75, 82.0, 0.18), (1.5, 58.0, 0.30), (2.0, 82.0, 0.26), (3.0, 58.0, 0.30), (3.5, 82.0, 0.22)],
+                };
+                for (at, f, v) in hits {
+                    self.add(Drum, 69.0 + 12.0 * (f / 440.0f32).log2(), at * beat, 0.5, v * g, if *f > 60.0 { 0.35 } else { -0.05 });
+                }
+                for i in 0..16 {
+                    self.add(Tick, 60.0, i as f32 * beat * 0.25, 0.1, g * if i % 4 == 2 { 0.10 } else { 0.04 }, 0.4);
+                }
+            } else {
+                for (at, f, v) in [(0.0, 58.0, 0.30), (2.5, 58.0, 0.17)] {
+                    self.add(Drum, 69.0 + 12.0 * (f / 440.0f32).log2(), at * beat, 0.5, v * g, 0.0);
+                }
+                for i in 0..sc.beats * 2 {
+                    self.add(Tick, 60.0, i as f32 * beat * 0.5 + rng.r(0.0, 0.01), 0.1, g * if i % 2 == 1 { 0.11 } else { 0.05 }, -0.4);
+                }
+            }
+        }
+        self.left += long;
+        self.bar += 1;
+        if last {
+            self.bar = 0;
+            self.form += 1;
+            if self.form == sc.form.len() {
+                // 走完一遍，歇一歇，留给风声和鸟叫
+                self.form = if sc.bpm > 110.0 { 1 } else { 0 };
+                self.left += rng.r(sc.rest.0, sc.rest.1);
+            }
+        }
+    }
+}
+pub(super) struct Music {
+    decks: Vec<Deck>,
+    now: Tune,
+    /// 完成曲单独放，不受换曲影响
+    sting: Vec<Tone>,
+    /// 完成曲响的时候把音乐压低
+    duck: Glide,
+    quiet: f32,
+}
+fn slot(t: Tune) -> Option<usize> {
+    match t {
+        Tune::Quiet => None,
+        Tune::Calm => Some(0),
+        Tune::Night => Some(1),
+        Tune::Danger => Some(2),
+        Tune::Ending => Some(3),
+    }
+}
+impl Music {
+    pub fn new() -> Music {
+        const ALL: [&Score; 4] = [&CALM, &NIGHT, &DANGER, &ENDING];
+        Music { decks: ALL.into_iter().map(Deck::new).collect(), now: Tune::Quiet, sting: vec![], duck: Glide { now: 1.0, to: 1.0 }, quiet: 0.0 }
+    }
+    pub fn switch(&mut self, to: Tune) {
+        if to == self.now {
+            return;
+        }
+        // 等旧曲子走到小节线再起新的；危险来了不等
+        let mut wait = 0.0f32;
+        if let Some(i) = slot(self.now) {
+            let d = &mut self.decks[i];
+            d.gain.to = 0.0;
+            d.going = false;
+            wait = d.left.clamp(0.0, 60.0 / d.score.bpm * d.score.beats as f32);
+            // 没走完的那一小节，回来时重新走
+        }
+        if to == Tune::Danger || to == Tune::Ending {
+            wait = 0.0;
+        } else if self.now == Tune::Danger {
+            wait += 1.2;
+        }
+        if let Some(i) = slot(to) {
+            let d = &mut self.decks[i];
+            // 还在淡出就被叫回来：接着放，不从头
+            if d.gain.now < 0.05 {
+                d.tones.clear();
+                d.gain.now = if to == Tune::Danger { 0.5 } else { 0.0 };
+                d.bar = 0;
+                if to == Tune::Danger || to == Tune::Ending {
+                    d.form = 0;
+                }
+                d.left = wait;
+            } else {
+                d.left = d.left.clamp(0.0, 60.0 / d.score.bpm * d.score.beats as f32);
+            }
+            d.gain.to = 1.0;
+            d.going = true;
+        }
+        self.now = to;
+    }
+    /// 任务完成：上行的一串，最后落在明亮的和弦上
+    pub fn done(&mut self) {
+        self.sting.clear();
+        let mut add = |tool, n: f32, wait: f32, len, gain, pan| {
+            self.sting.push(Tone { tool, f: hz(n), t: -wait, len, gain, pan, phase: [0.0, 0.37], lp: Default::default() })
+        };
+        for (i, n) in [62.0, 66.0, 69.0, 74.0].into_iter().enumerate() {
+            add(Thumb, n + 12.0, i as f32 * 0.105, 0.5, 0.20, -0.3 + 0.2 * i as f32);
+        }
+        for (i, n) in [78.0, 81.0, 86.0].into_iter().enumerate() {
+            add(Chime, n, 0.44 + 0.012 * i as f32, 1.0, 0.17, [-0.3, 0.0, 0.3][i]);
+        }
+        for n in [50.0, 62.0, 66.0, 69.0] {
+            add(Strings, n, 0.36, 0.9, 0.085, 0.0);
+        }
+        add(Bass, 50.0, 0.44, 1.2, 0.20, 0.0);
+        self.quiet = 2.2;
+    }
+    /// 每 256 个采样调用一次：排下一小节，收掉响完的音
+    pub fn tick(&mut self, secs: f32, rng: &mut Rng) {
+        self.quiet -= secs;
+        self.duck.to = if self.quiet > 0.0 { 0.30 } else { 1.0 };
+        self.sting.retain(|t| !t.over());
+        for d in &mut self.decks {
+            if d.going {
+                d.left -= secs;
+                if d.left <= 0.0 {
+                    d.play_bar(rng);
+                }
+            } else if d.gain.now < 1e-3 {
+                d.tones.clear();
+                d.left = 0.0;
+            }
+            d.tones.retain(|t| !t.over());
+        }
+    }
+    /// 返回左右声道和送去混响的量
+    pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
+        let (mut o, mut wet) = ([0.0; 2], 0.0);
+        let duck = self.duck.go(0.12, dt);
+        for d in &mut self.decks {
+            let secs = if d.gain.to > d.gain.now { d.score.fade.0 } else { d.score.fade.1 } * 0.4;
+            let g = d.gain.go(secs, dt) * d.score.gain * duck;
+            for t in &mut d.tones {
+                let s = t.next(rng, dt) * g;
+                if s != 0.0 {
+                    let p = spread(t.pan);
+                    (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+                    wet += s * if matches!(t.tool, Bass | Pulse | Drum) { 0.08 } else { 0.34 };
+                }
+            }
+        }
+        for t in &mut self.sting {
+            let s = t.next(rng, dt);
+            let p = spread(t.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+            wet += s * 0.3;
+        }
+        (o, wet)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 谱子写错一拍，后面就全错位了
+    #[test]
+    fn scores_add_up() {
+        for (name, s) in [("平静", &CALM), ("夜晚", &NIGHT), ("危险", &DANGER), ("结局", &ENDING)] {
+            for (i, p) in s.parts.iter().enumerate() {
+                let r = read(p);
+                let w: Vec<&str> = p.lead.split_whitespace().collect();
+                let beats: f32 = w.chunks(2).map(|c| c[1].parse::<f32>().unwrap()).sum();
+                assert_eq!(beats, (r.bars.len() * s.beats) as f32, "{name}第 {i} 段的旋律和小节数对不上");
+                assert!(r.bars.iter().all(|b| b.1.len() == 4), "{name}第 {i} 段有和弦缺音");
+                assert!(w.chunks(2).all(|c| c[0] == "-" || pitch(c[0]).is_some()), "{name}第 {i} 段有不认识的音名");
+            }
+            assert!(s.form.iter().all(|d| d.part < s.parts.len()));
+        }
+    }
+}

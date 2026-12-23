@@ -82,7 +82,8 @@ impl Game {
         if self.story.talk.is_none() {
             *t += STEP;
         }
-        let k = TIERS.iter().filter(|x| **x <= *t).count();
+        let slow = self.settings.ease.patience();
+        let k = TIERS.iter().filter(|x| **x * slow <= *t).count();
         let v: Vec<&str> = say.split('|').collect();
         v[k.min(v.len() - 1)].trim().to_string()
     }

@@ -67,7 +67,7 @@ quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
     "hold(acid_jar) => 对准铁栅按右键扔出去，然后退开，等酸把铁蚀穿{@bars}",
     "hold(powder_keg) & !near(bars, 3.6) => 抱着火药桶走到铁栅前：{bars}",
     "hold(powder_keg) => 按左键放在铁栅边，退到八步以外，再按 3 用火点它{@bars}",
-    "!near(bars, 12) => 去矿口：{bars}",
+    "!near(bars, 12) => 去村子西边的矿口，山脚下有道铁栅：{bars} | 转到圆点在正前方，一直走到山脚的铁栅前：{bars}",
     "tool(hammer) & !near(bars, 3) => 走到铁栅跟前：{bars}",
     "tool(hammer) => 对准铁栅按左键一直砸，也砸得开{@bars}",
     "any(acid_jar) => 铁栅锁死了。旁边有酸液和火药桶，你手里还有锤子和火{@acid_jar} | 一个办法：抱起酸液坛（{acid_jar}，按 1 再左键），扔到铁栅上 | 酸液坛和火药桶都不想用，就按 2 拿锤子，走到铁栅跟前一直砸：{bars}",
@@ -133,7 +133,8 @@ quest s1 "走丢的羊" { who = "xiaoman"; after = "q2"; side = 1; at = "pen";
 quest s2 "热汤" { who = "ahai"; after = "q2"; side = 1; at = "soup";
   say = ["忙了一早上，就想喝口热的。", "汤锅里连水都没有。火我怕，你的法杖不怕，帮我弄一锅热汤吧。"];
   stock = ["quicklime_pile -23 -14.6"];
-  guide = ["!near(soup, 2.4) => 去码头的汤锅旁：{soup}",
+  guide = ["!near(pot, 3.4) & !water(8) => 走到码头边的大铁锅跟前，往里加水：{pot} | 汤锅是架在石头上的一口黑铁锅。转到圆点在正前方，再走过去：{pot}",
+    "!near(pot, 3.4) => 回到汤锅跟前：{pot}",
     "!water(8) & !tool(water) => 按 4 拿出水{@pot}",
     "!water(8) => 对准锅口按住左键，往锅里加水（现在 {water}）{@pot}",
     "!tool(fire) => 水够了。按 3 拿出火杖，把汤烧热{@pot}",
