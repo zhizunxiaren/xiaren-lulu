@@ -252,7 +252,7 @@ asset way_stone "路碑" () {
 asset stele "旧碑" () { stone() anchor() translate([-0.4, -0.1, -0.2]) cube([0.8, 0.2, 1.4]); }
 asset flag "小旗" () {
   wood() anchor() translate([0, 0, -2.6]) cylinder(h = 4.6, r = 0.035);
-  color([0.80, 0.22, 0.16]) cloth() translate([0.03, -0.01, 1.5]) cube([0.7, 0.02, 0.42]);
+  color([0.80, 0.22, 0.16]) cloth() translate([0.035, 0, 1.5]) drape(u = [0.7, 0, 0], v = [0, 0, 0.42], step = 0.14, r = 0.001);
 }
 asset sprout "麦苗" (h = rand(0.35, 0.6)) { color([0.60, 0.56, 0.24]) straw() anchor() cylinder(h = h, r1 = 0.10, r2 = 0.20); }
 asset rock_fall "塌方的巨石" () {

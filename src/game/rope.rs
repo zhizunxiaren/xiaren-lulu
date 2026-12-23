@@ -80,6 +80,8 @@ pub struct Loose {
     slack: f32,
     /// 正拽着：绳子的编号和这时有多长
     pull: Option<(usize, f32)>,
+    /// 攥紧时东西在哪，看拖动了没有
+    from: Vec3,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Rope {
@@ -103,9 +105,13 @@ impl Rope {
         if l.pull.is_none() {
             let len = from.distance(hand).max(0.5);
             let id = w.tie(Knot { part: l.part, at: from }, Knot { part: None, at: hand }, len);
-            self.loose = Some(Loose { pull: id.map(|id| (id, len)), ..l });
+            self.loose = Some(Loose { pull: id.map(|id| (id, len)), from, ..l });
         }
         self.pulling().is_some()
+    }
+    /// 这一回拖出去多远
+    pub fn dragged(&self, w: &impl Ropes) -> f32 {
+        self.end(w).zip(self.loose).filter(|p| p.1.pull.is_some()).map_or(0.0, |(p, l)| p.distance(l.from))
     }
     /// 松劲，绳头还在手里
     pub fn ease(&mut self, w: &mut impl Ropes) {
@@ -151,7 +157,7 @@ impl Rope {
                 return if w.untie(id) { Did::Untied } else { Did::Nothing };
             }
             let Some((part, at)) = s.spot else { return Did::Nothing };
-            self.loose = Some(Loose { part, at: part.map_or(at, |p| w.local(p, at)), slack: 0.0, pull: None });
+            self.loose = Some(Loose { part, at: part.map_or(at, |p| w.local(p, at)), slack: 0.0, pull: None, from: at });
             return Did::Began;
         };
         let Some((part, at)) = s.spot else { return Did::Nothing };
@@ -214,7 +220,10 @@ impl Game {
                 self.me.held = None;
                 self.cue(Cue::Grab);
             }
-            Did::Tied(_) => self.cue(Cue::Place),
+            Did::Tied(_) => {
+                self.sim.event("tie");
+                self.cue(Cue::Place);
+            }
             Did::Untied => self.cue(Cue::Grab),
             Did::Nothing => {}
             Did::Same => self.say("两头是同一件东西，换一处系"),
@@ -236,6 +245,9 @@ impl Game {
         if !self.rope.tug(&mut self.sim, hand) {
             return self.say("绳子从手里挣脱了");
         }
+        if self.rope.dragged(&self.sim) > 1.0 {
+            self.sim.event("haul");
+        }
         let Some(from) = self.rope.end(&self.sim) else { return };
         let out = hand - from;
         let over = out.length() - len;
@@ -252,7 +264,12 @@ impl Game {
         let far = self.aim(far).map_or(far + 1.5, |a| a.dist);
         let hit = [self.sim.strand_at(o, d, far), self.sim.sheet_at(o, d, far)].into_iter().flatten();
         let hit = hit.filter(|h| h.1.distance(self.me.eye()) < 3.6).min_by(|a, b| a.1.distance(o).total_cmp(&b.1.distance(o)));
-        hit.is_some_and(|(id, at)| self.sim.cut(id, at))
+        let Some((id, at)) = hit.filter(|h| self.sim.cut(h.0, h.1)) else { return false };
+        if !self.sim.sheets().iter().any(|s| s.id == id) {
+            self.sim.event("cut_rope");
+        }
+        self.fx.dust(at, 4);
+        true
     }
     /// 准星下面的提示
     pub(super) fn rope_tip(&self) -> Option<String> {
