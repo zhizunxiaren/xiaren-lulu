@@ -661,7 +661,7 @@ impl Hero {
             let q = Quat::from_rotation_arc(Vec3::Y, d);
             let wood = [0.42, 0.27, 0.15];
             if a.tool == 1 {
-                b.put(1, hand + d * 0.12, q, vec3(0.018, 0.36, 0.018), wood, 1, 1.0);
+                b.put(1, hand + d * 0.12, q, vec3(0.018, 0.36, 0.018), wood, PLASTIC, 1.0);
                 let side = d.cross(look * Vec3::X).normalize_or(Vec3::Z);
                 let hq = Quat::from_mat3(&Mat3::from_cols(side.cross(d).normalize_or(Vec3::X), d, side));
                 let hq = if hq.is_finite() { hq.normalize() } else { q };
@@ -670,7 +670,7 @@ impl Hero {
             } else {
                 let (c, g) = [([1.0, 0.42, 0.10], 0.9), ([0.20, 0.55, 0.95], 0.25), ([0.70, 0.92, 1.0], 0.4), ([0.55, 0.65, 1.0], 0.6)]
                     [a.tool - 2];
-                b.put(1, hand + d * 0.07, q, vec3(0.016, 0.30, 0.016), wood, 1, 1.0);
+                b.put(1, hand + d * 0.07, q, vec3(0.016, 0.30, 0.016), wood, PLASTIC, 1.0);
                 b.put(1, hand + d * 0.36, q, vec3(0.026, 0.025, 0.026), [0.72, 0.52, 0.24], 3, 1.3);
                 b.put(2, hand + d * 0.42, q, vec3(0.036, 0.050, 0.036), c, 0, 3.0);
                 b.out.last_mut().unwrap().glow = g;
