@@ -127,7 +127,6 @@ impl Sim {
         let m = self.pg.lib.get(p.mat).clone();
         let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
         let vol = p.vol * p.scale.powi(3);
-        self.fx.push(Fx::Break { p: pose.translation, mat, size: vol.cbrt() });
         // 只数还在动的碎块：躺稳了的不费时间，也不该影响后来的东西碎成什么样
         let frag = |p: &&Part| p.alive && p.level > 0;
         let all = self.parts.iter().filter(frag).count();
@@ -137,6 +136,7 @@ impl Sim {
             self.parts[i].hp = self.parts[i].hp0 * 0.5;
             return;
         }
+        self.fx.push(Fx::Break { p: pose.translation, mat, size: vol.cbrt() });
         if vol < 0.0008 || p.level >= 3 || all > 450 || m.soft || m.phase == Phase::Powder {
             return self.remove(i);
         }

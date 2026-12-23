@@ -115,6 +115,7 @@ struct Body {
     /// 中心在哪一带徘徊，徘徊了多少步
     spot: Vec3,
     stay: u16,
+    calm: bool,
     size: f32,
 }
 pub(crate) struct Joint {
