@@ -437,7 +437,7 @@ fn grass_fire_creeps_out_of_sight() {
     eprintln!("焦土 {before} 格 -> {} 格，原地还在烧 {fire} 格", soot(&s));
     assert!(soot(&s) > before + 100 && fire == 0);
 }
-/// 走开以后草火才烧到跟前：放过来的木箱、从没碰过的房子都会着；和守着看差不多，下大雨就烧不起来
+/// 走开以后草火才烧到跟前：放过来的木箱、从没碰过的房子都会着，和守着看差不多
 #[test]
 fn far_grass_fire_burns_what_it_reaches() {
     let at = vec3(-120.0, 0.0, -470.0);
