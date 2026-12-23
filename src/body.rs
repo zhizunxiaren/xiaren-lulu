@@ -16,8 +16,8 @@ pub const DAMP: f32 = 0.35;
 /// 一次触电僵多久，之后多久不会再僵，好让人走得出来（秒）
 const STUN: f32 = 0.7;
 const SPARED: f32 = 1.6;
-/// 走过身体的电超过这么多才觉得到（焦）
-const JOLT: f32 = 0.05;
+/// 走过身体的电超过这么多才会僵住（焦每步）。电池那点电（0.2）只是发麻，不管它
+const JOLT: f32 = 0.5;
 
 /// 这一刻值得告诉人的事
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,7 +68,7 @@ impl Body {
         }
         // ── 火 ──
         let lava = t.depth > 0.03 && t.liquid_t > 250.0;
-        let licked = t.flame || t.heat > 14.0 || lava;
+        let licked = t.flame || t.heat > 35.0 || lava;
         self.singe = if licked && self.wet < DAMP { (self.singe + dt).min(KINDLE) } else { (self.singe - dt * 2.0).max(0.0) };
         let was = self.burn;
         if water && t.depth > 0.35 || self.wet > 0.85 {

@@ -188,3 +188,66 @@ fn beasts_run_for_water() {
     println!("{} {t:.1} 秒 {:?}", g.wild.kinds[b.kind].title, b.body);
     assert!(b.body.wet > 0.35, "没跑到水里 {:?}", b.body);
 }
+/// 平常过日子：村里的火堆、铁匠铺和炉子都开着，没有人着火、呛着、冻着
+#[test]
+fn village_life_is_calm() {
+    let mut g = island("calm");
+    for (x, y) in [(4.0, -58.0), (3.0, 0.0), (-20.0, 10.0)] {
+        put(&mut g, x, y);
+        for _ in 0..40 {
+            tick(&mut g, &Input::default(), 1.0);
+            for n in &g.people.npcs {
+                let b = &n.body;
+                assert!(b.burn == 0.0 && !b.stiff() && b.cold < 0.3 && b.choke < 0.3, "{} 在 {:?} 出事了 {b:?}", n.title, n.pos);
+            }
+            assert!(g.me.state.pace() == 1.0, "{:?}", g.me.state);
+        }
+    }
+}
+/// 真的营火：贴上去会着，隔一米多站着没事；湿了的村民自己走过去烤干
+#[test]
+fn real_campfire() {
+    let mut g = island("camp");
+    put(&mut g, 4.0, -58.0);
+    let mid = vec3(4.0, g.sim.ground(4.0, 61.0), 61.0);
+    let keep = |g: &mut Game| {
+        for i in 0..g.sim.parts.len() {
+            let near = g.sim.parts[i].alive && g.sim.pos(i).distance(mid) < 1.0;
+            if near && g.sim.lib().get(g.sim.parts[i].mat).name == "wood" {
+                g.sim.parts[i].wet = 0.0;
+                g.sim.tool_fire(g.sim.pos(i), 1.0 / 60.0);
+            }
+        }
+    };
+    for _ in 0..240 {
+        keep(&mut g);
+        g.update(&Input::default(), 1.0 / 60.0);
+    }
+    assert!(g.sim.nav.fires.iter().any(|f| f.distance(mid) < 1.3), "营火没点着");
+    let k = g.people.npcs.iter().position(|n| n.name == "ahe").unwrap();
+    // 玩家在一米八外站着
+    g.me.pos = mid + vec3(0.0, 0.95, -1.8);
+    for _ in 0..600 {
+        keep(&mut g);
+        g.update(&Input::default(), 1.0 / 60.0);
+    }
+    println!("一米八外 {:?} {:?}", g.me.state, g.sim.touch(g.me.pos - Vec3::Y * 0.87, 1.7));
+    assert!(g.me.state.burn == 0.0 && g.me.state.pace() == 1.0);
+    // 弄湿阿禾
+    g.people.npcs[k].body.wet = 1.0;
+    let mut near = false;
+    for _ in 0..60 * 40 {
+        keep(&mut g);
+        g.update(&Input::default(), 1.0 / 60.0);
+        near |= vec2(g.people.npcs[k].pos.x, g.people.npcs[k].pos.z).distance(vec2(4.0, 61.0)) < 3.0;
+    }
+    println!("阿禾 {:?} {:?}", g.people.npcs[k].pos, g.people.npcs[k].body);
+    assert!(near && g.people.npcs[k].body.wet < 0.12 && g.people.npcs[k].body.burn == 0.0);
+    // 走进火里
+    for _ in 0..90 {
+        g.me.pos = mid + vec3(0.0, 1.1, 0.0);
+        keep(&mut g);
+        g.update(&Input::default(), 1.0 / 60.0);
+    }
+    assert!(g.me.state.burn > 0.3, "站进营火里也不着 {:?}", g.me.state);
+}
