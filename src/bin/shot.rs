@@ -272,6 +272,24 @@ fn main() {
                 let p = vec3(n(1), g.sim.ground(n(1), -n(2)) + 0.4, -n(2));
                 g.sim.fx.push(Fx::Boom { p, r: n(3) });
             }
+            // 真炸：blast 东 北 能量（焦）
+            "blast" => {
+                let p = vec3(n(1), g.sim.ground(n(1), -n(2)) + 0.8, -n(2));
+                g.sim.explode(p, n(3));
+            }
+            // 断掉附近所有落地的柱子，看塌房：fell 东 北 半径
+            "fell" => {
+                let c = vec2(n(1), -n(2));
+                let near = |g: &Game, i: &usize| {
+                    let (p, q) = (&g.sim.parts[*i], g.sim.pos(*i));
+                    p.alive && p.anchor && vec2(q.x, q.z).distance(c) < n(3)
+                };
+                let hit: Vec<_> = (0..g.sim.parts.len()).filter(|i| near(&g, i)).collect();
+                for i in hit {
+                    g.sim.remove(i);
+                    go(&mut g, &idle, 0.1);
+                }
+            }
             "splash" => {
                 let y = g.sim.field.level(n(1), -n(2)).map_or(0.0, |l| l.0);
                 g.sim.fx.push(Fx::Splash { p: vec3(n(1), y, -n(2)), v: n(3) });
