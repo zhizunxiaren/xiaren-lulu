@@ -1,0 +1,193 @@
+//! 容器：锅、桶、坩埚里的加热、混合和反应。
+use super::*;
+
+impl Sim {
+    /// 容器：吸收投入的原料、混合反应、沸腾、涨破
+    pub(super) fn vessel(&mut self, i: usize, dt: f32, ct: f32) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let pose = self.pose(i);
+        let (open, r, h) = {
+            let x = self.parts[i].mix.as_ref().unwrap();
+            (x.open, x.r, x.h)
+        };
+        if open && (pose.rotation * Vec3::Y).y < 0.45 && self.parts[i].mix.as_ref().unwrap().mass() > 0.0 {
+            self.spill(i);
+            return;
+        }
+        if open {
+            for j in self.near(pose.translation - vec3(r, h * 0.6, r), pose.translation + vec3(r, h, r)) {
+                let q = &self.parts[j];
+                let l = pose.inverse_transform_point(self.pos(j));
+                let inside = vec2(l.x, l.z).length() < r && l.y > -h * 0.6 && l.y < h * 0.75;
+                let ph = lib.get(q.mat).phase;
+                let small = ph == Phase::Powder || q.vol < 0.02 && !matches!(lib.get(q.mat).brk, Break::Splinter);
+                if q.mix.is_some() || !small || !inside || self.is_fixed(j) || self.siblings(j).len() > 1 {
+                    continue;
+                }
+                if q.body == self.parts[i].body || Some(q.body) == self.held {
+                    continue;
+                }
+                let (m, kg, t, cj) = (q.mat, q.mass, q.t, q.mass * lib.get(q.mat).cp);
+                let ci = self.capacity(i);
+                self.parts[i].mix.as_mut().unwrap().add(m, kg);
+                self.parts[i].t = (self.parts[i].t * ci + t * cj) / (ci + cj);
+                let at = self.pos(j);
+                let color = lib.get(m).color;
+                self.fx.push(Fx::Bubble { p: at, color });
+                self.remove(j);
+                self.event("mixed");
+            }
+        }
+        // 与容器壁换热
+        for (j, _) in self.parts[i].bonds.clone() {
+            if (self.parts[j].t - self.parts[i].t).abs() > 1.0 {
+                self.conduct(i, j, ct);
+            }
+        }
+        let mut x = self.parts[i].mix.take().unwrap();
+        let mut t = self.parts[i].t;
+        let cap = |x: &Mix| x.items.iter().map(|(m, k)| k * lib.get(*m).cp).sum::<f32>().max(0.05);
+        let at = pose.translation + Vec3::Y * h * 0.5;
+        let mut boom = 0.0;
+        for (ri, rx) in lib.reactions.iter().enumerate() {
+            let have = |m: MatId| x.items.iter().find(|q| q.0 == m).map_or(0.0, |q| q.1);
+            if t < rx.at || rx.air > 0.0 && !open || rx.input.iter().any(|(m, _)| have(*m) <= 1e-4) {
+                continue;
+            }
+            let most = rx.input.iter().map(|(m, k)| have(*m) / k).fold(f32::INFINITY, f32::min);
+            let surface = std::f32::consts::PI * r * r;
+            let mut n = if rx.blast {
+                most
+            } else if rx.input.len() == 1 {
+                rx.rate * surface * ct
+            } else {
+                most * (1.0 - (-rx.rate * dt * 1.5).exp()) + 0.02 * dt
+            }
+            .min(most);
+            let c = cap(&x);
+            if rx.heat < 0.0 {
+                n = n.min((t - rx.at) * c / -rx.heat);
+            }
+            if n <= 1e-6 {
+                continue;
+            }
+            for (m, k) in &rx.input {
+                x.add(*m, -n * k);
+            }
+            if rx.blast {
+                boom += n * rx.heat;
+                for (m, k) in &rx.out {
+                    if lib.get(*m).phase == Phase::Gas {
+                        self.emit(*m, n * k, at, 400.0);
+                    }
+                }
+                self.react_event(ri, at);
+                continue;
+            }
+            for (m, k) in &rx.out {
+                if lib.get(*m).phase != Phase::Gas {
+                    x.add(*m, n * k);
+                } else if open {
+                    self.emit(*m, n * k, at, t);
+                } else {
+                    x.gas += n * k;
+                }
+            }
+            t = (t + n * rx.heat / c).min(rx.flame.max(t));
+            if rx.flame > 1500.0 && t > 1400.0 && self.rng.f() < 0.5 {
+                self.fx.push(Fx::Spark { a: at, b: at + self.rng.v() * 0.6 + Vec3::Y * 0.8 });
+            }
+            if rx.air > 0.0 {
+                self.parts[i].burning = true;
+            }
+            self.react_event(ri, at);
+        }
+        // 相变
+        for k in 0..x.items.len() {
+            let (m, kg) = x.items[k];
+            let md = lib.get(m);
+            if kg <= 0.0 {
+                continue;
+            }
+            let c = cap(&x);
+            let (to, limit, latent, up) = if let (Some(to), true) = (md.boils, t > md.boil) {
+                (to, md.boil, md.latent_boil, true)
+            } else if let (Some(to), true) = (md.melts, t > md.melt) {
+                (to, md.melt, md.latent, true)
+            } else if let (Some(to), true) = (md.freezes, t < md.freeze) {
+                (to, md.freeze, md.latent, false)
+            } else {
+                continue;
+            };
+            let n = ((t - limit).abs() * c / latent).min(kg);
+            x.items[k].1 -= n;
+            t -= n * latent / c * if up { 1.0 } else { -1.0 };
+            if lib.get(to).phase == Phase::Gas {
+                if open {
+                    self.emit(to, n, at, limit);
+                } else {
+                    x.gas += n;
+                }
+            } else {
+                x.add(to, n);
+            }
+        }
+        x.items.retain(|q| q.1 > 1e-3);
+        let main = x.items.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0);
+        let mass = x.mass();
+        // 密封容器憋气，压力够了就炸开
+        let burst = !open && x.gas > 0.25;
+        let c = cap(&x);
+        let air = self.air(at);
+        t -= (radiate(t, air) * 0.1 * r * r * ct / c).clamp(-20.0, 20.0);
+        self.parts[i].t = t;
+        self.parts[i].mass = mass.max(0.001);
+        if let Some(m) = main {
+            self.parts[i].mat = m;
+        }
+        if x.items.is_empty() {
+            self.parts[i].burning = false;
+        }
+        let gas = x.gas;
+        self.parts[i].mix = Some(x);
+        // 铁水会烧穿容器底
+        if t > 1600.0 && self.rng.f() < dt * 1.5 && !self.parts[i].bonds.is_empty() {
+            let j = self.parts[i].bonds.iter().map(|b| b.0).min_by(|a, b| {
+                self.pos(*a).y.total_cmp(&self.pos(*b).y)
+            });
+            self.spill(i);
+            if let Some(j) = j {
+                self.remove(j);
+            }
+            return;
+        }
+        if boom > 0.0 || burst {
+            let walls: Vec<usize> = self.parts[i].bonds.iter().map(|b| b.0).collect();
+            let e = boom + gas * 2500.0;
+            if burst {
+                self.spill(i);
+            }
+            let p = pose.translation;
+            for w in walls {
+                self.damage(w, 200.0 + e * 0.5, p);
+            }
+            self.pending.push((p, e));
+        }
+    }
+    /// 敞口容器里、位于该点附近的内容物
+    pub(super) fn contents_at(&self, at: Vec3) -> Vec<usize> {
+        (0..self.parts.len())
+            .filter(|i| {
+                let p = &self.parts[*i];
+                p.alive
+                    && p.mix.as_ref().is_some_and(|x| {
+                        x.open && {
+                            let l = self.pose(*i).inverse_transform_point(at);
+                            vec2(l.x, l.z).length() < x.r + 0.05 && l.y.abs() < x.h * 0.75
+                        }
+                    })
+            })
+            .collect()
+    }
+}

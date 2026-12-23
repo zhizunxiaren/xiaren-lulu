@@ -1,0 +1,249 @@
+//! 破坏：部件受伤、断开连接、按材料碎成小块。
+use super::*;
+
+impl Sim {
+    pub(super) fn toughness(&self, i: usize) -> f32 {
+        let p = &self.parts[i];
+        self.lib().get(p.mat).tough * p.mass.clamp(0.3, 40.0)
+    }
+    pub(super) fn surface_dist(&self, i: usize, w: Vec3) -> f32 {
+        let p = &self.parts[i];
+        let l = self.pose(i).inverse_transform_point(w).abs() - geom::half_extents(&p.geo, p.size * p.scale);
+        l.max(Vec3::ZERO).length() + l.max_element().min(0.0) * 0.01
+    }
+    /// 两个部件表面的距离
+    pub fn gap(&self, i: usize, j: usize) -> f32 {
+        let c = |i: usize| self.parts[i].col.and_then(|c| self.phys.colliders.get(c));
+        match (c(i), c(j)) {
+            (Some(a), Some(b)) => {
+                let (pa, pb) = (self.pose(i), self.pose(j));
+                rapier3d::parry::query::distance(&pa, a.shape(), &pb, b.shape()).map_or(9.0, |d| d.distance)
+            }
+            // 容器内容物没有碰撞体，用外接盒估算
+            _ => {
+                let (a, b) = (self.part_aabb(i), self.part_aabb(j));
+                (a.0 - b.1).max(b.0 - a.1).max(Vec3::ZERO).length()
+            }
+        }
+    }
+    pub(super) fn try_bond(&mut self, i: usize, j: usize, weld: f32, tol: f32) -> bool {
+        let (a, b) = (self.part_aabb(i), self.part_aabb(j));
+        if (a.0 - b.1).max(b.0 - a.1).max_element() > tol || self.gap(i, j) > tol {
+            return false;
+        }
+        let l = self.lib();
+        let (p, q) = (&self.parts[i], &self.parts[j]);
+        let s = weld * l.get(p.mat).tough.min(l.get(q.mat).tough) * p.mass.min(q.mass).clamp(0.5, 30.0);
+        self.parts[i].bonds.push((j, s));
+        self.parts[j].bonds.push((i, s));
+        true
+    }
+    pub(crate) fn unbond(&mut self, i: usize, j: usize) {
+        self.parts[i].bonds.retain(|b| b.0 != j);
+        self.parts[j].bonds.retain(|b| b.0 != i);
+        let b = self.parts[i].body;
+        self.dirty.insert(b);
+    }
+
+    // ───────────── 断裂 ─────────────
+    /// 能量超过韧性就碎；不足时累积损伤
+    pub fn damage(&mut self, i: usize, e: f32, at: Vec3) {
+        if !self.parts[i].alive || self.parts[i].mix.is_some() {
+            return;
+        }
+        let p = &mut self.parts[i];
+        // 烧焦、受热会变脆
+        let weak = 1.0 - 0.7 * p.char;
+        // 金属烧红以后变软
+        let weak = if self.pg.lib.get(p.mat).brk == Break::Ductile { weak * (1.0 - 0.85 * ((p.t - 500.0) / 400.0).clamp(0.0, 1.0)) } else { weak };
+        let e = e / weak;
+        let light = e < p.hp0 * 0.12;
+        if light && e < 400.0 {
+            return;
+        }
+        if !light {
+            p.hp -= e;
+        }
+        let dead = p.hp <= 0.0;
+        let snap: Vec<usize> = p.bonds.iter().filter(|b| b.1 < e).map(|b| b.0).collect();
+        // 震动不会把枝叶全抖掉
+        let snap: Vec<usize> = snap.into_iter().filter(|j| dead || !self.pg.lib.get(self.parts[*j].mat).soft).collect();
+        let chop = self.chop.is_some();
+        let p = &mut self.parts[i];
+        // 抡锤子时没断的连接也会松动，同一处多砸几下总会断开
+        let mut tired = vec![];
+        for b in p.bonds.iter_mut().filter(|b| chop && b.1 >= e && b.1 < e * 6.0) {
+            b.1 -= e * 0.4;
+            tired.push(b.0);
+        }
+        for j in tired {
+            if let Some(b) = self.parts[j].bonds.iter_mut().find(|b| b.0 == i) {
+                b.1 -= e * 0.4;
+            }
+        }
+        for j in snap {
+            if self.parts[j].mix.is_none() {
+                self.unbond(i, j);
+            }
+        }
+        if dead {
+            self.fracture(i, at);
+        }
+    }
+    pub fn remove(&mut self, i: usize) {
+        if !self.parts[i].alive {
+            return;
+        }
+        let bonds = std::mem::take(&mut self.parts[i].bonds);
+        for (j, _) in bonds {
+            self.parts[j].bonds.retain(|b| b.0 != i);
+            // 容器壁破了，内容物流出
+            if self.parts[j].mix.is_some() {
+                self.pending_spill(j);
+            }
+        }
+        if let Some(c) = self.parts[i].col.take() {
+            let a = self.phys.colliders[c].compute_aabb();
+            self.nav.touch(a.mins, a.maxs, self.ticks as u32 + 2);
+            self.phys.remove_collider(c);
+        }
+        self.dead.push_back((i, self.ticks));
+        let p = &mut self.parts[i];
+        p.alive = false;
+        p.burning = false;
+        let h = p.body;
+        if let Some(b) = self.bodies.get_mut(&h) {
+            b.parts.retain(|x| *x != i);
+        }
+        self.dirty.insert(h);
+    }
+    pub fn fracture(&mut self, i: usize, at: Vec3) {
+        let pose = self.pose(i);
+        let p = &self.parts[i];
+        let m = self.pg.lib.get(p.mat).clone();
+        let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
+        let vol = p.vol * p.scale.powi(3);
+        self.fx.push(Fx::Break { p: pose.translation, mat, size: vol.cbrt() });
+        let live = self.parts.iter().filter(|p| p.alive && p.level > 0).count();
+        if vol < 0.0008 || p.level >= 3 || live > 450 || m.soft || m.phase == Phase::Powder {
+            return self.remove(i);
+        }
+        let hit = pose.inverse_transform_point(at).clamp(-he, he);
+        let ax = he.max_position();
+        let mid = he.max_element();
+        let thick = (he.x + he.y + he.z - mid - he.min_element()).max(0.01);
+        let mut seeds = vec![];
+        let mut stretch = Vec3::ONE;
+        let rng = &mut self.rng;
+        if m.brk == Break::Splinter && mid > thick * 3.0 {
+            // 长木料：在受力处横向折断，断口略斜
+            let c = hit[ax].clamp(-mid * 0.6, mid * 0.6);
+            for s in [-1.0, 1.0] {
+                let mut v = rng.v() * he * 0.25;
+                v[ax] = c + s * (mid * 0.2);
+                seeds.push(v);
+            }
+        } else {
+            let n = match m.brk {
+                Break::Shatter => 7,
+                Break::Crumble => 5,
+                Break::Splinter => 4,
+                Break::Ductile => 2,
+            };
+            for k in 0..n {
+                let near = if k % 2 == 0 { hit * 0.7 } else { Vec3::ZERO };
+                seeds.push((near + rng.v() * he * 0.9).clamp(-he * 0.95, he * 0.95));
+            }
+            if m.brk == Break::Splinter {
+                stretch[ax] = 0.35;
+            }
+        }
+        let hull = Hull::of(&p.geo, p.size * p.scale);
+        let cells = hull.voronoi(&seeds, stretch);
+        let p = &self.parts[i];
+        let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
+            (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
+        let (local, old) = (p.local, p.bonds.clone());
+        let mut made = vec![];
+        for c in cells {
+            let (h, c) = c.recenter();
+            let (v, _, area) = h.measure();
+            if v < vol * 0.02 || v < 0.00015 {
+                continue;
+            }
+            let k = v / vol;
+            let part = Part {
+                alive: true,
+                ent,
+                body,
+                col: None,
+                geo: Geo::Hull(Arc::new(h)),
+                size: Vec3::ONE,
+                local: local * Pose::from_translation(c),
+                mat,
+                mass: mass * k,
+                mass0: mass * k,
+                vol: v,
+                area,
+                scale: 1.0,
+                t,
+                wet: wet * k,
+                burning,
+                char: ch,
+                hp: 1.0,
+                hp0: 1.0,
+                bonds: vec![],
+                anchor: false,
+                mix: None,
+                battery: false,
+                lamp: false,
+                power: 0.0,
+                color,
+                seed: self.rng.f(),
+                level: level + 1,
+                age: 0.0,
+                float: 0.0,
+            };
+            let id = self.add_part(part);
+            self.parts[id].hp = self.toughness(id) * 1.5;
+            self.parts[id].hp0 = self.parts[id].hp;
+            made.push(id);
+        }
+        // 原来的邻居接到最近的碎块上（内容物除外，容器破了就会洒）
+        // 长木料折断后，残桩不再拉住旁边的板子
+        let cut = m.brk == Break::Splinter && anchor;
+        for (j, s) in old {
+            if self.parts[j].mix.is_some() || cut && self.pos(j).y < pose.translation.y + mid * 0.9 {
+                continue;
+            }
+            let near = made.iter().copied().map(|k| (self.gap(k, j), k)).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, k)) = near {
+                if d < 0.03 {
+                    self.parts[k].bonds.push((j, s * 0.7));
+                    self.parts[j].bonds.push((k, s * 0.7));
+                }
+            }
+        }
+        if anchor {
+            // 着地的那一块仍然固定
+            if let Some(k) = made.iter().copied().min_by(|a, b| {
+                self.part_aabb(*a).0.y.total_cmp(&self.part_aabb(*b).0.y)
+            }) {
+                self.parts[k].anchor = true;
+            }
+        }
+        for j in &mut self.joints {
+            for (s, l) in [(&mut j.a, &mut j.la), (&mut j.b, &mut j.lb)] {
+                if *s == i {
+                    if let Some(k) = made.first() {
+                        // 交给第一块，锚点换算到新坐标
+                        let w = (local * Pose::IDENTITY).transform_point(*l);
+                        *l = self.parts[*k].local.inverse_transform_point(w);
+                        *s = *k;
+                    }
+                }
+            }
+        }
+        self.remove(i);
+    }
+}

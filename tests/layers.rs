@@ -1,11 +1,20 @@
 //! 架构测试：谁能用谁。加了不该有的依赖，这里会失败。
 //! 引擎用到游戏的代码根本编译不过，这里检查的是各自内部的层次。
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+/// 目录（连同子目录）里的所有文件
+fn walk(p: &Path, out: &mut Vec<PathBuf>) {
+    if p.is_dir() {
+        p.read_dir().unwrap().for_each(|e| walk(&e.unwrap().path(), out));
+    } else {
+        out.push(p.to_path_buf());
+    }
+}
 /// 目录或文件里出现的 `crate::x` 只能是列出来的这些
 fn only(at: &str, allowed: &[&str], bad: &mut Vec<String>) {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
-    let files: Vec<_> = if p.is_dir() { p.read_dir().unwrap().map(|e| e.unwrap().path()).collect() } else { vec![p] };
+    let mut files = vec![];
+    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join(at), &mut files);
+    assert!(!files.is_empty(), "找不到 {at}");
     for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "rs")) {
         let s = std::fs::read_to_string(f).unwrap();
         for (n, line) in s.lines().enumerate().filter(|l| !l.1.trim_start().starts_with("//")) {

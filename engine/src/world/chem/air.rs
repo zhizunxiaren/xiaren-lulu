@@ -1,0 +1,192 @@
+//! 地表上的反应、空气里的气体，以及电的传导。
+use super::*;
+
+impl Sim {
+    pub(super) fn oxygen(&self, p: Vec3) -> bool {
+        let co2 = self.lib().find("co2");
+        !self.clouds.iter().any(|c| Some(c.mat) == co2 && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
+    }
+    pub(super) fn under(&self, p: Vec3) -> bool {
+        self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c) != self.lib().find("oil"))
+    }
+    /// 液体与环境：油着火、铁水遇水、酸蚀
+    pub(super) fn field_reacts(&mut self, ct: f32) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let oil = lib.find("oil").and_then(|m| self.field.slot(m));
+        let molten = lib.find("molten_iron").and_then(|m| self.field.slot(m));
+        for i in self.field.live() {
+            let p = self.field.pos(i);
+            let at = vec3(p.x, self.field.h[i] + self.field.depth(i), p.y);
+            let mut flame = 0.0;
+            if let Some(o) = oil {
+                let d = self.field.liq[o][i];
+                if d > 0.0004 {
+                    let hot = self.field.t[i] > 250.0 || self.field.fire[i] > 0.0;
+                    if hot && self.oxygen(at) {
+                        let x = (0.03 * AREA * ct).min(d * AREA * 850.0);
+                        self.field.liq[o][i] -= x / 850.0 / AREA;
+                        self.field.heat(lib, i, x * 42000.0 * 0.12);
+                        self.field.soot[i] = (self.field.soot[i] + 0.02).min(1.0);
+                        self.field.fire[i] = 1.0;
+                        flame = x * 42000.0 * 0.3;
+                        // 油面连着烧
+                        for j in [i.wrapping_sub(1), i + 1, i.wrapping_sub(N), i + N] {
+                            if j < N * N && self.field.liq[o][j] > 0.0004 && self.rng.f() < 0.25 {
+                                self.field.t[j] = self.field.t[j].max(300.0);
+                            }
+                        }
+                        if self.happened.insert("burn_oil".into()) {
+                            self.log.push("油燃烧".into());
+                        }
+                    } else if hot {
+                        self.field.fire[i] = 0.0;
+                    }
+                    if self.field.liq[o][i] <= 0.0005 {
+                        self.field.liq[o][i] = 0.0;
+                        self.field.fire[i] = 0.0;
+                    }
+                }
+            }
+            if self.field.fire[i] > 0.3 && flame == 0.0 {
+                flame = 45.0 * AREA * ct;
+            }
+            if let Some(m) = molten {
+                let d = self.field.liq[m][i];
+                if d > 0.0 {
+                    flame += 60.0 * AREA * ct;
+                    // 冷却凝固
+                    if self.field.t[i] < 1500.0 {
+                        self.field.liq[m][i] = 0.0;
+                        let kg = d * AREA * 7000.0;
+                        let iron = lib.get(self.field.kinds[m]).freezes.unwrap();
+                        self.emit(iron, kg, at + Vec3::Y * 0.05, 1200.0);
+                    }
+                }
+            }
+            if flame > 0.0 {
+                for j in self.near(at - vec3(0.25, 0.3, 0.25), at + vec3(0.25, 0.9, 0.25)) {
+                    let k = (self.parts[j].area * 1.5).min(1.0);
+                    self.heat_part(j, flame * k);
+                    self.ignite_part(j);
+                }
+            }
+        }
+    }
+    pub(super) fn gases(&mut self, dt: f32) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let mut k = 0;
+        while k < self.clouds.len() {
+            let c = &mut self.clouds[k];
+            c.age += dt;
+            let m = lib.get(c.mat);
+            // 实际体积随温度膨胀，扩散时半径继续变大
+            let v = c.kg / m.density * (c.t + 273.0) / 291.0;
+            let rest = (v * 0.24).cbrt().clamp(0.3, 4.0);
+            c.r += ((rest + c.age * 0.12) - c.r) * dt * 1.5;
+            c.t += (AMBIENT - c.t) * dt * 0.4;
+            let lift = (1.2 - m.density * 291.0 / (c.t + 273.0)) * 2.2;
+            c.v.y += lift.clamp(-1.5, 3.0) * dt;
+            c.v *= 1.0 - dt * 0.8;
+            let w = self.field.wind * 0.6;
+            c.p += (c.v + vec3(w.x, 0.0, w.y)) * dt;
+            let g = self.field.ground(c.p.x, c.p.z);
+            if c.p.y < g + c.r * 0.5 {
+                c.p.y = g + c.r * 0.5;
+                c.v.y = c.v.y.max(0.0);
+            }
+            let (p, r, mat, kg, t, age) = (c.p, c.r, c.mat, c.kg, c.t, c.age);
+            let mut dead = age > 14.0;
+            if let Some(&ri) = lib.solo.get(&mat) {
+                let rx = &lib.reactions[ri];
+                // 可燃气体遇到明火或高温物体
+                if rx.blast && kg > 0.004 && age > 0.4 {
+                    let cell = self.field.cell(p.x, p.z);
+                    let lit = t > rx.at
+                        || cell.is_some_and(|c| self.field.fire[c] > 0.0 && p.y - r < self.field.h[c] + 1.0)
+                        || self
+                            .near(p - Vec3::splat(r), p + Vec3::splat(r))
+                            .into_iter()
+                            .any(|i| self.parts[i].burning || self.parts[i].t > rx.at);
+                    if lit {
+                        self.react_event(ri, p);
+                        self.pending.push((p, kg * rx.heat));
+                        dead = true;
+                    }
+                }
+            }
+            if dead {
+                self.clouds.swap_remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    // ───────────── 电 ─────────────
+    pub(super) fn conductive(&self, i: usize) -> bool {
+        let p = &self.parts[i];
+        match &p.mix {
+            Some(x) => x.items.iter().any(|(m, k)| self.lib().get(*m).conducts && *k > 0.5),
+            None => self.lib().get(p.mat).conducts || p.wet > 0.05 * p.mass.min(8.0) && p.wet > 0.05,
+        }
+    }
+    /// 从源头沿导体和水面传导
+    pub fn electrify(&mut self, src: &[usize], secs: f32) {
+        let mut seen: std::collections::HashSet<usize> = src.iter().copied().collect();
+        let mut cells = std::collections::HashSet::new();
+        let mut q: Vec<usize> = src.to_vec();
+        let mut k = 0;
+        while k < q.len() && q.len() < 600 {
+            let i = q[k];
+            k += 1;
+            self.parts[i].power = secs;
+            if self.parts[i].lamp {
+                self.event("powered");
+            }
+            // 真正由电池供电才算接通电路，徒手放电不算
+            if src.iter().all(|s| self.parts[*s].battery) && (self.parts[i].lamp || self.has_motor(i)) {
+                self.event("circuit");
+            }
+            let e = Vec3::splat(0.05);
+            let (lo, hi) = self.part_aabb(i);
+            for j in self.near(lo - e, hi + e) {
+                if !seen.contains(&j) && self.conductive(j) && self.gap(i, j) < 0.045 {
+                    seen.insert(j);
+                    q.push(j);
+                }
+            }
+            // 接触导电液体：整片相连的液面一起带电
+            let c = self.pos(i);
+            let Some((lv, cell)) = self.field.level(c.x, c.z) else { continue };
+            if lo.y > lv || !cells.insert(cell) || !self.wet_cell(cell) {
+                continue;
+            }
+            let mut fl = vec![cell];
+            let mut f = 0;
+            while f < fl.len() && fl.len() < 900 {
+                let c = fl[f];
+                f += 1;
+                for n in [c.wrapping_sub(1), c + 1, c.wrapping_sub(N), c + N] {
+                    if n < N * N && self.wet_cell(n) && cells.insert(n) {
+                        fl.push(n);
+                    }
+                }
+                let p = self.field.pos(c);
+                let y = self.field.h[c];
+                for j in self.near(vec3(p.x - 0.25, y - 0.1, p.y - 0.25), vec3(p.x + 0.25, y + self.field.depth(c), p.y + 0.25))
+                {
+                    if !seen.contains(&j) && self.conductive(j) {
+                        seen.insert(j);
+                        q.push(j);
+                    }
+                }
+            }
+        }
+    }
+    fn wet_cell(&self, c: usize) -> bool {
+        self.field.ice[c] < ICE_HOLD
+            && self.field.kinds.iter().zip(&self.field.liq).any(|(m, l)| l[c] > 0.003 && self.lib().get(*m).conducts)
+    }
+}

@@ -1,0 +1,13 @@
+#!/bin/bash
+# 合并前的全部检查。约一分钟，不含编译。
+cd "$(dirname "$0")/.." || exit 1
+out=$(mktemp -d)
+cargo test --release --workspace --no-run || exit 1
+# world 里有计时的检查，单独先跑，免得被别的测试拖慢
+cargo test --release --test world >"$out/world" 2>&1 || bad=1
+cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 || bad=1
+for t in layers rules story; do
+  cargo test --release --test $t >"$out/$t" 2>&1 || bad=1
+done
+for f in "$out"/*; do echo "$(basename "$f")：$(grep 'test result' "$f" || echo 没有跑完)"; done
+if [ -n "$bad" ]; then grep -h -A8 "panicked\|^error" "$out"/*; exit 1; fi

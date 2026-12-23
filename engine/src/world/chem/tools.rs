@@ -1,0 +1,216 @@
+//! 工具对世界的作用：火、水、寒气、电、锤子，以及“这是什么”的说明。
+use super::*;
+
+impl Sim {
+
+    // ───────────── 玩家手段 ─────────────
+    /// 火：向命中处输入热量，最高 1300 ℃
+    pub fn tool_fire(&mut self, at: Vec3, dt: f32) {
+        let r = 0.45;
+        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+            if self.parts[i].t < 1300.0 {
+                let a = self.parts[i].area.min(0.8);
+                self.heat_part(i, 5000.0 * a * dt);
+                self.ignite_part(i);
+                let inner: Vec<usize> =
+                    self.parts[i].bonds.iter().map(|b| b.0).filter(|b| self.parts[*b].mix.is_some()).collect();
+                for v in inner {
+                    self.conduct(i, v, dt * SPEED * 2.0);
+                }
+            }
+        }
+        for i in self.contents_at(at) {
+            if self.parts[i].t < 1300.0 {
+                self.heat_part(i, 12000.0 * dt);
+            }
+        }
+        if let Some(c) = self.field.cell(at.x, at.z) {
+            if at.y - self.field.h[c] < 0.6 + self.field.depth(c) {
+                let pg = self.pg.clone();
+                if self.field.ice[c] > 0.0 {
+                    // 对着冰面烧：火舌贴着冰铺开，化得快
+                    for i in self.field.around(vec2(at.x, at.z), 0.8) {
+                        self.field.heat(&pg.lib, i, 16000.0 * dt);
+                    }
+                } else if self.field.t[c] < 1300.0 {
+                    self.field.heat(&pg.lib, c, 700.0 * dt);
+                }
+                self.field.ignite(c);
+            }
+        }
+        for c in &mut self.clouds {
+            if c.p.distance(at) < c.r + 0.4 {
+                c.t = c.t.max(600.0);
+            }
+        }
+    }
+    pub fn tool_water(&mut self, at: Vec3, dir: Vec3, dt: f32) {
+        let pg = self.pg.clone();
+        let Some(w) = pg.lib.find("water") else { return };
+        let mut kg = 14.0 * dt;
+        for i in self.contents_at(at) {
+            self.parts[i].mix.as_mut().unwrap().add(w, kg);
+            kg = 0.0;
+        }
+        let r = 0.45;
+        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+            let m = pg.lib.get(self.parts[i].mat);
+            let p = &mut self.parts[i];
+            if p.mix.is_some() {
+                continue;
+            }
+            let cap = (m.absorb * p.mass).min(p.area * 1.2).max(0.0);
+            p.wet = (p.wet + 2.5 * dt * p.area.min(1.0)).min(cap.max(p.wet));
+            p.burning = false;
+            // 冲水带走热量
+            if p.t > 60.0 {
+                let c = self.capacity(i);
+                let q = ((self.parts[i].t - 40.0) * c * 0.5).min(3200.0 * dt);
+                self.heat_part(i, -q);
+                let at = self.pos(i);
+                self.fx.push(Fx::Steam { p: at, kg: q / 2600.0 });
+            }
+            if self.lib().pair.contains_key(&(self.parts[i].mat, w)) {
+                // 会和水反应的材料：水留在它脚下
+                let at = self.pos(i);
+                self.field.add_liquid(&pg.lib, at, w, kg * 0.5, AMBIENT);
+            }
+            if !self.is_fixed(i) {
+                let at = self.pos(i);
+                self.phys.bodies[self.parts[i].body].apply_impulse_at_point(dir * 60.0 * dt, at, true);
+            }
+        }
+        if kg > 0.0 {
+            self.field.add_liquid(&pg.lib, at, w, kg, AMBIENT);
+        }
+        for (x, z) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5f32)] {
+            if let Some(c) = self.field.cell(at.x + x, at.z + z) {
+                self.field.wet(c, 0.3);
+            }
+        }
+    }
+    pub fn tool_cold(&mut self, at: Vec3, dt: f32) {
+        let pg = self.pg.clone();
+        let r = 0.6;
+        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+            if self.parts[i].t > -60.0 {
+                let a = self.parts[i].area.min(1.0);
+                self.heat_part(i, -2200.0 * a * dt);
+                self.parts[i].burning &= self.parts[i].t > 300.0;
+            }
+        }
+        for i in self.contents_at(at) {
+            if self.parts[i].t > -60.0 {
+                self.heat_part(i, -4000.0 * dt);
+            }
+        }
+        for i in self.field.around(vec2(at.x, at.z), 1.5) {
+            let d = self.field.pos(i).distance(vec2(at.x, at.z));
+            if d < 1.5 && self.field.t[i] > -40.0 {
+                self.field.fire[i] = 0.0;
+                // 寒气对水面的功率特别大，几秒内就能冻出承重冰层
+                self.field.heat(&pg.lib, i, -9000.0 * (1.2 - d / 1.5) * dt);
+            }
+        }
+    }
+    pub fn tool_zap(&mut self, from: Vec3, at: Vec3, hit: Option<usize>) {
+        self.fx.push(Fx::Spark { a: from, b: at });
+        if let Some(i) = hit {
+            self.heat_part(i, 500.0 * self.parts[i].area.min(1.0));
+            self.ignite_part(i);
+            self.damage(i, 120.0, at);
+            if self.parts[i].alive {
+                self.electrify(&[i], 1.5);
+            }
+        } else {
+            let near = self.near(at - Vec3::splat(0.4), at + Vec3::splat(0.4));
+            let c: Vec<usize> = near.into_iter().filter(|i| self.conductive(*i)).collect();
+            if !c.is_empty() {
+                self.electrify(&c, 1.5);
+            }
+            if let Some(c) = self.field.cell(at.x, at.z) {
+                self.field.ignite(c);
+            }
+        }
+        for c in &mut self.clouds {
+            let ab = at - from;
+            let s = ((c.p - from).dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0);
+            if (from + ab * s).distance(c.p) < c.r {
+                c.t = c.t.max(700.0);
+            }
+        }
+    }
+    /// 砸：返回是否命中部件
+    pub fn tool_hit(&mut self, i: usize, at: Vec3, dir: Vec3) {
+        let mat = self.parts[i].mat;
+        self.fx.push(Fx::Hit { p: at, mat, e: 600.0 });
+        if !self.is_fixed(i) {
+            let m = self.body_mass(i);
+            self.phys.bodies[self.parts[i].body].apply_impulse_at_point(dir * (m * 2.5).min(130.0), at, true);
+        }
+        self.chop = Some(self.pos(i) - self.focus);
+        // 铁条比木头和砖难砸得多，抡锤子的力道加倍才不至于砸半天
+        let e = if self.lib().get(mat).brk == Break::Ductile { 2600.0 } else { 1300.0 };
+        self.damage(i, e, at);
+        self.rebuild();
+        self.chop = None;
+    }
+    /// 砸开一小片冰面，返回有没有冰
+    pub fn crack(&mut self, at: Vec3, r: f32) -> bool {
+        let mut hit = false;
+        for i in self.field.around(vec2(at.x, at.z), r) {
+            if self.field.ice[i] > 0.0 {
+                // 碎冰被推开，露出底下的活水
+                self.field.ice[i] = 0.0;
+                self.field.t[i] = self.field.t[i].max(2.0);
+                self.field.wake(i);
+                hit = true;
+            }
+        }
+        hit
+    }
+    /// 容器或部件的可读说明，供界面和测试使用
+    pub fn describe(&self, i: usize) -> Vec<String> {
+        let p = &self.parts[i];
+        let lib = self.lib();
+        let m = lib.get(p.mat);
+        let mut v = vec![format!("{}　{}", self.ents[p.ent].title, m.title)];
+        v.push(format!("{:.0} ℃　{:.1} kg", p.t, p.mass));
+        let mut s = vec![];
+        if p.burning {
+            s.push("燃烧中".to_string());
+        }
+        if p.wet > 0.02 {
+            s.push(format!("含水 {:.1} kg", p.wet));
+        }
+        if p.power > 0.0 {
+            s.push("带电".into());
+        }
+        if let Some(r) = lib.solo.get(&p.mat).map(|r| &lib.reactions[*r]) {
+            s.push(if r.blast { format!("{:.0} ℃ 爆炸", r.at) } else { format!("{:.0} ℃ {}", r.at, if r.air > 0.0 { "可燃" } else { "分解" }) });
+        }
+        if m.melt < 5000.0 {
+            s.push(format!("熔点 {:.0} ℃", m.melt));
+        }
+        if m.conducts {
+            s.push("导电".into());
+        }
+        if !s.is_empty() {
+            v.push(s.join("　"));
+        }
+        // 所在容器的内容物
+        let body = self.siblings(i);
+        for j in body {
+            if let Some(x) = &self.parts[*j].mix {
+                if self.gap(i, *j) > 0.4 {
+                    continue;
+                }
+                let l: Vec<String> =
+                    x.items.iter().map(|(m, k)| format!("{} {:.1} kg", lib.get(*m).title, k)).collect();
+                let l = if l.is_empty() { "空".into() } else { l.join("、") };
+                v.push(format!("里面：{l}（{:.0} ℃）", self.parts[*j].t));
+            }
+        }
+        v
+    }
+}

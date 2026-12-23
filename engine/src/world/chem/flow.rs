@@ -1,0 +1,243 @@
+//! 产物和液体：落地、堆积、倒出、溅开，以及物体泡在液体里会怎样。
+use super::*;
+
+impl Sim {
+    /// 把反应产物放回世界：气体成云，液体落到地表，固体成块
+    pub fn emit(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) {
+        if kg <= 0.0 {
+            return;
+        }
+        let phase = self.lib().get(m).phase;
+        match phase {
+            Phase::Gas => {
+                let near = self.clouds.iter().position(|c| c.mat == m && c.p.distance(at) < 0.8 && c.age < 1.5);
+                match near {
+                    Some(k) => {
+                        let c = &mut self.clouds[k];
+                        c.t = (c.t * c.kg + t * kg) / (c.kg + kg);
+                        c.kg += kg;
+                    }
+                    None if self.clouds.len() < 160 => self.clouds.push(Cloud {
+                        p: at,
+                        v: Vec3::ZERO,
+                        r: 0.4,
+                        mat: m,
+                        kg,
+                        t,
+                        age: 0.0,
+                    }),
+                    None => {}
+                }
+            }
+            Phase::Liquid => {
+                let pg = self.pg.clone();
+                self.field.add_liquid(&pg.lib, at, m, kg, t)
+            }
+            _ if self.pile_up(m, kg, at, t) => {}
+            _ if kg <= 0.25 && self.lib().find("ash") != Some(m) => {
+                // 一次只生成一点点，攒够了再落成一块
+                let k = self.crumbs.iter().position(|c| c.0 == m && c.1.distance(at) < 0.6).unwrap_or_else(|| {
+                    if self.crumbs.len() >= 48 {
+                        self.crumbs.remove(0);
+                    }
+                    self.crumbs.push((m, at, 0.0, t));
+                    self.crumbs.len() - 1
+                });
+                let c = &mut self.crumbs[k];
+                c.3 = (c.3 * c.2 + t * kg) / (c.2 + kg);
+                c.2 += kg;
+                if c.2 > 0.25 {
+                    let (m, p, kg, t) = self.crumbs.swap_remove(k);
+                    let v = self.rng.v() * 0.3;
+                    self.spawn_loose(m, kg, p + Vec3::Y * 0.05, v, t);
+                }
+            }
+            _ if kg > 0.25 => {
+                let v = self.rng.v() * 0.4;
+                self.spawn_loose(m, kg, at + Vec3::Y * 0.05, v, t);
+            }
+            _ => {
+                if let Some(c) = self.field.cell(at.x, at.z) {
+                    self.field.soot[c] = (self.field.soot[c] + kg * 0.4).min(1.0);
+                }
+            }
+        }
+    }
+    /// 生成物并入近旁同种材料的小堆
+    fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> bool {
+        // 烧得通红的产物流到一起，凝成一块
+        let e = Vec3::splat(if t > 1000.0 { 0.9 } else { 0.45 });
+        let j = self.near(at - e, at + e).into_iter().find(|j| {
+            let p = &self.parts[*j];
+            p.mat == m && p.mix.is_none() && p.mass < 40.0 && self.siblings(*j).len() == 1 && !self.is_fixed(*j)
+        });
+        let Some(j) = j else { return false };
+        let cp = self.lib().get(m).cp;
+        let c = self.capacity(j);
+        let p = &mut self.parts[j];
+        p.t = (p.t * c + t * kg * cp) / (c + kg * cp);
+        p.mass += kg;
+        // 堆得再大也按基准质量缩放
+        if p.mass > p.mass0 * 7.0 {
+            p.mass0 = p.mass;
+            p.size *= p.scale;
+            p.vol *= p.scale.powi(3);
+            p.area *= p.scale.powi(2);
+            p.scale = 1.0;
+            self.collider(j);
+        }
+        self.resize(j);
+        true
+    }
+    pub(crate) fn pending_spill(&mut self, i: usize) {
+        self.spill(i);
+    }
+    /// 容器破裂或倾倒：内容物全部流出
+    pub fn spill(&mut self, i: usize) {
+        let Some(mut x) = self.parts[i].mix.take() else { return };
+        let (p, t) = (self.pos(i), self.parts[i].t);
+        let open = x.open;
+        if open && !x.items.is_empty() {
+            // 敞口容器倒空后还能继续用
+            let empty = Mix { items: vec![], ..x.clone() };
+            self.parts[i].mix = Some(empty);
+        }
+        for (m, mut k) in std::mem::take(&mut x.items) {
+            if self.lib().get(m).phase == Phase::Liquid {
+                k -= self.splash(m, k * 0.7, p, t);
+            }
+            let r = self.rng.v() * vec3(0.3, 0.0, 0.3);
+            // 粉末分成几堆，火药遇火才好连锁
+            let n = if self.lib().get(m).phase == Phase::Powder && k > 8.0 { 3 } else { 1 };
+            for j in 0..n {
+                let o = vec3((j as f32 * 2.1).cos(), 0.1 * j as f32, (j as f32 * 2.1).sin()) * (0.18 * (n - 1) as f32);
+                self.emit(m, k / n as f32, p + r + o, t);
+            }
+        }
+        if !open {
+            self.parts[i].mix = Some(Mix::default());
+            self.remove(i);
+        }
+    }
+    /// 液体溅到近旁能与它反应的部件上，返回用掉的质量
+    fn splash(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> f32 {
+        let pg = self.pg.clone();
+        let e = Vec3::splat(1.2);
+        let hit: Vec<(usize, usize)> = self
+            .near(at - e, at + e)
+            .into_iter()
+            .filter_map(|j| Some((j, *pg.lib.pair.get(&(self.parts[j].mat, m))?)))
+            .filter(|(j, r)| self.parts[*j].mix.is_none() && self.parts[*j].t.max(t) >= pg.lib.reactions[*r].at)
+            .collect();
+        // 离破口越近，沾到的越多
+        let share: Vec<f32> = hit
+            .iter()
+            .map(|(j, _)| {
+                let (lo, hi) = self.part_aabb(*j);
+                // 又长又重的东西只湿到一小段
+                let part = (12.0 / self.parts[*j].mass).min(1.0).sqrt();
+                (1.0 - at.distance(at.clamp(lo, hi)) / 1.4).max(0.05).powi(2) * part
+            })
+            .collect();
+        let sum: f32 = share.iter().sum();
+        let mut used = 0.0;
+        for ((j, r), w) in hit.iter().zip(share) {
+            let rx = &pg.lib.reactions[*r];
+            let ka = rx.input.iter().find(|x| x.0 == self.parts[*j].mat).unwrap().1;
+            let x = (kg * w / sum / (1.0 - ka)).min(self.parts[*j].mass / ka);
+            self.parts[*j].mass -= x * ka;
+            used += x * (1.0 - ka);
+            let q = self.pos(*j);
+            let tn = (self.parts[*j].t + x * rx.heat / self.capacity(*j)).min(rx.flame.max(self.parts[*j].t));
+            self.parts[*j].t = tn;
+            for (o, w) in &rx.out {
+                self.emit(*o, x * w, q, tn);
+            }
+            self.react_event(*r, q);
+            self.shrunk(*j);
+        }
+        used
+    }
+    /// 部件与地表液体：浸湿、换热、材料反应
+    pub(super) fn touch_liquids(&mut self, ct: f32) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let water = lib.find("water");
+        for i in 0..self.parts.len() {
+            if !self.parts[i].alive {
+                continue;
+            }
+            let c = self.pos(i);
+            let (lo, hi) = self.part_aabb(i);
+            let Some((lv, cell)) = self.field.contact(lo, hi) else { continue };
+            if lo.y > lv + 0.05 || self.field.ice[cell] > ICE_HOLD && c.y > lv {
+                continue;
+            }
+            let deep = ((lv - lo.y) / (hi.y - lo.y).max(1e-3)).clamp(0.01, 1.0);
+            let f = deep.max(0.15);
+            let liquid = self.field.main_liquid(cell);
+            if self.parts[i].mix.is_some() {
+                continue;
+            }
+            let m = lib.get(self.parts[i].mat);
+            if liquid == water {
+                let p = &mut self.parts[i];
+                let cap = (m.absorb * p.mass).min(p.area * 1.2);
+                if p.wet < cap * deep && (p.t < 90.0 || deep > 0.3) {
+                    p.wet = (p.wet + cap * ct * 0.12).min(cap * deep);
+                }
+                if f > 0.6 {
+                    p.burning = false;
+                }
+            }
+            // 换热：热量从部件转到水里
+            let (tp, tl) = (self.parts[i].t, self.field.t[cell]);
+            if (tp - tl).abs() > 1.0 {
+                let a = self.parts[i].area * deep;
+                let cp = self.capacity(i);
+                let q = ((tp - tl).abs() * a * 1.2 * ct).min((tp - tl).abs() * cp * 0.5) * (tp - tl).signum();
+                self.heat_part(i, -q);
+                let s = self.field.heat(lib, cell, q);
+                if s > 0.002 {
+                    self.fx.push(Fx::Steam { p: vec3(c.x, lv, c.z), kg: s });
+                }
+                if tl > 400.0 {
+                    self.ignite_part(i);
+                }
+            }
+            // 与液体反应（钠 + 水、铁 + 酸……）
+            for k in 0..self.field.kinds.len() {
+                let lm = self.field.kinds[k];
+                if self.field.liq[k][cell] <= 0.0005 || !self.parts[i].alive {
+                    continue;
+                }
+                let Some(&r) = lib.pair.get(&(self.parts[i].mat, lm)) else { continue };
+                let rx = &lib.reactions[r];
+                if self.parts[i].t.max(self.field.t[cell]) < rx.at {
+                    continue;
+                }
+                let ka = rx.input.iter().find(|x| x.0 == self.parts[i].mat).unwrap().1;
+                let kb = 1.0 - ka;
+                let have = self.field.liq[k][cell] * AREA * lib.get(lm).density;
+                // 粉末会把液体吸进去，整堆一起反应
+                let powder = lib.get(self.parts[i].mat).phase == Phase::Powder;
+                let want = rx.rate * self.parts[i].area * if powder { 3.0 } else { f } * ct;
+                let x = want.min(self.parts[i].mass / ka).min(have / kb);
+                if x <= 0.0 {
+                    continue;
+                }
+                self.parts[i].mass -= x * ka;
+                self.field.liq[k][cell] -= x * kb / lib.get(lm).density / AREA;
+                self.field.wake(cell);
+                let t = (self.parts[i].t + x * rx.heat / self.capacity(i)).min(rx.flame.max(self.parts[i].t));
+                self.parts[i].t = t;
+                let at = vec3(c.x, lv + 0.1, c.z);
+                for (o, w) in &rx.out {
+                    self.emit(*o, x * w, at, t);
+                }
+                self.react_event(r, at);
+                self.shrunk(i);
+            }
+        }
+    }
+}
