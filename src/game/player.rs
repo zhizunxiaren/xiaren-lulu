@@ -82,6 +82,8 @@ pub struct Player {
     pub(crate) held: Option<Held>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
     pub(crate) leash: Option<(Vec3, f32, f32)>,
+    /// 想走却一点没动，有多久了
+    jam: f32,
     pub hero: Hero,
     /// 这一帧画出来的身体
     pub body: Vec<Extra>,
@@ -117,6 +119,7 @@ impl Player {
             zap: 0.0,
             held: None,
             leash: None,
+            jam: 0.0,
             hero: Hero::new(),
             body: vec![],
         }
@@ -140,8 +143,9 @@ impl Player {
             let y = f.h[c] + f.depth(c);
             (self.pos.y - 0.87 < y - 0.03 && self.pos.y + 0.85 > y - f.ice[c]).then_some(y)
         };
+        let here = top(Vec3::ZERO);
         let ahead = want.normalize_or_zero() * 0.4;
-        let to = match top(Vec3::ZERO) {
+        let to = match here {
             Some(_) => Vec3::ZERO,
             None if swim && top(ahead).is_some() => ahead * 4.0,
             None => return false,
@@ -150,7 +154,19 @@ impl Player {
         if sim.ray(self.pos + Vec3::Y * 0.86, Vec3::Y, 0.15).is_some_and(|h| h.0.is_some()) {
             return false;
         }
-        self.pos += (to + Vec3::Y * 2.2) * dt;
+        // 旁边有桥板、木桩，直着上去会嵌进去：先往最近的空当挪
+        let aside = match here {
+            Some(y) => {
+                let up = vec3(self.pos.x, y + 0.9, self.pos.z);
+                let q = QueryFilter { exclude_rigid_body: sim.held, ..QueryFilter::default().groups(groups(G_PLAYER, G_SOLID)) };
+                let free = |o: &Vec3| sim.phys.intersect_shape(Pose::from_translation(up + *o), &Capsule::new_y(0.54, 0.28), q).next().is_none();
+                let ring = (0..16).map(|k| Quat::from_rotation_y(k as f32 * 0.7854) * Vec3::X * if k < 8 { 0.3 } else { 0.6 });
+                let Some(o) = std::iter::once(Vec3::ZERO).chain(ring).find(free) else { return false };
+                o
+            }
+            None => Vec3::ZERO,
+        };
+        self.pos += if aside == Vec3::ZERO { to + Vec3::Y * 2.2 } else { aside.normalize() * 1.5 } * dt;
         self.vel = Vec3::ZERO;
         (self.swim, self.grounded, self.climb, self.glide) = (swim, false, false, false);
         true
@@ -163,6 +179,15 @@ impl Player {
             self.held = None;
         }
         pang
+    }
+    /// 头顶着桥板、脚踩着斜坡，两头一夹哪边都挪不动：只要那边真有空当，就放人挪出来
+    fn squeeze(&mut self, sim: &Sim, want: Vec3, q: QueryFilter, dt: f32) {
+        let to = want.normalize_or_zero();
+        let thin = Capsule::new_y(0.54, 0.28);
+        let free = |o: Vec3| sim.phys.intersect_shape(Pose::from_translation(self.pos + o), &thin, q).next().is_none();
+        if let Some(y) = [0.0, -0.03, 0.03].into_iter().find(|y| free(to * 0.05 + Vec3::Y * *y)) {
+            self.pos += (to * 1.5 * dt).clamp_length_max(0.05) + Vec3::Y * y;
+        }
     }
     /// 走一帧：移动、跳、游泳、推东西。落地的那一帧返回 true。shove 是爆炸之类推来的速度
     pub fn walk(&mut self, sim: &mut Sim, people: &People, i: &Input, shove: Vec3, dt: f32) -> bool {
@@ -334,13 +359,21 @@ impl Player {
         let real = vec2(mv.translation.x, mv.translation.z).length() / dt.max(1e-4);
         self.pace += (real - self.pace) * (1.0 - (-14.0 * dt).exp());
         self.grounded = mv.grounded;
-        // 和人贴得太近时互相让开
+        self.jam = if want.length() > 0.1 && mv.translation.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
+        if self.jam > 0.25 {
+            self.squeeze(sim, want, q, dt);
+        }
+        // 和人贴得太近时互相让开，但不能被挤进墙和桥板里
         for n in &people.npcs {
             let d = self.pos - n.pos;
             let l = vec2(d.x, d.z).length();
             if l < 0.58 && d.y.abs() < 1.4 {
                 let out = vec3(d.x, 0.0, d.z).normalize_or(Vec3::X) * (0.58 - l) * 0.35;
-                self.pos += out;
+                let q = q.groups(groups(G_PLAYER, G_SOLID));
+                let shut = sim.phys.intersect_shape(Pose::from_translation(self.pos + out), &Capsule::new_y(0.54, 0.28), q).next().is_some();
+                if !shut {
+                    self.pos += out;
+                }
             }
         }
         // 掉出地形时送回地面

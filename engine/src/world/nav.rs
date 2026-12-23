@@ -80,13 +80,18 @@ impl Nav {
         let f = |v: f32, o: i32| ((v / CELL - o as f32).clamp(0.0, (N - 1) as f32) as usize) / M;
         for z in f(a.z - 0.4, self.at.1)..=f(b.z + 0.4, self.at.1) {
             for x in f(a.x - 0.4, self.at.0)..=f(b.x + 0.4, self.at.0) {
-                self.moved[z * NM + x] = tick;
+                let m = &mut self.moved[z * NM + x];
+                *m = tick.max(*m);
             }
         }
     }
 }
 
 impl Sim {
+    /// 刚添上、拆掉的东西记到哪一刻：碰撞查询要等下一步才跟上，那之前探到的都不算
+    pub(super) fn settled(&self) -> u32 {
+        self.ticks as u32 + 4
+    }
     fn tick32(&self) -> u32 {
         self.ticks as u32 + 2
     }
@@ -147,6 +152,10 @@ impl Sim {
         }
         (self.nav.y[i] > BLOCK).then_some(self.nav.y[i])
     }
+    /// 认路时算数的东西。人手里抱着的不算：既不能当桥，也不挡路
+    fn footing(&self, with: u32) -> QueryFilter<'static> {
+        QueryFilter { exclude_rigid_body: self.held, ..QueryFilter::default().groups(groups(u32::MAX, with)) }
+    }
     fn probe(&self, i: usize) -> Option<f32> {
         let p = self.field.pos(i);
         let y = self.probe_at(i, p);
@@ -161,9 +170,10 @@ impl Sim {
             return None;
         }
         let (g, d) = (self.field.h[i], self.field.depth(i));
-        let ice = self.field.ice[i] >= ICE_HOLD;
+        // 以铺好的冰面为准。冰厚在界线上来回时，看厚度会和冰面对不上，记下来的就一直是错的
+        let ice = self.stream.iced.contains(&self.field.global(i));
         let level = g + d;
-        let f = QueryFilter::default().groups(groups(u32::MAX, G_TERRAIN | G_SOLID));
+        let f = self.footing(G_TERRAIN | G_SOLID);
         let top = g.max(level) + 2.05;
         // 开阔的深水不用探测
         let floor = if ice { level } else { g };
@@ -188,7 +198,7 @@ impl Sim {
         }
         let pose = Pose::from_translation(vec3(p.x, y + 1.0, p.y));
         let body = Capsule::new_y(0.40, 0.20);
-        let f = QueryFilter::default().groups(groups(u32::MAX, G_SOLID));
+        let f = self.footing(G_SOLID);
         let free = self.phys.intersect_shape(pose, &body, f).next().is_none();
         free.then_some(y)
     }
@@ -205,7 +215,7 @@ impl Sim {
         if self.nav.wall[k][a].0 <= moved {
             let p = (self.field.pos(a) + self.field.pos(b)) * 0.5;
             let pose = Pose::from_translation(vec3(p.x, ya.max(yb) + 1.0, p.y));
-            let f = QueryFilter::default().groups(groups(u32::MAX, G_SOLID));
+            let f = self.footing(G_SOLID);
             let shut = self.phys.intersect_shape(pose, &Capsule::new_y(0.40, 0.20), f).next().is_some();
             self.nav.wall[k][a] = (if self.ticks == 0 { 0 } else { self.tick32() + 1 }, shut);
         }
@@ -297,6 +307,10 @@ impl Sim {
         }
         let Some(mut cells) = cells.into_iter().map(|g| self.field.local(g)).collect::<Option<Vec<_>>>() else { return Route::default() };
         cells.reverse();
+        // 找了好几步才找到，途中冰可能化了、板可能掉了，走不通就不算
+        if !cells.windows(2).all(|w| matches!((self.stand(w[0]), self.stand(w[1])), (Some(a), Some(b)) if (a - b).abs() <= STEP)) {
+            return Route::default();
+        }
         // 拉直：能直接走到的中间点都去掉
         let mut out = vec![];
         let mut k = 0;

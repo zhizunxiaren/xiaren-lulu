@@ -99,8 +99,10 @@ pub struct Stream {
     grounds: Map<Tid, ColliderHandle>,
     pub(crate) dug: Set<Tid>,
     ice: Map<Tid, Vec<ColliderHandle>>,
-    iced: Set<u32>,
+    pub(super) iced: Set<u32>,
     thaw: Set<Tid>,
+    /// 换下来的旧冰面，等新的铺稳了再撤
+    old_ice: Vec<ColliderHandle>,
     /// 每个区块的画面版本，变了就要重画远处的样子
     pub rev: Map<Tid, u32>,
     pub revs: u32,
@@ -151,6 +153,7 @@ impl Stream {
             dug: Set::default(),
             ice: Map::default(),
             iced: Set::default(),
+            old_ice: vec![],
             thaw: Set::default(),
             rev: Map::default(),
             revs: 0,
@@ -519,7 +522,8 @@ impl Sim {
             self.stream.dug.insert(tile_of(p.x, p.y));
         }
         let (a, b) = (at - Vec3::splat(r + 0.5), at + Vec3::splat(r + 0.5));
-        self.nav.touch(a, b, self.ticks as u32 + 2);
+        let t = self.settled();
+        self.nav.touch(a, b, t);
         self.wake_box(a - Vec3::Y, b + Vec3::Y * 2.0);
         vol
     }
@@ -534,7 +538,6 @@ impl Sim {
                 continue;
             }
             let q = self.field.pos(i);
-            self.nav.touch(vec3(q.x, 0.0, q.y), vec3(q.x, 0.0, q.y), self.ticks as u32 + 2);
             self.stream.thaw.insert(tile_of(q.x, q.y));
             if hold {
                 self.stream.iced.insert(g);
@@ -552,12 +555,15 @@ impl Sim {
         self.freeze_over();
     }
     fn freeze_over(&mut self) {
+        for h in std::mem::take(&mut self.stream.old_ice) {
+            self.phys.remove_collider(h);
+        }
         let mut list: Vec<Tid> = self.stream.thaw.drain().collect();
         list.sort_unstable();
         for t in list {
-            for h in self.stream.ice.remove(&t).into_iter().flatten() {
-                self.phys.remove_collider(h);
-            }
+            // 新铺的要过一步才踩得着、探得到；旧的留到下一回再撤，中间就不会有一瞬间没有冰
+            let old = self.stream.ice.remove(&t);
+            self.stream.old_ice.extend(old.into_iter().flatten());
             if !self.field.has(t) {
                 continue;
             }
@@ -586,6 +592,10 @@ impl Sim {
             }
             let made = made.into_iter().map(|c| self.phys.insert_collider(c, None)).collect();
             self.stream.ice.insert(t, made);
+            // 整片冰面都是重铺的，没变的格子也要等铺好了再认
+            let (p, q) = (self.field.pos(cells[0]), self.field.pos(cells[cells.len() - 1]));
+            let when = self.settled();
+            self.nav.touch(vec3(p.x, 0.0, p.y), vec3(q.x, 0.0, q.y), when);
         }
     }
 

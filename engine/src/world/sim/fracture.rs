@@ -108,7 +108,8 @@ impl Sim {
         }
         if let Some(c) = self.parts[i].col.take() {
             let a = self.phys.colliders[c].compute_aabb();
-            self.nav.touch(a.mins, a.maxs, self.ticks as u32 + 2);
+            let t = self.settled();
+            self.nav.touch(a.mins, a.maxs, t);
             self.phys.remove_collider(c);
         }
         self.dead.push_back((i, self.ticks));

@@ -204,7 +204,7 @@ impl Game {
             }
             "pot" => self.pots(q).map(|i| s.pos(i)).next(),
             // 能搬走的东西看它现在在哪，其余的看地点
-            _ => self.thing(name, false).or_else(|| self.people.spot(name).map(|l| floor(l.at) + Vec3::Y * 1.3)).or_else(|| self.thing(name, true)),
+            _ => self.thing(name, false).or_else(|| self.people.spot(name).filter(|l| !l.item || !s.awake_at(l.at)).map(|l| floor(l.at) + Vec3::Y * 1.3)).or_else(|| self.thing(name, true)),
         }
     }
     /// 最近的一件还完好的物体

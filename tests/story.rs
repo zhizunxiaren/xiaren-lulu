@@ -15,7 +15,15 @@ struct Bot {
 type R = Result<(), String>;
 impl Bot {
     fn new(name: &str) -> Bot {
+        let seed = std::env::var("BOT_SEED").ok().and_then(|s| s.parse().ok());
+        Bot::from_seed(name, seed.unwrap_or(42))
+    }
+    /// 换一个随机开头。设了 BOT_SEED，没有点名开头的测试都用它
+    fn from_seed(name: &str, seed: u32) -> Bot {
         let mut g = Game::new(false);
+        let Ok(mut pg) = lulu::content::compile(&lulu::content::sources()) else { panic!("内容编译不过") };
+        pg.seed = seed;
+        g.sim.pg = std::sync::Arc::new(pg);
         let d = std::env::temp_dir().join(format!("lulu-test-{}-{name}.sav", std::process::id()));
         g.save_path = d.to_string_lossy().into();
         g.start_new();
@@ -125,6 +133,11 @@ impl Bot {
             let feet = self.g.me.pos - Vec3::Y * 0.87;
             let route = self.g.sim.path(feet, vec2(x, -y), r);
             if !route.ok {
+                // 在水里就先朝那边游，站在板凳之类的东西上就先下来
+                let me = self.g.me.pos;
+                if self.g.me.swim || me.y - 0.95 > self.g.sim.ground(me.x, me.z) + 0.25 {
+                    self.push(vec3(x, 0.0, -y), if self.g.me.swim { 2.0 } else { 0.6 });
+                }
                 self.wait(1.0);
                 continue;
             }
@@ -160,6 +173,11 @@ impl Bot {
                 stuck = if d.length() < last - 0.01 { 0 } else { stuck + 1 };
                 last = last.min(d.length());
                 if stuck > 100 {
+                    // 顶住了就退回来，再往旁边让开，下回从那里再走
+                    for k in 0..240 {
+                        let (fwd, side) = if k < 90 { (-1.0, 0.0) } else { (0.0, 1.0) };
+                        self.tick(&Input { fwd, side, ..Default::default() });
+                    }
                     return;
                 }
             }
@@ -994,14 +1012,30 @@ fn held_close() {
     }
 }
 /// 只看画面上方那句“下一步”来玩：从开局做完前三个任务，每一步都有话说
+fn from_the_top(name: &str, seed: Option<u32>, ice: bool) {
+    let mut b = seed.map_or_else(|| Bot::new(name), |n| Bot::from_seed(name, n));
+    b.ice = ice;
+    let r = b.led("q3", 150);
+    run(&mut b, "照着提示做", r);
+    assert!(b.g.story.played < 600.0, "照着提示做也要 {} 秒", b.g.story.played);
+}
 #[test]
 fn guide_leads() {
-    for ice in [false, true] {
-        let mut b = Bot::new(if ice { "guide_ice" } else { "guide" });
-        b.ice = ice;
-        let r = b.led("q3", 150);
-        run(&mut b, "照着提示做", r);
-        assert!(b.g.story.played < 600.0, "照着提示做也要 {} 秒", b.g.story.played);
+    from_the_top("guide", None, false);
+    from_the_top("guide_ice", None, true);
+}
+/// 换几个随机开头再来，免得只在某一个开头上碰巧能过。这几个都曾经走不通：
+/// 酸液坛扔完了铁栅还没开、手里抱着的木板挡了路、从木板上掉下去困在桥底、冰面认错了路、被人挤进桥板里
+#[test]
+fn guide_leads_planks() {
+    for n in [4, 22, 36, 37, 65] {
+        from_the_top("guide_planks", Some(n), false);
+    }
+}
+#[test]
+fn guide_leads_ices() {
+    for n in [4, 20, 33, 52, 64] {
+        from_the_top("guide_ices", Some(n), true);
     }
 }
 /// 后面的主线和岛上的支线也一样
@@ -1297,7 +1331,11 @@ impl Bot {
             for _ in 0..6 {
                 let sim = &self.g.sim;
                 let hard = |i: &usize| sim.parts[*i].alive && ["rock_fall", "mine_gate"].contains(&sim.ents[sim.parts[*i].ent].name.as_str());
-                let i = (0..sim.parts.len()).filter(hard).min_by(|a, b| sim.pos(*a).distance(me).total_cmp(&sim.pos(*b).distance(me)));
+                // 说的是铁栅就砸圆点旁边的铁条，不去碰门柱；石头就近砸
+                let bars = has("铁栅");
+                let from = if bars { p } else { me };
+                let iron = |i: &usize| !bars || sim.lib().get(sim.parts[*i].mat).name == "iron";
+                let i = (0..sim.parts.len()).filter(hard).filter(iron).min_by(|a, b| sim.pos(*a).distance(from).total_cmp(&sim.pos(*b).distance(from)));
                 let Some(i) = i else { break };
                 let q = sim.pos(i);
                 if q.distance(self.g.me.pos) > 2.6 {

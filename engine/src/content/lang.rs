@@ -652,6 +652,8 @@ pub struct Schema {
 }
 
 pub struct Program {
+    /// 新建的世界从哪个随机数起头
+    pub seed: u32,
     pub defs: Vec<Def>,
     pub lands: Vec<Land>,
     pub lib: Matter,
@@ -1337,6 +1339,7 @@ const KEYWORDS: &[&str] = &[
 impl Program {
     pub fn compile(files: &[(String, String)], schema: &Schema) -> Result<Program, Vec<Error>> {
         let mut pg = Program {
+            seed: 42,
             defs: vec![],
             lands: vec![],
             lib: Matter::default(),

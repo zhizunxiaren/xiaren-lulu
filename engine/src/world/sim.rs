@@ -234,6 +234,7 @@ impl Sim {
     pub fn on(pg: Arc<Program>, land: &str) -> Sim {
         let shape = pg.lands.iter().find(|l| l.name == land);
         let sea = shape.is_some();
+        let seed = pg.seed;
         let terrain = Terrain::of(shape);
         let field = Field::new(&pg.lib, &terrain, (0, 0));
         let mut phys = PhysicsWorld::new();
@@ -264,7 +265,7 @@ impl Sim {
             log: vec![],
             bumps: vec![],
             happened: HashSet::new(),
-            rng: Rng::new(42),
+            rng: Rng::new(seed),
             time: 0.0,
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
@@ -601,6 +602,10 @@ impl Sim {
                     c.set_collision_groups(groups(own, most | if on { G_PLAYER } else { 0 }));
                 }
             }
+        }
+        for b in [self.held, h].into_iter().flatten() {
+            // 刚拿起或放下的不一定在动，它占的地方要重新认路
+            self.touch_body(b);
         }
         self.held = h;
     }

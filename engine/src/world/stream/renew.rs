@@ -386,8 +386,8 @@ impl Sim {
         self.softs.retain(|s| !s.ent.is_some_and(|e| list.contains(&e)));
         for (a, b) in room {
             self.wake_box(a - Vec3::splat(0.1), b + Vec3::splat(0.1));
-            // 碰撞查询要等下一步才跟上，那之前探到的都不算
-            self.nav.touch(a, b, self.ticks as u32 + 4);
+            let t = self.settled();
+            self.nav.touch(a, b, t);
         }
     }
     /// 眼前缺的都摆出来：摆放立刻放，远一点的草木排队，排到之前照样画着
@@ -403,7 +403,8 @@ impl Sim {
             self.unbury(e);
             for i in self.ents[e].parts.clone() {
                 let (a, b) = self.part_aabb(i);
-                self.nav.touch(a, b, self.ticks as u32 + 4);
+                let t = self.settled();
+                self.nav.touch(a, b, t);
             }
         }
         let c = tile_of(self.focus.x, self.focus.z);

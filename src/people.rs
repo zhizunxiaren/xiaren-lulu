@@ -68,6 +68,8 @@ pub struct Spot {
     pub r: f32,
     /// 有路碑，走到过就能直接回来
     pub way: bool,
+    /// 说的是原来摆在这里的一件东西：东西没了，这里就什么也没有
+    pub item: bool,
 }
 const FEET: f32 = 0.87;
 
@@ -92,7 +94,7 @@ impl People {
             .defs("place")
             .map(|d| {
                 let a = d.nums("at").unwrap_or(Vec3::ZERO);
-                Spot { name: d.name.clone(), title: d.title.clone(), at: vec2(a.x, -a.y), r: d.num("r", 4.0), way: d.num("way", 0.0) > 0.0 }
+                Spot { name: d.name.clone(), title: d.title.clone(), at: vec2(a.x, -a.y), r: d.num("r", 4.0), way: d.num("way", 0.0) > 0.0, item: d.num("item", 0.0) > 0.0 }
             })
             .collect();
         for (k, d) in pg.defs("npc").enumerate() {

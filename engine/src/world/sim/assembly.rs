@@ -160,7 +160,7 @@ impl Sim {
     }
     /// 通知寻路这一带变了
     pub(super) fn touch_body(&mut self, h: RigidBodyHandle) {
-        let t = self.ticks as u32 + 2;
+        let t = self.settled();
         let Some(b) = self.phys.bodies.get(h) else { return };
         for c in b.colliders() {
             let a = self.phys.colliders[*c].compute_aabb();
