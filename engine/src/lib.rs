@@ -12,3 +12,7 @@ pub mod content;
 pub mod host;
 pub mod view;
 pub mod world;
+
+/// 内存分配器。Windows 自带的对半兆以上的大块每次都向系统现要、现还，地表那些大数组每步都碰上
+#[global_allocator]
+static POOL: mimalloc::MiMalloc = mimalloc::MiMalloc;

@@ -13,3 +13,4 @@ pollster = "1"
 fontdue = "0.9"
 cpal = "0.18"
 png = "0.18"
+mimalloc = { version = "3.7.3", default-features = false }
