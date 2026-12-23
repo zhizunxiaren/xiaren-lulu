@@ -160,7 +160,7 @@ impl Sim {
     }
     /// 头顶没有遮挡
     pub fn open_sky(&self, p: Vec3) -> bool {
-        self.ray(p, Vec3::Y, 25.0).is_none_or(|h| h.0.is_none())
+        self.ray(p, Vec3::Y, 25.0).is_none_or(|h| h.0.is_none()) && !self.canopy(p)
     }
     /// 雷电从天而降。real 为真时真的点火、通电
     pub fn thunder(&mut self, p: Vec3, real: bool) {

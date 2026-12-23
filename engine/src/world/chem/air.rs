@@ -2,7 +2,7 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn oxygen(&self, p: Vec3) -> bool {
+    pub(crate) fn oxygen(&self, p: Vec3) -> bool {
         let co2 = self.lib().find("co2");
         !self.clouds.iter().any(|c| Some(c.mat) == co2 && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
     }

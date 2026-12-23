@@ -13,6 +13,7 @@ use crate::content::lang::{JointKind, Program};
 use crate::content::matter::MatId;
 use crate::world::field::*;
 use crate::world::sim::*;
+use crate::world::soft::{Pin, Soft};
 use crate::world::stream::{Ghost, Nap};
 use crate::world::terrain::Tid;
 use crate::world::weather::Sky;
@@ -103,6 +104,10 @@ impl Bin {
         }
         n
     }
+    /// 后面还有没有内容
+    pub fn more(&self) -> bool {
+        !self.bad && self.at < self.d.len()
+    }
     pub fn strs(&mut self, v: &mut Vec<String>) {
         let n = self.len(v.len());
         v.resize(n, String::new());
@@ -138,20 +143,20 @@ fn plain(pg: &Program) -> Names {
     Names((0..pg.lib.mats.len() as u16).map(MatId).collect())
 }
 /// 把一组部件写成字节
-pub(crate) fn freeze(s: &mut Sim, ids: &[usize]) -> Vec<u8> {
+pub(crate) fn freeze(s: &mut Sim, ids: &[usize], loose: Option<usize>) -> Vec<u8> {
     let mut b = Bin::writer();
     let map = plain(&s.pg);
-    group(&mut b, s, ids, &map);
+    group(&mut b, s, ids, loose, &map);
     b.d
 }
 /// 把收起来的部件放回世界，返回它们的编号
 pub(crate) fn thaw(s: &mut Sim, blob: Vec<u8>) -> Vec<usize> {
     let map = plain(&s.pg);
     let mut b = Bin::reader(blob);
-    group(&mut b, s, &[], &map)
+    group(&mut b, s, &[], None, &map)
 }
 
-fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], map: &Names) -> Vec<usize> {
+fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Names) -> Vec<usize> {
     // 部件属于哪些物体
     let mut ents: Vec<usize> = vec![];
     for i in ids {
@@ -169,7 +174,71 @@ fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], map: &Names) -> Vec<usize> {
             s.ents.push(Ent { name, title, ..Default::default() });
         }
     }
-    shapes(b, s, ids, &ents, map)
+    let made = shapes(b, s, ids, &ents, map);
+    // 0.9 以前收起来的没有这一段
+    if b.write || b.more() {
+        softs(b, s, if b.write { ids } else { &made }, loose, map);
+    }
+    made
+}
+/// 拴着这些部件的绳和布。loose 是没拴着任何部件、单独收起来的那一样
+fn softs(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Names) {
+    let list: Vec<Soft> = if b.write { s.softs_on(ids).into_iter().chain(loose).map(|k| s.softs[k].clone()).collect() } else { vec![] };
+    let n = b.len(list.len());
+    for k in 0..n {
+        let mut x = list.get(k).cloned().unwrap_or_default();
+        mat(b, &mut x.mat, map);
+        let mut has = x.color.is_some();
+        b.b(&mut has);
+        let mut c = Vec3::from_array(x.color.unwrap_or_default());
+        b.v3(&mut c);
+        x.color = has.then_some(c.to_array());
+        b.n(&mut x.w);
+        for f in [&mut x.r, &mut x.du, &mut x.dv] {
+            b.f(f);
+        }
+        let m = b.len(x.pts.len());
+        x.pts.resize(m, Vec3::ZERO);
+        x.pts.iter_mut().for_each(|p| b.v3(p));
+        for v in [&mut x.t, &mut x.wet, &mut x.char] {
+            v.resize(m, 0.0);
+            v.iter_mut().for_each(|f| b.f(f));
+        }
+        x.lit.resize(m, false);
+        x.lit.iter_mut().for_each(|f| b.b(f));
+        let g = b.len(x.gaps.len());
+        x.gaps.resize(g, 0.0);
+        x.gaps.iter_mut().for_each(|f| b.f(f));
+        let g = b.len(x.gone.len());
+        x.gone.resize(g, false);
+        x.gone.iter_mut().for_each(|f| b.b(f));
+        // 拴在别处的一头存成地上的钉子会把东西拽住，不如松开
+        let mut pins: Vec<(usize, usize, Vec3)> = x.pins.iter().filter_map(|p| {
+            let i = match p.part {
+                None => 0,
+                Some(i) => 1 + ids.iter().position(|q| *q == i)?,
+            };
+            Some((p.k, i, p.at))
+        }).collect();
+        let g = b.len(pins.len());
+        pins.resize(g, (0, 0, Vec3::ZERO));
+        for p in &mut pins {
+            b.n(&mut p.0);
+            b.n(&mut p.1);
+            b.v3(&mut p.2);
+        }
+        if b.write {
+            continue;
+        }
+        let ok = x.w > 0 && m >= 2 * x.w && m % x.w == 0 && x.gone.len() == (x.w - 1) * (m / x.w - 1) && x.gaps.len() == if x.w == 1 { m - 1 } else { 0 } && x.gaps.iter().all(|g| *g > 1e-4) && x.dv > 1e-3 && x.pts.iter().all(|p| p.is_finite());
+        if b.bad || !ok || pins.iter().any(|p| p.0 >= m || p.1 > ids.len()) {
+            b.bad = true;
+            return;
+        }
+        x.pins = pins.into_iter().map(|(k, i, at)| Pin { k, part: i.checked_sub(1).map(|i| ids[i]), at, hand: None }).collect();
+        x.revive();
+        s.add_soft(x);
+    }
 }
 
 fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) -> Vec<usize> {
