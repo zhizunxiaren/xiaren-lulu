@@ -16,9 +16,9 @@ const UNTIMED: u32 = 0x4c55_4c33;
 /// 第二阶段只有一座岛时的格式，仍然能读
 const OLD: u32 = 0x4c55_4c32;
 
-/// 是不是第二阶段留下的存档
+/// 是不是以前的版本留下的、现在仍能读的存档
 pub fn is_old(d: &[u8]) -> bool {
-    d.get(..4) == Some(&OLD.to_le_bytes())
+    [OLD, UNTIMED].iter().any(|m| d.starts_with(&m.to_le_bytes()))
 }
 
 pub struct Player {
