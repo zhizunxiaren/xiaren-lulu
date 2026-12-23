@@ -1,7 +1,7 @@
 //! 粒子与动态光：火、烟、蒸汽、火星、水花、闪电都从模拟状态直接生成。
 use crate::view::audio::{Audio, Crunch, Knock, Rumble, Stuff, Voice};
 use crate::base::math::*;
-use crate::view::render::{FxInst, Light};
+use crate::view::render::{FxInst, Light, WEAK};
 use crate::world::sim::{Fx, Part, Sim};
 use std::collections::HashSet;
 
@@ -165,8 +165,11 @@ impl Effects {
         let mut roll = |rng: &mut Rng, rate: f32| *left > 0 && rng.f() < rate * few * dt && { *left -= 1; true };
         let to = |h: &mut (f32, Vec3), g: f32| *h = (h.0 + g, h.1 + (c - eye) * g);
         if p.power > 0.0 && !p.lamp {
-            to(&mut self.hum, near * k);
-            if roll(&mut self.rng, 7.0 * k) {
+            // 电池那点弱电要凑近才听得见，也不打火花
+            let weak = p.power <= WEAK;
+            let close = (1.0 - d / if weak { 5.0 } else { 14.0 }).max(0.0);
+            to(&mut self.hum, close * close * k * if weak { 0.22 } else { 1.0 });
+            if !weak && roll(&mut self.rng, 7.0 * k) {
                 let (a, b) = (skin(&mut self.rng), skin(&mut self.rng));
                 let l = (0.35 / a.distance(b).max(0.01)).min(1.0);
                 self.arc(a, a.lerp(b, l) + (a - c) * 0.12);

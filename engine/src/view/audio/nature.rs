@@ -360,7 +360,7 @@ impl Nature {
             if rng.f() < 90.0 * dt {
                 self.fry.1 = rng.r(0.25, 1.0);
             }
-            let s = (n[1] - self.fry.0.go(n[1], 3400.0, dt)) * self.fry.1 * a.fizz.gain * 0.10;
+            let s = (n[1] - self.fry.0.go(n[1], 3400.0, dt)) * self.fry.1 * a.fizz.gain * 0.22;
             let p = spread(a.fizz.pan);
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
         }

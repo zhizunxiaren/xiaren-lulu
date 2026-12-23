@@ -216,6 +216,7 @@ struct VO {
 fn plain(look: u32) -> u32 { return look & 31u; }
 fn etched(look: u32) -> f32 { return f32((look >> 5u) & 7u) / 7.0; }
 fn live(look: u32) -> bool { return (look & 256u) != 0u; }
+fn flows(look: u32) -> bool { return (look & 512u) != 0u; }
 fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   var o: VO;
   let whole = u32(i.sl.w + 0.5); let look = plain(whole);
@@ -439,6 +440,10 @@ fn surface(o: VO, foot: f32) -> Skin {
     let g = noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0));
     // 石头和砖从裂缝里透出红光
     if (look == 2u || look == 7u) { e *= 0.22 + 1.3 * smoothstep(0.16, 0.02, abs(noise(l * 5.0) - 0.5)) * (0.5 + g); } else { e *= g * g * 1.3 * (0.12 + k); }
+  }
+  if (flows(o.look)) {
+    // 弱电：一道道微光顺着流过去
+    let f = fract((l.x + l.y + l.z) * 1.1 - G.cam.w * 0.8); e += vec3f(0.10, 0.32, 0.85) * smoothstep(0.16, 0.0, abs(f - 0.5));
   }
   if (live(o.look)) {
     // 通电：细细的电弧在表面爬。最低档只泛一层蓝光

@@ -67,7 +67,7 @@ impl Renderer {
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { 2.2 } else { taper }],
                 q: pose.rotation.to_array(),
-                sl: [size.x, size.y, size.z, mark(look, soft::etch(p, m), p.power > 0.0 && !p.lamp) as f32],
+                sl: [size.x, size.y, size.z, mark(look, soft::etch(p, m), if p.lamp { 0.0 } else { p.power }) as f32],
                 ct: [color[0], color[1], color[2], p.t],
                 st: [(p.wet / (p.area * 0.5).max(0.05)).min(1.0), p.char, p.seed, glow],
             };

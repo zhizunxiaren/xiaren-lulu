@@ -93,11 +93,14 @@ pub struct Light {
 const SHAPES: usize = 6;
 const CORD: usize = 5;
 type Shapes = [Range<u32>; SHAPES];
-/// 通着电的样子，加在外观编号上
+/// 通着电的样子，加在外观编号上：LIVE 是会电人的，爬满电弧；FLOW 是电池那样的弱电，只有一道道微光流过
 pub const LIVE: u32 = 256;
-/// 外观编号上再捎上被酸蚀了几成（0..1）和有没有通电，着色器里拆开
-pub fn mark(look: u32, etch: f32, live: bool) -> u32 {
-    look | ((etch.clamp(0.0, 1.0) * 7.0).ceil() as u32) << 5 | if live { LIVE } else { 0 }
+const FLOW: u32 = 512;
+/// 电池每次续 0.6 秒，剩得比这多的就是法杖和雷电
+pub const WEAK: f32 = 0.6;
+/// 外观编号上再捎上被酸蚀了几成（0..1）和还剩几秒电，着色器里拆开
+pub fn mark(look: u32, etch: f32, power: f32) -> u32 {
+    look | ((etch.clamp(0.0, 1.0) * 7.0).ceil() as u32) << 5 | if power > WEAK { LIVE } else if power > 0.0 { FLOW } else { 0 }
 }
 /// 不属于模拟的附加物体（手里的工具）
 #[derive(Clone)]

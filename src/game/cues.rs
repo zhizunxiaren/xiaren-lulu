@@ -103,22 +103,22 @@ pub(super) fn ailment(fx: &mut Effects, au: &Audio, b: Beat, (mouth, ahead): (Ve
         // 积木牙齿磕得哒哒响，呼出一口白气
         Beat::Shiver { cold } => {
             for i in 0..6 {
-                knock(Stuff::Brick, 0.07 + 0.01 * (i % 2) as f32, 0.5, 0.085 * cold, i as f32 * 0.068);
+                knock(Stuff::Brick, 0.07 + 0.01 * (i % 2) as f32, 0.5, 0.17 * cold, i as f32 * 0.068);
             }
-            breath(210.0, 160.0, 0.42, 0.3, 0.05 * cold, 0.40, 0.20);
+            breath(210.0, 160.0, 0.42, 0.3, 0.12 * cold, 0.40, 0.20);
             fx.wisp(mouth, 0.05, ahead * 0.45 + Vec3::Y * 0.15, 0.96, 0.24 * cold, 1.3);
         }
         Beat::Drip => {
             let freq = fx.roll(1100.0, 2100.0);
-            au.play(Voice { freq, noise: 0.05, decay: 0.022, gain: 0.030 * near, pan });
+            au.play(Voice { freq, noise: 0.05, decay: 0.022, gain: 0.055 * near, pan });
         }
         Beat::Zap { hard } => {
-            crunch(fx.roll(3200.0, 6200.0), 460.0, 0.07, 0.30 * hard);
+            crunch(fx.roll(3200.0, 6200.0), 460.0, 0.07, 0.24 * hard);
             au.play(Voice { freq: 100.0, noise: 0.35, decay: 0.05, gain: 0.16 * hard * near, pan });
         }
         Beat::Pant { hot } => {
-            breath(900.0, 700.0, 0.34, 0.45, 0.075 * hot, 0.0, 0.04);
-            breath(260.0, 190.0, 0.42, 0.25, 0.10 * hot, 0.44, 0.12);
+            breath(900.0, 700.0, 0.34, 0.45, 0.20 * hot, 0.0, 0.04);
+            breath(260.0, 190.0, 0.42, 0.25, 0.24 * hot, 0.44, 0.12);
         }
         Beat::Ouch => {
             breath(250.0, 330.0, 0.13, 0.35, 0.20, 0.0, 0.80);
