@@ -233,8 +233,8 @@ impl Synth {
         let (n, nw) = self.nature.next(&mut self.rng, dt);
         let (m, mw) = self.music.next(&mut self.rng, dt);
         let [gm, gs] = [self.level[0].go(0.08, dt), self.level[1].go(0.08, dt)];
-        let h = self.hall.go((wet + nw) * gs + mw * gm, dt);
-        let mix = |i: usize| ((out[i] + n[i]) * gs + m[i] * gm + h[i]) * 0.7;
+        let h = self.hall.go((wet + nw * 1.3) * gs + mw * gm, dt);
+        let mix = |i: usize| ((out[i] + n[i] * 1.3) * gs + m[i] * gm + h[i]) * 0.7;
         self.limit.go([mix(0), mix(1)], dt)
     }
 }

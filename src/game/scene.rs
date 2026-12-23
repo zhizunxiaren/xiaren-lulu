@@ -87,7 +87,7 @@ impl Game {
                 continue;
             }
             let k = &self.wild.kinds[b.kind];
-            let shape = hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, ear: k.ear, tail: k.tail };
+            let shape = hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
             let v = b.vel.length();
             // 没事时低头吃草，偶尔抬头看看
             let head = match b.mood {
@@ -189,7 +189,7 @@ impl Game {
                 if s.water > 0.06 {
                     // 水面贴着海平面的是海，高出来的是溪水和水塘
                     let sea = s.h + s.water < 0.12;
-                    let near = if sea { 1.0 / (1.0 + (far / 26.0).powi(2)) } else { 1.0 / (1.0 + (far / 6.0).powi(2)) };
+                    let near = if sea { 1.0 / (1.0 + (far / 17.0).powi(2)) } else { 1.0 / (1.0 + (far / 6.0).powi(2)) };
                     w[!sea as usize] = w[!sea as usize].max(near);
                 }
                 w[2] = w[2].max(s.woods * (1.0 - s.bare) * (1.0 - d / 70.0).max(0.0));
@@ -231,7 +231,7 @@ impl Game {
         // 站得越高风越大
         let high = 1.0 + ((eye.y - 12.0) / 40.0).clamp(0.0, 0.8);
         let blaze = self.fx.blaze - eye;
-        let green = (trees * 1.6 + s.grass * 0.35).min(1.0);
+        let green = (0.25 + trees * 1.6 + s.grass * 0.35).min(1.0);
         self.audio.around(Ambient {
             wind: gale * high,
             leaves: (trees * 1.5).min(1.0) * wild,

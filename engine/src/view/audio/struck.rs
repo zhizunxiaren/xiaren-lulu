@@ -205,12 +205,13 @@ pub(super) struct Rumbling {
     t: f32,
     low: [Soft; 3],
     crack: Band,
+    snap: Soft,
     roll: Glide,
     next: f32,
 }
 impl Rumbling {
     pub fn new(r: Rumble) -> Rumbling {
-        Rumbling { r, t: -r.wait, low: Default::default(), crack: Band::default(), roll: Glide { now: 1.0, to: 1.0 }, next: 0.12 }
+        Rumbling { r, t: -r.wait, low: Default::default(), crack: Band::default(), snap: Soft::default(), roll: Glide { now: 1.0, to: 1.0 }, next: 0.12 }
     }
 }
 impl Sound for Rumbling {
@@ -236,7 +237,8 @@ impl Sound for Rumbling {
         // 胸口能感到的那一下
         let f = 34.0 + 60.0 * (-self.t * 14.0).exp();
         let thump = (TAU * f * self.t).sin() * (-self.t * 6.0).exp() * 0.8;
-        let snap = self.crack.go(n, 1700.0, 1.1, dt) * (-self.t * 26.0).exp() * self.r.crack * 1.8;
+        let snap = self.crack.go(n, 1500.0, 1.1, dt);
+        let snap = self.snap.go(snap, 2400.0, dt) * (-self.t * 26.0).exp() * self.r.crack * 2.4;
         (body * env + thump * (self.t * 400.0).min(1.0) + snap) * self.r.gain
     }
     fn over(&self) -> bool {
