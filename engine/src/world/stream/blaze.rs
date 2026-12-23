@@ -1,0 +1,170 @@
+//! 没加载的地方的草火。火会蔓延到别的区块，不能等玩家回来再补算，所以一直算着：
+//! 只算烧着的格子，和 field.rs 里的草火同一套规律，步子大一些。
+use super::*;
+use crate::world::terrain::Tile;
+
+/// 一个烧着的区块
+pub(super) struct Blaze {
+    grass: Vec<f32>,
+    fire: Vec<f32>,
+    soot: Vec<f32>,
+    damp: Vec<f32>,
+    /// 有水的格子烧不起来
+    pool: Vec<bool>,
+    lit: Vec<u16>,
+    /// 烧过、还没写回地表记录的格子
+    fresh: Vec<u16>,
+}
+/// 收着的地表记录里各项的位置
+const GRASS: usize = 3;
+const DAMP: usize = 4;
+const FIRE: usize = 5;
+const SOOT: usize = 6;
+const DIR: [(i32, i32); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
+
+impl Blaze {
+    fn new(base: &Tile, patch: Option<&Patch>) -> Blaze {
+        let zero = || vec![0.0; T * T];
+        let pool = base.water.iter().map(|w| *w >= 0.01).collect();
+        let mut b = Blaze { grass: base.grass.clone(), fire: zero(), soot: zero(), damp: zero(), pool, lit: vec![], fresh: vec![] };
+        for (k, v) in patch.into_iter().flatten() {
+            let i = *k as usize;
+            (b.grass[i], b.damp[i], b.fire[i], b.soot[i]) = (v[GRASS], v[DAMP], v[FIRE], v[SOOT]);
+            b.pool[i] = v[7..].iter().sum::<f32>() >= 0.01;
+            if v[FIRE] > 0.0 && !b.pool[i] {
+                b.lit.push(*k);
+            }
+        }
+        b
+    }
+    fn ignite(&mut self, k: usize, soak: f32) {
+        if self.grass[k] > 0.12 && self.fire[k] <= 0.0 && self.damp[k].max(soak) < 0.35 && !self.pool[k] {
+            self.fire[k] = 0.05;
+            self.lit.push(k as u16);
+        }
+    }
+}
+/// 世界上第几格 → 区块和区块里的格号
+fn split(x: i32, z: i32) -> (Tid, usize) {
+    let m = T as i32;
+    ((x.div_euclid(m), z.div_euclid(m)), (z.rem_euclid(m) * m + x.rem_euclid(m)) as usize)
+}
+
+impl Sim {
+    /// 离开的区块里还有草在烧就接着算
+    pub(super) fn kindle(&mut self, t: Tid, p: &Patch) {
+        if p.iter().any(|(_, v)| v[FIRE] > 0.0) {
+            let b = Blaze::new(&self.stream.terrain.tile(t), Some(p));
+            if !b.lit.is_empty() {
+                self.stream.blazes.insert(t, b);
+            }
+        }
+    }
+    /// 把烧过的样子写回地表记录
+    pub(super) fn embers(&mut self, t: Tid) {
+        let Some(b) = self.stream.blazes.get_mut(&t) else { return };
+        let mut fresh = std::mem::take(&mut b.fresh);
+        fresh.extend(&b.lit);
+        fresh.sort_unstable();
+        fresh.dedup();
+        let base = self.stream.terrain.tile(t);
+        let water = self.lib().find("water").and_then(|w| self.field.slot(w));
+        let kinds = self.field.liq.len();
+        let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).unwrap_or_default().into_iter().collect();
+        let b = &self.stream.blazes[&t];
+        for k in fresh {
+            let i = k as usize;
+            let v = all.entry(k).or_insert_with(|| {
+                let mut v = vec![base.h[i], base.air[i], 0.0, 0.0, 0.0, 0.0, 0.0];
+                v.extend((0..kinds).map(|l| if Some(l) == water { base.water[i] } else { 0.0 }));
+                v
+            });
+            (v[GRASS], v[FIRE], v[SOOT]) = (b.grass[i], b.fire[i], b.soot[i]);
+        }
+        self.stream.patches.insert(t, all.into_iter().collect());
+        self.stream.since.entry(t).or_insert(self.time);
+        self.stream.faded.push(t);
+        self.stream.mark(t);
+    }
+    /// 远处的草火走一步
+    pub(super) fn creep(&mut self, dt: f32) {
+        let (soak, wind) = (self.field.soak, self.field.wind);
+        // 挑一个方向，顺风蔓延得快；返回方向、这一步传不传、和草密不密比的运气
+        let toss = |rng: &mut Rng| {
+            let (x, z) = DIR[(rng.next() % 8) as usize];
+            let k = (1.0 + vec2(x as f32, z as f32).normalize().dot(wind) * 0.28).clamp(0.15, 3.5);
+            (x, z, rng.f() < dt * 0.42 * k, rng.f())
+        };
+        // 烧出自己区块的火：世界上第几格
+        let mut out: Vec<(i32, i32, f32)> = vec![];
+        for e in 0..N {
+            for i in [e, (N - 1) * N + e, e * N, e * N + N - 1] {
+                if self.field.fire[i] > 0.5 {
+                    let (x, z, go, luck) = toss(&mut self.rng);
+                    let at = (self.field.at.0 + (i % N) as i32 + x, self.field.at.1 + (i / N) as i32 + z);
+                    if go && !self.field.has(split(at.0, at.1).0) {
+                        out.push((at.0, at.1, luck));
+                    }
+                }
+            }
+        }
+        for (t, b) in &mut self.stream.blazes {
+            for k in std::mem::take(&mut b.lit) {
+                let i = k as usize;
+                b.fire[i] = (b.fire[i] + dt * 1.5).min(1.0);
+                b.grass[i] = (b.grass[i] - dt * 0.16).max(0.0);
+                b.soot[i] = (b.soot[i] + dt * 0.4).min(1.0);
+                if b.grass[i] <= 0.05 || b.damp[i] > 0.5 || soak > 0.4 && self.rng.f() < dt * 0.5 {
+                    b.fire[i] = 0.0;
+                    b.fresh.push(k);
+                    continue;
+                }
+                b.lit.push(k);
+                if b.fire[i] <= 0.5 {
+                    continue;
+                }
+                let (dx, dz, go, luck) = toss(&mut self.rng);
+                let (x, z) = ((i % T) as i32 + dx, (i / T) as i32 + dz);
+                if go {
+                    out.push((t.0 * T as i32 + x, t.1 * T as i32 + z, luck));
+                }
+            }
+        }
+        let edge = self.field.bound / CELL;
+        for (x, z, luck) in out {
+            let (t, k) = split(x, z);
+            if let Some(i) = self.field.cell(x as f32 * CELL, z as f32 * CELL) {
+                if luck < self.field.grass[i] * (1.0 - self.field.moist(i)) {
+                    self.field.ignite(i);
+                }
+                continue;
+            }
+            if x.abs().max(z.abs()) as f32 >= edge {
+                continue;
+            }
+            if !self.stream.blazes.contains_key(&t) {
+                let b = Blaze::new(&self.stream.terrain.tile(t), self.stream.patches.get(&t));
+                self.stream.blazes.insert(t, b);
+                // 火迟早烧到隔壁，先请后台把那里的地形备好
+                self.stream.terrain.ask((-1..=1).flat_map(|a| (-1..=1).map(move |b| (t.0 + a, t.1 + b))));
+            }
+            let b = self.stream.blazes.get_mut(&t).unwrap();
+            if luck < b.grass[k] * (1.0 - b.damp[k].max(soak)) {
+                b.ignite(k, soak);
+            }
+        }
+        // 烧完的写回去；还在烧的隔几秒写一次，远景跟着变黑
+        let turn = (self.ticks / 15) as i32;
+        let due = |t: &Tid, b: &Blaze| b.lit.is_empty() || (t.0 + t.1 * 3 + turn).rem_euclid(16) == 0;
+        for t in self.stream.blazes.iter().filter(|(t, b)| due(t, b)).map(|x| *x.0).collect::<Vec<_>>() {
+            let b = &self.stream.blazes[&t];
+            let done = b.lit.is_empty();
+            if !done || !b.fresh.is_empty() {
+                self.embers(t);
+            }
+            if done {
+                self.stream.blazes.remove(&t);
+            }
+        }
+    }
+}

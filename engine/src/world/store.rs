@@ -12,7 +12,7 @@ use crate::content::lang::{JointKind, Program};
 use crate::content::matter::MatId;
 use crate::world::field::*;
 use crate::world::sim::*;
-use crate::world::stream::Ghost;
+use crate::world::stream::{Ghost, Nap};
 use crate::world::terrain::Tid;
 use crate::world::weather::Sky;
 
@@ -50,6 +50,14 @@ impl Bin {
         let mut b = x.to_le_bytes();
         self.raw(&mut b);
         *x = f32::from_le_bytes(b);
+    }
+    pub fn d(&mut self, x: &mut f64) {
+        let mut b = x.to_le_bytes();
+        self.raw(&mut b);
+        *x = f64::from_le_bytes(b);
+        if !x.is_finite() {
+            (*x, self.bad) = (0.0, true);
+        }
     }
     pub fn n(&mut self, x: &mut usize) {
         let mut u = *x as u32;
@@ -133,14 +141,14 @@ pub(crate) fn freeze(s: &mut Sim, ids: &[usize]) -> Vec<u8> {
     group(&mut b, s, ids, &map);
     b.d
 }
-/// 把收起来的部件放回世界
-pub(crate) fn thaw(s: &mut Sim, blob: Vec<u8>) {
+/// 把收起来的部件放回世界，返回它们的编号
+pub(crate) fn thaw(s: &mut Sim, blob: Vec<u8>) -> Vec<usize> {
     let map = plain(&s.pg);
     let mut b = Bin::reader(blob);
-    group(&mut b, s, &[], &map);
+    group(&mut b, s, &[], &map)
 }
 
-fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], map: &Names) {
+fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], map: &Names) -> Vec<usize> {
     // 部件属于哪些物体
     let mut ents: Vec<usize> = vec![];
     for i in ids {
@@ -158,10 +166,10 @@ fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], map: &Names) {
             s.ents.push(Ent { name, title, ..Default::default() });
         }
     }
-    shapes(b, s, ids, &ents, map);
+    shapes(b, s, ids, &ents, map)
 }
 
-fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) {
+fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) -> Vec<usize> {
     let mut ids = ids.to_vec();
     let np = b.len(ids.len());
     let new: HashMap<usize, usize> = ids.iter().enumerate().map(|(k, i)| (*i, k)).collect();
@@ -203,7 +211,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
     };
     for i in ids {
         if b.bad {
-            return;
+            return made;
         }
         let mut bi = if b.write { hid[&s.parts[i].body] } else { 0 };
         b.n(&mut bi);
@@ -246,7 +254,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
             };
             let Some(h) = hs.get(bi) else {
                 b.bad = true;
-                return;
+                return made;
             };
             made.push(s.slot(blank(*h, geo, MatId(0))));
         }
@@ -350,14 +358,14 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
         }
         if js.iter().any(|j| j.a >= np || j.b >= np) {
             b.bad = true;
-            return;
+            return made;
         }
         for j in &mut js {
             (j.a, j.b) = (made[j.a], made[j.b]);
         }
         s.joints.extend(js);
     }
-
+    made
 }
 fn sky(b: &mut Bin, s: &mut Sim) {
     b.f(&mut s.hour);
@@ -389,9 +397,19 @@ fn ghost(b: &mut Bin, g: &mut Ghost) {
     b.raw(&mut k);
     (g.kind, g.soft) = (k[0].min(2), k[1] != 0);
 }
-/// 世界里所有和原样不同的东西
-pub fn world(b: &mut Bin, s: &mut Sim) {
+/// 世界里所有和原样不同的东西。clock 为假时读的是没记时间的存档（第三阶段），当作刚刚离开
+pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
     sky(b, s);
+    if clock {
+        b.d(&mut s.time);
+        let n = b.len(s.sky.spells.len());
+        s.sky.spells.resize(n, Default::default());
+        for r in &mut s.sky.spells {
+            b.d(&mut r.0);
+            b.d(&mut r.1);
+            b.f(&mut r.2);
+        }
+    }
     b.f(&mut s.field.soak);
     b.f(&mut s.field.rain);
     let (gone, mut naps, mut patches) = if b.write { s.snapshot() } else { Default::default() };
@@ -405,9 +423,13 @@ pub fn world(b: &mut Bin, s: &mut Sim) {
         *g = u64::from_le_bytes(x);
     }
     let n = b.len(naps.len());
-    naps.resize_with(n, || ((0, 0), vec![], vec![]));
-    for (t, blob, ghosts) in &mut naps {
+    naps.resize_with(n, || ((0, 0), Nap::default()));
+    for (t, Nap { blob, ghosts, at, hot }) in &mut naps {
         tid(b, t);
+        if clock {
+            b.d(at);
+            b.b(hot);
+        }
         let n = b.len(blob.len());
         blob.resize(n, 0);
         b.raw(blob);
@@ -417,9 +439,12 @@ pub fn world(b: &mut Bin, s: &mut Sim) {
     }
     let wide = 7 + s.field.liq.len();
     let n = b.len(patches.len());
-    patches.resize_with(n, || ((0, 0), vec![]));
-    for (t, p) in &mut patches {
+    patches.resize_with(n, || ((0, 0), 0.0, vec![]));
+    for (t, at, p) in &mut patches {
         tid(b, t);
+        if clock {
+            b.d(at);
+        }
         let n = b.len(p.len());
         p.resize_with(n, || (0, vec![0.0; wide]));
         for (k, v) in p {
@@ -470,7 +495,7 @@ pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
     b.f(&mut s.field.soak);
     b.f(&mut s.field.rain);
     if !b.bad {
-        s.restore(HashSet::new(), vec![], patches.into_iter().collect());
+        s.restore(HashSet::new(), vec![], patches.into_iter().map(|(t, p)| (t, 0.0, p)).collect());
         s.claim(100.0);
     }
 }

@@ -10,7 +10,9 @@ use crate::people::People;
 use crate::story::Story;
 use crate::wild::Wild;
 
-const MAGIC: u32 = 0x4c55_4c33;
+const MAGIC: u32 = 0x4c55_4c34;
+/// 第三阶段的格式：没有记下每个地方是什么时候离开的
+const UNTIMED: u32 = 0x4c55_4c33;
 /// 第二阶段只有一座岛时的格式，仍然能读
 const OLD: u32 = 0x4c55_4c32;
 
@@ -26,7 +28,8 @@ pub struct Player {
     pub tool: usize,
 }
 
-fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, old: bool) {
+fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, magic: u32) {
+    let old = magic == OLD;
     let pg = s.pg.clone();
     let map = store::names(b, &pg);
     b.v3(&mut pl.pos);
@@ -38,7 +41,7 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
     } else {
         // 存档之后材料表只能在后面添新的
         b.bad |= !map.same();
-        store::world(b, s);
+        store::world(b, s, magic == MAGIC);
     }
     if !b.write && !b.bad {
         s.arrive(pl.pos);
@@ -107,7 +110,7 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
 pub fn pack(s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player) -> Vec<u8> {
     let mut b = Bin::writer();
     b.u(&mut { MAGIC });
-    walk(&mut b, s, pp, wd, st, pl, false);
+    walk(&mut b, s, pp, wd, st, pl, MAGIC);
     b.u(&mut { MAGIC });
     let h = digest(&table(&b.d), &b.d);
     b.d.extend(h.to_le_bytes());
@@ -135,8 +138,8 @@ pub fn unpack(pg: Rc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Sto
     let mut b = Bin::reader(d);
     let mut m = 0;
     b.u(&mut m);
-    let old = m == OLD;
-    if m != MAGIC && !old {
+    let magic = m;
+    if ![MAGIC, UNTIMED, OLD].contains(&magic) {
         return Err("存档是旧版本或已损坏".into());
     }
     let mut s = Sim::vacant(pg, "island");
@@ -144,9 +147,9 @@ pub fn unpack(pg: Rc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Sto
     let mut wd = Wild::new(&s);
     let mut st = Story::new(false);
     let mut pl = Player { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, tool: 0 };
-    walk(&mut b, &mut s, &mut pp, &mut wd, &mut st, &mut pl, old);
+    walk(&mut b, &mut s, &mut pp, &mut wd, &mut st, &mut pl, magic);
     b.u(&mut m);
-    if b.bad || m != if old { OLD } else { MAGIC } {
+    if b.bad || m != magic {
         return Err("存档不完整".into());
     }
     s.field.wake_all();
