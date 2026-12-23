@@ -1,4 +1,4 @@
-//! 镜头：越肩跟随、避开遮挡、横走时转到身后，以及准星指着什么。
+//! 镜头：越肩跟随、滚轮调远近、避开遮挡、横走时转到身后，以及准星指着什么。
 use engine::base::math::*;
 use engine::world::sim::Sim;
 
@@ -11,23 +11,63 @@ pub struct Aim {
     pub n: Vec3,
     pub dist: f32,
 }
+/// 平常离人多远（米），滚轮能调的范围
+pub const ZOOM: f32 = 4.5;
+pub const ZOOMS: (f32, f32) = (2.5, 8.0);
+/// 用工具、拿东西、说话时靠到多近
+const NEAR: f32 = 2.7;
+/// 镜头绕着头顶上方一点转，人在画面偏下，准星从肩上过去。远近两种视角用同一个点，拉近时准星指着的地方不变
+const HEAD: f32 = 0.50;
+const LIFT: f32 = 0.45;
+const SIDE: f32 = 0.55;
+/// 不碰鼠标时视线放平到这个俯角
+pub const REST: f32 = -0.20;
+/// 自动跟随最快每秒转多少弧度（约 30 度）
+const TURN: f32 = 0.52;
+/// 墙突然挡住时，每秒最多收近多少米
+const PULL: f32 = 36.0;
+
+/// 从 a 往 b 靠，每秒靠近的快慢是 rate；一帧分成几帧算，结果一样
+fn ease(a: f32, b: f32, rate: f32, dt: f32) -> f32 {
+    b + (a - b) * (-rate * dt).exp()
+}
+/// 跟着一个匀速走的目标时落在后面多少。lag 是上一帧落后的量，step 是目标这一帧走的路。
+/// 按匀速运动精确求解，所以帧时间忽长忽短时，人在画面里也不会前后晃
+fn trail_by(lag: f32, step: f32, rate: f32, dt: f32) -> f32 {
+    let steady = step / dt / rate;
+    steady + (lag - steady) * (-rate * dt).exp()
+}
+
 pub struct Camera {
     pub at: Vec3,
     /// 越肩视角；关掉就是第一人称
     pub third: bool,
+    /// 玩家用滚轮选的远近
+    pub zoom: f32,
+    /// 不碰鼠标时要不要自己转到身后
+    pub auto: bool,
     /// 离角色的当前距离
     pub boom: f32,
-    /// 往肩膀旁边让开多少
+    /// 平滑过的 zoom
+    dist: f32,
+    /// 靠近到几成：0 是平常的远近，1 是用工具时的近景
+    near: f32,
+    /// 往肩膀旁边和头顶上方让开多少
     side: f32,
+    lift: f32,
     /// 平滑过的角色高度，上台阶时不颠
     pub pivot: f32,
     pub fov: f32,
-    /// 多久没动鼠标了
+    /// 多久没动鼠标、没用工具了
     looked: f32,
+    idle: f32,
+    /// 身后空出来多久了，免得一根根柱子扫过时来回伸缩
+    open: f32,
     /// 自动跟随的转速
     drift: f32,
-    /// 镜头跟着的水平位置，比人慢一点点，跑起来能看出人在往前冲
-    base: Vec2,
+    /// 上一帧人在哪，和镜头落在后面多少
+    last: Vec3,
+    lag: Vec2,
     /// 开场绕着主角看一圈，走到几成；到 1 就结束
     intro: f32,
     /// 开场时画面用的位置和方向。准星和玩法仍按平时的镜头算
@@ -35,7 +75,27 @@ pub struct Camera {
 }
 impl Camera {
     pub fn new(third: bool) -> Camera {
-        Camera { at: Vec3::ZERO, third, boom: 3.0, side: 0.55, pivot: 0.0, fov: 60.0, looked: 0.0, drift: 0.0, base: Vec2::ZERO, intro: 1.0, shot: None }
+        Camera {
+            at: Vec3::ZERO,
+            third,
+            zoom: ZOOM,
+            auto: true,
+            boom: ZOOM,
+            dist: ZOOM,
+            near: 0.0,
+            side: SIDE,
+            lift: LIFT,
+            pivot: 0.0,
+            fov: 60.0,
+            looked: 0.0,
+            idle: 9.0,
+            open: 9.0,
+            drift: 0.0,
+            last: Vec3::ZERO,
+            lag: Vec2::ZERO,
+            intro: 1.0,
+            shot: None,
+        }
     }
     /// 开始或取消开场镜头
     pub fn open(&mut self, on: bool) {
@@ -43,68 +103,89 @@ impl Camera {
         self.shot = None;
     }
     /// 横着走时镜头慢慢转过去跟在身后；手动转镜头、拿东西、用工具时不插手
-    pub fn trail(&mut self, me: &mut Player, i: &Input, dt: f32) {
+    pub fn trail(&mut self, me: &mut Player, sim: &Sim, i: &Input, dt: f32) {
         self.looked = if i.look.length() > 1e-4 { 0.0 } else { self.looked + dt };
         // 开场镜头约五秒；玩家一动手就赶紧收回来
         let hurry = i.look.length() > 1e-4 || i.fwd != 0.0 || i.side != 0.0 || i.jump || i.lmb || i.take;
         self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.0 }).min(1.0);
-        let busy = !self.third || me.held.is_some() || me.using > 0.0 || self.looked < 0.4;
-        let v = (me.pace / 3.9).min(1.3);
-        let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * 1.6 };
-        self.drift += (to - self.drift) * (1.0 - (-dt * if busy { 14.0 } else { 4.0 }).exp());
-        me.yaw += self.drift * dt;
-        // 看天看地走了一阵又没碰鼠标：慢慢放平，好看见路
-        let flat = me.pitch.clamp(-0.34, 0.12);
+        let busy = !self.third || !self.auto || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
+        let v = (me.pace / 6.0).clamp(0.0, 1.0);
+        let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * TURN };
+        // 起得慢，收得快
+        let rate = if busy { 14.0 } else if to.abs() > self.drift.abs() { 1.6 } else { 7.0 };
+        let was = self.drift;
+        self.drift = ease(was, to, rate, dt);
+        me.yaw += (was + self.drift) * 0.5 * dt;
+        // 看天看地走了一阵又没碰鼠标：慢慢放平，好看见路。下坡时多往下看一点，上坡时往上
         if !busy && self.looked > 1.5 && me.grounded && me.pace > 1.5 {
-            me.pitch += (flat - me.pitch) * (1.0 - (-dt * 1.2).exp());
+            let f = vec2(me.vel.x, me.vel.z).normalize_or_zero() * 4.0;
+            let slope = (sim.field.ground(me.pos.x + f.x, me.pos.z + f.y) - sim.field.ground(me.pos.x, me.pos.z)) / 4.0;
+            let rest = (REST + slope * 0.4 * i.fwd.max(0.0)).clamp(-0.45, 0.0);
+            let flat = me.pitch.clamp(rest - 0.12, rest + 0.16);
+            me.pitch = ease(me.pitch, flat, 1.0, dt);
         }
     }
-    /// 越肩镜头：跟着角色，被墙挡住时立刻收近，之后慢慢拉远
+    /// 越肩镜头：跟着角色，被墙挡住时收近，之后慢慢拉远。dt 为 0 时一步到位
     pub fn follow(&mut self, me: &Player, sim: &Sim, talk: bool, dt: f32) {
-        // 上台阶时镜头高度平滑过渡
-        let gap = me.pos.y - self.pivot;
-        self.pivot = if gap.abs() > 1.2 || dt == 0.0 { me.pos.y } else { self.pivot + gap * (1.0 - (-14.0 * dt).exp()) };
-        let close = me.held.is_some() || me.using > 0.0;
-        // 拿着东西或用工具时跟紧，瞄得准
-        let now = vec2(me.pos.x, me.pos.z);
-        let lag = now - self.base;
-        self.base = if dt == 0.0 || lag.length() > 3.0 || !self.third {
-            now
+        let step = me.pos - self.last;
+        self.last = me.pos;
+        let snap = dt <= 0.0 || step.length() > 3.0;
+        self.idle = if me.held.is_some() || me.using > 0.0 { 0.0 } else { self.idle + dt };
+        // 停手一会儿再退回去，连着敲几下锤子时镜头不来回动
+        let close = if self.idle < 0.9 || talk { 1.0 } else { 0.0 };
+        if snap {
+            (self.pivot, self.lag, self.near, self.dist) = (me.pos.y, Vec2::ZERO, close, self.zoom);
         } else {
-            now - (lag * (-dt * if close { 30.0 } else { 11.0 }).exp()).clamp_length_max(0.6)
-        };
+            self.near = ease(self.near, close, 6.0, dt);
+            self.dist = ease(self.dist, self.zoom, 9.0, dt);
+            // 上台阶时高度平滑过渡；用工具时跟紧，瞄得准
+            let gap = trail_by(me.pos.y - step.y - self.pivot, step.y, 14.0, dt);
+            self.pivot = me.pos.y - gap.clamp(-1.2, 1.2);
+            let k = 12.0 + 20.0 * self.near;
+            self.lag = vec2(trail_by(self.lag.x, step.x, k, dt), trail_by(self.lag.y, step.z, k, dt)).clamp_length_max(0.9);
+        }
         if !self.third {
             self.at = me.eye();
             self.shot = None;
             return;
         }
         let (d, r) = (me.dir(), me.right());
-        let head = vec3(self.base.x, self.pivot + 0.50, self.base.y);
-        let want = if close || talk { 2.6 } else { 3.3 };
-        // 说话时镜头再往旁边让，免得挡住对方
-        let out = if talk { 1.0 } else { 0.55 };
-        self.side += ((Camera::clear(sim, head, r, out + 0.25) - 0.25).clamp(0.0, out) - self.side) * if dt == 0.0 { 1.0 } else { 1.0 - (-dt * 7.0).exp() };
-        let side = self.side;
-        let o = head + r * side + Vec3::Y * 0.10;
-        let u = r.cross(d);
-        let (mut l, mut thin): (f32, bool) = (want, true);
-        for (x, y) in [(0.0, 0.0), (0.2, 0.0), (-0.2, 0.0), (0.0, 0.2), (0.0, -0.2)] {
-            let (far, slim) = Camera::sight(sim, o, (-d * want + r * x + u * y).normalize(), want + 0.2);
-            l = l.min(far - 0.2);
-            thin &= slim;
+        let head = vec3(me.pos.x - self.lag.x, self.pivot + HEAD, me.pos.z - self.lag.y);
+        // 说话时镜头再往旁边让，免得挡住对方；旁边有墙、头上有梁就少让一点
+        let out = if talk { 1.0 } else { SIDE };
+        let side = (Camera::clear(sim, head, r, out + 0.25) - 0.25).clamp(0.0, out);
+        self.side = if snap { side } else { ease(self.side, side, 7.0, dt) };
+        let o = head + r * self.side;
+        let lift = (Camera::clear(sim, o, Vec3::Y, LIFT + 0.25) - 0.25).clamp(0.0, LIFT);
+        self.lift = if snap { lift } else { ease(self.lift, lift, 7.0, dt) };
+        let o = o + Vec3::Y * self.lift;
+        // 低头看时退远，看得见四周；抬头看时贴近，不钻进地里
+        let (down, up) = (((-me.pitch - 0.3) / 0.9).clamp(0.0, 1.0), (me.pitch / 0.8).clamp(0.0, 1.0));
+        let far = self.dist * (1.0 + 0.30 * down - 0.45 * up);
+        let want = far + (NEAR.min(self.dist) * (1.0 - 0.25 * up) - far) * self.near;
+        let (hard, soft) = Camera::room(sim, o, d, r, want);
+        let to = hard.min(soft);
+        if snap {
+            self.boom = to;
+        } else if to < self.boom {
+            self.open = 0.0;
+            // 看着快被挡住时先慢慢收，真挡住了就赶紧收，都不在一帧里跳过去
+            let slow = ease(self.boom, to, if self.near > 0.5 { 7.0 } else { 9.0 }, dt);
+            self.boom = slow.min(hard.max(self.boom - PULL * dt));
+        } else {
+            self.open += dt;
+            if self.open > 0.25 {
+                self.boom = ease(self.boom, to, 3.5, dt);
+            }
         }
-        let l = l.max(0.15);
-        // 墙挡住时必须立刻收近，免得看穿；树干扫过时快速滑近，不跳
-        let rate = if l > self.boom { 4.0 } else { 16.0 };
-        self.boom = if l < self.boom && !thin || dt == 0.0 { l } else { self.boom + (l - self.boom) * (1.0 - (-dt * rate).exp()) };
         self.at = o - d * self.boom;
-        self.at.y = self.at.y.max(sim.field.ground(self.at.x, self.at.z) + 0.15);
+        self.at.y = self.at.y.max(sim.field.ground(self.at.x, self.at.z) + 0.25);
         self.shot = (self.intro < 1.0).then(|| {
             // 从脸前绕到背后，最后正好接上平时的镜头
             let k = self.intro * self.intro * (3.0 - 2.0 * self.intro);
             let turn = Quat::from_rotation_y((1.0 - k) * 2.7);
             let v = turn * d;
-            let c = head + turn * r * side * k + Vec3::Y * (0.10 * k - 0.15 * (1.0 - k));
+            let c = head + turn * r * self.side * k + Vec3::Y * (self.lift * k - 0.15 * (1.0 - k));
             let l = self.boom + (2.3 - self.boom) * (1.0 - k);
             let l = (Camera::clear(sim, c, -v, l + 0.2) - 0.2).max(0.3).min(l);
             let mut eye = c - v * l;
@@ -112,20 +193,44 @@ impl Camera {
             (eye, v)
         });
     }
+    /// 身后有多少地方：前一个数是墙和地面，不能穿过去；后一个数是最好收到哪里，
+    /// 包括树干、大片树叶，以及再转一点或再走几步就会碰到的墙
+    fn room(sim: &Sim, o: Vec3, d: Vec3, r: Vec3, want: f32) -> (f32, f32) {
+        let u = r.cross(d);
+        let (mut hard, mut soft) = (want, want);
+        for (x, y) in [(0.0, 0.0), (0.2, 0.0), (-0.2, 0.0), (0.0, 0.2), (0.0, -0.2)] {
+            let (l, thin) = Camera::sight(sim, o, (-d * want + r * x + u * y).normalize(), want + 0.2, true);
+            let l = (l - 0.2).max(0.15);
+            if thin {
+                soft = soft.min(l);
+            } else {
+                hard = hard.min(l);
+            }
+        }
+        // 往两旁和上下探一探，偏得越多越不着急
+        for (x, y) in [(0.15, 0.0), (-0.15, 0.0), (0.35, 0.0), (-0.35, 0.0), (0.6, 0.0), (-0.6, 0.0), (0.0, 0.2), (0.0, -0.2)] {
+            let (l, thin) = Camera::sight(sim, o, (-d + r * x + u * y).normalize(), want + 0.2, false);
+            if !thin {
+                soft = soft.min((l - 0.2).max(0.15) + want * (f32::abs(x) + f32::abs(y) * 2.0) * 1.4);
+            }
+        }
+        (hard, soft)
+    }
     /// 镜头能否穿过去：叶子和能踢开的小东西不挡镜头
     fn clear(sim: &Sim, o: Vec3, d: Vec3, max: f32) -> f32 {
-        Camera::sight(sim, o, d, max).0
+        Camera::sight(sim, o, d, max, false).0
     }
-    /// 同上，另外说明挡住的是不是树干、柱子这类细东西
-    fn sight(sim: &Sim, o: Vec3, d: Vec3, max: f32) -> (f32, bool) {
+    /// 同上，另外说明挡住的是不是树干、柱子这类细东西。leaf：大片的树叶也算挡住，和细东西一样对待
+    fn sight(sim: &Sim, o: Vec3, d: Vec3, max: f32, leaf: bool) -> (f32, bool) {
         let mut s = 0.0;
         for _ in 0..4 {
             let Some((p, at, _)) = sim.ray(o + d * s, d, max - s) else { return (max, true) };
             let l = at.distance(o);
-            let skip = p.is_some_and(|i| {
-                sim.lib().get(sim.parts[i].mat).soft || !sim.is_fixed(i) && sim.body_mass(i) < 20.0
-            });
-            if !skip {
+            let soft = p.is_some_and(|i| sim.lib().get(sim.parts[i].mat).soft);
+            if leaf && soft && p.is_some_and(|i| sim.is_fixed(i) && sim.parts[i].size.min_element() > 0.7) {
+                return (l, true);
+            }
+            if !soft && !p.is_some_and(|i| !sim.is_fixed(i) && sim.body_mass(i) < 20.0) {
                 return (l, sim.slim(o + d * s, d, max - s));
             }
             s = l + 0.05;

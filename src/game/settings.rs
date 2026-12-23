@@ -2,6 +2,7 @@
 use engine::view::audio::Volume;
 use engine::view::render::Ui;
 
+use super::camera::{ZOOM, ZOOMS};
 use super::{Game, Input};
 
 /// 画质各档的名字，顺序和 main.rs 里的倍率一致
@@ -51,10 +52,18 @@ pub struct Settings {
     /// QUALITY 里的第几档
     pub quality: usize,
     pub ease: Ease,
+    /// 镜头离人多远（米），游戏里用滚轮调
+    pub zoom: f32,
+    /// 横着走时镜头自己转到身后
+    pub follow: bool,
+    /// 鼠标往上推是往下看
+    pub invert: bool,
+    /// 按一下 Shift 就一直跑，不用按住
+    pub toggle_run: bool,
 }
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal }
+        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false }
     }
 }
 impl Settings {
@@ -69,13 +78,28 @@ impl Settings {
                 "mouse" => s.sense = v.clamp(SENSE.0, SENSE.1),
                 "quality" => s.quality = (v.max(0.0) as usize).min(QUALITY.len() - 1),
                 "ease" => s.ease = Ease::ALL[(v.max(0.0) as usize).min(2)],
+                "zoom" => s.zoom = v.clamp(ZOOMS.0, ZOOMS.1),
+                "follow" => s.follow = v > 0.5,
+                "invert" => s.invert = v > 0.5,
+                "toggle_run" => s.toggle_run = v > 0.5,
                 _ => {}
             }
         }
         s
     }
     fn write(&self) -> String {
-        format!("music = {}\nsound = {}\nmouse = {}\nquality = {}\nease = {}\n", self.music, self.sound, self.sense, self.quality, self.ease as usize)
+        let rows = [
+            ("music", self.music),
+            ("sound", self.sound),
+            ("mouse", self.sense),
+            ("quality", self.quality as f32),
+            ("ease", self.ease as usize as f32),
+            ("zoom", self.zoom),
+            ("follow", self.follow as u8 as f32),
+            ("invert", self.invert as u8 as f32),
+            ("toggle_run", self.toggle_run as u8 as f32),
+        ];
+        rows.map(|(k, v)| format!("{k} = {v}\n")).concat()
     }
 }
 /// 灵敏度的范围
@@ -119,6 +143,7 @@ impl Game {
         self.audio.volume(Volume { all: 1.0, music: self.settings.music, sound: self.settings.sound });
         let e = self.settings.ease;
         self.me.tire = e.tire();
+        (self.cam.zoom, self.cam.auto) = (self.settings.zoom, self.settings.follow);
         (self.wild.reach, self.wild.dread) = e.wolves();
     }
     /// 加减键调灵敏度
@@ -139,7 +164,7 @@ impl Game {
         const FAINT: [f32; 4] = [1.0, 1.0, 1.0, 0.14];
         let m = input.mouse / u.scale;
         let over = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
-        let (bw, bh) = (640.0, 470.0);
+        let (bw, bh) = (640.0, 620.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
         u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.02, 0.03, 0.05, 0.45]);
         u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.92]);
@@ -191,6 +216,31 @@ impl Game {
                     if r == 0 { new.quality = k } else { new.ease = Ease::ALL[k] }
                 }
             }
+        }
+        // ── 开和关 ──
+        let rows = [
+            ("镜头跟随", ["自动", "关闭"], !new.follow, "横着走时镜头慢慢转到身后"),
+            ("上下转头", ["正常", "反转"], new.invert, "反转后鼠标往上推是往下看"),
+            ("奔跑", ["按住", "切换"], new.toggle_run, "切换：按一下 Shift 一直跑，停步为止"),
+        ];
+        for (r, (name, list, second, about)) in rows.into_iter().enumerate() {
+            let ry = y + 394.0 + r as f32 * 46.0;
+            u.label(x + 32.0, ry + 8.0, 18.0, INK, name);
+            for (k, t) in list.into_iter().enumerate() {
+                let bx = cx + k as f32 * 78.0;
+                let (now, hot) = ((k == 1) == second, over(bx, ry, 72.0, 36.0));
+                u.rect(bx, ry, 72.0, 36.0, 8.0, if now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { FAINT });
+                let tw = u.width(t, 17.0);
+                u.label(bx + (72.0 - tw) / 2.0, ry + 8.0, 17.0, if now { DARK } else { INK }, t);
+                if hot && input.lmb_down {
+                    match r {
+                        0 => new.follow = k == 0,
+                        1 => new.invert = k == 1,
+                        _ => new.toggle_run = k == 1,
+                    }
+                }
+            }
+            u.label(cx + 168.0, ry + 10.0, 14.0, [0.78, 0.78, 0.75, 1.0], about);
         }
         for (k, l) in super::hud::wrap(u, new.ease.about(), 15.0, 412.0).iter().enumerate() {
             u.label(cx, y + 340.0 + k as f32 * 22.0, 15.0, [0.78, 0.78, 0.75, 1.0], l);

@@ -13,6 +13,10 @@ use crate::people::People;
 use crate::story::GLIDE;
 
 const EYE: f32 = 0.72;
+/// 走、跑和跑开以后再加的速度（米每秒）
+const WALK: f32 = 4.2;
+const RUN: f32 = 7.0;
+const SPRINT: f32 = 1.4;
 
 pub(crate) struct Held {
     pub part: usize,
@@ -24,6 +28,8 @@ pub(crate) struct Held {
     pub bulk: Option<Vec2>,
     /// 被卡住多久了
     pub stuck: f32,
+    /// 拿起来多久了：刚拿起时慢慢收到手边，坛子不会一拽就碎
+    pub age: f32,
 }
 pub struct Player {
     pub pos: Vec3,
@@ -35,6 +41,10 @@ pub struct Player {
     pub swim: bool,
     /// 实际走动的水平速度，被墙挡住时小于 vel
     pub pace: f32,
+    /// 一直往前跑了多久，越跑越快，1 为最快
+    stride: f32,
+    /// 身体比脚下高出多少：上台阶那一下平滑过去，腾空时不管
+    bob: f32,
     coyote: f32,
     jump: f32,
     /// 体力，1 为满。攀爬时消耗，站稳后恢复
@@ -69,11 +79,13 @@ impl Player {
         Player {
             pos,
             yaw: 0.0,
-            pitch: -0.04,
+            pitch: super::camera::REST,
             vel: Vec3::ZERO,
             grounded: false,
             swim: false,
             pace: 0.0,
+            stride: 0.0,
+            bob: 0.0,
             coyote: 0.0,
             jump: 0.0,
             breath: 1.0,
@@ -158,10 +170,15 @@ impl Player {
         } else if self.grounded || swim {
             self.breath = (self.breath + dt / 2.5).min(1.0);
         }
-        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { 6.4 } else { 3.9 } * (1.0 - (deep * 0.4).clamp(0.0, 0.4));
+        // 站稳了一直跑，两三秒后放开步子；停下、拐急弯就从头来
+        let steady = i.run && want.length() > 0.5 && self.pace > RUN * 0.8 && want.dot(self.vel) > 0.0;
+        if self.grounded || !steady {
+            self.stride = (self.stride + if steady { dt / 2.5 } else { -dt * 3.0 }).clamp(0.0, 1.0);
+        }
+        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4));
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
-        let k = if !self.grounded && !swim { 3.0 } else if want.length() > 0.1 { 11.0 } else { 16.0 };
+        let k = if !self.grounded && !swim { if want.length() > 0.1 { 4.5 } else { 1.5 } } else if want.length() > 0.1 { 11.0 } else { 16.0 };
         let k = 1.0 - (-dt * k).exp();
         // 刚离开边缘还能跳；落地前一瞬按跳也算数
         self.coyote = if self.grounded { 0.12 } else { self.coyote - dt };
@@ -239,7 +256,8 @@ impl Player {
                 continue;
             }
             let to = vec3(n.x, 0.0, n.z).normalize_or_zero();
-            let gap = self.vel.dot(to) * 0.9 - b.linvel().dot(to);
+            // 跑得再快，碰到东西也只按小跑的劲推，坛子罐子不会一撞就碎
+            let gap = self.vel.dot(to).min(5.0) * 0.9 - b.linvel().dot(to);
             if gap > 0.0 {
                 let mut at = self.pos + to * 0.3;
                 at.y = at.y.min(b.center_of_mass().y - 0.15);
@@ -251,6 +269,10 @@ impl Player {
         }
         let landed = mv.grounded && !self.grounded && self.vel.y < -4.0;
         self.pos += mv.translation;
+        // 一步迈上台阶时身体慢慢跟上去；走斜坡和腾空时身体就在脚上面
+        let (up, along) = (mv.translation.y, vec2(mv.translation.x, mv.translation.z).length());
+        let stair = self.grounded && mv.grounded && up.abs() > along * 1.2 + 0.02;
+        self.bob = ((self.bob - if stair { up } else { 0.0 }) * (-14.0 * dt).exp()).clamp(-0.3, 0.3);
         let real = vec2(mv.translation.x, mv.translation.z).length() / dt.max(1e-4);
         self.pace += (real - self.pace) * (1.0 - (-14.0 * dt).exp());
         self.grounded = mv.grounded;
@@ -272,14 +294,14 @@ impl Player {
         }
         landed
     }
-    /// 交给身体动画的姿态。pivot 是镜头平滑过的高度，target 是准星指着的点
-    pub fn act(&self, sim: &Sim, pivot: f32, target: Vec3) -> Act {
+    /// 交给身体动画的姿态。target 是准星指着的点
+    pub fn act(&self, sim: &Sim, target: Vec3) -> Act {
         let held = self.held.as_ref().map(|h| sim.pose(h.part).transform_point(h.local));
         // 顶着墙时腿只小步挪，身体仍然转向要去的方向
         let v = vec2(self.vel.x, self.vel.z).length();
         let slip = if v > 0.7 && self.pace < v * 0.75 { (self.pace / v).max(0.7 / v) } else { 1.0 };
         Act {
-            feet: vec3(self.pos.x, pivot.clamp(self.pos.y - 0.3, self.pos.y + 0.3) - 0.87, self.pos.z),
+            feet: vec3(self.pos.x, self.pos.y + self.bob - 0.87, self.pos.z),
             vel: self.vel * vec3(slip, 1.0, slip),
             grounded: self.coyote > 0.04,
             swim: self.swim,
