@@ -477,6 +477,20 @@ mod tests {
         assert!(metal.0 > wood.0 * 3.0 && metal.0 > stone.0 * 3.0 && wood.0 > stone.0);
         assert!(glass.1 > stone.1 * 1.3 && stone.1 > wood.1 && brick.1 > wood.1 && [stone.1, metal.1, glass.1, brick.1].iter().all(|b| *b > soft.1 * 1.3));
     }
+    /// 电是低低的嗡嗡声，沾水的热东西是高高的滋滋声；都没有就安静
+    #[test]
+    fn buzz_is_low_and_fizz_is_high() {
+        let one = |buzz: f32, fizz: f32| {
+            let a = Audio::new(false);
+            a.around(Ambient { buzz: Src { gain: buzz, pan: 0.0 }, fizz: Src { gain: fizz, pan: 0.0 }, ..Default::default() });
+            let v = hear(&a, 2.0).split_off(48000);
+            (loud(&v), v.windows(2).filter(|w| w[0] * w[1] < 0.0).count() as f32 / 2.0)
+        };
+        let ((none, _), (hum, low), (sizzle, high)) = (one(0.0, 0.0), one(1.0, 0.0), one(0.0, 1.0));
+        println!("安静 {none:.5}，嗡嗡 {hum:.4} 音高 {low:.0}，滋滋 {sizzle:.4} 音高 {high:.0}");
+        assert!(none < 1e-4 && (0.01..0.2).contains(&hum) && (0.005..0.2).contains(&sizzle));
+        assert!(low < 900.0 && high > 3000.0);
+    }
     /// 换曲时声音不断开、不跳变
     #[test]
     fn tunes_hand_over() {

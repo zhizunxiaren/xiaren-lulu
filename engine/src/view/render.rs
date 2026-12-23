@@ -2,7 +2,7 @@
 //! 每帧直接读取模拟状态：温度决定发光，含水决定深浅，烧焦程度决定颜色。
 //!
 //! 这里是对外的类型和一帧的主线，每一步在各自的文件里：
-//! `setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`mesh` 网格，
+//! `setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`soft` 绳子和布，`mesh` 网格，
 //! `passes` 各个画面通道，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
 use std::collections::HashMap;
 use std::ops::Range;
@@ -17,8 +17,9 @@ use crate::world::field::{B, CELL, N, NB};
 use crate::content::geom::{Hull, Shape};
 use crate::base::math::*;
 use crate::base::meter::{time, Meter};
-use crate::content::matter::Phase;
-use crate::world::sim::Sim;
+use crate::content::matter::{Material, Phase};
+use crate::world::sim::{Part, Sim};
+use crate::world::soft::{Sheet, Strand};
 mod cache;
 mod clock;
 mod land;
@@ -29,6 +30,7 @@ mod passes;
 mod setup;
 mod shot;
 mod sky;
+mod soft;
 mod ui;
 
 use cache::Cache;
@@ -50,6 +52,8 @@ const MAX_INST: usize = 20000;
 const MAX_FX: usize = 5000;
 const MAX_UI: usize = 30000;
 const HULL_VERTS: usize = 1 << 18;
+/// 软布的顶点接在碎块后面，每帧重写
+const SOFT_VERTS: usize = 1 << 16;
 const BLOOM: usize = 5;
 /// 远裁剪面，和着色器里的 eye() 一致
 const FAR: f32 = 2600.0;
@@ -85,9 +89,19 @@ pub struct Light {
     pub r: f32,
     pub c: Vec3,
 }
-/// 盒子、圆柱、球，再加两种粗一些的球：在画面里小的时候用，看不出差别
-const SHAPES: usize = 5;
+/// 盒子、圆柱、球，再加两种粗一些的球：在画面里小的时候用，看不出差别。最后是边数少的细圆柱，画绳子用
+const SHAPES: usize = 6;
+const CORD: usize = 5;
 type Shapes = [Range<u32>; SHAPES];
+/// 通着电的样子，加在外观编号上：LIVE 是会电人的，爬满电弧；FLOW 是电池那样的弱电，只有一道道微光流过
+pub const LIVE: u32 = 256;
+const FLOW: u32 = 512;
+/// 电池每次续 0.6 秒，剩得比这多的就是法杖和雷电
+pub const WEAK: f32 = 0.6;
+/// 外观编号上再捎上被酸蚀了几成（0..1）和还剩几秒电，着色器里拆开
+pub fn mark(look: u32, etch: f32, power: f32) -> u32 {
+    look | ((etch.clamp(0.0, 1.0) * 7.0).ceil() as u32) << 5 | if power > WEAK { LIVE } else if power > 0.0 { FLOW } else { 0 }
+}
 /// 不属于模拟的附加物体（手里的工具）
 #[derive(Clone)]
 pub struct Extra {
@@ -99,6 +113,9 @@ pub struct Extra {
     pub look: u32,
     pub glow: f32,
     pub t: f32,
+    /// 湿了几成、烧焦几成
+    pub wet: f32,
+    pub char: f32,
     /// 圆柱上端相对下端的粗细
     pub taper: f32,
 }
@@ -156,6 +173,9 @@ pub struct Renderer {
     target: Option<Target>,
     pub ui: Ui,
     pub extra: Vec<Extra>,
+    /// 不属于模拟的绳子和布
+    pub strands: Vec<Strand>,
+    pub sheets: Vec<Sheet>,
     /// 这个人要看得见：镜头和人之间的部件只留影子，不画出来
     pub reveal: Option<Vec3>,
     pub scale: f32,
