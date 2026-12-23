@@ -46,7 +46,7 @@ pub struct Player {
     pub pace: f32,
     /// 一直往前跑了多久，越跑越快，1 为最快
     stride: f32,
-    /// 掉头起刹时的速度，没在刹步是 0
+    /// 掉头起刹时的速度，没在刹步是 0，前面没地面、这次不滑是 -1
     brake: f32,
     /// 上次跑得快是多久以前：松开前进再按后退，中间隔一两帧也算掉头
     rush: f32,
@@ -202,7 +202,8 @@ impl Player {
         if !hold || want.dot(run) > 0.0 {
             self.brake = 0.0;
         } else if self.brake == 0.0 && back && self.rush < 0.1 && speed > 2.0 {
-            self.brake = speed;
+            // 滑出去会踩空就记成负数，这次掉头从头到尾都不滑
+            self.brake = if self.firm(sim, run / speed, speed * speed / (2.0 * BRAKE)) { speed } else { -1.0 };
         }
         let stop = if self.brake > 0.0 { (speed / BRAKE).min(dt) } else { 0.0 };
         let slow = run * (1.0 - BRAKE * stop / speed.max(1e-3));
@@ -211,7 +212,7 @@ impl Player {
         let (rest, k) = if stop > 0.0 { (dt - stop, 1.0 - (-(dt - stop) * rate).exp()) } else { (dt, k) };
         let go = slow + (want * sp - slow) * k;
         (self.vel.x, self.vel.z) = (go.x, go.z);
-        if stop < dt {
+        if stop < dt && self.brake > 0.0 {
             self.brake = 0.0;
         }
         // 这一帧实际走过的路按速度变化的过程算，不按最后的速度算，所以每秒多少帧走出来都一样
@@ -327,6 +328,24 @@ impl Player {
             self.grounded = true;
         }
         landed
+    }
+    /// 沿 d 滑出 far 米，一路上脚下都有地面，也不是深水。崖边、板头、屋顶边掉头不能滑
+    fn firm(&self, sim: &Sim, d: Vec3, far: f32) -> bool {
+        let feet = self.pos.y - 0.87;
+        let mut y = feet;
+        let n = ((far + 0.25) / 0.12).ceil();
+        (1..=n as usize).all(|k| {
+            // 板子之间的细缝不算空
+            [0.0, 0.07, -0.07].iter().any(|o| {
+                let go = (far + 0.25) * k as f32 / n + o;
+                let p = self.pos + d * go;
+                let Some((_, at, _)) = sim.ray(vec3(p.x, y + 0.45, p.z), Vec3::NEG_Y, 0.85) else { return false };
+                let wet = sim.field.level(p.x, p.z).map_or(0.0, |l| l.0 - at.y);
+                y = at.y;
+                // 缓坡和台阶可以，陡坡不行
+                wet < 0.6 && feet - at.y < 0.1 + 0.45 * go
+            })
+        })
     }
     /// 交给身体动画的姿态。target 是准星指着的点
     pub fn act(&self, sim: &Sim, target: Vec3) -> Act {

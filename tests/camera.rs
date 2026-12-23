@@ -326,3 +326,52 @@ fn skids_only_when_it_should() {
         assert!(what != "跳" || g.me.vel.y > 3.0, "刹步时跳不起来");
     }
 }
+
+/// 崖边、板头、水边：滑出去没有地面就不滑，立刻反向，和没有刹步时一样近
+#[test]
+fn no_skid_over_an_edge() {
+    // 没有刹步时，从速度 v 反向加速到 u，沿原方向最多冲出多远
+    let least = |v: f32, u: f32| {
+        let t = (1.0 + v / u).ln() / 11.0;
+        (v + u) * (1.0 - (-11.0 * t).exp()) / 11.0 - u * t
+    };
+    let mut g = island("edge");
+    // 起点、跑的方向、到边有多远。栈桥和断桥都由木板拼成，中间有缝
+    let turn = 78f32.to_radians();
+    let (px, pz) = (turn.cos(), -turn.sin());
+    let pier = if g.sim.ground(-26.0 + px * 7.0, 25.5 + pz * 7.0) < g.sim.ground(-26.0 - px * 7.0, 25.5 - pz * 7.0) { 1.0 } else { -1.0 };
+    let spots = [
+        ("断桥头", vec3(0.0, 0.0, 44.8), vec3(0.0, 0.0, -1.0), 44.8 - 39.2),
+        ("栈桥头", vec3(-26.0 - px * pier * 1.2, 0.0, 25.5 - pz * pier * 1.2), vec3(px, 0.0, pz) * pier, if pier > 0.0 { 6.12 } else { 6.0 }),
+        ("石崖边", vec3(-35.0, 0.0, -21.8), vec3(0.0, 0.0, 1.0), 6.3),
+    ];
+    for (name, at, d, long) in spots {
+        for (left, slides) in [(1.4, true), (0.6, false), (0.4, false)] {
+            put(&mut g, at.x, -at.z, 0.0, -11.0);
+            g.me.yaw = (-d.x).atan2(-d.z);
+            // 从高处落到桥面上
+            let deck = g.sim.ray(at.with_y(g.sim.ground(at.x, at.z) + 6.0), Vec3::NEG_Y, 9.0).unwrap().1.y;
+            g.me.pos = at.with_y(deck + 0.95);
+            run(&mut g, 0.4, &go(0.0, 0.0, false), HZ, |_| {});
+            let gone = |g: &Game| (g.me.pos - at).dot(d);
+            for _ in 0..180 {
+                if gone(&g) > long - left - 0.12 {
+                    break;
+                }
+                run(&mut g, HZ, &go(1.0, 0.0, true), HZ, |_| {});
+            }
+            let (from, v, floor) = (gone(&g), flat(g.me.vel), g.me.pos.y);
+            assert!(v > 6.5 && g.me.grounded, "{name}：没跑起来 {v}，走了 {from}");
+            let (mut far, mut braked, mut low) = (0.0f32, false, floor);
+            run(&mut g, 0.4, &go(-1.0, 0.0, true), HZ, |g| {
+                far = far.max(gone(g) - from);
+                low = low.min(g.me.pos.y);
+                braked |= g.me.act(&g.sim, Vec3::ZERO).brake.is_some();
+            });
+            println!("{name} 离边 {:.2} 米，速度 {v:.1}：冲出 {far:.2}，不刹步时 {:.2}，低了 {:.2}", long - from, least(v, 7.0), floor - low);
+            assert_eq!(braked, slides, "{name}：离边 {left} 米");
+            assert!(slides || far < least(v, 8.4) + 0.05 && far < 0.35, "{name}：掉头多滑了 {far}");
+            assert!(floor - low < 0.6, "{name}：掉下去了");
+        }
+    }
+}
