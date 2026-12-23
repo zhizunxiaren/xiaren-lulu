@@ -99,6 +99,8 @@ fn house_blown_up() {
 fn forest_on_fire() {
     let at = vec3(-120.0, 0.0, -470.0);
     let mut s = world("island", at);
+    // 走一步，火才碰得到刚摆好的树
+    s.step();
     for k in 0..60 {
         let a = k as f32 * 2.4;
         let p = at + vec3(a.cos(), 0.0, a.sin()) * (2.0 + k as f32 * 0.5);
@@ -110,6 +112,57 @@ fn forest_on_fire() {
     let mut l = Log::default();
     l.run(&mut s, 60.0);
     l.pass("着火的树林", 10);
+}
+/// 广场四周的房子、树和草全点着。人多半站在这里看，几百件东西一起烧，每一步都要算得完
+fn village_fire() -> Sim {
+    let at = vec3(4.0, 0.0, 5.0);
+    let mut s = world("island", at);
+    s.run(1.0);
+    for r in 1..=9 {
+        for k in 0..r * 6 {
+            let p = at + Quat::from_rotation_y(k as f32 / (r * 6) as f32 * std::f32::consts::TAU) * vec3(r as f32 * 2.5, 0.0, 0.0);
+            for dy in [0.1, 1.0, 2.5] {
+                let q = vec3(p.x, s.ground(p.x, p.z) + dy, p.z);
+                (0..8).for_each(|_| s.tool_fire(q, 0.1));
+            }
+        }
+    }
+    s
+}
+#[test]
+fn village_on_fire() {
+    let mut s = village_fire();
+    let mut l = Log::default();
+    let (mut most, mut chem) = (0, vec![]);
+    engine::base::meter::take();
+    for k in 1..=9 {
+        for _ in 0..600 {
+            l.run(&mut s, 1.0 / 60.0);
+            let spans = engine::base::meter::take();
+            chem.push(spans.iter().filter(|x| x.0 == "·化学").map(|x| x.1).sum::<f32>());
+        }
+        let n = s.parts.iter().filter(|p| p.alive && p.burning).count();
+        most = most.max(n);
+        eprintln!("{} 秒：{n} 件在烧", k * 10);
+    }
+    chem.sort_by(f32::total_cmp);
+    let n = chem.len();
+    eprintln!("化学：中位 {:.2}，99% {:.2}，最长 {:.2} 毫秒", chem[n / 2], chem[n * 99 / 100], chem[n - 1]);
+    l.pass("全村着火", 60);
+    assert!(most > 150, "只烧起来 {most} 件，算不上大火");
+    // 一轮化学摊在四步里，不能又挤回同一步：最忙的那些步不到平均的四倍
+    let mean = chem.iter().sum::<f32>() / n as f32;
+    assert!(chem[n * 99 / 100] < mean * 4.0, "化学又挤到一起了：平均 {mean:.2}，99% {:.2}", chem[n * 99 / 100]);
+}
+/// 火也一样：同样的开头，两次烧得分毫不差
+#[test]
+fn same_fire_twice() {
+    let go = || {
+        let mut s = village_fire();
+        s.run(12.0);
+        s.parts.iter().map(|p| (p.alive, p.burning, p.mass, p.t)).collect::<Vec<_>>()
+    };
+    assert!(go() == go());
 }
 /// 附近最陡的坡顶
 fn slope(s: &Sim) -> (Vec2, Vec2) {

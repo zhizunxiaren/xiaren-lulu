@@ -587,6 +587,8 @@ fn untimed_save_opens() {
 fn coming_back_is_smooth() {
     let at = vec3(-120.0, 0.0, -470.0);
     let mut s = island(at);
+    // 走一步，火才碰得到刚摆好的树；不然只点着草，要靠运气才烧成大火
+    s.step();
     for k in 0..60 {
         let p = at + vec3((k as f32 * 2.4).cos(), 0.0, (k as f32 * 2.4).sin()) * (2.0 + k as f32 * 0.5);
         for dy in [0.1, 1.0, 2.5, 4.0] {

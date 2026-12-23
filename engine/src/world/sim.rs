@@ -6,9 +6,10 @@ mod fracture;
 
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rapier3d::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::world::field::*;
 use crate::world::terrain::Terrain;
@@ -214,23 +215,32 @@ pub fn groups(m: u32, f: u32) -> InteractionGroups {
 
 /// 物理并行计算时留一个核给画面、声音和别的程序。
 /// 全占满的话，任何一个线程被抢走，其他线程都得等它，偶尔就会卡一下。线程多少不影响结果
-fn spare_a_core() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if std::env::var_os("RAYON_NUM_THREADS").is_none() {
-            let n = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1));
-            // 别处已经设过就照别处的
-            let _ = rayon::ThreadPoolBuilder::new().num_threads(n).start_handler(|_| crate::base::os::first()).build_global();
-        }
-    });
+fn team() -> Arc<ThreadPool> {
+    static TEAM: OnceLock<Arc<ThreadPool>> = OnceLock::new();
+    TEAM.get_or_init(|| {
+        let set = std::env::var("RAYON_NUM_THREADS").ok().and_then(|n| n.parse().ok());
+        let n = set.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1)));
+        Arc::new(ThreadPoolBuilder::new().num_threads(n).start_handler(|_| crate::base::os::first()).build().expect("建不了线程"))
+    })
+    .clone()
 }
+/// 只有当前线程自己的一组：东西少时自己算完，不叫醒别的核。
+/// 为几个木块叫醒所有核，来回交接比算的还久，叫醒的核一开始也跑不快
+fn alone() -> Option<Arc<ThreadPool>> {
+    thread_local! {
+        static ALONE: Option<Arc<ThreadPool>> =
+            ThreadPoolBuilder::new().num_threads(1).use_current_thread().build().ok().map(Arc::new);
+    }
+    ALONE.with(|p| p.clone())
+}
+/// 醒着的刚体到了这么多，才值得几个核一起算
+const CROWD: usize = 64;
 impl Sim {
     pub fn empty(pg: Rc<Program>) -> Sim {
         Sim::on(pg, "")
     }
     /// 只有地形、没有物体的世界
     pub fn on(pg: Rc<Program>, land: &str) -> Sim {
-        spare_a_core();
         let shape = pg.lands.iter().find(|l| l.name == land);
         let sea = shape.is_some();
         let terrain = Terrain::of(shape);
@@ -650,6 +660,8 @@ impl Sim {
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
+        let few = self.phys.active_bodies().take(CROWD).count() < CROWD;
+        self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
         time("·物理", || self.phys.step());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());
@@ -657,10 +669,11 @@ impl Sim {
         if self.ticks > 40 {
             self.impacts();
         }
-        if self.ticks % 4 == 0 {
-            time("·化学", || self.chemistry(DT * 4.0));
-            time("·冰", || self.sync_ice());
-            self.weather(DT * 4.0);
+        time("·化学", || self.chemistry(DT * 4.0));
+        match self.ticks % 4 {
+            0 => time("·冰", || self.sync_ice()),
+            1 => self.weather(DT * 4.0),
+            _ => {}
         }
         self.explode_pending();
         self.rebuild();

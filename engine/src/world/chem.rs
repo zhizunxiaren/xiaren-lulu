@@ -121,11 +121,27 @@ impl Sim {
     }
 
     // ───────────── 主循环 ─────────────
+    /// 每步都叫，四步算完一轮（dt 是一轮的时间）：每步算四分之一的部件，外加一件全局的事。
+    /// 一轮里每样只算一次，次序不变；着大火时不会全挤在同一步
     pub(crate) fn chemistry(&mut self, dt: f32) {
         let ct = dt * SPEED;
-        self.touch_liquids(ct);
-        self.contacts(ct);
-        for i in 0..self.parts.len() {
+        let turn = self.ticks as usize % 4;
+        match turn {
+            0 => {
+                self.touch_liquids(ct);
+                self.contacts(ct);
+            }
+            1 => self.gases(dt),
+            2 => {
+                let pg = self.pg.clone();
+                let mut rng = self.rng.clone();
+                self.field.step(&pg.lib, dt, &mut rng);
+                self.rng = rng;
+            }
+            _ => self.field_reacts(ct),
+        }
+        // 这一轮里新生成的排在最后，轮到了就算
+        for i in (turn..self.parts.len()).step_by(4) {
             if !self.parts[i].alive {
                 continue;
             }
@@ -140,12 +156,6 @@ impl Sim {
                 self.thermal(i, ct);
             }
         }
-        self.gases(dt);
-        let pg = self.pg.clone();
-        let mut rng = self.rng.clone();
-        self.field.step(&pg.lib, dt, &mut rng);
-        self.rng = rng;
-        self.field_reacts(ct);
         if self.ticks % 16 == 0 {
             let src: Vec<usize> =
                 (0..self.parts.len()).filter(|i| self.parts[*i].alive && self.parts[*i].battery).collect();
@@ -381,7 +391,8 @@ impl Sim {
             self.ignite_near(j, source);
         }
         // 点燃脚下的草，加热地面
-        if self.ticks % 12 == 0 {
+        // 隔两轮点一次；四步是一轮，见 chemistry
+        if self.ticks / 4 % 3 == 0 {
             let c = (lo + hi) / 2.0;
             for (x, z) in [(c.x, c.z), (lo.x, lo.z), (hi.x, hi.z)] {
                 if let Some(k) = self.field.cell(x, z) {
