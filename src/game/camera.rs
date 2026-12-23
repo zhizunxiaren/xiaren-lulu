@@ -26,32 +26,60 @@ pub struct Camera {
     looked: f32,
     /// 自动跟随的转速
     drift: f32,
+    /// 镜头跟着的水平位置，比人慢一点点，跑起来能看出人在往前冲
+    base: Vec2,
+    /// 开场绕着主角看一圈，走到几成；到 1 就结束
+    intro: f32,
+    /// 开场时画面用的位置和方向。准星和玩法仍按平时的镜头算
+    pub shot: Option<(Vec3, Vec3)>,
 }
 impl Camera {
     pub fn new(third: bool) -> Camera {
-        Camera { at: Vec3::ZERO, third, boom: 3.0, side: 0.55, pivot: 0.0, fov: 60.0, looked: 0.0, drift: 0.0 }
+        Camera { at: Vec3::ZERO, third, boom: 3.0, side: 0.55, pivot: 0.0, fov: 60.0, looked: 0.0, drift: 0.0, base: Vec2::ZERO, intro: 1.0, shot: None }
+    }
+    /// 开始或取消开场镜头
+    pub fn open(&mut self, on: bool) {
+        self.intro = if on { 0.0 } else { 1.0 };
+        self.shot = None;
     }
     /// 横着走时镜头慢慢转过去跟在身后；手动转镜头、拿东西、用工具时不插手
     pub fn trail(&mut self, me: &mut Player, i: &Input, dt: f32) {
         self.looked = if i.look.length() > 1e-4 { 0.0 } else { self.looked + dt };
-        let busy = !self.third || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
+        // 开场镜头约五秒；玩家一动手就赶紧收回来
+        let hurry = i.look.length() > 1e-4 || i.fwd != 0.0 || i.side != 0.0 || i.jump || i.lmb || i.take;
+        self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.0 }).min(1.0);
+        let busy = !self.third || me.held.is_some() || me.using > 0.0 || self.looked < 0.4;
         let v = (me.pace / 3.9).min(1.3);
-        let to = if busy { 0.0 } else { -i.side * v * 1.35 };
+        let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * 1.6 };
         self.drift += (to - self.drift) * (1.0 - (-dt * if busy { 14.0 } else { 4.0 }).exp());
         me.yaw += self.drift * dt;
+        // 看天看地走了一阵又没碰鼠标：慢慢放平，好看见路
+        let flat = me.pitch.clamp(-0.34, 0.12);
+        if !busy && self.looked > 1.5 && me.grounded && me.pace > 1.5 {
+            me.pitch += (flat - me.pitch) * (1.0 - (-dt * 1.2).exp());
+        }
     }
     /// 越肩镜头：跟着角色，被墙挡住时立刻收近，之后慢慢拉远
     pub fn follow(&mut self, me: &Player, sim: &Sim, talk: bool, dt: f32) {
         // 上台阶时镜头高度平滑过渡
         let gap = me.pos.y - self.pivot;
         self.pivot = if gap.abs() > 1.2 || dt == 0.0 { me.pos.y } else { self.pivot + gap * (1.0 - (-14.0 * dt).exp()) };
+        let close = me.held.is_some() || me.using > 0.0;
+        // 拿着东西或用工具时跟紧，瞄得准
+        let now = vec2(me.pos.x, me.pos.z);
+        let lag = now - self.base;
+        self.base = if dt == 0.0 || lag.length() > 3.0 || !self.third {
+            now
+        } else {
+            now - (lag * (-dt * if close { 30.0 } else { 11.0 }).exp()).clamp_length_max(0.6)
+        };
         if !self.third {
             self.at = me.eye();
+            self.shot = None;
             return;
         }
         let (d, r) = (me.dir(), me.right());
-        let head = vec3(me.pos.x, self.pivot + 0.50, me.pos.z);
-        let close = me.held.is_some() || me.using > 0.0;
+        let head = vec3(self.base.x, self.pivot + 0.50, self.base.y);
         let want = if close || talk { 2.6 } else { 3.3 };
         // 说话时镜头再往旁边让，免得挡住对方
         let out = if talk { 1.0 } else { 0.55 };
@@ -71,6 +99,18 @@ impl Camera {
         self.boom = if l < self.boom && !thin || dt == 0.0 { l } else { self.boom + (l - self.boom) * (1.0 - (-dt * rate).exp()) };
         self.at = o - d * self.boom;
         self.at.y = self.at.y.max(sim.field.ground(self.at.x, self.at.z) + 0.15);
+        self.shot = (self.intro < 1.0).then(|| {
+            // 从脸前绕到背后，最后正好接上平时的镜头
+            let k = self.intro * self.intro * (3.0 - 2.0 * self.intro);
+            let turn = Quat::from_rotation_y((1.0 - k) * 2.7);
+            let v = turn * d;
+            let c = head + turn * r * side * k + Vec3::Y * (0.10 * k - 0.15 * (1.0 - k));
+            let l = self.boom + (2.3 - self.boom) * (1.0 - k);
+            let l = (Camera::clear(sim, c, -v, l + 0.2) - 0.2).max(0.3).min(l);
+            let mut eye = c - v * l;
+            eye.y = eye.y.max(sim.field.ground(eye.x, eye.z) + 0.15);
+            (eye, v)
+        });
     }
     /// 镜头能否穿过去：叶子和能踢开的小东西不挡镜头
     fn clear(sim: &Sim, o: Vec3, d: Vec3, max: f32) -> f32 {

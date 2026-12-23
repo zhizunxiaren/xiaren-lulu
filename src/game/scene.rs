@@ -345,6 +345,9 @@ impl Game {
         if let Some((eye, dir)) = self.cine() {
             return View { eye, dir, fov: 52.0, hour: self.sim.hour, time: self.time };
         }
+        if let Some((eye, dir)) = self.cam.shot {
+            return View { eye, dir, fov: self.cam.fov, hour: self.sim.hour, time: self.time };
+        }
         let s = self.fx.shake;
         let t = self.time;
         let j = vec3((t * 47.0).sin(), (t * 61.0).sin(), (t * 53.0).cos()) * s * 0.10;

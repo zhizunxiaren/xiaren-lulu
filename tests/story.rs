@@ -234,6 +234,20 @@ impl Bot {
         Err(format!("抓不起来 {:?}", self.g.sim.describe(i)))
     }
     fn drop_at(&mut self, p: Vec3) {
+        // 东西平时收在手边，用滚轮推到要放的地方上方
+        let flat = |a: Vec3| vec2(a.x, a.z);
+        // 长条本来就伸在前面，不用推
+        let short = self.g.held_part().is_some_and(|i| !["plank", "iron_bar"].contains(&self.g.sim.ents[self.g.sim.parts[i].ent].name.as_str()));
+        for _ in 0..if short { 12 } else { 0 } {
+            self.face(p);
+            let me = flat(self.g.me.pos);
+            let Some(h) = self.g.holding() else { break };
+            if flat(h).distance(me) > flat(p).distance(me) - 0.15 {
+                break;
+            }
+            self.tick(&Input { wheel: 1.0, ..Default::default() });
+            self.wait(0.3);
+        }
         for _ in 0..60 {
             self.face(p);
             self.tick(&Input::default());
@@ -842,6 +856,203 @@ fn camera() {
     let yaw = b.g.me.yaw;
     b.hold_side(2.0);
     assert!((yaw - b.g.me.yaw).abs() < 0.8, "人顶着石头没动，镜头却转了 {}", yaw - b.g.me.yaw);
+}
+/// 新游戏先看见主角的脸，一动手镜头马上回到背后，操作和准星不受影响
+#[test]
+fn opening() {
+    let mut b = Bot::new("opening");
+    let front = |b: &Bot| (b.g.view().eye - b.g.me.pos).dot(b.g.me.dir()) > 1.0;
+    b.wait(0.3);
+    assert!(front(&b), "开场没看见主角正面");
+    let mut last = b.g.view();
+    // 五秒内平顺绕到背后，不跳
+    for _ in 0..330 {
+        b.tick(&Input::default());
+        let v = b.g.view();
+        assert!(v.eye.distance(last.eye) < 0.12 && v.dir.dot(last.dir) > 0.998, "开场镜头跳了一下");
+        last = v;
+    }
+    assert!(!front(&b) && b.g.cam.shot.is_none());
+    let mut b = Bot::new("opening2");
+    b.wait(0.3);
+    let from = b.g.me.pos;
+    for _ in 0..42 {
+        b.tick(&Input { fwd: 1.0, ..Default::default() });
+    }
+    assert!(b.g.cam.shot.is_none(), "玩家动了，开场镜头还不收");
+    assert!(b.g.me.pos.distance(from) > 1.5, "开场时走不动");
+}
+/// 跑起来人会冲到镜头前面一点，停下就归位；瞄准时跟紧
+#[test]
+fn camera_follows_softly() {
+    let mut b = Bot::new("soft");
+    b.wait(0.3);
+    b.put(0.0, -58.0);
+    b.g.me.pitch = -1.0;
+    let back = |b: &Bot| (b.g.me.pos - b.g.cam.at).dot(vec3(-b.g.me.yaw.sin(), 0.0, -b.g.me.yaw.cos()));
+    let off = |b: &Bot| (b.g.me.pos - b.g.cam.at).dot(b.g.me.right());
+    b.wait(1.0);
+    let still = off(&b);
+    for _ in 0..30 {
+        b.tick(&Input { side: 1.0, run: true, ..Default::default() });
+    }
+    let lead = off(&b) - still;
+    assert!(lead > 0.2 && lead < 0.75, "人冲出去的距离不对：{lead}");
+    b.wait(1.5);
+    assert!((off(&b) - still).abs() < 0.05, "停下后没归位");
+    b.put(0.0, -62.0);
+    b.g.me.yaw = 0.0;
+    for _ in 0..240 {
+        b.tick(&Input { fwd: 1.0, ..Default::default() });
+    }
+    assert!(b.g.me.pitch > -0.5, "一直盯着地走，镜头没有放平：{}", b.g.me.pitch);
+    assert!(back(&b) > 1.0);
+}
+/// 拿起来的东西收在手边：不隔空，不穿进身体，不挡准星；滚轮推得远，也收得回来
+#[test]
+fn held_close() {
+    let mut b = Bot::new("held");
+    b.wait(0.3);
+    for (name, mat) in [("crate", "wood"), ("hay", "straw"), ("empty_barrel", "wood"), ("bench", "wood")] {
+        b.put(0.0, -56.0);
+        b.g.me.yaw = 0.0;
+        let p = b.g.me.pos;
+        b.g.sim.spawn_asset(name, p + vec3(0.0, -0.8, -2.6), 0.0).unwrap();
+        b.wait(0.8);
+        let i = b.part(name, mat, 0.0, -53.4).unwrap();
+        assert!(b.g.sim.body_mass(i) < 130.0, "{name} 太重，不归这条测试管");
+        b.grab(i).unwrap();
+        for pitch in [-0.1, -0.9, 0.5] {
+            b.g.me.pitch = pitch;
+            b.wait(0.8);
+            let me = b.g.me.pos;
+            let f = vec3(-b.g.me.yaw.sin(), 0.0, -b.g.me.yaw.cos());
+            let ph = &b.g.sim.phys;
+            let boxes: Vec<_> = ph.bodies[b.g.sim.parts[i].body].colliders().iter().map(|c| ph.colliders[*c].compute_aabb()).collect();
+            // 朝着身体的那一面离身体中轴多远；身体半径 0.3
+            let near = boxes.iter().flat_map(|a| a.vertices()).map(|v| (v - me).dot(f)).fold(f32::MAX, f32::min);
+            assert!(near > 0.2 && near < 1.0, "{name} 俯仰 {pitch}：离身体 {near:.2}");
+            if pitch == -0.1 {
+                let hit = b.g.target().is_some_and(|t| boxes.iter().any(|a| a.contains_local_point(t.0)));
+                assert!(!hit, "{name} 挡住了准星");
+            }
+        }
+        b.g.me.pitch = 0.0;
+        let far = |b: &Bot| vec2(b.g.holding().unwrap().x - b.g.me.pos.x, b.g.holding().unwrap().z - b.g.me.pos.z).length();
+        let close = far(&b);
+        for _ in 0..20 {
+            b.tick(&Input { wheel: 1.0, ..Default::default() });
+        }
+        b.wait(1.0);
+        assert!(far(&b) > 3.7, "{name} 推不远：{}", far(&b));
+        for _ in 0..20 {
+            b.tick(&Input { wheel: -1.0, ..Default::default() });
+        }
+        b.wait(1.0);
+        assert!((far(&b) - close).abs() < 0.15, "{name} 收不回来");
+        b.click();
+        for j in b.g.sim.siblings(i).to_vec() {
+            b.g.sim.remove(j);
+        }
+        b.g.sim.rebuild();
+    }
+}
+/// 只看画面上方那句“下一步”来玩：每一步都有话说，照做就能过前三个任务
+#[test]
+fn guide_leads() {
+    for ice in [false, true] {
+        let mut b = Bot::new(if ice { "guide_ice" } else { "guide" });
+        let mut seen: Vec<String> = vec![];
+        for _ in 0..120 {
+            if b.g.story.done.iter().any(|d| d == "q3") {
+                break;
+            }
+            b.wait(0.25);
+            let s = b.g.guide().to_string();
+            assert!(!s.is_empty(), "没有提示，已完成 {:?}", b.g.story.done);
+            if seen.last() != Some(&s) {
+                b.note(&s);
+                seen.push(s.clone());
+            }
+            let r = b.obey(&s, ice);
+            run(&mut b, &s, r);
+        }
+        assert!(b.g.story.done.iter().any(|d| d == "q3"), "照着提示做没走通：{:#?}", &seen[seen.len().saturating_sub(12)..]);
+        assert!(b.g.story.played < 600.0, "照着提示做也要 {} 秒", b.g.story.played);
+    }
+}
+impl Bot {
+    /// 照字面做提示说的事
+    fn obey(&mut self, s: &str, ice: bool) -> R {
+        let has = |k: &str| s.contains(k);
+        let (bars, near) = (self.ground(-36.4, 12.2), self.gate(3.4));
+        if has("W A S D") {
+            for _ in 0..60 {
+                self.tick(&Input { fwd: 1.0, look: vec2(0.01, 0.0), ..Default::default() });
+            }
+        } else if has("说话") {
+            let n = self.g.people.npcs.iter().find(|n| s.contains(&n.title)).unwrap().name.clone();
+            self.talk(&n)?;
+        } else if has("按 3 拿出火杖") {
+            self.tool(2);
+        } else if has("走到营火旁") {
+            self.walk(4.0, -61.0, 2.6)?;
+        } else if has("营火里的柴") {
+            let p = self.ground(4.0, -61.0) - Vec3::Y * 0.7;
+            self.spray(2, p, 3.0);
+        } else if has("去看看断桥") || has("游回岸上") {
+            self.walk(0.0, -48.0, 0.8)?;
+        } else if has("一个办法：抱一块木板") || has("路边有木板") {
+            if ice {
+                self.tool(4);
+            } else {
+                let i = self.part("plank", "wood", -2.0, -49.5).unwrap();
+                self.grab(i)?;
+            }
+        } else if has("抱着木板") {
+            // 直着走上桥头
+            self.walk(0.0, -48.0, 0.8)?;
+            for _ in 0..240 {
+                if !self.g.guide().contains("抱着木板") {
+                    break;
+                }
+                let d = vec2(-self.g.me.pos.x, 41.0 - self.g.me.pos.z);
+                self.g.me.yaw = (-d.x).atan2(-d.y);
+                self.tick(&Input { fwd: 1.0, ..Default::default() });
+            }
+        } else if has("让木板搭过缺口") {
+            self.drop_at(vec3(0.0, 1.7, 34.5));
+        } else if has("走到水边") {
+            self.walk(3.6, -48.0, 0.7)?;
+        } else if has("冻到对岸") {
+            // 对着身前两三米处冻，再往前走
+            let me = self.g.me.pos;
+            self.spray(4, vec3(3.6, 0.0, me.z - 2.6), 2.0);
+            // 和玩家一样直接往前走，不靠找路
+            for _ in 0..16 {
+                let d = vec2(3.6 - self.g.me.pos.x, -2.0);
+                self.g.me.yaw = (-d.x).atan2(-d.y);
+                self.tick(&Input { fwd: 1.0, ..Default::default() });
+            }
+        } else if has("矿口") || has("走到铁栅前") {
+            self.walk(near.0, near.1, 0.6)?;
+        } else if has("铁栅锁死") || has("抱起酸液坛") {
+            let i = self.part("acid_jar", "glass", -29.0, 8.6).ok_or("酸液没了")?;
+            self.grab(i)?;
+        } else if has("按右键扔出去") {
+            self.throw(bars + Vec3::Y * 0.3);
+            self.until("q3", 60.0)?;
+        } else if has("你过来了") {
+            // 回头把近岸的薄冰补厚
+            let me = self.g.me.pos;
+            for d in [1.6, 2.4, 3.2] {
+                self.spray(4, vec3(3.6, 0.0, me.z + d), 2.0);
+            }
+        } else {
+            return Err("机器人不知道怎么照做".into());
+        }
+        Ok(())
+    }
 }
 /// 坏掉的存档只能报错，不能崩溃
 #[test]

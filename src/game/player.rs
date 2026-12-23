@@ -19,6 +19,8 @@ pub(crate) struct Held {
     pub dist: f32,
     /// 长条物体的长轴和薄轴方向
     pub long: Option<(Vec3, Vec3)>,
+    /// 端在手边时的大小：朝前的半厚和半高。拖重物、端长条时没有
+    pub bulk: Option<Vec2>,
     /// 被卡住多久了
     pub stuck: f32,
 }

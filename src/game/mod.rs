@@ -6,8 +6,10 @@
 //! - hands.rs  抓、扔、锤子、法杖、放置
 //! - map.rs    地图、路碑和远距离移动
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
+//! - guide.rs  开头的引导：下一步该做什么
 //! - hud.rs    界面
 pub mod camera;
+mod guide;
 mod hands;
 mod hud;
 mod map;
@@ -35,7 +37,7 @@ use player::Player;
 use scene::Scene;
 
 pub const TOOLS: [(&str, &str); 7] = [
-    ("手", "左键抓起或放下　右键扔出　滚轮调远近"),
+    ("手", "左键抓起或放下　右键扔出　滚轮推远收近"),
     ("锤", "左键砸　右键挖地，按住 Shift 右键填土"),
     ("火", "按住左键喷火"),
     ("水", "按住左键喷水"),
@@ -106,6 +108,7 @@ pub struct Game {
     // ── 给人看和听的 ──
     pub audio: Audio,
     pub fx: Effects,
+    guide: guide::Guide,
     scene: Scene,
     // ── 界面 ──
     pub paused: bool,
@@ -181,6 +184,7 @@ impl Game {
             save_path: "save/island.sav".into(),
             audio: Audio::new(sound),
             fx: Effects::new(),
+            guide: Default::default(),
             scene: Scene::default(),
             paused: false,
             quit: false,
@@ -211,6 +215,8 @@ impl Game {
         self.me = Player::new(vec3(x, self.sim.ground(x, z) + 0.95, z));
         self.sim.focus = self.me.pos;
         self.fx = Effects::new();
+        self.guide = Default::default();
+        self.cam.open(false);
         self.scene = Scene::new(&self.people);
         self.menu = false;
         self.map = false;
@@ -236,6 +242,13 @@ impl Game {
         self.mode = Mode::Island;
         self.enter();
         self.sim.arrive(self.me.pos);
+        // 先绕着主角看一圈，再落到背后；同时有人招呼
+        self.cam.open(true);
+        self.aim_camera();
+        let pg = self.sim.pg.clone();
+        for q in pg.defs("quest") {
+            self.story.run(&mut self.sim, &mut self.people, q.str("open"));
+        }
     }
     pub fn start_lab(&mut self) {
         self.load_world(self.sim.pg.clone(), "lab");
@@ -434,6 +447,7 @@ impl Game {
             self.me.using = 0.25;
         }
         self.cam.trail(&mut self.me, i, dt);
+        self.advise(i, dt);
         self.walk(i, dt);
         self.use_tool(i);
         let jet = (i.lmb && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
@@ -556,6 +570,10 @@ impl Game {
     }
     pub fn holding(&self) -> Option<Vec3> {
         self.me.held.as_ref().map(|h| self.sim.pos(h.part))
+    }
+    /// 手里拿着的部件
+    pub fn held_part(&self) -> Option<usize> {
+        self.me.held.as_ref().map(|h| h.part)
     }
     /// 推进剧情，隔一阵自动存一次
     fn tell(&mut self, dt: f32) {
