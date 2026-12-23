@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use lulu::game::{Game, Input, Mode, TOOLS};
+use lulu::game::{settings, Game, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::{instance, Renderer, Ui};
 use winit::application::ApplicationHandler;
@@ -12,7 +12,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-const QUALITY: [(&str, f32); 4] = [("自动", 1.0), ("高", 1.0), ("中", 0.75), ("低", 0.5)];
+/// 各档画质的内部分辨率，名字在 settings.rs
+const QUALITY: [f32; 4] = [1.0, 1.0, 0.75, 0.5];
 
 struct App {
     win: Option<Arc<Window>>,
@@ -26,24 +27,15 @@ struct App {
     grabbed: bool,
     focused: bool,
     mouse: engine::host::look::Mouse,
-    /// 鼠标灵敏度倍数
-    sense: f32,
     last: Instant,
     /// 平均帧时间与模拟时间（毫秒）
     frame: f32,
     sim: f32,
     slow_for: f32,
-    quality: usize,
     auto: f32,
     age: f32,
 }
-const SENSE: &str = "save/mouse.txt";
 impl App {
-    fn tune(&mut self, by: f32) {
-        self.sense = ((self.sense + by) * 10.0).round().clamp(2.0, 40.0) / 10.0;
-        self.game.say(format!("鼠标灵敏度 {:.1}", self.sense));
-        let _ = std::fs::create_dir_all("save").and_then(|_| std::fs::write(SENSE, self.sense.to_string()));
-    }
     fn grab(&mut self, on: bool) {
         let Some(w) = &self.win else { return };
         if on {
@@ -72,7 +64,7 @@ impl App {
         // 方向键也能转镜头，不靠鼠标
         i.look += vec2(ax(KeyCode::ArrowRight, KeyCode::ArrowLeft) * 2.2, ax(KeyCode::ArrowDown, KeyCode::ArrowUp) * 1.3) * dt.min(0.1);
         if self.grabbed {
-            i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.sense;
+            i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.game.settings.sense;
         }
         self.input.mouse = i.mouse;
         let t = Instant::now();
@@ -82,8 +74,9 @@ impl App {
             self.frame += (dt * 1000.0 - self.frame) * 0.05;
         }
         let Some(r) = &mut self.r else { return };
+        let quality = self.game.settings.quality;
         // 自动画质：显卡跟不上时降低内部分辨率，界面保持清晰
-        if self.quality == 0 && self.age > 4.0 && self.frame > 21.0 && self.sim < self.frame * 0.5 {
+        if quality == 0 && self.age > 4.0 && self.frame > 21.0 && self.sim < self.frame * 0.5 {
             self.slow_for += dt;
             if self.slow_for > 1.2 && self.auto > 0.5 {
                 self.auto = (self.auto - 0.12).max(0.5);
@@ -92,13 +85,13 @@ impl App {
         } else {
             self.slow_for = 0.0;
         }
-        r.scale = if self.quality == 0 { self.auto } else { QUALITY[self.quality].1 };
+        r.scale = if quality == 0 { self.auto } else { QUALITY[quality] };
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
             self.sim,
-            QUALITY[self.quality].0,
-            if self.quality == 0 && self.auto < 1.0 { format!(" {:.0}%", self.auto * 100.0) } else { String::new() },
+            settings::QUALITY[quality],
+            if quality == 0 && self.auto < 1.0 { format!(" {:.0}%", self.auto * 100.0) } else { String::new() },
             r.adapter
         );
         let (Some(s), Some(cfg), Some(win)) = (&self.surface, &self.cfg, &self.win) else { return };
@@ -223,7 +216,7 @@ impl ApplicationHandler for App {
                 }
                 self.keys.insert(c);
                 if c == KeyCode::Minus || c == KeyCode::Equal {
-                    return self.tune(if c == KeyCode::Equal { 0.1 } else { -0.1 });
+                    return self.game.tune_mouse(if c == KeyCode::Equal { 0.1 } else { -0.1 });
                 }
                 let i = &mut self.input;
                 let digits = [
@@ -251,7 +244,7 @@ impl ApplicationHandler for App {
                     KeyCode::F1 => i.help = true,
                     KeyCode::F5 => i.reload = true,
                     KeyCode::F3 => {
-                        self.quality = (self.quality + 1) % QUALITY.len();
+                        self.game.next_quality();
                         self.auto = 1.0;
                     }
                     KeyCode::F11 => {
@@ -272,7 +265,7 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta } = e {
             if self.grabbed {
                 let m = self.win.as_ref().and_then(|w| w.current_monitor()).map_or(vec2(1920.0, 1080.0), |m| vec2(m.size().width as f32, m.size().height as f32));
-                self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), m) * 0.0021 * self.sense;
+                self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), m) * 0.0021 * self.game.settings.sense;
             }
         }
     }
@@ -324,14 +317,13 @@ fn main() {
         grabbed: false,
         focused: true,
         mouse: Default::default(),
-        sense: std::fs::read_to_string(SENSE).ok().and_then(|s| s.trim().parse::<f32>().ok()).filter(|v| (0.2..=4.0).contains(v)).unwrap_or(1.0),
         last: Instant::now(),
         frame: 16.0,
         sim: 1.0,
         slow_for: 0.0,
-        quality: 0,
         auto: 1.0,
         age: 0.0,
     };
+    app.game.load_settings("save/settings.txt");
     el.run_app(&mut app).expect("窗口异常退出");
 }

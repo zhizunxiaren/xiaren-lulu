@@ -175,7 +175,9 @@ impl Game {
         if self.veil > 0.0 {
             u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.0, 0.0, 0.0, self.veil.min(1.0)]);
         }
-        if self.paused {
+        if self.page.open {
+            self.settings_page(u, input);
+        } else if self.paused {
             self.pause_menu(u, input);
         } else if self.map {
             self.map_page(u, input);
@@ -188,7 +190,7 @@ impl Game {
         }
     }
     /// 一列按钮，返回点中的是第几个
-    fn buttons(&self, u: &mut Ui, input: &Input, x: f32, y: f32, names: &[String]) -> Option<usize> {
+    pub(super) fn buttons(&self, u: &mut Ui, input: &Input, x: f32, y: f32, names: &[String]) -> Option<usize> {
         let m = input.mouse / u.scale;
         let mut pick = None;
         for (i, n) in names.iter().enumerate() {
@@ -204,6 +206,9 @@ impl Game {
     }
     fn title(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
+        if self.page.open {
+            return self.settings_page(u, input);
+        }
         u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.10]);
         let x = w * 0.09;
         u.label(x + 2.0, h * 0.17 + 3.0, 76.0, [0.0, 0.0, 0.0, 0.5], "灰湾岛");
@@ -215,6 +220,7 @@ impl Game {
         }
         list.push(("new", if self.new_ask > 0.0 { "会覆盖旧存档，再点确认".into() } else { "新游戏".into() }));
         list.push(("lab", "物性实验场".into()));
+        list.push(("set", "设置".into()));
         list.push(("quit", "退出".into()));
         let names: Vec<String> = list.iter().map(|l| l.1.clone()).collect();
         if let Some(i) = self.buttons(u, input, x, h * 0.17 + 156.0, &names) {
@@ -223,6 +229,7 @@ impl Game {
                 "new" if self.has_save() && self.new_ask <= 0.0 => self.new_ask = 4.0,
                 "new" => self.start_new(),
                 "lab" => self.start_lab(),
+                "set" => self.page.open = true,
                 _ => self.quit = true,
             }
         }
@@ -239,20 +246,21 @@ impl Game {
         u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.45]);
         let x = w / 2.0 - 150.0;
         u.label(x, h * 0.24, 40.0, [0.99, 0.95, 0.86, 1.0], "暂停");
-        let names = ["继续", "操作说明", "回主菜单", "退出游戏"].map(String::from);
+        let names = ["继续", "设置", "操作说明", "回主菜单", "退出游戏"].map(String::from);
         let island = self.mode == Mode::Island;
         match self.buttons(u, input, x, h * 0.24 + 76.0, &names) {
             Some(0) => self.paused = false,
-            Some(1) => (self.paused, self.help) = (false, true),
-            Some(2) => self.to_title(),
-            Some(3) => {
+            Some(1) => self.page.open = true,
+            Some(2) => (self.paused, self.help) = (false, true),
+            Some(3) => self.to_title(),
+            Some(4) => {
                 self.save_now();
                 self.quit = true;
             }
             _ => {}
         }
         if island {
-            u.label(x, h * 0.24 + 318.0, 15.0, [0.85, 0.84, 0.80, 1.0], "进度已自动保存");
+            u.label(x, h * 0.24 + 376.0, 15.0, [0.85, 0.84, 0.80, 1.0], "进度已自动保存");
         }
     }
     /// 世界坐标在屏幕上的位置；背后的点给出 None
@@ -294,12 +302,15 @@ impl Game {
         let now = self.story.focus(&self.sim).map(|q| (q.0, gold, self.guide_at()));
         let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, [0.62, 0.82, 0.95, 1.0], None));
         for (q, c, at) in now.into_iter().chain(rest) {
+            let at_guide = at.is_some();
             let Some(at) = at.or_else(|| self.story.target(&self.sim, &self.people, q)) else { continue };
             let d = vec2(at.x - self.me.pos.x, at.z - self.me.pos.z).length();
             // 人头顶已经有感叹号，看得见就不再重复；转到身后时还要指
             let seen = self.project(u, at).is_some_and(|p| p.x > 0.0 && p.x < u.w() && p.y > 0.0 && p.y < u.h());
             let open = self.story.stage(q) == Stage::Open;
-            if d < 5.0 && (seen || !open) || d < 45.0 && open && seen {
+            // 眼前这件事的圆点离得近也留着，背对着它时才知道往哪转
+            let close = if at_guide { 1.6 } else { 5.0 };
+            if d < close && (seen || !open) || d < 45.0 && open && seen {
                 continue;
             }
             let (w, h) = (u.w(), u.h());
@@ -309,11 +320,15 @@ impl Game {
             if behind {
                 // 在身后：贴着屏幕左右边缘指过去
                 let s = (at - self.me.pos).dot(self.me.right());
-                p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.5);
+                p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.64);
             }
             p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
             for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
                 u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
+            }
+            // 走到跟前就只留圆点，不挡着要对准的东西
+            if d < 5.0 && seen {
+                continue;
             }
             let s = format!("{:.0} 米", d);
             let tw = u.width(&s, 14.0);
@@ -476,7 +491,7 @@ impl Game {
             ("W A S D", "走动，Shift 跑，空格跳，面朝陡壁按住空格往上爬"),
             ("鼠标", "转镜头，左键使用工具"),
             ("方向键", "不用鼠标也能转镜头"),
-            ("-  =", "调鼠标灵敏度"),
+            ("-  =", "调鼠标灵敏度，设置里也能调"),
             ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
             ("E", "和人说话，拿起东西，或从锅里取出一份"),
             ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),

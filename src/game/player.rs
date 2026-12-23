@@ -39,6 +39,8 @@ pub struct Player {
     jump: f32,
     /// 体力，1 为满。攀爬时消耗，站稳后恢复
     pub breath: f32,
+    /// 攀爬多费力，1 为平常。随难度变
+    pub tire: f32,
     /// 吃饱了，这么多秒内体力用得慢
     pub fed: f32,
     pub climb: bool,
@@ -75,6 +77,7 @@ impl Player {
             coyote: 0.0,
             jump: 0.0,
             breath: 1.0,
+            tire: 1.0,
             fed: 0.0,
             climb: false,
             glide: false,
@@ -151,7 +154,7 @@ impl Player {
         let can = i.jump && !self.grounded && !swim && !self.climb && self.held.is_none() && sim.happened.contains(GLIDE);
         self.glide = can && (self.glide && drop > 1.3 || self.vel.y < -1.5 && drop > 2.2);
         if self.climb {
-            self.breath -= dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
+            self.breath -= self.tire * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
         } else if self.grounded || swim {
             self.breath = (self.breath + dt / 2.5).min(1.0);
         }
