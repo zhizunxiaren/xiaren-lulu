@@ -86,6 +86,25 @@ impl Sim {
         self.stream.faded.push(t);
         self.stream.mark(t);
     }
+    /// 没加载的地方正烧着的草火，每 4 米一堆：位置和旺不旺（0..1）。画面用
+    pub fn far_fires(&self) -> Vec<(Vec3, f32)> {
+        const Q: usize = 8;
+        let mut out = vec![];
+        for (t, b) in &self.stream.blazes {
+            let mut heap = [(Vec2::ZERO, 0.0f32); (T / Q) * (T / Q)];
+            for k in &b.lit {
+                let (x, z) = (*k as usize % T, *k as usize / T);
+                let h = &mut heap[z / Q * (T / Q) + x / Q];
+                h.0 += vec2(x as f32, z as f32) * b.fire[*k as usize];
+                h.1 += b.fire[*k as usize];
+            }
+            for (sum, n) in heap.into_iter().filter(|h| h.1 > 0.1) {
+                let q = sum / n * CELL + vec2(t.0 as f32, t.1 as f32) * TILE;
+                out.push((vec3(q.x, self.ground(q.x, q.y), q.y), (n / 12.0).min(1.0)));
+            }
+        }
+        out
+    }
     /// 远处的草火走一步
     pub(super) fn creep(&mut self, dt: f32) {
         let (soak, wind) = (self.field.soak, self.field.wind);
