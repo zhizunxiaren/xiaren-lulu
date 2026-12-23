@@ -1,0 +1,128 @@
+//! 挑出这一帧要画的部件，按形状合成几批。
+use super::*;
+
+/// 一个碎块：顶点在哪、实例排第几、透不透明、看不看得见
+pub(super) struct Chunk {
+    pub mesh: Range<u32>,
+    pub glass: bool,
+    pub seen: bool,
+}
+/// 每一批都是实例缓冲里的一段，依次是盒子、圆柱、球
+pub(super) struct Parts {
+    pub seen: [Range<u32>; 3],
+    pub dark: [Range<u32>; 3],
+    pub glass: [Range<u32>; 3],
+    pub wide: [Range<u32>; 3],
+    pub hulls: Vec<Chunk>,
+    /// 碎块的实例从哪到哪
+    pub first: Range<u32>,
+}
+impl Renderer {
+    pub(super) fn pick_parts(&mut self, sim: &Sim, f: &Frame) -> Parts {
+        let mut lists: [Vec<Inst>; 3] = Default::default();
+        // 投影子的物体和看得见的物体分开挑
+        let mut dark: [Vec<Inst>; 3] = Default::default();
+        let mut dusk: [Vec<Inst>; 3] = Default::default();
+        let mut clear: [Vec<Inst>; 3] = Default::default();
+        let mut hulls: Vec<(Range<u32>, Inst, bool, bool)> = vec![];
+        let lib = sim.lib();
+        for i in 0..sim.parts.len() {
+            let p = &sim.parts[i];
+            if !p.alive {
+                continue;
+            }
+            let pose = sim.pose(i);
+            let r = p.size.length() * p.scale + 0.1;
+            let (show, cast) = (f.shows(pose.translation, r), f.casts(pose.translation, r));
+            let wide = f.broad(pose.translation, r);
+            if !show && !cast && !wide {
+                continue;
+            }
+            let m = lib.get(p.mat);
+            let mut color = p.color.unwrap_or(m.color);
+            let (mut pos, mut size) = (pose.translation, p.size * p.scale);
+            let mut look = m.look;
+            if let Some(x) = &p.mix {
+                let lv = x.level(lib);
+                if x.items.is_empty() || lv < 0.005 {
+                    continue;
+                }
+                let lv = lv.max(0.03);
+                size = vec3(x.r * 0.99, x.h * lv / 2.0, x.r * 0.99);
+                pos += pose.rotation * Vec3::Y * (x.h * (lv - 1.0) / 2.0);
+                let s: f32 = x.items.iter().map(|q| q.1).sum();
+                let c = x.items.iter().map(|(m, k)| vec3_of(lib.get(*m).color) * *k / s).sum::<Vec3>();
+                color = c.to_array();
+                look = if m.phase == Phase::Liquid { 10 } else { 8 };
+            }
+            let (kind, taper) = match &p.geo {
+                Shape::Box => (0, 2.0),
+                Shape::Cyl(t) => (1, *t),
+                Shape::Sph => (2, 3.0),
+                Shape::Hull(_) => (3, 2.0),
+            };
+            let glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
+            let ins = Inst {
+                pt: [pos.x, pos.y, pos.z, if kind == 3 { 2.2 } else { taper }],
+                q: pose.rotation.to_array(),
+                sl: [size.x, size.y, size.z, look as f32],
+                ct: [color[0], color[1], color[2], p.t],
+                st: [(p.wet / (p.area * 0.5).max(0.05)).min(1.0), p.char, p.seed, glow],
+            };
+            let glass = look == 4;
+            match &p.geo {
+                Shape::Hull(h) => {
+                    let r = self.hull_range(&h.clone());
+                    hulls.push((r, ins, glass, show));
+                }
+                _ if glass => clear[kind].push(ins),
+                _ => {
+                    if show {
+                        lists[kind].push(ins);
+                    }
+                    if cast {
+                        dark[kind].push(ins);
+                    }
+                    if wide {
+                        dusk[kind].push(ins);
+                    }
+                }
+            }
+        }
+        for e in &self.extra {
+            let taper = [2.0, e.taper.min(1.45), 3.0][e.kind];
+            let r = e.size.length() + 0.1;
+            let (show, cast) = (f.shows(e.pos, r), f.casts(e.pos, r));
+            let ins = Inst {
+                pt: [e.pos.x, e.pos.y, e.pos.z, taper],
+                q: e.rot.to_array(),
+                sl: [e.size.x, e.size.y, e.size.z, e.look as f32],
+                ct: [e.color[0], e.color[1], e.color[2], e.t],
+                st: [0.0, 0.0, 0.5, e.glow],
+            };
+            if show {
+                lists[e.kind].push(ins);
+            }
+            if cast {
+                dark[e.kind].push(ins);
+            }
+        }
+        let mut all: Vec<Inst> = vec![];
+        let mut span = |l: &[Inst]| {
+            let a = all.len();
+            all.extend_from_slice(&l[..l.len().min(MAX_INST - a)]);
+            a as u32..all.len() as u32
+        };
+        let seen = lists.each_ref().map(|l| span(l));
+        let dark = dark.each_ref().map(|l| span(l));
+        let glass = clear.each_ref().map(|l| span(l));
+        let hi: Vec<Inst> = hulls.iter().map(|h| h.1).collect();
+        let first = span(&hi);
+        let wide = dusk.each_ref().map(|l| span(l));
+        if !all.is_empty() {
+            self.queue.write_buffer(&self.inst, 0, bytemuck::cast_slice(&all));
+        }
+        let hulls = hulls.into_iter().map(|(mesh, _, glass, seen)| Chunk { mesh, glass, seen }).collect();
+        Parts { seen, dark, glass, wide, hulls, first }
+    }
+}
