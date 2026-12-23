@@ -1054,6 +1054,29 @@ impl Bot {
         Ok(())
     }
 }
+/// 在水里把自己周围冻住，要能爬到冰上继续走，不会卡在冰里
+#[test]
+fn climbs_out_of_ice() {
+    let mut b = Bot::new("ice_trap");
+    b.g.story.tools = [true; 7];
+    b.put(-83.2, 36.8);
+    b.wait(2.0);
+    assert!(b.g.me.swim, "这里应该是水里 {:?}", b.g.me.pos);
+    let me = b.g.me.pos;
+    b.g.sim.tool_cold(vec3(me.x, 0.0, me.z), 0.1);
+    for k in 0..6 {
+        let (s, c) = (k as f32 * 1.05).sin_cos();
+        (0..40).for_each(|_| b.g.sim.tool_cold(vec3(me.x + s * 0.7, 0.0, me.z + c * 0.7), 0.1));
+    }
+    (0..40).for_each(|_| b.g.sim.tool_cold(vec3(me.x, 0.0, me.z), 0.1));
+    b.wait(2.0);
+    assert!(!b.g.me.swim && b.g.me.grounded && b.g.me.pos.y > 0.8, "没有站到冰上 {:?}", b.g.me.pos);
+    let from = b.g.me.pos;
+    for _ in 0..30 {
+        b.tick(&Input { fwd: 1.0, ..Default::default() });
+    }
+    assert!(b.g.me.pos.distance(from) > 0.8, "站在冰上走不动");
+}
 /// 坏掉的存档只能报错，不能崩溃
 #[test]
 fn bad_save() {

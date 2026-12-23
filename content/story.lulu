@@ -43,7 +43,7 @@ quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
 quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
   say = ["风暴把桥冲断了，我回不了村，阿禾也回不了家。", "木板堆在路边，岸边也有几棵大树。你有什么办法，随便用。", "只要人能走过去就行，桥长什么样我不挑。"];
   stock = ["plank -3.6 -47", "plank -3.6 -46.4"];
-  guide = ["swim() => 掉进水里了，先游回岸上：{south}",
+  guide = ["swim() & near(gap, 40) => 掉进水里了，先游回岸上：{south}",
     "near(bank_n, 5) & tool(cold) => 你过来了，老松还过不来。回头对着岸边没冻实的水面再喷一会儿，让冰连成一整条",
     "near(bank_n, 5) => 你过来了，老松还过不来。按 5 用寒气把两岸之间的水面冻成一整条",
     "hold(plank) & !near(gap, 4.6) => 抱着木板走上断桥的桥头：{gap}",

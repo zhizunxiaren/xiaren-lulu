@@ -1,6 +1,7 @@
 //! 玩家的身体：位置、移动、手里的东西和正在用的工具。不管镜头、声音和界面。
 use engine::base::math::*;
 use engine::view::render::Extra;
+use engine::world::field::ICE_HOLD;
 use engine::world::sim::*;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::shape::Capsule;
@@ -99,6 +100,30 @@ impl Player {
     pub fn right(&self) -> Vec3 {
         vec3(self.yaw.cos(), 0.0, -self.yaw.sin())
     }
+    /// 身边的水冻住了，或者游到冰边还往前：撑着冰面爬上来，不会被冻在里面动不了
+    fn out_of_ice(&mut self, sim: &Sim, want: Vec3, swim: bool, dt: f32) -> bool {
+        let f = &sim.field;
+        let top = |o: Vec3| {
+            let p = self.pos + o;
+            let c = f.cell(p.x, p.z).filter(|c| f.ice[*c] >= ICE_HOLD)?;
+            let y = f.h[c] + f.depth(c);
+            (self.pos.y - 0.87 < y - 0.03 && self.pos.y + 0.85 > y - f.ice[c]).then_some(y)
+        };
+        let ahead = want.normalize_or_zero() * 0.4;
+        let to = match top(Vec3::ZERO) {
+            Some(_) => Vec3::ZERO,
+            None if swim && top(ahead).is_some() => ahead * 4.0,
+            None => return false,
+        };
+        // 头顶有东西压着就上不去
+        if sim.ray(self.pos + Vec3::Y * 0.86, Vec3::Y, 0.15).is_some_and(|h| h.0.is_some()) {
+            return false;
+        }
+        self.pos += (to + Vec3::Y * 2.2) * dt;
+        self.vel = Vec3::ZERO;
+        (self.swim, self.grounded, self.climb, self.glide) = (swim, false, false, false);
+        true
+    }
     /// 走一帧：移动、跳、游泳、推东西。落地的那一帧返回 true。shove 是爆炸之类推来的速度
     pub fn walk(&mut self, sim: &mut Sim, people: &People, i: &Input, shove: Vec3, dt: f32) -> bool {
         let f = vec3(-self.yaw.sin(), 0.0, -self.yaw.cos());
@@ -107,6 +132,9 @@ impl Player {
         let deep = sim.field.level(self.pos.x, self.pos.z).map_or(0.0, |l| l.0 - feet.y);
         let swim = deep > 0.95;
         self.fed -= dt;
+        if self.out_of_ice(sim, want, swim, dt) {
+            return false;
+        }
         // 面朝陡壁按住空格：往上爬
         let to = want.normalize_or_zero();
         let wall = |h: f32| {
