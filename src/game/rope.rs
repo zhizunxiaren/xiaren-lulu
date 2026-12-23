@@ -1,0 +1,210 @@
+//! 绑绳子：先在一处按 G 系上一头，走到另一处再按 G 系上另一头；对着系好的绳子按 G 解开。
+//! 绳子怎么绷、怎么荡、怎么烧断都由世界决定，这里只管手上的操作。
+use engine::base::math::*;
+use engine::view::render::Extra;
+use engine::world::sim::Sim;
+use engine::world::soft::Knot;
+
+use super::camera::Aim;
+use super::cues::Cue;
+use super::{Game, Input};
+
+/// 手够得着多远
+const REACH: f32 = 4.2;
+/// 一根绳子最长多少米，再远就从手里滑掉
+const LONGEST: f32 = 12.0;
+/// 系好时比两头的距离多留多少
+const SPARE: f32 = 0.05;
+
+/// 能系绳子的世界。测试里用假的也能跑同一套操作
+pub trait Ropes {
+    fn tie(&mut self, a: Knot, b: Knot, len: f32) -> Option<usize>;
+    fn untie(&mut self, id: usize) -> bool;
+    fn strand_at(&self, o: Vec3, d: Vec3, max: f32) -> Option<(usize, Vec3)>;
+    /// 部件上的一点此刻在哪；部件没了返回 None
+    fn at(&self, part: usize, local: Vec3) -> Option<Vec3>;
+    fn local(&self, part: usize, at: Vec3) -> Vec3;
+}
+impl Ropes for Sim {
+    fn tie(&mut self, a: Knot, b: Knot, len: f32) -> Option<usize> {
+        Sim::tie(self, a, b, len)
+    }
+    fn untie(&mut self, id: usize) -> bool {
+        Sim::untie(self, id)
+    }
+    fn strand_at(&self, o: Vec3, d: Vec3, max: f32) -> Option<(usize, Vec3)> {
+        Sim::strand_at(self, o, d, max)
+    }
+    fn at(&self, part: usize, local: Vec3) -> Option<Vec3> {
+        self.parts.get(part).filter(|p| p.alive).map(|_| self.pose(part).transform_point(local))
+    }
+    fn local(&self, part: usize, at: Vec3) -> Vec3 {
+        self.pose(part).inverse_transform_point(at)
+    }
+}
+/// 按一下 G 的结果
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Did {
+    /// 系上了一头，另一头在手里
+    Began,
+    Tied(usize),
+    Untied,
+    /// 眼前没有可以系的地方
+    Nothing,
+    /// 两头是同一件东西
+    Same,
+    TooFar,
+    /// 世界说系不住
+    Refused,
+}
+/// 准星此刻指着什么：能系的一点，和挡在它前面的绳子
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sight {
+    pub spot: Option<(Option<usize>, Vec3)>,
+    pub strand: Option<usize>,
+}
+/// 系了一头、另一头还在手里的绳子
+#[derive(Clone, Copy, Debug)]
+pub struct Loose {
+    part: Option<usize>,
+    /// 在部件自己的坐标里；系在地上时是世界坐标
+    at: Vec3,
+    /// 滚轮多放出来的长度
+    slack: f32,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rope {
+    loose: Option<Loose>,
+}
+impl Rope {
+    pub fn holding(&self) -> bool {
+        self.loose.is_some()
+    }
+    pub fn drop(&mut self) {
+        self.loose = None;
+    }
+    /// 系着的那一头现在在哪
+    pub fn end(&self, w: &impl Ropes) -> Option<Vec3> {
+        let l = self.loose?;
+        l.part.map_or(Some(l.at), |p| w.at(p, l.at))
+    }
+    /// 系到 to 要多长
+    pub fn length(&self, w: &impl Ropes, to: Vec3) -> Option<f32> {
+        Some(self.end(w)?.distance(to) + SPARE + self.loose?.slack)
+    }
+    pub fn pay_out(&mut self, more: f32) {
+        if let Some(l) = &mut self.loose {
+            l.slack = (l.slack + more).clamp(0.0, 4.0);
+        }
+    }
+    /// 系着的东西没了，或者人走得太远：绳子从手里滑掉，返回 false
+    pub fn keep(&mut self, w: &impl Ropes, me: Vec3) -> bool {
+        let ok = self.loose.is_none() || self.end(w).is_some_and(|p| p.distance(me) < LONGEST);
+        if !ok {
+            self.loose = None;
+        }
+        ok
+    }
+    pub fn press(&mut self, w: &mut impl Ropes, s: Sight) -> Did {
+        let Some(l) = self.loose else {
+            if let Some(id) = s.strand {
+                return if w.untie(id) { Did::Untied } else { Did::Nothing };
+            }
+            let Some((part, at)) = s.spot else { return Did::Nothing };
+            self.loose = Some(Loose { part, at: part.map_or(at, |p| w.local(p, at)), slack: 0.0 });
+            return Did::Began;
+        };
+        let Some((part, at)) = s.spot else { return Did::Nothing };
+        if part.is_some() && part == l.part {
+            return Did::Same;
+        }
+        let (Some(from), Some(len)) = (self.end(w), self.length(w, at)) else {
+            self.loose = None;
+            return Did::Nothing;
+        };
+        if len > LONGEST {
+            return Did::TooFar;
+        }
+        match w.tie(Knot { part: l.part, at: from }, Knot { part, at }, len) {
+            Some(id) => {
+                self.loose = None;
+                Did::Tied(id)
+            }
+            None => Did::Refused,
+        }
+    }
+}
+
+impl Game {
+    /// 准星指着的绳子和能系的地方。绳子在手里时不看别的绳子
+    pub(super) fn sight(&self) -> Sight {
+        let (o, d) = (self.cam.origin(&self.me), self.me.dir());
+        let aim = self.aim(REACH);
+        let far = aim.as_ref().map_or(REACH + 1.5, |a| a.dist + 0.1);
+        let near = |p: &Vec3| p.distance(self.me.eye()) < REACH + 0.2;
+        let strand = if self.rope.holding() { None } else { self.sim.strand_at(o, d, far).filter(|s| near(&s.1)).map(|s| s.0) };
+        // 水面系不住绳子
+        let dry = |a: &Aim| a.part.is_some() || self.sim.field.level(a.at.x, a.at.z).is_none_or(|l| l.0 < a.at.y - 0.02);
+        Sight { spot: aim.filter(dry).map(|a| (a.part, a.at)), strand }
+    }
+    pub(super) fn rope_step(&mut self, i: &Input) {
+        if !self.rope.keep(&self.sim, self.me.pos) {
+            self.say("绳子从手里滑掉了，一根最长 12 米");
+        }
+        if self.rope.holding() {
+            if i.rmb_down {
+                self.rope.drop();
+                self.say("把绳子收起来了");
+            }
+            self.rope.pay_out(i.wheel * 0.25);
+        }
+        if !i.tie {
+            return;
+        }
+        let s = self.sight();
+        match self.rope.press(&mut self.sim, s) {
+            Did::Began => {
+                self.me.held = None;
+                self.cue(Cue::Grab);
+            }
+            Did::Tied(_) => self.cue(Cue::Place),
+            Did::Untied => self.cue(Cue::Grab),
+            Did::Nothing => {}
+            Did::Same => self.say("两头是同一件东西，换一处系"),
+            Did::TooFar => self.say("太远了，一根绳子最长 12 米"),
+            Did::Refused => {
+                self.cue(Cue::Blocked);
+                self.say("这里系不住");
+            }
+        }
+    }
+    /// 准星下面的提示
+    pub(super) fn rope_tip(&self) -> Option<String> {
+        let s = self.sight();
+        if self.rope.holding() {
+            return Some(match s.spot.and_then(|p| self.rope.length(&self.sim, p.1)) {
+                Some(l) if l <= LONGEST => format!("G　系在这里，绳长 {l:.1} 米　滚轮放长收短　右键不系了"),
+                Some(_) => "太远了，一根绳子最长 12 米".into(),
+                None => "对准另一样东西或地面，按 G 系上　右键不系了".into(),
+            });
+        }
+        s.strand.map(|_| "G　解开绳子".into())
+    }
+    /// 手里那根绳子的样子：从系着的一头垂到手边
+    pub(super) fn draw_rope(&mut self) {
+        let Some(a) = self.rope.end(&self.sim) else { return };
+        let b = self.me.pos + self.me.right() * 0.28 - Vec3::Y * 0.02;
+        let sag = (0.9 - a.distance(b) * 0.07).max(0.1);
+        let floor = |p: Vec3| p.with_y(p.y.max(self.sim.field.ground(p.x, p.z) + 0.03));
+        let at = |k: usize| {
+            let u = k as f32 / 12.0;
+            floor(a.lerp(b, u) - Vec3::Y * sag * 4.0 * u * (1.0 - u))
+        };
+        for k in 0..12 {
+            let (p, q) = (at(k), at(k + 1));
+            let d = q - p;
+            let rot = Quat::from_rotation_arc(Vec3::Y, d.normalize_or(Vec3::Y));
+            self.me.body.push(Extra { kind: 1, pos: (p + q) / 2.0, rot, size: vec3(0.018, d.length() / 2.0 + 0.01, 0.018), color: [0.62, 0.50, 0.32], look: 0, glow: 0.0, t: 20.0, taper: 1.0 });
+        }
+    }
+}

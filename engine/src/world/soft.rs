@@ -21,8 +21,10 @@ pub struct Strand {
     /// 每个点的温度 ℃ 和湿度 0..1
     pub t: Vec<f32>,
     pub wet: Vec<f32>,
+    /// 每个点烧焦了几成，0..1
+    pub char: Vec<f32>,
 }
-/// 一块布此刻的样子：w 列，按行排的点。烧掉的格子 gone 为真
+/// 一块布此刻的样子：w 列，按行排的点。gone 按格子记，长 (w-1)*(行数-1)，按行排，烧掉的为真
 #[derive(Clone, Debug)]
 pub struct Sheet {
     pub id: usize,
@@ -32,6 +34,7 @@ pub struct Sheet {
     pub color: [f32; 3],
     pub t: Vec<f32>,
     pub wet: Vec<f32>,
+    pub char: Vec<f32>,
     pub gone: Vec<bool>,
 }
 impl Sim {

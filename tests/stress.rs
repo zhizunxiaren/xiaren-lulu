@@ -154,6 +154,27 @@ fn village_on_fire() {
     let mean = chem.iter().sum::<f32>() / n as f32;
     assert!(chem[n * 99 / 100] < mean * 4.0, "化学又挤到一起了：平均 {mean:.2}，99% {:.2}", chem[n * 99 / 100]);
 }
+/// 大火中间三十个人和动物每步都问身上的感觉，加起来也要便宜
+#[test]
+fn crowd_asks_in_a_fire() {
+    let mut s = village_fire();
+    s.run(30.0);
+    let mut ms = vec![];
+    let mut hot = 0;
+    for _ in 0..240 {
+        s.step();
+        let t = std::time::Instant::now();
+        for k in 0..30 {
+            let p = vec2(4.0, 5.0) + Vec2::from_angle(k as f32 * 2.4) * k as f32 * 0.6;
+            let q = s.touch(vec3(p.x, s.ground(p.x, p.y), p.y), 1.7);
+            hot += (q.heat > 1.0) as usize;
+        }
+        ms.push(t.elapsed().as_secs_f32() * 1000.0);
+    }
+    ms.sort_by(f32::total_cmp);
+    eprintln!("30 个人问一遍：中位 {:.3}，最长 {:.3} 毫秒；觉得热的 {hot} 次", ms[120], ms[239]);
+    assert!(hot > 0 && ms[120] < 1.0);
+}
 /// 火也一样：同样的开头，两次烧得分毫不差
 #[test]
 fn same_fire_twice() {

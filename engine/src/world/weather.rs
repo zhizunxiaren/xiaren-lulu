@@ -167,6 +167,7 @@ impl Sim {
         self.sky.flash = 1.0;
         let from = p + vec3(self.rng.r(-8.0, 8.0), 45.0, self.rng.r(-8.0, 8.0));
         self.fx.push(Fx::Thunder { a: from, b: p });
+        self.jolt(from, p, 500.0);
         if real {
             let hit = self.near(p - Vec3::splat(0.7), p + Vec3::splat(0.7));
             for i in hit {

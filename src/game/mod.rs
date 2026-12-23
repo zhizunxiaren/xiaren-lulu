@@ -4,6 +4,7 @@
 //! - player.rs 玩家的身体和移动
 //! - camera.rs 镜头和准星
 //! - hands.rs  抓、扔、锤子、法杖、放置
+//! - rope.rs   绑绳子、解绳子
 //! - map.rs    地图、路碑和远距离移动
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
 //! - guide.rs  开头的引导：下一步该做什么
@@ -21,6 +22,7 @@ mod map;
 mod mood;
 mod renew;
 pub mod player;
+pub mod rope;
 mod scene;
 pub mod settings;
 
@@ -37,6 +39,7 @@ use engine::world::sim::{Sim, DT};
 
 use crate::content;
 use crate::people::People;
+use crate::body::Pang;
 use crate::hero::Act;
 use crate::save;
 use crate::story::Story;
@@ -72,6 +75,8 @@ pub struct Input {
     pub rmb_down: bool,
     pub tool: Option<usize>,
     pub take: bool,
+    /// 系绳子、解绳子
+    pub tie: bool,
     pub reset: bool,
     pub reload: bool,
     pub help: bool,
@@ -111,6 +116,7 @@ pub struct Game {
     pub story: Story,
     pub me: Player,
     pub cam: Camera,
+    pub rope: rope::Rope,
     /// 实验场里做完的实验
     pub(crate) done: HashSet<String>,
     pub(crate) time: f32,
@@ -196,6 +202,7 @@ impl Game {
             story: Story::new(false),
             me: Player::new(Vec3::ZERO),
             cam: Camera::new(true),
+            rope: Default::default(),
             done: HashSet::new(),
             time: 0.0,
             acc: 0.0,
@@ -242,6 +249,7 @@ impl Game {
         self.sim.focus = self.me.pos;
         self.fx = Effects::new();
         self.guide = Default::default();
+        self.rope = Default::default();
         self.nerves = Default::default();
         self.apply_settings();
         self.cam.open(false);
@@ -305,7 +313,7 @@ impl Game {
             return;
         }
         self.since = 0.0;
-        let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool };
+        let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state };
         let d = save::pack(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         if let Err(e) = self.desk.send(&self.save_path, d) {
             self.say(format!("存档没写成：{e}"));
@@ -485,7 +493,11 @@ impl Game {
         self.cam.trail(&mut self.me, &self.sim, i, dt);
         self.advise(i, dt);
         time("·走", || self.walk(i, dt));
-        time("·用工具", || self.use_tool(i));
+        // 绳子在手里时，滚轮和右键归绳子用
+        let busy = self.rope.holding();
+        self.rope_step(i);
+        let spare = Input { rmb_down: false, wheel: 0.0, ..i.clone() };
+        time("·用工具", || self.use_tool(if busy { &spare } else { i }));
         let jet = (i.lmb && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
             let reach = [7.0, 9.0, 8.0][k];
@@ -512,7 +524,10 @@ impl Game {
                 if let Some(a) = self.aim([7.0, 9.0, 8.0][k]) {
                     match k {
                         0 => self.sim.tool_fire(a.at, DT),
-                        1 => self.sim.tool_water(a.at, self.me.dir(), DT),
+                        1 => {
+                            self.sim.tool_water(a.at, self.me.dir(), DT);
+                            self.splash(a.at);
+                        }
                         _ => self.sim.tool_cold(a.at, DT),
                     }
                 }
@@ -527,6 +542,7 @@ impl Game {
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
+        self.draw_rope();
         time("·人偶", || self.bodies(dt));
         let (eye, right) = (self.me.eye(), self.me.right());
         self.fx.consume(&mut self.sim, &self.audio, eye, right);
@@ -563,9 +579,27 @@ impl Game {
     fn between(&mut self, dt: f32) {
         self.sim.blend = if dt > DT * 0.97 { 1.0 } else { (self.acc / DT).clamp(0.0, 1.0) };
     }
+    /// 水柱冲到 at：路上的人和动物都湿了，冲着自己脚下就是浇自己
+    fn splash(&mut self, at: Vec3) {
+        let from = self.muzzle();
+        self.people.douse(from, at, DT);
+        self.wild.douse(from, at, DT);
+        if at.distance(self.me.pos - Vec3::Y * 0.87) < 1.2 {
+            self.me.state.douse(DT);
+        }
+    }
     /// 世界走一步，然后人走一步
     fn step_world(&mut self) {
         self.sim.step();
+        if let Some(p) = self.me.suffer(&self.sim).filter(|_| self.mode != Mode::Title) {
+            self.say(match p {
+                Pang::Alight => "身上着火了！跳进水里，或用法杖的水浇脚下",
+                Pang::Doused => "身上的火灭了",
+                Pang::Cold => "冻得手脚发僵，找火堆烤一烤，身上干了也会好些",
+                Pang::Jolt => "触电了！离开带电的水和金属",
+                Pang::Choke => "烟太呛，快走到空旷的地方",
+            });
+        }
         time("·村民", || self.people.step(&mut self.sim));
         if self.mode != Mode::Island {
             return;
@@ -598,7 +632,7 @@ impl Game {
     }
     /// 滚轮调镜头远近；手里拿着东西时推远收近，放置时换物体
     fn zoom(&mut self, i: &Input) {
-        if i.wheel == 0.0 || !self.cam.third || self.me.held.is_some() || self.me.tool == 6 {
+        if i.wheel == 0.0 || !self.cam.third || self.me.held.is_some() || self.me.tool == 6 || self.rope.holding() {
             return;
         }
         self.settings.zoom = (self.settings.zoom * 0.88f32.powf(i.wheel)).clamp(camera::ZOOMS.0, camera::ZOOMS.1);

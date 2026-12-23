@@ -3,8 +3,8 @@ use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterCo
 use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::*;
 
+use crate::body::{near_line, water_near, Body, Pang};
 use engine::base::math::*;
-use engine::content::lang::Def;
 use engine::world::nav::{Route, Search};
 use engine::world::sim::*;
 
@@ -17,6 +17,8 @@ pub enum Mood {
     Shelter,
     /// 泡在水里
     Swim,
+    /// 身上着了火，跑去水边
+    Douse,
 }
 pub struct Npc {
     pub name: String,
@@ -41,6 +43,9 @@ pub struct Npc {
     pub col: Option<ColliderHandle>,
     pub grounded: bool,
     pub shy: f32,
+    pub body: Body,
+    /// 正在火堆边烤干
+    drying: bool,
     route: Vec<Vec3>,
     search: Option<Search>,
     goal: Option<Vec3>,
@@ -91,55 +96,52 @@ impl People {
             })
             .collect();
         for (k, d) in pg.defs("npc").enumerate() {
-            let n = self.born(w, k, d);
-            self.npcs.push(n);
-        }
-    }
-    /// 第 k 个人，站在白天的去处
-    fn born(&self, w: &mut Sim, k: usize, d: &Def) -> Npc {
-        let or = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
-        let home = d.str("home").to_string();
-        // 开局时人在白天的去处
-        let start = or(d.str("work"), &home);
-        let s = self.spot(&start).cloned().unwrap();
-        let a = k as f32 * 2.4;
-        let p = s.at + vec2(a.cos(), a.sin()) * (s.r * 0.35).min(1.5);
-        let y = w.ground(p.x, p.y) + FEET + 0.05;
-        let col = ColliderBuilder::capsule_y(0.5, 0.28)
-            .translation(vec3(p.x, y, p.y))
-            .collision_groups(groups(G_PLAYER, G_SOLID | G_PLAYER))
-            .user_data(AGENT + k as u128);
-        let col = w.phys.insert_collider(col, None);
-        let work = or(d.str("work"), &home);
-        let eve = or(d.str("eve"), &work);
-        Npc {
-            name: d.name.clone(),
-            title: d.title.clone(),
-            pos: vec3(p.x, y, p.y),
-            vel: Vec3::ZERO,
-            yaw: a,
-            mood: Mood::Calm,
-            beast: d.num("beast", 0.0) > 0.0,
-            size: d.num("size", 1.0),
-            plan: (work.clone(), eve.clone()),
-            work,
-            eve,
-            home,
-            say: None,
-            busy: 0.0,
-            col: Some(col),
-            grounded: true,
-            shy: 0.0,
-            route: vec![],
-            search: None,
-            goal: None,
-            think: k as f32 * 0.13,
-            rest: 2.0 + k as f32,
-            stuck: 0.0,
-            fall: 0.0,
-            lost: 0,
-            cool: 0.0,
-            away: false,
+            let or = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
+            let home = d.str("home").to_string();
+            // 开局时人在白天的去处
+            let start = or(d.str("work"), &home);
+            let s = self.spot(&start).cloned().unwrap();
+            let a = k as f32 * 2.4;
+            let p = s.at + vec2(a.cos(), a.sin()) * (s.r * 0.35).min(1.5);
+            let y = w.ground(p.x, p.y) + FEET + 0.05;
+            let col = ColliderBuilder::capsule_y(0.5, 0.28)
+                .translation(vec3(p.x, y, p.y))
+                .collision_groups(groups(G_PLAYER, G_SOLID | G_PLAYER))
+                .user_data(AGENT + k as u128);
+            let col = w.phys.insert_collider(col, None);
+            let work = or(d.str("work"), &home);
+            let eve = or(d.str("eve"), &work);
+            self.npcs.push(Npc {
+                name: d.name.clone(),
+                title: d.title.clone(),
+                pos: vec3(p.x, y, p.y),
+                vel: Vec3::ZERO,
+                yaw: a,
+                mood: Mood::Calm,
+                beast: d.num("beast", 0.0) > 0.0,
+                size: d.num("size", 1.0),
+                plan: (work.clone(), eve.clone()),
+                work,
+                eve,
+                home,
+                say: None,
+                busy: 0.0,
+                col: Some(col),
+                grounded: true,
+                shy: 0.0,
+                body: Body::default(),
+                drying: false,
+                route: vec![],
+                search: None,
+                goal: None,
+                think: k as f32 * 0.13,
+                rest: 2.0 + k as f32,
+                stuck: 0.0,
+                fall: 0.0,
+                lost: 0,
+                cool: 0.0,
+                away: false,
+            });
         }
     }
     /// 内容更新了：还在的人留在原地接着做事，只换掉名字、去处这些写在内容里的；新来的人进来，去掉的人离开
@@ -230,6 +232,7 @@ impl People {
                     None => self.npcs[k].search = Some(s),
                 }
             }
+            self.feel(w, k);
             self.think(w, k);
             self.stroll(w, k);
         }
@@ -300,6 +303,34 @@ impl People {
         n.goal = Some(vec3(to.x, 0.0, to.y));
         n.search = Some(s);
     }
+    /// 身上怎么样了，和玩家同一套规则
+    fn feel(&mut self, w: &Sim, k: usize) {
+        let n = &mut self.npcs[k];
+        let tall = if n.beast { 0.9 } else { 1.7 * n.size };
+        let t = w.touch(n.pos - Vec3::Y * FEET, tall);
+        let say = match n.body.step(&t, w.lib(), tall, DT) {
+            Some(Pang::Alight) => {
+                // 别的都放下，马上想办法
+                (n.think, n.cool, n.busy) = (0.0, 0.0, 0.0);
+                "着火了！水，水在哪！"
+            }
+            Some(Pang::Doused) => {
+                n.cool = 0.0;
+                "呼……总算灭了。"
+            }
+            Some(Pang::Cold) => "冻死我了，得找个火堆。",
+            Some(Pang::Jolt) => "哎！有电！",
+            Some(Pang::Choke) => "咳咳，烟好呛！",
+            None => return,
+        };
+        self.people_say(k, say);
+    }
+    /// 水柱从 a 冲到 b，路上的人都被浇湿
+    pub fn douse(&mut self, a: Vec3, b: Vec3, dt: f32) {
+        for n in self.npcs.iter_mut().filter(|n| near_line(n.pos, a, b) < 0.7) {
+            n.body.douse(dt);
+        }
+    }
     fn think(&mut self, w: &mut Sim, k: usize) {
         let n = &mut self.npcs[k];
         n.think -= DT;
@@ -332,13 +363,28 @@ impl People {
         if self.npcs[k].mood == Mood::Swim {
             self.npcs[k].mood = Mood::Calm;
         }
-        // 附近着火就跑开
-        let near = w.nav.fires.iter().copied().filter(|f| f.distance(feet) < if beast { 7.0 } else { 3.2 });
+        // 自己身上着了：先往水里跑，附近没有水就离火远点
+        if self.npcs[k].body.burn > 0.0 {
+            if self.npcs[k].mood == Mood::Douse && (!self.npcs[k].route.is_empty() || self.npcs[k].search.is_some()) {
+                return;
+            }
+            if let Some(to) = water_near(w, feet, 26.0) {
+                self.npcs[k].mood = Mood::Douse;
+                return self.go(w, k, to, 0.3);
+            }
+        } else if self.npcs[k].mood == Mood::Douse {
+            let n = &mut self.npcs[k];
+            (n.mood, n.rest, n.goal, n.search) = (Mood::Calm, 1.5, None, None);
+            n.route.clear();
+        }
+        // 附近着火就跑开，呛着了跑得更远
+        let choked = self.npcs[k].body.choke > 0.35;
+        let near = w.nav.fires.iter().copied().filter(|f| f.distance(feet) < if beast { 7.0 } else if choked { 9.0 } else { 3.2 });
         let near: Vec<Vec3> = near.collect();
         // 自家营火不怕，只要不贴着
         let camp = self.spots.iter().any(|s| s.name.starts_with("fire") && near.iter().all(|f| vec2(f.x, f.z).distance(s.at) < 1.3));
         let close = near.iter().map(|f| f.distance(feet)).fold(9.0, f32::min);
-        if !near.is_empty() && (!camp || close < 1.7) {
+        if !near.is_empty() && (!camp || choked || close < 1.7) {
             let away = near.iter().map(|f| (feet - *f).normalize_or(Vec3::X)).sum::<Vec3>();
             if self.npcs[k].mood != Mood::Flee || self.npcs[k].route.is_empty() && self.npcs[k].search.is_none() {
                 let d = vec2(away.x, away.z).normalize_or(vec2(1.0, 0.0));
@@ -384,8 +430,24 @@ impl People {
             self.people_say(k, "下雨了，回屋去。");
         }
         self.npcs[k].mood = mood;
-        let Some(s) = self.spot(&want).cloned() else { return };
         let here = vec2(pos.x, pos.z);
+        // 身上湿冷，附近又有生着的火堆：先去烤干
+        let b = &self.npcs[k].body;
+        let damp = !wet && (b.wet > 0.5 || b.cold > 0.4 || self.npcs[k].drying && b.wet > 0.1);
+        let lit = |s: &&Spot| s.name.starts_with("fire") && s.at.distance(here) < 40.0 && w.nav.fires.iter().any(|f| vec2(f.x, f.z).distance(s.at) < 1.3);
+        let hearth = if damp { self.spots.iter().filter(lit).min_by(|a, b| a.at.distance(here).total_cmp(&b.at.distance(here))).map(|s| s.at) } else { None };
+        self.npcs[k].drying = hearth.is_some();
+        if let Some(at) = hearth {
+            let n = &mut self.npcs[k];
+            if here.distance(at) < 2.9 {
+                n.route.clear();
+                n.yaw = (here.x - at.x).atan2(here.y - at.y);
+            } else if n.search.is_none() && n.goal.is_none_or(|g| vec2(g.x, g.z).distance(at) > 0.1) && n.rest <= 0.0 {
+                self.go(w, k, at, 2.6);
+            }
+            return;
+        }
+        let Some(s) = self.spot(&want).cloned() else { return };
         let n = &self.npcs[k];
         if n.search.is_some() {
             return;
@@ -466,13 +528,14 @@ impl People {
             return;
         }
         let mut want = Vec3::ZERO;
-        let scared = self.npcs[k].mood == Mood::Flee;
+        let scared = matches!(self.npcs[k].mood, Mood::Flee | Mood::Douse);
         let speed = match self.npcs[k].mood {
             Mood::Flee => 4.2,
+            Mood::Douse => 5.0,
             Mood::Shelter => 3.0,
             _ if self.npcs[k].beast => if self.npcs[k].shy > 0.0 { 2.6 } else { 1.0 },
             _ => 1.7,
-        };
+        } * self.npcs[k].body.pace();
         if swim {
             let home = self.spots.iter().map(|s| s.at).min_by(|a, b| {
                 let p = vec2(pos.x, pos.z);

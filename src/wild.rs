@@ -2,6 +2,7 @@
 //! 每种动物的样子和脾气写在内容里（animal）。离开很远就不再算，只记住每群死了几只。
 use std::collections::{BTreeMap, HashMap};
 
+use crate::body::{near_line, water_near, Body};
 use engine::base::math::*;
 use engine::content::lang::Def;
 use engine::content::matter::MatId;
@@ -100,6 +101,7 @@ pub struct Beast {
     /// 步态相位
     pub phase: f32,
     pub time: f32,
+    pub body: Body,
     home: Vec2,
     goal: Option<Vec2>,
     rest: f32,
@@ -214,6 +216,7 @@ impl Wild {
                     mood: Mood::Calm,
                     phase: h(80 + i),
                     time: h(90 + i) * 50.0,
+                    body: Body::default(),
                     home: at,
                     goal: None,
                     rest: h(60 + i) * 6.0,
@@ -257,6 +260,12 @@ impl Wild {
                 continue;
             }
             let dt = DT * every as f32;
+            // 近处的和人一样每步都算，远处没有人看，也不会有什么事
+            if d < 60.0 {
+                let tall = 1.2 * self.kinds[self.beasts[i].kind].size;
+                let b = &mut self.beasts[i];
+                b.body.step(&w.touch(b.pos, tall), w.lib(), tall, dt);
+            }
             if t % (12.max(every) / every * every) == 0 {
                 self.think(w, i, torch, still);
             }
@@ -321,6 +330,15 @@ impl Wild {
         let hot = w.too_hot(p);
         if hot {
             self.beasts[i].hp -= k.tough * 0.08;
+        }
+        // 身上着了火：往水里冲，附近没有水就照旧躲着火跑
+        if self.beasts[i].body.burn > 0.0 {
+            self.beasts[i].hp -= k.tough * 0.012;
+            if let Some(to) = water_near(w, p, 26.0) {
+                let b = &mut self.beasts[i];
+                (b.mood, b.goal, b.rest) = (Mood::Flee, Some(to), 1.2);
+                return;
+            }
         }
         let fire = w.nav.fires.iter().copied().filter(|f| f.distance(p) < 15.0).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
         let mut from = fire;
@@ -444,7 +462,7 @@ impl Wild {
             Mood::Flee | Mood::Hunt => k.run,
             Mood::Alert | Mood::Eat => 0.0,
             Mood::Calm => k.walk,
-        };
+        } * b.body.pace();
         let mut want = Vec2::ZERO;
         if let Some(g) = b.goal {
             let d = g - here;
@@ -524,6 +542,14 @@ impl Wild {
             }
         }
         hit
+    }
+    /// 水柱从 a 冲到 b，路上的都被浇湿
+    pub fn douse(&mut self, a: Vec3, b: Vec3, dt: f32) {
+        for o in self.beasts.iter_mut() {
+            if near_line(o.pos + Vec3::Y * 0.5 * self.kinds[o.kind].size, a, b) < 0.8 {
+                o.body.douse(dt);
+            }
+        }
     }
     /// 巨响：附近的都跑
     pub fn scare(&mut self, at: Vec3, r: f32) {

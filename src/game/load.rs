@@ -141,7 +141,7 @@ impl Game {
             self.aim_camera();
         }
         if let Some(p) = w.me {
-            (self.me.pos, self.me.yaw, self.me.pitch) = (p.pos, p.yaw, p.pitch);
+            (self.me.pos, self.me.yaw, self.me.pitch, self.me.state) = (p.pos, p.yaw, p.pitch, p.state);
             self.me.tool = if self.story.tools.get(p.tool) == Some(&true) { p.tool } else { 0 };
             self.sim.focus = self.me.pos;
             self.cam.pivot = self.me.pos.y;

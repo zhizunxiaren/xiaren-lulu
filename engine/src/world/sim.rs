@@ -208,6 +208,7 @@ pub struct Sim {
     blast: bool,
     /// 失去支撑、正在倒的结构：有哪些部件，从哪一步开始倒
     falling: Vec<(Vec<usize>, u64)>,
+    pub(crate) aura: crate::world::touch::Aura,
 }
 
 pub fn groups(m: u32, f: u32) -> InteractionGroups {
@@ -270,6 +271,7 @@ impl Sim {
             cracking: vec![],
             blast: false,
             falling: vec![],
+            aura: Default::default(),
         };
         s.recentre((0, 0));
         s.fence();

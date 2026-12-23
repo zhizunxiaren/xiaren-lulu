@@ -8,6 +8,7 @@ use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::{Pose, QueryFilter};
 
 use super::Input;
+use crate::body::{Body, Pang};
 use crate::hero::{Act, Hero, Plight};
 use crate::people::People;
 use crate::story::GLIDE;
@@ -62,6 +63,8 @@ pub struct Player {
     pub fed: f32,
     pub climb: bool,
     pub glide: bool,
+    /// 着火、湿透、发冷这些
+    pub state: Body,
     /// 背着多少土（立方米）
     pub soil: f32,
     /// 当前工具
@@ -102,6 +105,7 @@ impl Player {
             fed: 0.0,
             climb: false,
             glide: false,
+            state: Body::default(),
             soil: 0.0,
             tool: 0,
             using: 0.0,
@@ -148,10 +152,19 @@ impl Player {
         (self.swim, self.grounded, self.climb, self.glide) = (swim, false, false, false);
         true
     }
+    /// 身上过了一步：着火、着凉、触电。电着了手里的东西会脱手
+    pub fn suffer(&mut self, sim: &Sim) -> Option<Pang> {
+        let t = sim.touch(self.pos - Vec3::Y * 0.87, 1.7);
+        let pang = self.state.step(&t, sim.lib(), 1.7, DT);
+        if self.state.stiff() {
+            self.held = None;
+        }
+        pang
+    }
     /// 走一帧：移动、跳、游泳、推东西。落地的那一帧返回 true。shove 是爆炸之类推来的速度
     pub fn walk(&mut self, sim: &mut Sim, people: &People, i: &Input, shove: Vec3, dt: f32) -> bool {
         let f = vec3(-self.yaw.sin(), 0.0, -self.yaw.cos());
-        let want = (f * i.fwd + self.right() * i.side).clamp_length_max(1.0);
+        let want = (f * i.fwd + self.right() * i.side).clamp_length_max(1.0) * if self.state.stiff() { 0.0 } else { 1.0 };
         let feet = self.pos - Vec3::Y * 0.87;
         let deep = sim.field.level(self.pos.x, self.pos.z).map_or(0.0, |l| l.0 - feet.y);
         let swim = deep > 0.95;
@@ -177,14 +190,14 @@ impl Player {
         if self.climb {
             self.breath -= self.tire * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
         } else if self.grounded || swim {
-            self.breath = (self.breath + dt / 2.5).min(1.0);
+            self.breath = (self.breath + dt / 2.5 * self.state.wind()).min(1.0);
         }
         // 站稳了一直跑，两三秒后放开步子；停下、拐急弯就从头来
         let steady = i.run && want.length() > 0.5 && self.pace > RUN * 0.55 && want.dot(self.vel) > -0.1;
         if self.grounded || !steady {
             self.stride = (self.stride + if steady { dt / 2.5 } else { -dt * 3.0 }).clamp(0.0, 1.0);
         }
-        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4));
+        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace();
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
         let k = if !self.grounded && !swim { if want.length() > 0.1 { 4.5 } else { 1.5 } } else if want.length() > 0.1 { 11.0 } else { 16.0 };
@@ -373,7 +386,11 @@ impl Player {
             glide: self.glide,
             climb: self.climb,
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
-            plight: Plight::default(),
+            plight: plight(&self.state),
         }
     }
+}
+/// 身体状况交给动作和外观
+pub(super) fn plight(b: &Body) -> Plight {
+    Plight { burn: b.burn, wet: b.wet, cold: b.cold, hot: b.hot, shock: b.shock, choke: b.choke }
 }
