@@ -1,14 +1,15 @@
-# 三条路线怎么分工，怎么组装
+# 四条路线怎么分工，怎么组装
 
-代码分三条路线推进，每轮合并一次，打成一个能玩的版本。物理和化学属于同一条路线，因为它们共用同一份部件数据。架构不是一条路线，由负责组装的一方掌握。
+代码分四条路线推进，每轮合并一次，打成一个能玩的版本。物理和化学属于同一条路线，因为它们共用同一份部件数据。引擎的结构、速度和通用功能由引擎路线负责；路线之间的接口由组装方拍板。
 
 ## 各自的文件
 
 | 路线 | 分支 | 归它改的文件 |
 | --- | --- | --- |
-| 世界模拟 | `route/world` | `engine/src/base`、`engine/src/content`、`engine/src/world`；`content/materials.lulu`、`content/reactions.lulu`、`content/lab.lulu`；`tests/rules.rs` |
-| 玩法和内容 | `route/play` | `engine/src/host`；`src` 里除下一行以外的文件；`content` 里其余文件；`tests/story.rs`、`tests/world.rs` |
-| 表现 | `route/look` | `engine/src/view`；`src/hero.rs`、`src/hero/`、`src/game/scene.rs`、`src/game/cues.rs`、`src/bin/shot.rs`；`tests/motion.rs` |
+| 引擎 | `route/engine` | `engine/src/base`、`engine/src/host`、`engine/src/content/lang.rs`、`engine/src/view/render.rs`（及拆出的 `view/render/`）、`engine/src/world/stream.rs` 和 `world/stream/`、`engine/src/world/store.rs`；`src/main.rs`；测速工具 |
+| 世界模拟 | `route/world` | `engine/src/content` 和 `engine/src/world` 里其余文件；`tests/stress.rs`；`content/materials.lulu`、`content/reactions.lulu`、`content/lab.lulu`；`tests/rules.rs` |
+| 玩法和内容 | `route/play` | `src` 里没有列给别人的文件；`content` 里其余文件；`tests/story.rs`、`tests/world.rs` |
+| 表现 | `route/look` | `engine/src/view` 里其余文件，包括全部着色器；`src/hero.rs`、`src/hero/`、`src/game/scene.rs`、`src/game/cues.rs`、`src/bin/shot.rs`；`tests/motion.rs` |
 | 组装 | `main` | `docs`、`tools`、`tests/layers.rs`、`tests/data`、版本号、Windows 打包 |
 
 需要别人的文件配合时，可以做不超过几行的接线改动，并写进交付说明。更大的改动写成请求，交给组装方安排。
@@ -25,7 +26,11 @@
 
 提示音的名字列在 `src/game/cues.rs` 的 `Cue` 里。玩法用 `self.cue(Cue::Done)` 这样的写法，需要新提示音时加一个名字和一份暂定的音色；表现负责把音色调好。`tests/layers.rs` 会检查别处没有直接写音色。
 
-第二轮里，积木角色仍在 `route/view` 分支上做完，算表现路线的一部分，交付后并入 `route/look`。在那之前，`src/hero.rs`、`src/hero/`、`src/game/scene.rs`、`view/audio.rs`、`tests/motion.rs` 归 `route/view` 改。
+引擎和另外三条路线以“怎么跑”和“是什么”为界：
+
+- **引擎**管怎么跑：渲染框架（通道、缓冲、剔除、合批、画质档）、每一段的耗时、线程、分区载入、存档读写、Lulu 语言的解析、窗口和输入，以及大家都要用的通用功能。改动前后，画面和玩法应当一样，只是更快、更稳、更好扩展。
+- **表现**管画出来什么样：着色器、光、材质、特效。需要新的通道或缓冲时向引擎提请求；着色器太慢时，引擎给出耗时，表现来改。
+- **世界模拟**管物理化学的规则和算法，自己负责把算法写快；引擎负责线程、分区和整体的每帧预算。
 
 ## 接口：改之前先问组装方
 
@@ -34,8 +39,8 @@
 | 接口 | 在哪里 | 谁提供，谁使用 |
 | --- | --- | --- |
 | `Sim`、`Part`、`Fx` 的公开字段和函数 | `world/sim.rs`、`world/chem.rs` 及其子目录 | 模拟提供，其余路线使用 |
-| Lulu 语法和 `Def` | `content/lang.rs` | 模拟提供，玩法的内容文件使用 |
-| `View`、`Extra`、`Light`、`Ui` | `view/render.rs` | 表现提供，玩法使用 |
+| Lulu 语法和 `Def` | `content/lang.rs` | 引擎提供，模拟和玩法的内容文件使用 |
+| `View`、`Extra`、`Light`、`Ui` | `view/render.rs` | 引擎提供，表现和玩法使用 |
 | `Voice`、`Puff` | `view/audio.rs` | 表现提供，玩法使用 |
 | `Act`、`Look`、`Shape` | `src/hero.rs` | 表现提供，玩法填写角色正在做什么 |
 | 存档格式 | `src/save.rs`、`world/store.rs` | 所有人；`tests/data` 里的旧存档必须一直能打开 |
@@ -55,10 +60,10 @@
 2. 新行为要有测试；画面改动要看过截图。
 3. 交付前合入最新的 `main`，跑 `bash tools/check.sh`，全部通过。
 4. 交付分支，附说明：玩家会感觉到什么、碰了哪些接口、没做完什么。
-5. 组装方按“世界模拟、玩法、表现”的顺序合并，重跑全部检查，看画面，打包，发布新的 `main`。
+5. 组装方按“引擎、世界模拟、玩法、表现”的顺序合并，重跑全部检查，看画面，打包，发布新的 `main`。
 6. 用户试玩后的意见决定下一轮的目标。
 
-每轮向用户汇报时，按四条线分别写清变化：世界模拟、玩法和内容、表现、组装。每条线写玩家能感觉到什么、还有什么没做完或没验证。
+每轮向用户汇报时，按五条线分别写清变化：引擎、世界模拟、玩法和内容、表现、组装。每条线写玩家能感觉到什么、还有什么没做完或没验证。
 
 ## 代码怎么传递
 
