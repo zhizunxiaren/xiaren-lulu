@@ -136,6 +136,7 @@ impl Sim {
     }
     /// 从源头沿导体和水面传导
     pub fn electrify(&mut self, src: &[usize], secs: f32) {
+        let battery = src.iter().all(|s| self.parts[*s].battery);
         let mut seen: std::collections::HashSet<usize> = src.iter().copied().collect();
         let mut cells = std::collections::HashSet::new();
         let mut q: Vec<usize> = src.to_vec();
@@ -148,7 +149,7 @@ impl Sim {
                 self.event("powered");
             }
             // 真正由电池供电才算接通电路，徒手放电不算
-            if src.iter().all(|s| self.parts[*s].battery) && (self.parts[i].lamp || self.has_motor(i)) {
+            if battery && (self.parts[i].lamp || self.has_motor(i)) {
                 self.event("circuit");
             }
             let e = Vec3::splat(0.05);
@@ -186,6 +187,7 @@ impl Sim {
                 }
             }
         }
+        self.note_live(q, cells.into_iter().collect(), secs, battery);
     }
     fn wet_cell(&self, c: usize) -> bool {
         self.field.ice[c] < ICE_HOLD

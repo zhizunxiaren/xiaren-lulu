@@ -1,6 +1,8 @@
 //! 一个人站在世界里，身上会受到什么：冷热、火、水、电、烟。引擎只如实说，人怎么反应由游戏决定。
 use crate::base::math::*;
+use crate::content::geom;
 use crate::content::matter::MatId;
+use crate::world::field::*;
 use crate::world::sim::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -17,27 +19,224 @@ pub struct Touch {
     pub liquid_t: f32,
     /// 淋到身上的雨，0..1
     pub rain: f32,
-    /// 这一步身体里走过的电 J
+    /// 这一步身体里走过的电 J。电池发麻 0.2，手里放的电留在铁和水里 1.5，电光直接打中 30，雷 500
     pub shock: f32,
     /// 呛人的烟和毒气有多浓，0..1
     pub smoke: f32,
 }
+/// 身边值得留意的热东西：化学每轮记一遍，问的人多时不用各自去找
+struct Warm {
+    /// 所在的 `TILE` 米见方
+    tile: (i32, i32),
+    part: usize,
+    lo: Vec3,
+    hi: Vec3,
+    /// 表面放热 kW/m²，和放热的面积 m²
+    flux: f32,
+    area: f32,
+    fire: bool,
+    /// 烧出来的是毒气，不往上走，围着它漫开
+    reek: bool,
+}
+/// 一次通电：哪些部件、哪几格液体，到什么时候，碰到的人每步受多少 J
+struct Live {
+    parts: Vec<usize>,
+    cells: Vec<(i32, i32)>,
+    lo: Vec3,
+    hi: Vec3,
+    until: f64,
+    jolt: f32,
+    battery: bool,
+}
+/// 人站在旁边会感觉到的东西。都能从世界的状态重新得出，不进存档
+#[derive(Default)]
+pub(crate) struct Aura {
+    warm: Vec<Warm>,
+    next: Vec<Warm>,
+    live: Vec<Live>,
+    /// 电光从哪打到哪，多少 J，算在哪一步
+    jolts: Vec<(Vec3, Vec3, f32, u64)>,
+}
+/// 热和烟管多远（米）
+const TILE: f32 = 4.0;
+/// 从身体中轴到皮肤
+const GIRTH: f32 = 0.28;
+
+fn tile(p: Vec3) -> (i32, i32) {
+    ((p.x / TILE).floor() as i32, (p.z / TILE).floor() as i32)
+}
+fn cell(x: f32, z: f32) -> (i32, i32) {
+    ((x / CELL).round() as i32, (z / CELL).round() as i32)
+}
+/// 站着的人（脚底 a，身高 h）离一个外接盒水平多远，盒顶比脚底高多少，盒底比头顶高多少
+fn apart(a: Vec3, h: f32, lo: Vec3, hi: Vec3) -> (f32, f32) {
+    let side = vec2((lo.x - a.x).max(a.x - hi.x).max(0.0), (lo.z - a.z).max(a.z - hi.z).max(0.0)).length();
+    ((side - GIRTH).max(0.0), (lo.y - a.y - h).max(a.y - hi.y).max(0.0))
+}
 impl Sim {
+    /// 化学算到这个部件时，记下它有多热
+    pub(crate) fn note_warm(&mut self, i: usize) {
+        let p = &self.parts[i];
+        if !p.alive || p.mix.is_some() || !p.burning && p.t < 60.0 {
+            return;
+        }
+        // 火苗不论木头里面多热都烤人；别的按自己的温度放热
+        let glow = 0.02 * (p.t - 20.0) + 5.1e-11 * ((p.t + 273.0).powi(4) - 7.4e9);
+        let flux = if p.burning { glow.max(45.0) } else { glow };
+        let (area, fire, (lo, hi)) = (p.area * p.scale * p.scale, p.burning, self.part_aabb(i));
+        let lib = self.lib();
+        let reek = fire && lib.find("so2").is_some_and(|g| lib.solo.get(&p.mat).is_some_and(|r| lib.reactions[*r].out.iter().any(|o| o.0 == g)));
+        self.aura.next.push(Warm { tile: tile((lo + hi) / 2.0), part: i, lo, hi, flux, area, fire, reek });
+    }
+    /// 一轮算完，换上新的一份
+    pub(crate) fn turn_warm(&mut self) {
+        self.aura.warm = std::mem::take(&mut self.aura.next);
+        self.aura.warm.sort_unstable_by_key(|w| (w.tile, w.part));
+    }
+    /// 记下一次通电
+    pub(crate) fn note_live(&mut self, mut parts: Vec<usize>, cells: Vec<usize>, secs: f32, battery: bool) {
+        let mut cells: Vec<_> = cells.into_iter().map(|c| self.field.pos(c)).map(|p| cell(p.x, p.y)).collect();
+        cells.sort_unstable();
+        parts.sort_unstable();
+        let edge = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        let (lo, hi) = parts.iter().map(|i| self.part_aabb(*i)).fold(edge, |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let (now, jolt) = (self.time, if battery { 0.2 } else { 1.5 });
+        self.aura.live.retain(|l| l.until > now && !(battery && l.battery));
+        self.aura.live.push(Live { parts, cells, lo, hi, until: now + secs as f64, jolt, battery });
+    }
+    /// 一道电光从 a 打到 b。算在下一步，每个人正好受一次
+    pub(crate) fn jolt(&mut self, a: Vec3, b: Vec3, joules: f32) {
+        let at = self.ticks + 1;
+        self.aura.jolts.retain(|j| j.3 >= at);
+        self.aura.jolts.push((a, b, joules, at));
+    }
+
     /// feet：脚底；tall：身高
     pub fn touch(&self, feet: Vec3, tall: f32) -> Touch {
         let mut t = Touch { air: self.air(feet), ..Default::default() };
+        self.warmth_at(feet, tall, &mut t);
+        self.shock_at(feet, tall, &mut t);
         let Some(c) = self.field.cell(feet.x, feet.z) else { return t };
         let f = &self.field;
         let top = f.h[c] + f.depth(c);
         if top > feet.y {
             (t.depth, t.liquid, t.liquid_t) = ((top - feet.y).min(f.depth(c)), f.main_liquid(c), f.t[c]);
         }
-        if f.fire[c] > 0.05 && feet.y < f.h[c] + 0.5 {
-            (t.flame, t.heat) = (true, 25.0 * f.fire[c].min(1.0));
+        let low = |c: usize| feet.y < f.h[c] + f.depth(c) + 0.5;
+        if f.fire[c] > 0.05 && low(c) {
+            (t.flame, t.heat) = (true, t.heat + 25.0 * f.fire[c].min(1.0));
+        }
+        // 四周一步远的草火、油火和铁水
+        for (x, z) in [(1.0, 0.0), (0.7, 0.7), (0.0, 1.0), (-0.7, 0.7), (-1.0, 0.0), (-0.7, -0.7), (0.0, -1.0), (0.7, -0.7)] {
+            let Some(c) = f.cell(feet.x + x * 0.9, feet.z + z * 0.9).filter(|c| low(*c)) else { continue };
+            if f.fire[c] > 0.05 {
+                t.heat += 1.5 * f.fire[c].min(1.0);
+                t.smoke += 0.03 * f.fire[c].min(1.0);
+            } else if f.t[c] > 200.0 {
+                t.heat += f.t[c] * 0.004;
+            }
         }
         if f.rain > 0.05 && self.open_sky(feet + Vec3::Y * (tall + 0.1)) {
             t.rain = f.rain.min(1.0);
         }
+        t.heat = t.heat.min(200.0);
+        t.smoke = t.smoke.min(1.0);
         t
+    }
+    fn warmth_at(&self, feet: Vec3, tall: f32, t: &mut Touch) {
+        let (head, wind) = (feet + Vec3::Y * tall * 0.92, self.field.wind);
+        let (x, z) = tile(feet);
+        // 近旁烧着多大一片，屋里会积多少烟
+        let mut burning = 0.0;
+        for x in x - 1..=x + 1 {
+            let v = &self.aura.warm;
+            let row = &v[v.partition_point(|w| w.tile < (x, z - 1))..v.partition_point(|w| w.tile < (x, z + 2))];
+            for w in row {
+                let (side, over) = apart(feet, tall, w.lo, w.hi);
+                let d = side.hypot(over);
+                if d > TILE {
+                    continue;
+                }
+                // 越远，看见的火越小；只有朝着人的那一面算数
+                let face = w.area * 0.33;
+                t.heat += w.flux * face / (12.6 * d * d + face.max(0.1));
+                if !w.fire {
+                    continue;
+                }
+                burning += w.area;
+                if w.reek {
+                    t.smoke += (1.2 * (1.0 - d / 3.0)).max(0.0);
+                }
+                // 火苗往上窜
+                let up = 0.2 + 0.5 * w.area.sqrt().min(1.2);
+                t.flame |= side < 0.1 && over < if feet.y > w.hi.y { up } else { 0.05 };
+                // 烟柱往上走，越高越散，顺着风偏
+                let rise = head.y - w.hi.y;
+                if rise > 0.0 && rise < 6.0 {
+                    let c = (w.lo + w.hi) / 2.0;
+                    let off = vec2(head.x - c.x, head.z - c.z).distance(wind * rise * 0.35);
+                    let wide = 0.35 + 0.5 * w.area.sqrt().min(1.5) + rise * 0.3;
+                    t.smoke += w.area.sqrt().min(1.0) * 0.8 * (1.0 - off / wide).max(0.0) / (1.0 + rise * 0.3);
+                }
+            }
+        }
+        // 头上有顶，烟散不出去
+        if burning > 0.2 && !self.open_sky(head + Vec3::Y * 0.1) {
+            t.smoke += (burning * 0.15).min(0.6);
+        }
+        if self.clouds.is_empty() {
+            return;
+        }
+        let lib = self.lib();
+        // 每立方米多少公斤就呛得受不了
+        let kinds = [("so2", 0.002), ("smoke", 0.02), ("co2", 0.1)].map(|(n, full)| (lib.find(n), full));
+        for c in &self.clouds {
+            let Some((_, full)) = kinds.iter().find(|k| k.0 == Some(c.mat)) else { continue };
+            let d = head.distance(c.p);
+            if d < c.r {
+                t.smoke += c.kg / (4.2 * c.r.powi(3)) / full * (1.5 * (1.0 - d / c.r)).min(1.0);
+            }
+        }
+    }
+    fn shock_at(&self, feet: Vec3, tall: f32, t: &mut Touch) {
+        for (a, b, joules, _) in self.aura.jolts.iter().filter(|j| j.3 == self.ticks) {
+            // 离落点多远；放电的人自己不算
+            let axis = |p: Vec3| p.distance(vec3(feet.x, p.y.clamp(feet.y, feet.y + tall), feet.z));
+            let (d, reach) = (axis(*b), if *joules > 100.0 { 5.0 } else { 0.6 });
+            if d < reach && axis(*a) > 0.9 {
+                t.shock += joules * (1.0 - d / reach).max(0.0).sqrt();
+            }
+        }
+        for l in self.aura.live.iter().filter(|l| l.until > self.time) {
+            let wading = || {
+                let c = self.field.cell(feet.x, feet.z)?;
+                let p = self.field.pos(c);
+                (feet.y < self.field.h[c] + self.field.depth(c) - 0.01).then(|| l.cells.binary_search(&cell(p.x, p.y)).is_ok())
+            };
+            let (side, over) = apart(feet, tall, l.lo - Vec3::splat(0.5), l.hi + Vec3::splat(0.5));
+            if !l.cells.is_empty() && wading() == Some(true) || side + over <= 0.0 && l.parts.iter().any(|i| self.presses(*i, feet, tall)) {
+                t.shock = t.shock.max(l.jolt);
+            }
+        }
+    }
+    /// 这个部件是不是挨着身体
+    fn presses(&self, i: usize, feet: Vec3, tall: f32) -> bool {
+        let p = &self.parts[i];
+        if !p.alive || p.power <= 0.0 {
+            return false;
+        }
+        let (lo, hi) = self.part_aabb(i);
+        let (side, over) = apart(feet, tall, lo, hi);
+        if side > 0.06 || over > 0.06 {
+            return false;
+        }
+        let (pose, he) = (self.pose(i), geom::half_extents(&p.geo, p.size * p.scale));
+        (0..=6).any(|k| {
+            let y = feet.y + tall * k as f32 / 6.0;
+            let q = pose.inverse_transform_point(vec3(feet.x, y, feet.z));
+            let gap = (q.abs() - he).max(Vec3::ZERO).length();
+            // 脚底和头顶是平的，腰身有粗细
+            gap < if k == 0 || k == 6 { 0.08 } else { GIRTH + 0.06 }
+        })
     }
 }
