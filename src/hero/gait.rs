@@ -45,6 +45,8 @@ pub(super) struct Move {
     pub brace: f32,
     /// 搬着重东西：步子变小
     pub load: f32,
+    /// 起跳多久了
+    pub leap: f32,
 }
 pub struct Gait {
     pub feet: [Foot; 2],
@@ -96,6 +98,10 @@ impl Gait {
         let p = self.at(k);
         let q = if p < self.duty { p / self.duty * 0.5 } else { 0.5 + (p - self.duty) / (1.0 - self.duty) * 0.5 };
         (q * TAU).cos()
+    }
+    /// 腾空时在前面的是哪只脚
+    pub(super) fn lead(&self) -> usize {
+        self.lead
     }
     /// 站定时这只脚该在哪
     fn rest(&self, k: usize, m: &Move) -> Vec3 {
@@ -187,7 +193,7 @@ impl Gait {
                     }
                 } else if other {
                     // 站着：脚离身子太远、拧得太厉害就补一步
-                    let bad = |f: &Foot, r: Vec3| (vec2(f.at.x - r.x, f.at.z - r.z).length() / m.size) / 0.085 + wrap(m.yaw - f.yaw).abs() / 0.55;
+                    let bad = |f: &Foot, r: Vec3| (vec2(f.at.x - r.x, f.at.z - r.z).length() / m.size) / 0.060 + wrap(m.yaw - f.yaw).abs() / 0.55;
                     let mine = bad(&self.feet[k], rest);
                     if mine > 1.0 && mine >= bad(&self.feet[1 - k], self.rest(1 - k, m)) {
                         self.lift(k, 0.23);
@@ -276,9 +282,11 @@ impl Gait {
         let v = vec2(m.vel.x, m.vel.z).length();
         self.phase += dt * if m.swim { 0.5 + v * 0.3 } else if m.climb { 0.4 + m.vel.y.abs() * 0.45 } else { 0.0 };
         // 蹬地：身体先升起来，脚尖最后离开
-        let free = if self.jumped && !m.swim && !m.climb { smooth(0.03, 0.11, self.air) } else { 1.0 };
-        let up = smooth(-3.5, 3.0, m.vel.y);
-        let fast = (v / 4.0).min(1.0);
+        let free = if self.jumped && !m.swim && !m.climb { smooth(0.03, 0.11, m.leap) } else { 1.0 };
+        // 三段：蹬直，最高点舒展，伸腿找地
+        let rise = smooth(1.0, 4.4, m.vel.y);
+        let fall = smooth(0.8, -4.0, m.vel.y);
+        let fast = (v / 6.0).min(1.0);
         let q = Quat::from_rotation_y(m.yaw);
         for k in 0..2 {
             let s = side(k);
@@ -291,10 +299,13 @@ impl Gait {
                 (vec3(s * 0.09, 0.02 + 0.03 * w.sin(), 0.20 + 0.10 * s), -0.9, 6.0)
             } else {
                 let front = (k == self.lead) as u32 as f32;
-                // 升起时前腿提膝、后腿蹬直；下落时两腿伸下去找地
-                let rise = vec3(s * 0.11, 0.17 + 0.17 * front * fast, -0.08 + (0.24 - 0.42 * front) * fast);
-                let fall = vec3(s * 0.13, 0.02 + 0.06 * (1.0 - front) * fast, -0.14 + (0.16 - 0.26 * front) * fast);
-                (fall.lerp(rise, up), -0.15 - 0.55 * up * (1.0 - front * 0.6), 11.0)
+                // 原地跳：两腿蹬直拖在身下，最高点一腿微微提起，落下时并着伸向地面。
+                // 跑着跳：前后劈开跨过去，后腿最后收回来
+                let push = vec3(s * 0.10, -0.10, 0.05).lerp(vec3(s * 0.10, 0.02 + 0.16 * front, 0.42 - 0.74 * front), fast);
+                let top = vec3(s * 0.13, -0.07 + 0.13 * front, 0.07 - 0.14 * front).lerp(vec3(s * 0.11, 0.10 + 0.06 * front, 0.46 - 0.90 * front), fast);
+                let down = vec3(s * 0.14, -0.03, -0.10 - 0.06 * front).lerp(vec3(s * 0.12, 0.10 - 0.10 * front, 0.22 - 0.52 * front), fast);
+                let tip = -0.95 * (1.0 - fall) * (1.0 - front * 0.75 * fast) + 0.12 * fall;
+                (top.lerp(push, rise).lerp(down, fall), tip, 15.0)
             };
             let to = m.feet + q * l * m.size;
             let f = &mut self.feet[k];

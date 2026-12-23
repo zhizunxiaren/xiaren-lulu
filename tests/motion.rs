@@ -272,3 +272,72 @@ fn animals_are_bricks() {
     }
     assert!(seen.len() >= 7);
 }
+/// 起跳先沉一下再蹬直，不等人：身体第一帧就离地；跑着跳两脚劈开，原地跳并着
+#[test]
+fn jumps_coil_and_stretch() {
+    let jump = |v: f32| {
+        let mut h = Hero::new();
+        let mut at = Vec3::ZERO;
+        let flat = |_: f32, _: f32| 0.0;
+        for _ in 0..60 {
+            at.z -= v * DT;
+            h.update(&act(at, vec3(0.0, 0.0, -v)), DT);
+        }
+        // 腰带离脚底多高：最宽的那条皮带认得出来
+        let tall = |b: &[Extra]| {
+            let belt = b.iter().filter(|e| (e.size - vec3(0.190, 0.024, 0.117)).length() < 1e-4).map(|e| e.pos.y).next().unwrap();
+            belt - soles(b).iter().map(|p| p.y).fold(f32::MAX, f32::min)
+        };
+        let a = act(at, vec3(0.0, 0.0, -v));
+        let stand = tall(&h.build(&a, flat, false));
+        let (mut up, mut path, mut wide) = (5.2f32, vec![], 0.0f32);
+        while at.y >= 0.0 {
+            up -= if up > 0.0 { 13.0 } else { 18.0 } * DT;
+            at += vec3(0.0, up, -v) * DT;
+            let a = Act { grounded: false, ..act(at, vec3(0.0, up, -v)) };
+            h.update(&a, DT);
+            let b = h.build(&a, flat, false);
+            path.push(tall(&b));
+            let s = soles(&b);
+            wide = wide.max((s[0].z - s[1].z).abs());
+        }
+        (stand, path, wide)
+    };
+    let (stand, path, near) = jump(0.0);
+    let (_, _, far) = jump(6.4);
+    let low = path[..5].iter().fold(f32::MAX, |a, b| a.min(*b));
+    let high = path[5..14].iter().fold(0.0f32, |a, b| a.max(*b));
+    println!("站着 {stand:.2}，蹲到 {low:.2}，蹬直 {high:.2}，两脚前后：原地跳 {near:.2}，跑着跳 {far:.2}");
+    assert!(low < stand - 0.05 && high > stand + 0.03, "没有先蹲再蹬");
+    assert!(path[8..].iter().all(|t| *t > stand - 0.14), "空中缩着腿");
+    assert!(near < 0.35 && far > 0.6, "原地跳和跑着跳没有区别");
+}
+/// 跑着往回拉：先刹住，半秒内转完；站着看别处：看一点只动头，看多了脚才跟
+#[test]
+fn turns_start_from_the_feet_up() {
+    let mut h = Hero::new();
+    let (mut at, mut v) = (Vec3::ZERO, -6.4f32);
+    for _ in 0..60 {
+        at.z += v * DT;
+        h.update(&act(at, vec3(0.0, 0.0, v)), DT);
+    }
+    let mut yaw = vec![];
+    for _ in 0..36 {
+        v += (6.4 - v) * (1.0 - (-DT * 11.0).exp());
+        at.z += v * DT;
+        h.update(&act(at, vec3(0.0, 0.0, v)), DT);
+        yaw.push(h.yaw.abs());
+    }
+    println!("掉头 {yaw:.1?}");
+    assert!(yaw[7] < 0.6 && yaw[29] > 2.7, "没有先刹住，或者转得太慢");
+    let look = |to: f32| {
+        let mut h = Hero::new();
+        let a = Act { look_yaw: to, ..act(Vec3::ZERO, Vec3::ZERO) };
+        for _ in 0..90 {
+            h.update(&a, DT);
+        }
+        h.yaw
+    };
+    println!("看偏 0.8 身子转 {:.2}，看偏 1.6 转 {:.2}", look(0.8), look(1.6));
+    assert!(look(0.8).abs() < 0.01 && look(1.6) > 1.3);
+}
