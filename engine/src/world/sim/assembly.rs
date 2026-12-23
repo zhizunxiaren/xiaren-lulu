@@ -64,8 +64,12 @@ impl Sim {
                 c.iter().for_each(|i| self.parts[*i].anchor = false);
                 if was_fixed && c.len() >= 10 {
                     self.event("collapse");
-                    // 失稳的瞬间，一部分榫卯被扯断，结构散架而不是整体平移
-                    for i in &c {
+                    // 平常先整个歪过去，再一处处散架（见 tear）；被炸的当场散开。树倒下来不散
+                    if !self.blast && !c.iter().any(|i| self.pg.lib.get(self.parts[*i].mat).soft) {
+                        self.falling.push((c.clone(), self.ticks));
+                    }
+                    let now = self.blast;
+                    for i in c.iter().filter(|_| now) {
                         for (j, _) in self.parts[*i].bonds.clone() {
                             if j < *i && self.parts[j].mix.is_none() && self.rng.f() < 0.85 {
                                 self.unbond(*i, j);
@@ -75,7 +79,8 @@ impl Sim {
                 }
             }
             if n == 0 && fixed == was_fixed {
-                self.bodies.get_mut(&h).unwrap().parts = c;
+                let b = self.bodies.get_mut(&h).unwrap();
+                (b.parts, b.size) = (c, 0.0);
                 reused = true;
                 continue;
             }

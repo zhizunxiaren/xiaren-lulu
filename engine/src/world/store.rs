@@ -1,12 +1,13 @@
 //! 世界存取：读和写共用同一份描述，避免两边对不上。
 //! 只记和原样不同的部分：动过的物体（和分区加载收起来的是同一种格式）、变过的地表。
 //! 游戏在同一个 Bin 里接着写自己的数据。
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use rapier3d::prelude::*;
 
 use crate::base::math::*;
+use crate::base::table::*;
 use crate::content::geom::{Hull, Shape as Geo};
 use crate::content::lang::{JointKind, Program};
 use crate::content::matter::MatId;
@@ -456,7 +457,7 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
         }
     }
     if !b.write && !b.bad {
-        s.restore(gone.into_iter().collect::<HashSet<_>>(), naps, patches);
+        s.restore(gone.into_iter().collect::<Set<_>>(), naps, patches);
     }
 }
 /// 第二阶段的存档：只有一座岛，所有物体都写在里面，地表按 401×401 的整块编号
@@ -495,7 +496,7 @@ pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
     b.f(&mut s.field.soak);
     b.f(&mut s.field.rain);
     if !b.bad {
-        s.restore(HashSet::new(), vec![], patches.into_iter().map(|(t, p)| (t, 0.0, p)).collect());
+        s.restore(Set::default(), vec![], patches.into_iter().map(|(t, p)| (t, 0.0, p)).collect());
         s.claim(100.0);
     }
 }

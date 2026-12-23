@@ -142,6 +142,107 @@ impl Sim {
         }
         self.fx.extend(splash);
     }
+    /// 让碎块安静下来：几乎不动的小块多加一点阻力，免得一堆东西互相挤着抖，谁也睡不着；
+    /// 被重物压进地里的小块立刻顶回地面
+    pub(super) fn calm(&mut self) {
+        for (h, b) in &mut self.bodies {
+            if b.fixed || Some(*h) == self.held {
+                continue;
+            }
+            let Some(rb) = self.phys.bodies.get_mut(*h) else { continue };
+            if rb.is_sleeping() {
+                (b.slow, b.stay) = (0, 0);
+                continue;
+            }
+            if b.size == 0.0 {
+                let c = rb.center_of_mass();
+                b.size = b.parts.iter().map(|i| {
+                    let p = &self.parts[*i];
+                    (*rb.position() * p.local).translation.distance(c) + geom::half_extents(&p.geo, p.size * p.scale).length()
+                }).fold(0.01, f32::max);
+            }
+            let (c, v, w) = (rb.center_of_mass(), rb.linvel(), rb.angvel());
+            if b.size < 0.7 && self.field.cell(c.x, c.z).is_some() {
+                let up = self.field.ground(c.x, c.z) - c.y;
+                if up > 0.02 {
+                    let at = rb.translation() + Vec3::Y * (up + 0.03);
+                    rb.set_translation(at, true);
+                    rb.set_linvel(vec3(v.x * 0.5, v.y.max(0.0), v.z * 0.5), true);
+                    continue;
+                }
+            }
+            // 高的、长的东西开始歪的时候也很慢，不能拦着它倒
+            let afloat = b.parts.iter().any(|i| self.parts[*i].float > 0.0);
+            let still = v.length() + w.length() * b.size.min(1.0) < 0.35;
+            b.slow = if still && !afloat { b.slow.saturating_add(1) } else { 0 };
+            let hinged = self.phys.impulse_joints.attached_joints(*h).next().is_some();
+            // 挤在碎堆里原地晃的，每一秒看一次挪了多远，连着两秒几乎没挪窝就让它停
+            b.stay = b.stay.saturating_add(1);
+            if afloat || hinged || c.distance(b.spot) > if b.stay % 60 == 0 { 0.12 } else { 0.4 } {
+                (b.spot, b.stay) = (c, 0);
+            } else if b.stay % 60 == 0 {
+                b.spot = c;
+            }
+            let small = b.size < 1.6 || b.parts.iter().all(|i| self.parts[*i].level > 0);
+            // 平地上慢慢滚的有滚动阻力，不会没完没了地滚；稍有坡度重力就压过它
+            if !afloat && !hinged && b.size < 1.6 && v.length() < 0.9 && v.y.abs() < 0.04 {
+                rb.set_linvel(v * 0.985, false);
+                rb.set_angvel(w * 0.985, false);
+            }
+            // 小块抖得很轻就算停了；大件要慢慢倒，门槛低一些；一直原地晃的不许吵醒整堆
+            let calm = match b.size {
+                _ if small && b.stay > 240 => 9.0,
+                r if r < 1.6 => 0.2,
+                _ => 0.06,
+            };
+            // 被大石头压在缝里的会一直颤，动静再大也不许吵醒整堆。
+            // 碰一下这个设置物理引擎就当它醒着，所以变了才改
+            if rb.activation().normalized_linear_threshold != calm {
+                rb.activation_mut().normalized_linear_threshold = calm;
+            }
+            let (v, w) = (rb.linvel(), rb.angvel());
+            if small && (b.slow > 12 || b.stay > 120) {
+                let k = if b.slow > 60 || b.stay > 120 { 0.6 } else { 0.85 };
+                rb.set_linvel(v * k, false);
+                rb.set_angvel(w * k, false);
+            }
+        }
+    }
+    /// 倒着的结构先整个歪过去，再一处处散架
+    pub(super) fn tear(&mut self) {
+        let now = self.ticks;
+        for (ids, from) in std::mem::take(&mut self.falling) {
+            let age = now - from;
+            if age >= 24 && age % 8 == 0 {
+                for i in &ids {
+                    for (j, _) in self.parts[*i].bonds.clone() {
+                        if self.parts[*i].alive && j < *i && self.parts[j].mix.is_none() && self.rng.f() < 0.17 {
+                            self.unbond(*i, j);
+                        }
+                    }
+                }
+            }
+            if age < 112 {
+                self.falling.push((ids, from));
+            }
+        }
+    }
+    /// 上一步没来得及碎的接着碎
+    pub(super) fn crack_on(&mut self) {
+        self.cracks = 0;
+        for (i, at) in std::mem::take(&mut self.cracking) {
+            self.shatter(i, at);
+        }
+    }
+    /// 每步最多碎这么多件，剩下的等下一步
+    pub(super) fn shatter(&mut self, i: usize, at: Vec3) {
+        if self.cracks < 10 {
+            self.cracks += 1;
+            self.fracture(i, at);
+        } else if !self.cracking.iter().any(|c| c.0 == i) {
+            self.cracking.push((i, at));
+        }
+    }
     // ───────────── 爆炸 ─────────────
     pub(super) fn explode_pending(&mut self) {
         for (p, e) in std::mem::take(&mut self.pending) {
@@ -165,7 +266,9 @@ impl Sim {
             self.heat_part(*i, f * 900.0);
             self.damage(*i, f * 5200.0 * k / 4.0, at);
         }
+        self.blast = true;
         self.rebuild();
+        self.blast = false;
         for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
             if self.is_fixed(i) {
                 continue;

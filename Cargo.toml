@@ -10,7 +10,7 @@ description = "灰湾岛：用 Lulu 引擎做的游戏"
 engine = { package = "lulu-engine", path = "engine" }
 winit = "0.30"
 wgpu = "31"
-rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
+rapier3d = { version = "0.36", features = ["enhanced-determinism", "parallel"] }
 [profile.release]
 debug = 1
 [profile.dev]

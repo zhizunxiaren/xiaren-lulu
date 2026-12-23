@@ -1,0 +1,189 @@
+//! 压力场景：大规模破坏时每一步要算多久，塌得像不像样。
+//! 看数字：cargo test --release --test stress -- --nocapture --test-threads 1
+use engine::{base::math::*, world::sim::*};
+use std::rc::Rc;
+
+fn world(land: &str, at: Vec3) -> Sim {
+    let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
+    let mut s = Sim::vacant(Rc::new(pg), land);
+    s.arrive(at);
+    s.sky.hold = true;
+    s
+}
+fn put(s: &mut Sim, n: &str, x: f32, up: f32, z: f32, yaw: f32) -> Vec<usize> {
+    let p = vec3(x, s.ground(x, z) + up, z);
+    let e = s.spawn_asset(n, p, yaw).unwrap();
+    (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].ent == e).collect()
+}
+/// 正在动的刚体数、最快的速度、陷进地里最深多少
+fn motion(s: &Sim) -> (usize, f32, f32) {
+    let v = s.phys.bodies.iter().filter(|(_, b)| b.is_dynamic());
+    v.fold((0, 0.0f32, 0.0f32), |a, (_, b)| {
+        let p = b.center_of_mass();
+        let sunk = s.ground(p.x, p.z) - p.y;
+        (a.0 + !b.is_sleeping() as usize, a.1.max(b.linvel().length()), a.2.max(sunk))
+    })
+}
+#[derive(Default)]
+struct Log {
+    ms: Vec<f32>,
+    busy: Vec<usize>,
+    fast: f32,
+    sunk: f32,
+}
+impl Log {
+    fn run(&mut self, s: &mut Sim, secs: f32) {
+        for _ in 0..(secs * 60.0) as usize {
+            let t = std::time::Instant::now();
+            s.step();
+            self.ms.push(t.elapsed().as_secs_f32() * 1000.0);
+            let m = motion(s);
+            self.busy.push(m.0);
+            self.fast = self.fast.max(m.1);
+            self.sunk = self.sunk.max(m.2);
+        }
+    }
+    /// 99% 的步不超过多少毫秒
+    fn report(&self, name: &str) -> f32 {
+        let mut v = self.ms.clone();
+        v.sort_by(f32::total_cmp);
+        let n = v.len();
+        let slow = self.ms.iter().position(|x| *x == v[n - 1]).unwrap();
+        eprintln!(
+            "{name}：{n} 步，中位 {:.2}，99% {:.2}，最长 {:.2} 毫秒（第 {slow} 步）；同时在动最多 {} 个，结束时 {}；最快 {:.0} 米/秒，最深陷 {:.2} 米",
+            v[n / 2], v[n * 99 / 100], v[n - 1], self.busy.iter().max().unwrap(), self.busy[n - 1], self.fast, self.sunk
+        );
+        v[n * 99 / 100]
+    }
+    /// 合格线。时间放得很宽，慢机器也过得去，只拦成倍变慢；好坏看打印出来的数字
+    fn pass(&self, name: &str, awake: usize) {
+        let slow = self.report(name);
+        assert!(slow < 40.0, "{name}：99% 的步要 {slow:.1} 毫秒");
+        assert!(self.sunk < 0.3, "{name}：有东西陷进地里 {:.2} 米", self.sunk);
+        assert!(self.fast < 60.0, "{name}：有东西飞到 {:.0} 米/秒", self.fast);
+        let end = *self.busy.last().unwrap();
+        assert!(end <= awake, "{name}：到最后还有 {end} 个没静下来");
+    }
+}
+const YARD: Vec3 = vec3(560.0, 0.0, -142.0);
+
+/// 一堆石头、铁球、石灰石和冰从高处落下，边落边碎
+fn heap(n: usize) -> Sim {
+    let mut s = world("", Vec3::ZERO);
+    s.field.grass.fill(0.0);
+    for k in 0..n {
+        let (x, y, z) = ((k % 6) as f32 * 1.62 - 3.6, 1.6 + (k / 36) as f32 * 1.76, (k / 6 % 6) as f32 * 1.62 - 3.6);
+        put(&mut s, ["boulder", "iron_ball", "lime_block", "ice_block"][k % 4], x, y, z, 0.0);
+    }
+    s
+}
+#[test]
+fn two_hundred_bodies() {
+    let mut s = heap(200);
+    let mut l = Log::default();
+    l.run(&mut s, 24.0);
+    l.pass("200 个物体", 40);
+}
+#[test]
+fn house_blown_up() {
+    let mut s = world("island", YARD);
+    let v = put(&mut s, "house", YARD.x, 0.0, YARD.z, 0.3);
+    s.run(1.0);
+    let c = vec3(YARD.x, s.ground(YARD.x, YARD.z) + 0.8, YARD.z);
+    s.explode(c, 90000.0);
+    let mut l = Log::default();
+    l.run(&mut s, 12.0);
+    l.pass(&format!("炸房子（{} 件）", v.len()), 10);
+}
+#[test]
+fn forest_on_fire() {
+    let at = vec3(-120.0, 0.0, -470.0);
+    let mut s = world("island", at);
+    for k in 0..60 {
+        let a = k as f32 * 2.4;
+        let p = at + vec3(a.cos(), 0.0, a.sin()) * (2.0 + k as f32 * 0.5);
+        for dy in [0.1, 1.0, 2.5, 4.0] {
+            let q = vec3(p.x, s.ground(p.x, p.z) + dy, p.z);
+            (0..8).for_each(|_| s.tool_fire(q, 0.1));
+        }
+    }
+    let mut l = Log::default();
+    l.run(&mut s, 60.0);
+    l.pass("着火的树林", 10);
+}
+/// 附近最陡的坡顶
+fn slope(s: &Sim) -> (Vec2, Vec2) {
+    let mut best = (0.0, Vec2::ZERO, Vec2::X);
+    for x in -12..12 {
+        for z in -12..12 {
+            let p = vec2(-120.0 + x as f32 * 6.0, -470.0 + z as f32 * 6.0);
+            for k in 0..8 {
+                let d = Vec2::from_angle(k as f32 * 0.785);
+                let h = |r: f32| s.ground(p.x + d.x * r, p.y + d.y * r);
+                let fall = h(0.0) - h(25.0);
+                if fall > best.0 && h(25.0) > 1.0 && fall < 16.0 {
+                    best = (fall, p, d);
+                }
+            }
+        }
+    }
+    (best.1, best.2)
+}
+#[test]
+fn crates_roll_downhill() {
+    let mut s = world("island", vec3(-120.0, 0.0, -470.0));
+    let (p, d) = slope(&s);
+    for k in 0..48 {
+        let q = p + d.perp() * ((k % 8) as f32 * 1.1 - 3.8) + d * (k / 8 % 2) as f32 * 1.2;
+        let v = put(&mut s, "crate", q.x, 0.5 + (k / 16) as f32 * 1.0, q.y, 0.2 * k as f32);
+        let h = s.parts[v[0]].body;
+        s.phys.bodies[h].set_linvel(vec3(d.x, 0.0, d.y) * 5.0, true);
+    }
+    let mut l = Log::default();
+    l.run(&mut s, 12.0);
+    l.pass("48 个木箱滚下坡", 10);
+}
+/// 柱子一根根断掉：先整个歪过去，再散架，落在原地附近，很快安静
+#[test]
+fn hut_leans_then_falls_apart() {
+    let mut s = world("", Vec3::ZERO);
+    let v = put(&mut s, "hut", 0.0, 0.0, 0.0, 0.0);
+    s.run(1.0);
+    let mut posts: Vec<_> = v.iter().copied().filter(|i| s.parts[*i].anchor).collect();
+    posts.sort_by(|a, b| s.pos(*a).x.total_cmp(&s.pos(*b).x));
+    assert_eq!(posts.len(), 4);
+    let top = |s: &Sim| v.iter().filter(|i| s.parts[**i].alive).map(|i| s.part_aabb(*i).1.y).fold(0.0, f32::max);
+    let high = top(&s);
+    for i in posts {
+        s.remove(i);
+        s.run(0.1);
+    }
+    let mut l = Log::default();
+    let count = |s: &Sim| {
+        let mut b: Vec<_> = v.iter().filter(|i| s.parts[**i].alive).map(|i| s.parts[*i].body).collect();
+        b.sort_by_key(|h| h.into_raw_parts());
+        b.dedup();
+        b.len()
+    };
+    for k in 0..8 {
+        eprintln!("{:.2} 秒：最高 {:.2} 米，{} 截", k as f32 * 0.25, top(&s), count(&s));
+        l.run(&mut s, 0.25);
+    }
+    l.run(&mut s, 6.0);
+    eprintln!("最后：最高 {:.2} / {high:.2}，{} 截", top(&s), count(&s));
+    l.pass("断了柱子的木屋", 0);
+}
+/// 同样的开头，两次算出来分毫不差
+#[test]
+fn same_wreck_twice() {
+    let go = || {
+        let mut s = heap(60);
+        s.run(1.0);
+        s.explode(vec3(0.0, 0.5, 0.0), 40000.0);
+        s.run(4.0);
+        s.parts.iter().enumerate().filter(|(_, p)| p.alive).map(|(i, _)| (i, s.pose(i))).collect::<Vec<_>>()
+    };
+    let (a, b) = (go(), go());
+    assert!(a.len() > 60);
+    assert_eq!(a, b);
+}

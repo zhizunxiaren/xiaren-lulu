@@ -87,7 +87,7 @@ impl Sim {
             }
         }
         if dead {
-            self.fracture(i, at);
+            self.shatter(i, at);
         }
     }
     pub fn remove(&mut self, i: usize) {
@@ -114,10 +114,14 @@ impl Sim {
         let h = p.body;
         if let Some(b) = self.bodies.get_mut(&h) {
             b.parts.retain(|x| *x != i);
+            b.size = 0.0;
         }
         self.dirty.insert(h);
     }
     pub fn fracture(&mut self, i: usize, at: Vec3) {
+        if !self.parts[i].alive {
+            return;
+        }
         let pose = self.pose(i);
         let p = &self.parts[i];
         let m = self.pg.lib.get(p.mat).clone();
@@ -125,6 +129,11 @@ impl Sim {
         let vol = p.vol * p.scale.powi(3);
         self.fx.push(Fx::Break { p: pose.translation, mat, size: vol.cbrt() });
         let live = self.parts.iter().filter(|p| p.alive && p.level > 0).count();
+        // 满地碎块时，挨撞的先只裂不碎，等安静些再说；玩家亲手砸的照碎
+        if self.chop.is_none() && vol >= 0.0008 && !m.soft && live > if p.level > 0 { 160 } else { 320 } {
+            self.parts[i].hp = self.parts[i].hp0 * 0.5;
+            return;
+        }
         if vol < 0.0008 || p.level >= 3 || live > 450 || m.soft || m.phase == Phase::Powder {
             return self.remove(i);
         }
@@ -150,6 +159,8 @@ impl Sim {
                 Break::Splinter => 4,
                 Break::Ductile => 2,
             };
+            // 场面上碎块已经很多时，碎得粗一点
+            let n = if live > 120 { n.min(3) } else if live > 60 { n.min(4) } else { n };
             for k in 0..n {
                 let near = if k % 2 == 0 { hit * 0.7 } else { Vec3::ZERO };
                 seeds.push((near + rng.v() * he * 0.9).clamp(-he * 0.95, he * 0.95));

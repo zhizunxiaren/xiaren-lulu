@@ -4,7 +4,7 @@ mod assembly;
 mod forces;
 mod fracture;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ use crate::world::terrain::Terrain;
 use crate::content::geom::{self, Hull, Shape as Geo};
 use crate::content::lang::{Built, Fill, JointKind, Program};
 use crate::base::math::*;
+use crate::base::table::*;
 use crate::content::matter::*;
 
 pub const DT: f32 = 1.0 / 60.0;
@@ -25,6 +26,10 @@ pub const AGENT: u128 = NOT_PART + 1;
 pub const G_TERRAIN: u32 = 1;
 pub const G_SOLID: u32 = 2;
 const G_SOFT: u32 = 4;
+/// 小碎屑：碰得到地面、大件和人，碎屑之间不互相碰
+const G_CRUMB: u32 = 8;
+/// 比这小的碎块（立方米）算碎屑，边长约 17 厘米
+const CRUMB: f32 = 0.005;
 pub const G_PLAYER: u32 = 16;
 
 /// 容器里的混合物
@@ -105,6 +110,12 @@ pub struct Ent {
 struct Body {
     parts: Vec<usize>,
     fixed: bool,
+    /// 连续多少步几乎不动，和从中心到最远处大约多远
+    slow: u16,
+    /// 中心在哪一带徘徊，徘徊了多少步
+    spot: Vec3,
+    stay: u16,
+    size: f32,
 }
 pub(crate) struct Joint {
     pub kind: JointKind,
@@ -175,13 +186,20 @@ pub struct Sim {
     pub focus: Vec3,
     /// 玩家手里的刚体：小心拿着，不会磕坏，碰到别的东西也轻
     pub held: Option<RigidBodyHandle>,
-    bodies: HashMap<RigidBodyHandle, Body>,
-    dirty: HashSet<RigidBodyHandle>,
+    bodies: Map<RigidBodyHandle, Body>,
+    dirty: Set<RigidBodyHandle>,
     pub(crate) joints: Vec<Joint>,
     pub ticks: u64,
     /// 正在被锤子砸：断开的高东西顺着这个方向倒
     pub(crate) chop: Option<Vec3>,
     pub(crate) pending: Vec<(Vec3, f32)>,
+    /// 这一步已经碎了几件；多出来的排到后面几步，免得一下卡住
+    cracks: usize,
+    cracking: Vec<(usize, Vec3)>,
+    /// 正在爆炸：结构当场散开，不等它慢慢倒
+    blast: bool,
+    /// 失去支撑、正在倒的结构：有哪些部件，从哪一步开始倒
+    falling: Vec<(Vec<usize>, u64)>,
 }
 
 pub fn groups(m: u32, f: u32) -> InteractionGroups {
@@ -201,6 +219,9 @@ impl Sim {
         let mut phys = PhysicsWorld::new();
         phys.gravity = vec3(0.0, -9.81, 0.0);
         phys.integration_parameters.dt = DT;
+        // 合并接触面会让斜坡上的碎块一直轻轻摇，睡不着
+        phys.integration_parameters.contact_clustering = false;
+        phys.integration_parameters.num_solver_iterations = 4;
         let mut s = Sim {
             sky: crate::world::weather::Weather::new(sea),
             nav: crate::world::nav::Nav::new(),
@@ -226,12 +247,16 @@ impl Sim {
             time: 0.0,
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
-            bodies: HashMap::new(),
-            dirty: HashSet::new(),
+            bodies: Map::default(),
+            dirty: Set::default(),
             joints: vec![],
             ticks: 0,
             chop: None,
             pending: vec![],
+            cracks: 0,
+            cracking: vec![],
+            blast: false,
+            falling: vec![],
         };
         s.recentre((0, 0));
         // 四周的隐形墙
@@ -410,12 +435,14 @@ impl Sim {
     pub(crate) fn new_body(&mut self, pose: Pose, fixed: bool) -> RigidBodyHandle {
         let b = if fixed { RigidBodyBuilder::fixed() } else { RigidBodyBuilder::dynamic() };
         let h = self.phys.insert_body(b.pose(pose).linear_damping(0.05).angular_damping(0.25).ccd_enabled(!fixed));
-        self.bodies.insert(h, Body { parts: vec![], fixed });
+        self.bodies.insert(h, Body { fixed, ..Default::default() });
         h
     }
     /// 读档时把部件接回刚体
     pub(crate) fn adopt(&mut self, h: RigidBodyHandle, i: usize) {
-        self.bodies.get_mut(&h).unwrap().parts.push(i);
+        let b = self.bodies.get_mut(&h).unwrap();
+        b.parts.push(i);
+        b.size = 0.0;
         self.collider(i);
     }
     fn add_part(&mut self, p: Part) -> usize {
@@ -466,16 +493,25 @@ impl Sim {
         }
         let m = self.pg.lib.get(p.mat);
         let s = p.size * p.scale;
+        let crumb = p.level > 0 && p.vol * p.scale.powi(3) < CRUMB;
         let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
         let b = match &p.geo {
             Geo::Box => None,
+            // 碎屑看不清棱角，用盒子碰撞，便宜得多
+            _ if crumb => None,
             Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
             Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
             g => hull(&Hull::of(g, s)),
         };
         let he = geom::half_extents(&p.geo, s).max(Vec3::splat(0.004));
         let b = b.unwrap_or_else(|| ColliderBuilder::cuboid(he.x, he.y, he.z));
-        let g = if m.soft { groups(G_SOFT, G_TERRAIN) } else { groups(G_SOLID, G_TERRAIN | G_SOLID | G_PLAYER) };
+        let g = if m.soft {
+            groups(G_SOFT, G_TERRAIN)
+        } else if crumb {
+            groups(G_CRUMB, G_TERRAIN | G_SOLID | G_PLAYER)
+        } else {
+            groups(G_SOLID, G_TERRAIN | G_SOLID | G_CRUMB | G_PLAYER)
+        };
         let b = b
             .position(p.local)
             .mass(p.mass.max(0.01))
@@ -510,7 +546,9 @@ impl Sim {
                     continue;
                 }
                 if let Some(c) = p.col.and_then(|c| self.phys.colliders.get_mut(c)) {
-                    c.set_collision_groups(groups(G_SOLID, G_TERRAIN | G_SOLID | if on { G_PLAYER } else { 0 }));
+                    let own = c.collision_groups().memberships.bits();
+                    let most = G_TERRAIN | G_SOLID | if own == G_CRUMB { 0 } else { G_CRUMB };
+                    c.set_collision_groups(groups(own, most | if on { G_PLAYER } else { 0 }));
                 }
             }
         }
@@ -573,8 +611,11 @@ impl Sim {
         self.time += DT as f64;
         self.ticks += 1;
         self.follow();
+        self.crack_on();
         self.buoyancy();
         self.phys.step();
+        self.calm();
+        self.tear();
         // 刚摆好的世界先让物体落稳，不算撞击
         if self.ticks > 40 {
             self.impacts();
@@ -604,11 +645,13 @@ impl Sim {
             })
             .collect();
         dead.into_iter().for_each(|i| self.remove(i));
-        // 被压进地里的东西抬回地面
+        // 大件被压进地里，抬回地面；小件每步都查，见 calm
         let mut sunk: Vec<_> = self.bodies.iter().filter(|b| !b.1.fixed).filter_map(|(h, _)| {
-            let p = self.phys.bodies.get(*h)?.translation();
+            // 刚体的原点可能离碎块很远，要看重心
+            let b = self.phys.bodies.get(*h)?;
+            let p = b.center_of_mass();
             let g = self.field.cell(p.x, p.z).map(|_| self.field.ground(p.x, p.z))?;
-            (p.y < g - 0.9).then_some((*h, vec3(p.x, g + 0.3, p.z)))
+            (p.y < g - 0.9).then_some((*h, b.translation() + Vec3::Y * (g + 0.3 - p.y)))
         }).collect();
         sunk.sort_by_key(|x| x.0.into_raw_parts());
         for (h, p) in sunk {
