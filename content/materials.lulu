@@ -37,6 +37,7 @@ material limestone "石灰石" {
 material glass "玻璃" {
   color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4;
   tough = 1.2; friction = 0.4; break = shatter; look = glassy;
+  melt = 1100; melts = molten_glass; latent = 120;
 }
 material ice "冰" {
   color = [0.70, 0.87, 0.96]; density = 917; cp = 2.1; k = 0.6;
@@ -55,19 +56,19 @@ material copper "铜" {
 
 // ── 粉末 ──
 material charcoal "木炭" {
-  color = [0.10, 0.10, 0.11]; density = 400; cp = 1.0; tough = 12; phase = powder; break = crumble; look = grain;
+  color = [0.10, 0.10, 0.11]; density = 400; cp = 1.0; absorb = 0.3; tough = 12; phase = powder; break = crumble; look = grain;
 }
 material sulfur "硫磺" {
   color = [0.90, 0.78, 0.16]; density = 1900; cp = 0.71; tough = 12; phase = powder; look = grain;
 }
 material saltpeter "硝石" {
-  color = [0.92, 0.90, 0.86]; density = 1900; cp = 0.95; tough = 12; phase = powder; look = grain;
+  color = [0.92, 0.90, 0.86]; density = 1900; cp = 0.95; absorb = 0.15; tough = 12; phase = powder; look = grain;
 }
 material gunpowder "火药" {
-  color = [0.20, 0.19, 0.19]; density = 1000; cp = 1.0; tough = 12; phase = powder; look = grain;
+  color = [0.20, 0.19, 0.19]; density = 1000; cp = 1.0; absorb = 0.3; tough = 12; phase = powder; look = grain;
 }
 material rust "铁锈" {
-  color = [0.55, 0.23, 0.12]; density = 2600; cp = 0.65; tough = 12; phase = powder; look = grain;
+  color = [0.55, 0.23, 0.12]; density = 2600; cp = 0.65; absorb = 0.1; tough = 12; phase = powder; look = grain;
 }
 material aluminum "铝粉" {
   color = [0.76, 0.78, 0.80]; density = 1200; cp = 0.90; tough = 12; phase = powder; look = grain; conducts = true;
@@ -76,19 +77,19 @@ material quicklime "生石灰" {
   color = [0.93, 0.92, 0.88]; density = 1500; cp = 0.76; tough = 12; phase = powder; look = grain;
 }
 material slaked_lime "熟石灰" {
-  color = [0.88, 0.88, 0.85]; density = 1300; cp = 1.18; tough = 12; phase = powder; look = grain;
+  color = [0.88, 0.88, 0.85]; density = 1300; cp = 1.18; absorb = 0.2; tough = 12; phase = powder; look = grain;
 }
 material sodium "钠" {
   color = [0.78, 0.78, 0.74]; density = 968; cp = 1.23; k = 2.0; tough = 60; break = ductile; look = metal; conducts = true;
 }
 material ash "灰烬" {
-  color = [0.55, 0.53, 0.50]; density = 600; cp = 0.8; tough = 4; phase = powder; look = grain;
+  color = [0.55, 0.53, 0.50]; density = 600; cp = 0.8; absorb = 0.3; tough = 4; phase = powder; look = grain;
 }
 material alumina "炉渣" {
   color = [0.34, 0.32, 0.31]; density = 2200; cp = 0.88; tough = 20; look = stone_look;
 }
 material salt "盐渣" {
-  color = [0.70, 0.74, 0.66]; density = 1500; cp = 0.9; tough = 8; phase = powder; look = grain;
+  color = [0.70, 0.74, 0.66]; density = 1500; cp = 0.9; absorb = 0.15; tough = 8; phase = powder; look = grain;
 }
 
 // ── 液体 ──
@@ -101,6 +102,7 @@ material oil "油" {
 }
 material acid "酸液" {
   color = [0.55, 0.80, 0.16]; density = 1100; cp = 3.2; k = 0.6; phase = liquid; conducts = true;
+  boil = 110; boils = steam; latent_boil = 2257;
 }
 material molten_iron "铁水" {
   color = [1.0, 0.45, 0.12]; density = 7000; cp = 0.82; k = 3.0; phase = liquid; conducts = true;
@@ -108,6 +110,7 @@ material molten_iron "铁水" {
 }
 material lye "碱液" {
   color = [0.70, 0.74, 0.72]; density = 1300; cp = 3.0; k = 0.6; phase = liquid; conducts = true;
+  boil = 110; boils = steam; latent_boil = 2257;
 }
 
 // ── 气体 ──
@@ -121,3 +124,9 @@ material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color 
 // ── 吃的 ──
 material meat "生肉" { color = [0.52, 0.16, 0.14]; density = 1050; cp = 3.4; k = 0.45; tough = 400; friction = 0.7; }
 material roast "烤肉" { color = [0.34, 0.17, 0.08]; density = 950; cp = 3.0; k = 0.40; tough = 400; friction = 0.7; }
+
+// ── 后来添的，只能接在末尾 ──
+material molten_glass "玻璃液" {
+  color = [1.0, 0.58, 0.24]; density = 2300; cp = 1.2; k = 1.0; phase = liquid;
+  freeze = 1000; freezes = glass; latent = 120;
+}

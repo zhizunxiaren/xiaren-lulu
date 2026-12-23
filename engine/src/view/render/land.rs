@@ -22,7 +22,7 @@ impl Renderer {
     pub(super) fn upload_land(&mut self, sim: &Sim, eye: Vec3) {
         let f = &sim.field;
         let lib = sim.lib();
-        let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), lib.get(*m).name == "molten_iron")).collect();
+        let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), lib.get(*m).name.starts_with("molten_"))).collect();
         let cell = |i: usize| {
             let (mut c, mut s, mut hot) = (Vec3::ZERO, 0.0, 0.0);
             for ((col, m), l) in cols.iter().zip(&f.liq) {

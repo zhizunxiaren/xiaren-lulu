@@ -119,6 +119,8 @@ struct Body {
     spot: Vec3,
     stay: u16,
     calm: bool,
+    /// 这一步有绳子拽着它
+    towed: bool,
     size: f32,
 }
 pub(crate) struct Joint {
@@ -403,7 +405,8 @@ impl Sim {
                     vol,
                     area,
                     scale: 1.0,
-                    t: s.temp.unwrap_or(air),
+                    // 冰一摆出来就是冻着的，暖和的地方再慢慢化
+                    t: s.temp.unwrap_or(if m.melts.is_some() { air.min(m.melt - 2.0) } else { air }),
                     wet: s.wet * (m.absorb * mass).min(area * 1.2),
                     burning: false,
                     char: 0.0,

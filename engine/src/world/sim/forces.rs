@@ -199,7 +199,9 @@ impl Sim {
             }
             let small = b.size < 1.6 || b.parts.iter().all(|i| self.parts[*i].level > 0);
             // 平地上慢慢滚的有滚动阻力，不会没完没了地滚；稍有坡度重力就压过它
-            if !afloat && !hinged && b.size < 1.6 && v.length() < 0.9 && v.y.abs() < 0.04 {
+            // 被绳子拽着的不算自己在滚
+            let towed = std::mem::take(&mut b.towed);
+            if !towed && !afloat && !hinged && b.size < 1.6 && v.length() < 0.9 && v.y.abs() < 0.04 {
                 rb.set_linvel(v * 0.985, false);
                 rb.set_angvel(w * 0.985, false);
             }
@@ -229,6 +231,12 @@ impl Sim {
                 rb.set_linvel(v * k, false);
                 rb.set_angvel(w * k, false);
             }
+        }
+    }
+    /// 有绳子正拽着它：重新数它静了多久
+    pub(crate) fn tugged(&mut self, i: usize) {
+        if let Some(b) = self.bodies.get_mut(&self.parts[i].body) {
+            (b.slow, b.stay, b.towed) = (0, 0, true);
         }
     }
     /// 倒着的结构先整个歪过去，再一处处散架

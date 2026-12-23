@@ -55,6 +55,8 @@ struct Live {
     until: f64,
     jolt: f32,
     battery: bool,
+    /// 电直接打在水面上：落点，越远越弱
+    from: Option<Vec3>,
 }
 /// 人站在旁边会感觉到的东西。都能从世界的状态重新得出，不进存档
 #[derive(Default)]
@@ -67,6 +69,8 @@ pub(crate) struct Aura {
 }
 /// 热和烟管多远（米）
 const TILE: f32 = 4.0;
+/// 电打在水面上传多远（米）
+const SPREAD: f32 = 6.0;
 /// 从身体中轴到皮肤
 const GIRTH: f32 = 0.28;
 
@@ -128,7 +132,26 @@ impl Sim {
         let (lo, hi) = parts.iter().map(|i| self.part_aabb(*i)).fold(edge, |a, b| (a.0.min(b.0), a.1.max(b.1)));
         let (now, jolt) = (self.time, if battery { 0.2 } else { 1.5 });
         self.aura.live.retain(|l| l.until > now && !(battery && l.battery));
-        self.aura.live.push(Live { parts, cells, lo, hi, until: now + secs as f64, jolt, battery });
+        self.aura.live.push(Live { parts, cells, lo, hi, until: now + secs as f64, jolt, battery, from: None });
+    }
+    /// 电打在水面上：落点四周相连的水带一下电，越远越弱
+    pub(crate) fn zap_water(&mut self, at: Vec3) {
+        let Some(c) = self.field.cell(at.x, at.z).filter(|c| self.wet_cell(*c) && at.y < self.field.h[*c] + self.field.depth(*c) + 0.4) else { return };
+        let mut cells = vec![c];
+        let mut k = 0;
+        while k < cells.len() {
+            let c = cells[k];
+            k += 1;
+            for n in [c.wrapping_sub(1), c + 1, c.wrapping_sub(N), c + N] {
+                if n < N * N && self.field.pos(n).distance(vec2(at.x, at.z)) < SPREAD && self.wet_cell(n) && !cells.contains(&n) {
+                    cells.push(n);
+                }
+            }
+        }
+        self.note_live(vec![], cells, 0.4, false);
+        if let Some(l) = self.aura.live.last_mut() {
+            (l.from, l.jolt) = (Some(at), 3.0);
+        }
     }
     /// 一道电光从 a 打到 b。算在下一步，每个人正好受一次
     pub(crate) fn jolt(&mut self, a: Vec3, b: Vec3, joules: f32) {
@@ -283,7 +306,8 @@ impl Sim {
             };
             let (side, over) = apart(feet, tall, l.lo - Vec3::splat(0.5), l.hi + Vec3::splat(0.5));
             if !l.cells.is_empty() && wading() == Some(true) || side + over <= 0.0 && l.parts.iter().any(|i| self.presses(*i, feet, tall)) {
-                t.shock = t.shock.max(l.jolt);
+                let near = l.from.map_or(1.0, |p| (1.0 - vec2(p.x - feet.x, p.z - feet.z).length() / SPREAD).max(0.0));
+                t.shock = t.shock.max(l.jolt * near);
             }
         }
     }

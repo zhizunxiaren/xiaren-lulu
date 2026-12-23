@@ -61,11 +61,14 @@ impl Sim {
             if p.mix.is_some() {
                 continue;
             }
-            let cap = (m.absorb * p.mass).min(p.area * 1.2).max(0.0);
-            p.wet = (p.wet + 2.5 * dt * p.area.min(1.0)).min(cap.max(p.wet));
+            // 粉末松散，水一泼就渗到底
+            let loose = if m.phase == Phase::Powder { 8.0 } else { 1.0 };
+            let cap = (m.absorb * p.mass).min(p.area * 1.2 * loose).max(0.0);
+            p.wet = (p.wet + 2.5 * dt * p.area.min(1.0) * loose).min(cap.max(p.wet));
             p.burning = false;
             // 冲水带走热量
             if p.t > 60.0 {
+                self.quench(i);
                 let c = self.capacity(i);
                 let q = ((self.parts[i].t - 40.0) * c * 0.5).min(3200.0 * dt);
                 self.heat_part(i, -q);
@@ -98,6 +101,7 @@ impl Sim {
         for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
             if self.parts[i].t > -60.0 {
                 let a = self.parts[i].area.min(1.0);
+                self.quench(i);
                 self.heat_part(i, -2200.0 * a * dt);
                 self.parts[i].burning &= self.parts[i].t > 300.0;
             }
@@ -116,15 +120,23 @@ impl Sim {
             }
         }
     }
+    /// 电火花落在部件上：干的火药当场就炸，绳子、布和干草着火，木头只烫一下
+    fn spark(&mut self, i: usize) {
+        self.heat_part(i, 900.0 * self.parts[i].area.min(1.0));
+        let dry = self.parts[i].wet <= 0.02 * self.parts[i].mass;
+        match self.lib().solo.get(&self.parts[i].mat).copied().filter(|r| self.lib().reactions[*r].blast) {
+            Some(r) if dry && self.parts[i].mix.is_none() => self.blow(i, r),
+            _ => self.ignite_part(i),
+        }
+    }
     pub fn tool_zap(&mut self, from: Vec3, at: Vec3, hit: Option<usize>) {
         self.fx.push(Fx::Spark { a: from, b: at });
         self.jolt(from, at, 30.0);
         self.soft_spark(at);
         if let Some(i) = hit {
-            self.heat_part(i, 500.0 * self.parts[i].area.min(1.0));
-            self.ignite_part(i);
+            self.spark(i);
             self.damage(i, 120.0, at);
-            if self.parts[i].alive {
+            if self.parts[i].alive && self.conductive(i) {
                 self.electrify(&[i], 1.5);
             }
         } else {
@@ -133,8 +145,14 @@ impl Sim {
             if !c.is_empty() {
                 self.electrify(&c, 1.5);
             }
+            self.zap_water(at);
             if let Some(c) = self.field.cell(at.x, at.z) {
                 self.field.ignite(c);
+                // 油面上落一点火星就着
+                if self.lib().find("oil").and_then(|m| self.field.slot(m)).is_some_and(|o| self.field.liq[o][c] > 0.0004) {
+                    self.field.wake(c);
+                    self.field.t[c] = self.field.t[c].max(300.0);
+                }
             }
         }
         for c in &mut self.clouds {

@@ -137,7 +137,7 @@ fn cut_untie_and_overload() {
 /// 拽着绳头走，木箱跟着来；太重的拽不动
 #[test]
 fn haul_drags_a_crate() {
-    for (what, moves) in [("crate", true), ("boulder", false)] {
+    for (what, moves) in [("crate", true), ("iron_ball", true), ("boulder", false)] {
         let mut s = world();
         let i = put(&mut s, what, 0.0, 0.0, 0.0)[0];
         s.run(1.0);

@@ -191,6 +191,12 @@ impl Sim {
             let dir = d.normalize();
             // 拽不动的时候绳子从手里滑出去
             s.pins[n].at = to + dir * (len + far.min(0.1));
+            // 正被人拽着的，再慢也不算停下来了
+            if let Some(i) = s.pins[m].part {
+                self.tugged(i);
+            }
+            // 绳子套着圆球会跟着滑，不会被压到球底下：力作用在球心，球就一直滚
+            let ball = s.pins[m].part.filter(|i| matches!(self.parts[*i].geo, Geo::Sph) && self.siblings(*i).len() == 1).map(|i| self.pos(i));
             let Some(rb) = s.pins[m].part.and_then(|i| self.phys.bodies.get_mut(self.parts[i].body)).filter(|b| b.is_dynamic()) else { continue };
             let slow = rb.velocity_at_point(to).dot(dir).max(0.0);
             // 像弹簧加一点阻尼：手走远了照样使满劲，停下来不会来回弹
@@ -198,7 +204,7 @@ impl Sim {
             let f = (stiff * far - slow * 1.4 * (stiff * rb.mass()).sqrt()).clamp(0.0, ARM);
             // 很轻的东西一步只拉到手边，不会甩过头
             let j = (f * DT).min(rb.mass() * far / DT * 0.4);
-            rb.apply_impulse_at_point(dir * j, to, true);
+            rb.apply_impulse_at_point(dir * j, ball.unwrap_or(to), true);
         }
     }
     /// 系在地上的绳子拉着的那个“地”
