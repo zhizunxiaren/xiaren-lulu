@@ -13,6 +13,7 @@
 //! `soft 东 北 秒` 摆出一排样品绳子和布：干的、湿的、冻的、烧焦的、烧出洞的
 //! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
+//! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -482,6 +483,30 @@ fn main() {
                     p.wet = n(5) * (p.area * 0.5).max(0.05);
                     p.mass *= 1.0 - n(7) * 0.38;
                     p.power = if n(8) > 0.0 { 3.0 } else { 0.0 };
+                }
+            }
+            "wind" => {
+                g.sim.sky.hold = true;
+                g.sim.field.wind = vec2(n(1), -n(2));
+            }
+            // 直接作用在一处：fire|wash|chill|rip 东 北 离地高 [秒]
+            "fire" | "wash" | "chill" | "rip" => {
+                let at = vec3(n(1), g.sim.ground(n(1), -n(2)) + n(3), -n(2));
+                if v[0] == "rip" {
+                    let ids: Vec<usize> = g.sim.strands().iter().map(|s| s.id).chain(g.sim.sheets().iter().map(|s| s.id)).collect();
+                    let near = |id: &usize| g.sim.strands().iter().filter(|s| s.id == *id).flat_map(|s| s.pts.clone()).chain(g.sim.sheets().iter().filter(|s| s.id == *id).flat_map(|s| s.pts.clone())).any(|p| p.distance(at) < 0.25);
+                    for id in ids.into_iter().filter(near).collect::<Vec<_>>() {
+                        println!("撕开或砍断 {id}：{}", g.sim.cut(id, at));
+                    }
+                }
+                for _ in 0..(n(4) * 60.0) as usize {
+                    match v[0] {
+                        "fire" => g.sim.tool_fire(at, 1.0 / 60.0),
+                        "wash" => g.sim.tool_water(at, vec3(0.0, 0.0, -1.0), 1.0 / 60.0),
+                        "chill" => g.sim.tool_cold(at, 1.0 / 60.0),
+                        _ => {}
+                    }
+                    go(&mut g, &idle, 1.0 / 59.0);
                 }
             }
             "shot" => {

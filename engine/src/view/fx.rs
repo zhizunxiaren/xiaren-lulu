@@ -3,7 +3,7 @@ use crate::view::audio::{Audio, Crunch, Knock, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light, WEAK};
 use crate::world::sim::{Fx, Part, Sim};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct P {
     kind: f32,
@@ -37,6 +37,10 @@ enum Cry {
     Tick,
     /// 电弧噼啪
     Zap,
+    /// 绳子断开，嘣的一声
+    Snap,
+    /// 布撕破
+    Rip,
 }
 struct Flash {
     p: Vec3,
@@ -63,12 +67,14 @@ pub struct Effects {
     cries: Vec<(Vec3, Cry)>,
     /// 已经冻住的部件，冻上的那一刻才响
     icy: HashSet<usize>,
+    /// 哪个世界里，每根绳子剩多长、每块布破了几格，变了就响一声
+    whole: (u32, HashMap<usize, usize>),
 }
 const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()) }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -218,6 +224,65 @@ impl Effects {
             }
         }
     }
+    /// 绳子和布：烧着的地方冒火苗，湿的滴水，断开和撕破出声。返回火有多响、从哪边来，并把火光加进 fires
+    fn cords(&mut self, sim: &Sim, dt: f32, eye: Vec3, few: bool, fires: &mut Vec<(Vec3, f32, Vec3)>) -> (f32, Vec3) {
+        let (mut loud, mut from) = (0.0, Vec3::ZERO);
+        if self.whole.0 != sim.stream.uid {
+            self.whole = (sim.stream.uid, HashMap::new());
+        }
+        let was = std::mem::take(&mut self.whole.1);
+        // 所有绳和布合起来每秒最多这么多朵火苗，一片营地烧起来也不会再多
+        let mut room = if few { 50.0 } else { 130.0 } * dt;
+        let few = if self.tier == 0 { 0.33 } else { 1.0 };
+        for s in &sim.softs {
+            let n = s.pts.len();
+            let state = if s.w == 1 { n } else { s.gone.iter().filter(|g| !**g).count() };
+            self.whole.1.insert(s.id, state);
+            let mid = (s.lo + s.hi) / 2.0;
+            let d = mid.distance(eye);
+            let lit: Vec<usize> = (0..n).filter(|k| s.lit[*k]).collect();
+            // 烧断的不响，火声已经在了
+            if d < 30.0 && lit.is_empty() && was.get(&s.id).is_some_and(|w| *w > state) {
+                self.cries.push((mid, if s.w == 1 { Cry::Snap } else { Cry::Rip }));
+            }
+            if !lit.is_empty() {
+                let k = (lit.len() as f32 * s.du.max(0.1) * s.dv).sqrt().clamp(0.2, 1.4);
+                let c = lit.iter().map(|k| s.pts[*k]).sum::<Vec3>() / lit.len() as f32;
+                let near = k / (1.0 + d * d * 0.05);
+                loud += near;
+                from += (c - eye) * near;
+                fires.push((c + Vec3::Y * 0.2, k * 1.5, vec3(1.7, 0.72, 0.22)));
+                let want = (lit.len() as f32 * 5.0).min(60.0) * dt * if d > 25.0 { 0.35 } else { 1.0 };
+                let mut left = want.min(room);
+                room -= left;
+                while left > self.rng.f() {
+                    left -= 1.0;
+                    let at = s.pts[lit[(self.rng.f() * (lit.len() as f32 - 0.01)) as usize]];
+                    let size = self.rng.r(0.13, 0.24) * (0.7 + k * 0.4);
+                    let j = self.rng.v() * 0.05;
+                    self.flame(at + j + Vec3::Y * size * 0.9, size, Vec3::ZERO);
+                }
+                if self.rng.f() < 1.6 * k * dt {
+                    let g = self.rng.r(0.08, 0.2);
+                    self.smoke(c + Vec3::Y * 0.5, 0.2 * (0.6 + k), vec3(0.15, 1.4, 0.05), Vec3::splat(g), 0.32, 3.2);
+                }
+                if self.rng.f() < 2.0 * k * few * dt {
+                    self.ember(c);
+                }
+            } else if d < 14.0 {
+                // 随便挑一点看：湿透了滴水，快着了冒烟
+                let i = (self.rng.f() * (n as f32 - 0.01)) as usize;
+                let size = (n as f32 / 60.0).clamp(0.3, 1.5) * few;
+                let (at, roll) = (s.pts[i], self.rng.f());
+                if s.wet[i] > 0.5 && s.t[i] > 0.0 && roll < 5.0 * (s.wet[i] - 0.4) * size * dt {
+                    self.drip(at, Vec3::ZERO);
+                } else if s.t[i] > 120.0 && roll < 9.0 * size * dt {
+                    self.wisp(at, 0.07, vec3(0.05, 0.9, 0.0), 0.5, 0.2, 2.0);
+                }
+            }
+        }
+        (loud, from)
+    }
     /// 炸出来的火团：先是炽热的火球，再冷成翻滚的黑烟
     fn blast(&mut self, p: Vec3, v: Vec3, s: f32, life: f32) {
         let (seed, g) = (self.rng.f(), self.rng.r(0.07, 0.15));
@@ -291,6 +356,11 @@ impl Effects {
                     knock(Stuff::Ice, self.rng.r(0.15, 0.4), 0.6, 0.22);
                     au.crunch(Crunch { freq: 4600.0, grains: 160.0, time: 0.45, gain: 0.20 * near, pan, far, wait });
                 }
+                Cry::Snap => {
+                    knock(Stuff::Soft, 0.22, 0.9, 0.5);
+                    au.crunch(Crunch { freq: 2100.0, grains: 300.0, time: 0.09, gain: 0.32 * near, pan, far, wait });
+                }
+                Cry::Rip => au.crunch(Crunch { freq: self.rng.r(2600.0, 3400.0), grains: 520.0, time: 0.26, gain: 0.26 * near, pan, far, wait }),
                 Cry::Tick => knock(Stuff::Metal, self.rng.r(0.05, 0.12), 0.25, 0.05),
                 Cry::Zap => au.crunch(Crunch { freq: self.rng.r(3200.0, 6000.0), grains: 420.0, time: 0.05, gain: 0.22 * near, pan, far, wait }),
             }
@@ -544,6 +614,8 @@ impl Effects {
                 self.add(P { kind: 3.0, p: c + Vec3::Y * 0.3, v, age: 0.0, life: 1.6, s0: 0.010, s1: 0.004, c: vec3(9.0, 3.5, 0.7), a: 1.0, grav: -0.6, drag: 0.6, seed, stretch: 0.012, solid: 0.0 });
             }
         }
+        let near = self.cords(sim, dt, eye, fast, &mut fires);
+        (loud, from) = (loud + near.0, from + near.1);
         let f = &sim.field;
         for i in f.live() {
             let b = f.fire[i];
