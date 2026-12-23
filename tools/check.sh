@@ -5,9 +5,12 @@ out=$(mktemp -d)
 cargo test --release --workspace --no-run || exit 1
 # world 里有计时的检查，单独先跑，免得被别的测试拖慢
 cargo test --release --test world >"$out/world" 2>&1 || bad=1
+# 压力场景量每一步要算多久，一个一个来
+cargo test --release --test stress -- --nocapture --test-threads 1 >"$out/stress" 2>&1 || bad=1
 cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 || bad=1
 for t in layers rules motion story; do
   cargo test --release --test $t >"$out/$t" 2>&1 || bad=1
 done
 for f in "$out"/*; do echo "$(basename "$f")：$(grep 'test result' "$f" || echo 没有跑完)"; done
+grep -h "步，中位" "$out/stress"
 if [ -n "$bad" ]; then grep -h -A8 "panicked\|^error" "$out"/*; exit 1; fi

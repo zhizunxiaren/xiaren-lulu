@@ -128,9 +128,10 @@ impl Sim {
         f.lit = t;
         f.out = t + ((s - STUB) / self.eating(f.i).max(1e-9)).max(0.0) as f64;
         f.gone = true;
-        // 雨下一阵才浇得灭
+        // 雨下一阵才浇得灭。远处的火隔一会儿算一次，早就烧着的要把上一次淋的雨也算上
         for r in self.sky.spells.iter().filter(|r| f.open && r.1 > t) {
-            let dead = r.0.max(t) + (30.0 / r.2.max(0.05)) as f64;
+            let soak = (30.0 / r.2.max(0.05)) as f64;
+            let dead = if p.burning { (r.0 + soak).max(t + 5.0) } else { r.0.max(t) + soak };
             if dead < r.1 && dead < f.out {
                 (f.out, f.gone) = (dead, false);
                 break;

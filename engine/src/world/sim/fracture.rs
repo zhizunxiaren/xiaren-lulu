@@ -128,13 +128,16 @@ impl Sim {
         let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
         let vol = p.vol * p.scale.powi(3);
         self.fx.push(Fx::Break { p: pose.translation, mat, size: vol.cbrt() });
-        let live = self.parts.iter().filter(|p| p.alive && p.level > 0).count();
+        // 只数还在动的碎块：躺稳了的不费时间，也不该影响后来的东西碎成什么样
+        let frag = |p: &&Part| p.alive && p.level > 0;
+        let all = self.parts.iter().filter(frag).count();
+        let live = self.parts.iter().filter(frag).filter(|p| self.phys.bodies.get(p.body).is_some_and(|b| !b.is_sleeping())).count();
         // 满地碎块时，挨撞的先只裂不碎，等安静些再说；玩家亲手砸的照碎
-        if self.chop.is_none() && vol >= 0.0008 && !m.soft && live > if p.level > 0 { 160 } else { 320 } {
+        if self.chop.is_none() && vol >= 0.0008 && !m.soft && (all > 450 || live > if p.level > 0 { 160 } else { 320 }) {
             self.parts[i].hp = self.parts[i].hp0 * 0.5;
             return;
         }
-        if vol < 0.0008 || p.level >= 3 || live > 450 || m.soft || m.phase == Phase::Powder {
+        if vol < 0.0008 || p.level >= 3 || all > 450 || m.soft || m.phase == Phase::Powder {
             return self.remove(i);
         }
         let hit = pose.inverse_transform_point(at).clamp(-he, he);
