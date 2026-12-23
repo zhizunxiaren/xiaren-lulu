@@ -80,8 +80,8 @@ pub struct Player {
     /// 放电的冷却
     pub zap: f32,
     pub(crate) held: Option<Held>,
-    /// 手里攥着绳子：另一头在哪，绳子多长。绷紧以后往外走不动
-    pub(crate) leash: Option<(Vec3, f32)>,
+    /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
+    pub(crate) leash: Option<(Vec3, f32, f32)>,
     pub hero: Hero,
     /// 这一帧画出来的身体
     pub body: Vec<Extra>,
@@ -234,10 +234,10 @@ impl Player {
         // 这一帧实际走过的路按速度变化的过程算，不按最后的速度算，所以每秒多少帧走出来都一样
         let mut slip = slid + want * sp * rest + (slow - want * sp) * (k / rate) - go * dt;
         slip.y = 0.0;
-        if let Some((from, len)) = self.leash {
+        if let Some((from, len, _)) = self.leash {
             let out = self.pos - from;
             let u = vec3(out.x, 0.0, out.z).normalize_or_zero();
-            let tight = ((out.length() - len) / (len * 0.12)).clamp(0.0, 1.0);
+            let tight = ((out.length() - len) / 0.4).clamp(0.0, 1.0);
             self.vel -= u * self.vel.dot(u).max(0.0) * tight;
             slip -= u * slip.dot(u).max(0.0) * tight;
         }
@@ -373,6 +373,13 @@ impl Player {
     /// 交给身体动画的姿态。target 是准星指着的点
     pub fn act(&self, sim: &Sim, target: Vec3) -> Act {
         let held = self.held.as_ref().map(|h| sim.seen(h.part).transform_point(h.local));
+        // 攥着绳子：手朝绳子那头伸，绷得越紧越吃力
+        let rope = self.leash.map(|(from, len, kg)| {
+            let d = from - self.pos;
+            let tight = ((d.length() - len) / 0.2).clamp(0.0, 1.0);
+            (self.pos + d.normalize_or_zero() * 0.55 - Vec3::Y * 0.05, kg.max(40.0) * tight)
+        });
+        let held = held.or(rope.map(|r| r.0));
         // 顶着墙时腿只小步挪，身体仍然转向要去的方向
         let v = vec2(self.vel.x, self.vel.z).length();
         let slip = if v > 0.7 && self.pace < v * 0.75 { (self.pace / v).max(0.7 / v) } else { 1.0 };
@@ -391,7 +398,7 @@ impl Player {
                 let (p, q) = (sim.seen(h.part), &sim.parts[h.part]);
                 (p.translation, p.rotation, engine::content::geom::half_extents(&q.geo, q.size * q.scale))
             }),
-            load: self.held.as_ref().map_or(0.0, |h| sim.body_mass(h.part)),
+            load: self.held.as_ref().map_or(rope.map_or(0.0, |r| r.1), |h| sim.body_mass(h.part)),
             target,
             glide: self.glide,
             climb: self.climb,

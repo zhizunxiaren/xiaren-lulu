@@ -3,6 +3,7 @@
 //! 绳子怎么绷、怎么荡、怎么烧断都由世界决定，这里只管手上的操作。
 use engine::base::math::*;
 use engine::world::soft::{Knot, Strand};
+use engine::content::matter::Phase;
 use engine::world::sim::Sim;
 
 use super::camera::Aim;
@@ -89,6 +90,10 @@ pub struct Rope {
 impl Rope {
     pub fn holding(&self) -> bool {
         self.loose.is_some()
+    }
+    /// 系在哪个部件上
+    pub fn part(&self) -> Option<usize> {
+        self.loose.and_then(|l| l.part)
     }
     pub fn drop(&mut self, w: &mut impl Ropes) {
         self.ease(w);
@@ -214,6 +219,10 @@ impl Game {
             return;
         }
         let s = self.sight();
+        if let Some(why) = s.spot.filter(|_| s.strand.is_none()).and_then(|p| self.slippery(p.0?)) {
+            self.cue(Cue::Blocked);
+            return self.say(why);
+        }
         match self.rope.press(&mut self.sim, s) {
             Did::Began => {
                 self.me.held = None;
@@ -233,6 +242,18 @@ impl Game {
             }
         }
     }
+    /// 这件东西为什么系不住绳子
+    fn slippery(&self, i: usize) -> Option<&'static str> {
+        let p = &self.sim.parts[i];
+        let m = self.sim.lib().get(p.mat);
+        if p.mix.is_some() || m.phase != Phase::Solid {
+            Some("粉末和液体系不住绳子")
+        } else if m.soft {
+            Some("叶子太软，系不住绳子，系在树干上试试")
+        } else {
+            None
+        }
+    }
     /// 绳头攥在哪
     fn rope_hand(&self) -> Vec3 {
         self.me.pos + self.me.right() * 0.28 - Vec3::Y * 0.02
@@ -248,7 +269,7 @@ impl Game {
         if self.rope.dragged(&self.sim) > 1.0 {
             self.sim.event("haul");
         }
-        self.me.leash = self.rope.end(&self.sim).map(|p| (p, len));
+        self.me.leash = self.rope.end(&self.sim).map(|p| (p, len, self.rope.part().map_or(0.0, |i| self.sim.body_mass(i))));
     }
     /// 锤子砸在绳子或布上：砸断、撕开。比部件离得近才算
     pub(super) fn sever(&mut self, far: f32) -> bool {

@@ -400,6 +400,7 @@ impl Sim {
         grow.sort_unstable();
         for k in put {
             let e = self.raise(k);
+            self.unbury(e);
             for i in self.ents[e].parts.clone() {
                 let (a, b) = self.part_aabb(i);
                 self.nav.touch(a, b, self.ticks as u32 + 4);
@@ -415,6 +416,22 @@ impl Sim {
             }
         }
         self.rebuild();
+    }
+
+    /// 新地面在屋里拱起来时，床这类散放的东西抬到地面上。陷在土里会被猛地弹出去，把房子撞塌
+    fn unbury(&mut self, e: usize) {
+        let mut up: Map<RigidBodyHandle, f32> = Map::default();
+        for i in self.ents[e].parts.iter().copied().filter(|i| !self.is_fixed(*i)) {
+            let (a, b) = self.part_aabb(i);
+            let mid = (a + b) * 0.5;
+            let top = [(a.x, a.z), (a.x, b.z), (b.x, a.z), (b.x, b.z), (mid.x, mid.z)].map(|p| self.field.ground(p.0, p.1)).into_iter().fold(f32::MIN, f32::max);
+            let u = up.entry(self.parts[i].body).or_default();
+            *u = u.max(top - a.y);
+        }
+        for (h, u) in up.into_iter().filter(|x| x.1 > 0.15) {
+            let b = &mut self.phys.bodies[h];
+            b.set_translation(b.translation() + Vec3::Y * u, true);
+        }
     }
 
     // ───────────── 给人让地方 ─────────────
