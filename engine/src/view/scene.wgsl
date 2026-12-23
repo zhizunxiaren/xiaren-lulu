@@ -11,6 +11,11 @@ struct Globals {
   org: vec4f,      // 地表窗口的角（米），在循环缓冲里的偏移（格）
   lp: array<vec4f, 16>,  // 位置, 半径
   lc: array<vec4f, 16>,
+  svp2: mat4x4f,   // 大范围的粗阴影
+  mood: vec4f,     // 清晨, 太阳多低, 低处薄雾, 画质档
+  zen: vec4f,      // 天顶颜色, 光柱
+  hor: vec4f,      // 地平线颜色, 饱和度
+  grade: vec4f,    // 调色, 曝光
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var<storage, read> field: array<vec4f>; // 每格两项：高度 深度 温度 冰 | 草 焦 湿 火
@@ -19,6 +24,7 @@ struct Globals {
 @group(0) @binding(4) var<storage, read> liquid: array<vec4f>; // 每格液体颜色与自发光
 @group(0) @binding(5) var<storage, read> zones: array<u32>;    // 每格地貌：雪 沙漠 灰 沼泽
 @group(0) @binding(6) var<storage, read> far: array<vec4f>;    // 远景每 4 米一点：地面 水面 草与树 地貌
+@group(0) @binding(7) var wide_tex: texture_depth_2d;
 @group(1) @binding(0) var depth_tex: texture_depth_2d;
 
 const N = 416;
@@ -37,57 +43,97 @@ fn fbm(p: vec3f) -> f32 { return noise(p) * 0.5 + noise(p * 2.03 + 11.0) * 0.27 
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 fn sky(d: vec3f) -> vec3f { return skyd(d, 1.0); }
+// disc 为 0 时用在倒影和雾里：不画太阳本体、星星和云的细节
 fn skyd(d: vec3f, disc: f32) -> vec3f {
-  let night = G.sunc.w;
+  let night = G.sunc.w; let low = G.mood.y;
   let up = clamp(d.y, 0.0, 1.0);
   let s = max(dot(d, G.sun.xyz), 0.0);
-  let low = 1.0 - smoothstep(0.05, 0.5, G.sun.y);
-  let zen = mix(vec3f(0.16, 0.34, 0.68), vec3f(0.17, 0.24, 0.46), low);
-  let hor = mix(vec3f(0.66, 0.78, 0.88), vec3f(0.98, 0.62, 0.38), low);
-  var c = mix(hor, zen, pow(up, 0.42));
-  c += G.sunc.xyz * (pow(s, 900.0) * 14.0 * disc + pow(s, 24.0) * 0.22 + pow(s, 5.0) * 0.14 * low);
-  let nightc = mix(vec3f(0.035, 0.05, 0.095), vec3f(0.008, 0.014, 0.036), pow(up, 0.5));
-  c = mix(c, nightc, night);
-  if (d.y > 0.01) {
-    let p = d.xz / (d.y + 0.12) * 1.3;
-    let cl = smoothstep(0.50, 0.78, fbm(vec3f(p + G.cam.w * 0.004, 3.0)));
-    let lit = mix(vec3f(1.0, 0.97, 0.93), vec3f(1.0, 0.72, 0.55), low) * (0.75 + 0.5 * pow(s, 3.0));
-    c = mix(c, mix(lit, vec3f(0.03, 0.035, 0.055), night), cl * smoothstep(0.01, 0.2, d.y) * 0.75);
+  // 低太阳时暖色只在太阳那一侧，背对太阳的天边偏冷
+  let side = 0.5 + 0.5 * dot(normalize(d.xz + vec2f(1e-4)), normalize(G.sun.xz));
+  let hor = mix(G.hor.xyz, mix(mix(G.zen.xyz, G.hor.xyz, mix(0.42, 0.75, G.mood.x)), G.hor.xyz, smoothstep(0.1, 0.95, side)), low * (1.0 - night));
+  var c = mix(hor, G.zen.xyz, 1.0 - pow(1.0 - up, mix(3.2, mix(4.2, 2.6, G.mood.x), low)));
+  c += G.sunc.xyz * (pow(s, 1600.0) * 22.0 * disc + pow(s, 90.0) * 0.30 + pow(s, 12.0) * 0.16 + pow(s, 4.0) * 0.20 * low);
+  if (disc > 0.5 && d.y > 0.01) {
     let st = h31(floor(d * 210.0));
-    c += disc * vec3f(step(0.9975, st)) * night * (1.0 - cl) * 0.8 * smoothstep(0.02, 0.3, d.y);
+    c += vec3f(step(0.9972, st)) * (0.3 + 0.7 * fract(st * 7919.0)) * night * smoothstep(0.02, 0.3, d.y) * (0.75 + 0.25 * sin(G.cam.w * 2.0 + st * 90000.0));
+    // 蓬松的云：朝太阳那边再取一次厚度，薄的一侧亮，厚的一侧暗
+    let p = d.xz / (d.y + 0.16) * 1.15 + G.wind.xy * G.cam.w * 0.0015;
+    let k = fbm(vec3f(p, 3.0 + G.cam.w * 0.003)) + (noise(vec3f(p * 15.0, 1.0)) - 0.5) * 0.05 * smoothstep(0.05, 0.3, d.y);
+    let cl = smoothstep(0.51, 0.63, k) * smoothstep(0.01, 0.16, d.y);
+    if (cl > 0.0) {
+      var shade = 0.75;
+      if (G.mood.w > 0.5) { shade = clamp(0.5 + (k - fbm(vec3f(p + normalize(G.sun.xz) * 0.16, 3.0 + G.cam.w * 0.003))) * 3.2, 0.0, 1.0); }
+      let lit = G.sunc.xyz * (0.95 + 1.2 * pow(s, 8.0)) + G.amb.xyz * 0.35;
+      let dark = mix(G.zen.xyz, G.hor.xyz, 0.55) * 0.72 + G.amb.xyz * 0.12;
+      let day = mix(dark, lit, shade * (1.0 - 0.35 * smoothstep(0.62, 0.85, k)));
+      c = mix(c, mix(day, G.amb.xyz * (0.30 + 0.45 * shade), night), cl * 0.92);
+    }
   }
   // 阴天：一整层云，厚薄不匀
   let ov = G.env.x;
   if (ov > 0.01) {
-    let p = d.xz / (up + 0.18);
-    let k = fbm(vec3f(p * 1.1 + G.wind.xy * G.cam.w * 0.003, 7.0));
-    let grey = G.amb.xyz * mix(1.25, 0.70 + 0.75 * k, smoothstep(0.0, 0.25, up)) * (1.0 - 0.25 * G.env.y);
+    var k = 0.5;
+    if (disc > 0.5) { let p = d.xz / (up + 0.18); k = fbm(vec3f(p * 1.1 + G.wind.xy * G.cam.w * 0.003, 7.0)); }
+    let grey = G.amb.xyz * mix(1.30, 0.52 + 0.95 * k, smoothstep(0.0, 0.25, up)) * (1.0 - 0.18 * G.env.y);
     c = mix(c, grey, min(ov * 1.1, 0.98));
   }
   return c;
 }
 fn fog(c: vec3f, p: vec3f) -> vec3f {
   let v = p - G.cam.xyz; let d = length(v);
-  let dir = vec3f(v.x, max(v.y, 0.0) + d * 0.04, v.z) / max(d, 0.001);
+  let dir = normalize(vec3f(v.x, max(v.y, 0.0) + d * 0.05, v.z));
   // wind.w：沼泽里的雾气，贴着地面更浓
   let low = G.wind.w * exp(-max(p.y, 0.0) * 0.05);
-  let f = 1.0 - exp(-d * (0.0013 + 0.0060 * G.env.y + 0.0085 * low));
-  let far = skyd(normalize(dir), 0.0);
-  return mix(c, mix(far, vec3f(dot(far, vec3f(0.3, 0.5, 0.2))) * vec3f(0.92, 1.02, 0.94), low * 0.7), f * mix(0.85, 0.95, low));
+  // 贴地的薄雾：密度随高度衰减，沿视线积分
+  let h = 0.16; let dy = v.y * h;
+  let col = exp(-max(G.cam.y, 0.0) * h) * select((1.0 - exp(-dy)) / dy, 1.0, abs(dy) < 1e-3);
+  let mist = G.mood.z * 0.024 * d * min(col, 8.0) * smoothstep(4.0, 40.0, d);
+  let f = 1.0 - exp(-d * (0.0016 + 0.0062 * G.env.y + 0.0085 * low) - mist);
+  let far = skyd(dir, 0.0);
+  let grey = vec3f(dot(far, vec3f(0.3, 0.5, 0.2))) * vec3f(0.92, 1.02, 0.94);
+  return mix(c, mix(far, grey, low * 0.7), f * mix(0.90, 0.95, low));
+}
+fn tap(q: vec2f, z: f32) -> f32 { return textureSampleCompareLevel(shadow_tex, shadow_smp, q, z); }
+fn shade_wide(p: vec3f, n: vec3f) -> f32 {
+  if (G.mood.w < 0.5) { return 1.0; }
+  let q = G.svp2 * vec4f(p + n * 0.22, 1.0);
+  let uv = q.xy * vec2f(0.5, -0.5) + 0.5; let e = max(abs(q.x), abs(q.y));
+  if (e > 0.99 || q.z > 1.0) { return 1.0; }
+  var s = 0.0; let t = 0.9 / 2048.0;
+  s += textureSampleCompareLevel(wide_tex, shadow_smp, uv + vec2f(-t, -t * 0.4), q.z - 0.0009);
+  s += textureSampleCompareLevel(wide_tex, shadow_smp, uv + vec2f(t, t * 0.4), q.z - 0.0009);
+  s += textureSampleCompareLevel(wide_tex, shadow_smp, uv + vec2f(-t * 0.4, t), q.z - 0.0009);
+  s += textureSampleCompareLevel(wide_tex, shadow_smp, uv + vec2f(t * 0.4, -t), q.z - 0.0009);
+  return mix(s * 0.25, 1.0, smoothstep(0.80, 0.99, e));
 }
 fn shade_shadow(p: vec3f, n: vec3f) -> f32 {
-  let q = G.svp * vec4f(p + n * 0.035, 1.0);
-  let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-  let e = max(abs(q.x), abs(q.y));
-  if (e > 0.99 || q.z > 1.0) { return 1.0; }
-  var s = 0.0;
+  let wide = shade_wide(p, n);
+  let q0 = G.svp * vec4f(p, 1.0);
+  let e = max(abs(q0.x), abs(q0.y));
+  if (e > 0.99 || q0.z > 1.0) { return wide; }
   let a = h31(vec3f(floor(p * 90.0))) * 6.28;
-  for (var i = 0; i < 8; i++) {
-    let r = sqrt((f32(i) + 0.5) / 8.0) * 1.9 / 2048.0;
-    let t = a + f32(i) * 2.4;
-    s += textureSampleCompareLevel(shadow_tex, shadow_smp, uv + vec2f(cos(t), sin(t)) * r, q.z - 0.0006);
+  var rad = 0.035;  // 半影半径（米）
+  if (G.mood.w > 1.5) {
+    // 先看看挡光的东西离这里多远：越远，影子边缘越软
+    let uv = q0.xy * vec2f(0.5, -0.5) + 0.5; var sum = 0.0; var cnt = 0.0;
+    for (var i = 0; i < 6; i++) {
+      let r = sqrt((f32(i) + 0.5) / 6.0) * 0.32 / 54.0; let t = a + f32(i) * 2.4;
+      let z = textureLoad(shadow_tex, vec2i(clamp(uv + vec2f(cos(t), sin(t)) * r, vec2f(0.0), vec2f(0.9995)) * 2048.0), 0);
+      if (z < q0.z - 0.0006) { sum += z; cnt += 1.0; }
+    }
+    if (cnt > 0.0) { rad = clamp((q0.z - sum / cnt) * 129.0 * 0.045, 0.022, 0.30); }
   }
-  return mix(s / 8.0, 1.0, smoothstep(0.85, 0.99, e));
+  let q = G.svp * vec4f(p + n * (0.018 + rad * 0.55), 1.0);
+  let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+  var s = 0.0;
+  let cnt = select(6, 12, G.mood.w > 1.5);
+  for (var i = 0; i < cnt; i++) {
+    let r = sqrt((f32(i) + 0.5) / f32(cnt)) * rad / 54.0;
+    let t = a + f32(i) * 2.4;
+    s += tap(uv + vec2f(cos(t), sin(t)) * r, q.z - 0.00016);
+  }
+  let near = s / f32(cnt);
+  return mix(near, wide, smoothstep(0.85, 0.99, e));
 }
 struct Surf { alb: vec3f, rough: f32, metal: f32, emit: vec3f, trans: f32 };
 fn light(p: vec3f, n: vec3f, s: Surf) -> vec3f {
@@ -104,21 +150,26 @@ fn light(p: vec3f, n: vec3f, s: Surf) -> vec3f {
   let d = a * a / (3.14159 * pow(nh * nh * (a * a - 1.0) + 1.0, 2.0));
   let fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, hv), 0.0), 5.0);
   var c = G.sunc.xyz * G.sun.w * sh * (dif * max(nl, wrap) + fr * min(d, 40.0) * 0.25 * nl * (1.0 - smoothstep(0.7, 0.95, s.rough)));
-  let hemi = mix(vec3f(0.30, 0.26, 0.20), vec3f(1.0), n.y * 0.5 + 0.5);
-  c += dif * G.amb.xyz * hemi;
+  // 天光从上面来，地面把一点暖光反回去；太阳低时，朝着霞光的一面更暖
+  let up = n.y * 0.5 + 0.5;
+  let bounce = (G.amb.xyz * 0.30 + G.sunc.xyz * G.sun.w * G.sun.y * 0.10) * vec3f(0.95, 0.92, 0.62);
+  c += dif * mix(bounce, G.amb.xyz * 1.05, up);
+  c += dif * G.hor.xyz * G.mood.y * 0.22 * (1.0 - G.env.x) * max(dot(n.xz, normalize(l.xz)), 0.0);
   let r = reflect(-v, n);
   let fe = f0 + (max(vec3f(1.0 - s.rough), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  let env = mix(skyd(vec3f(r.x, abs(r.y) + 0.02, r.z), 0.0), G.amb.xyz, s.rough);
+  // 倒影：上半是天，下半是地
+  let ground = G.amb.xyz * vec3f(0.36, 0.38, 0.26) + G.sunc.xyz * G.sun.w * G.sun.y * vec3f(0.07, 0.08, 0.035);
+  let env = mix(mix(ground, skyd(vec3f(r.x, abs(r.y) + 0.02, r.z), 0.0), smoothstep(-0.12 - s.rough * 0.5, 0.12 + s.rough * 0.5, r.y)), G.amb.xyz, s.rough * 0.7);
   c += fe * env * max(1.0 - s.rough * 1.15, 0.0);
   var pl = vec3f(0.0);
   for (var i = 0; i < i32(G.amb.w); i++) {
     let q = G.lp[i].xyz - p; let dd = length(q); let rr = G.lp[i].w;
     if (dd > rr) { continue; }
     let ld = q / max(dd, 0.01);
-    let at = pow(1.0 - dd / rr, 2.0) / (1.1 + dd * dd);
+    let at = pow(1.0 - dd / rr, 2.0) / (1.0 + dd * dd * 0.32);
     let hh = normalize(ld + v);
     let sp = pow(max(dot(n, hh), 0.0), mix(60.0, 6.0, s.rough)) * (1.0 - s.rough) * 0.6;
-    pl += G.lc[i].xyz * at * (dif * max((dot(n, ld) + 0.15) / 1.15, 0.0) + f0 * sp * 4.0);
+    pl += G.lc[i].xyz * at * (dif * max((dot(n, ld) + 0.35) / 1.35, 0.0) + f0 * sp * 4.0);
   }
   c += pl / (1.0 + max(pl.x, max(pl.y, pl.z)) * 0.8);
   return c + s.emit;
@@ -143,6 +194,7 @@ struct VO {
   @location(4) @interpolate(flat) ct: vec4f,
   @location(5) @interpolate(flat) st: vec4f,
   @location(6) ln: vec3f,
+  @location(7) @interpolate(flat) sz: vec4f,  // 半尺寸, 形状（圆柱小于 1.5，盒子 2，碎块 2.2，球 3）
 };
 fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   var o: VO;
@@ -174,41 +226,134 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   o.p = i.pt.xyz + qrot(i.q, l);
   o.n = qrot(i.q, nn);
   o.clip = G.vp * vec4f(o.p, 1.0);
-  o.l = l + i.st.z * 17.0; o.ln = nn; o.look = look; o.ct = i.ct; o.st = i.st;
+  o.l = l + i.st.z * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = look; o.ct = i.ct; o.st = i.st;
   return o;
 }
 @vertex fn vs_part(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> VO { return place(v, n, ins, i); }
 @vertex fn vs_shadow(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> @builtin(position) vec4f {
   return G.svp * vec4f(place(v, n, ins, i).p, 1.0);
 }
-fn surface(o: VO) -> Surf {
-  var s: Surf;
-  let look = o.look; let wet = o.st.x; let ch = o.st.y;
-  var c = pow(mix(vec3f(dot(o.ct.xyz, vec3f(0.3, 0.55, 0.15))), o.ct.xyz, 0.84), vec3f(1.75)) * (0.86 + 0.28 * o.st.z);
-  let l = o.l; let ln = abs(o.ln);
+@vertex fn vs_wide(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> @builtin(position) vec4f {
+  let k = select(1.0, mix(1.0, i.pt.w, v.y * 0.5 + 0.5), i.pt.w < 1.5);
+  return G.svp2 * vec4f(i.pt.xyz + qrot(i.q, v * i.sl.xyz * vec3f(k, 1.0, k)), 1.0);
+}
+@vertex fn vs_near_land(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let x = i32(i) % N; let z = i32(i) / N; let xz = place_at(x, z);
+  return G.svp * vec4f(xz.x, field[at(x, z) * 2].x - 0.04, xz.y, 1.0);
+}
+@vertex fn vs_wide_land(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let x = i32(i) % N; let z = i32(i) / N; let xz = place_at(x, z);
+  return G.svp2 * vec4f(xz.x, field[at(x, z) * 2].x - 0.12, xz.y, 1.0);
+}
+// 按屏幕上的起伏 h（米）扰动法线
+fn dent(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f, hx: f32, hy: f32) -> vec3f {
+  let a = cross(dy, n); let b = cross(n, dx); let det = dot(dx, a);
+  return normalize(abs(det) * n - sign(det) * (hx * a + hy * b));
+}
+struct Skin { s: Surf, h: f32 };
+// foot：一个像素盖住多宽的表面（米）。比它还细的纹理画出来只会闪，要收掉
+fn surface(o: VO, foot: f32) -> Skin {
+  var s: Surf; var h = 0.0;
+  let look = o.look; let wet = o.st.x; let ch = o.st.y; let seed = o.st.z;
+  var c = pow(mix(vec3f(dot(o.ct.xyz, vec3f(0.3, 0.55, 0.15))), o.ct.xyz, 1.02), vec3f(1.75)) * (0.88 + 0.24 * seed);
+  let q0 = o.l - seed * 17.0;            // 以物体中心为原点
+  let near = smoothstep(0.022, 0.005, foot);
+  let mid = smoothstep(0.060, 0.012, foot);
+  // 每件东西取噪声里不同的一块，朝向也不同，纹路就不重复
+  let l = q0 + fract(seed * vec3f(7.13, 13.71, 29.17)) * 41.0;
+  let ln = abs(o.ln);
+  let box = o.sz.w > 1.9 && o.sz.w < 2.1; let cyl = o.sz.w < 1.5;
+  // 离最近的棱有多远：两个较小的面距之中较大的那个
+  var edge = 1.0;
+  if (box) { let e = max(o.sz.xyz - abs(q0), vec3f(0.0)); edge = max(min(e.x, e.y), min(max(e.x, e.y), e.z)); }
+  else if (cyl && ln.y < 0.5) { edge = max(o.sz.y - abs(q0.y), 0.0); }
   s.rough = 0.85; s.metal = 0.0; s.trans = 0.0;
   switch look {
-    case 1u: { // 木纹沿最长方向近似取 x/y
-      var q = l; if (ln.y > 0.7) { q = l.xzy; }
-      let g = noise(vec3f(q.x * 7.0, q.y * 34.0, q.z * 34.0)) * 0.6 + noise(vec3f(q.x * 2.0, q.y * 90.0, q.z * 90.0)) * 0.4;
-      c *= 0.68 + 0.6 * g; s.rough = 0.78;
-      c *= 1.0 - 0.35 * smoothstep(0.72, 0.8, noise(l * 6.0));
+    case 1u: {
+      // 木纹沿最长的方向走，端头露出年轮，宽面拼成一条条木板
+      var k = 0; if (!cyl) { if (o.sz.y > o.sz.x && o.sz.y >= o.sz.z) { k = 1; } else if (o.sz.z > o.sz.x) { k = 2; } } else { k = 1; }
+      var q = q0; var sz = o.sz.xyz; var nl = ln;
+      if (k == 1) { q = q0.yxz; sz = o.sz.yxz; nl = ln.yxz; } else if (k == 2) { q = q0.zxy; sz = o.sz.zxy; nl = ln.zxy; }
+      // 面上横着木纹的坐标
+      let across = select(q.y, q.z, nl.y > nl.z); let half = select(sz.y, sz.z, nl.y > nl.z);
+      var id = 0.0; var seam = 1.0;
+      if (box && half > 0.24 && nl.x < 0.7) {
+        let w = 2.0 * half / max(round(half / 0.13), 1.0); let t = (across + half) / w;
+        id = floor(t); seam = min(fract(t), 1.0 - fract(t)) * w;
+      }
+      let g = vec3f(q.x + id * 3.7, q.yz) + l - q0 + id * 5.1;
+      let ring = sin(length(q.yz + (noise(l * 3.0) - 0.5) * 0.04) * 150.0);
+      let warp = noise(g * vec3f(0.9, 5.0, 5.0));
+      let grain = noise(vec3f(g.x * 1.6, g.y * 34.0 + warp * 5.0, g.z * 34.0 + warp * 5.0));
+      let line = smoothstep(0.62, 0.82, noise(vec3f(g.x * 0.8, g.y * 17.0 + warp * 4.0, g.z * 17.0 + warp * 4.0)));
+      let side = (0.86 + 0.26 * grain) * (1.0 - 0.30 * line) * (0.86 + 0.28 * h31(vec3f(id, seed * 91.0, 3.0)));
+      c *= mix(side, 0.92 + 0.10 * ring, smoothstep(0.6, 0.8, nl.x)) * vec3f(1.0, 0.98, 0.98); c = mix(vec3f(dot(c, vec3f(0.35, 0.5, 0.15))), c, 0.86);
+      let gap = mix(0.90, smoothstep(0.004, 0.014, seam), near); c *= mix(0.30, 1.0, gap);
+      h = (grain * 0.0016 - line * 0.0022 - (1.0 - gap) * 0.006) * near;
+      if (cyl && o.sz.y > o.sz.x * 4.5 && o.sz.x > 0.07 && nl.x < 0.7) {
+        // 细长的圆木是树干：一道道竖着裂开的树皮
+        let an = atan2(q0.z, q0.x) * o.sz.x;
+        let v = noise(vec3f(an * 13.0 + (noise(l * 2.2) - 0.5) * 2.2, q0.y * 2.1 + seed * 31.0, seed * 17.0)) * 0.7 + 0.3 * noise(l * vec3f(21.0, 6.0, 21.0));
+        let rib = smoothstep(0.32, 0.58, v);
+        c = c * mix(0.40, 0.66, rib) * vec3f(0.86, 0.92, 0.98); h = rib * 0.014 * mid;
+      }
+      c *= 1.0 + 0.30 * smoothstep(0.035, 0.0, edge) * (0.4 + noise(l * 9.0));
+      s.rough = 0.70;
     }
-    case 2u: { let g = fbm(l * 3.0); c *= 0.42 + 1.05 * g; c *= 1.0 - 0.35 * smoothstep(0.06, 0.0, abs(noise(l * 2.6) - 0.5)); c = mix(c, c * vec3f(0.80, 0.92, 0.70), smoothstep(0.55, 0.75, noise(l * 1.7 + 4.0)) * max(o.n.y, 0.0)); s.rough = 0.92; }
-    case 3u: { let g = noise(l * vec3f(9.0, 60.0, 9.0)); c *= 0.94 + 0.1 * g; s.metal = 0.85; s.rough = 0.38 + 0.25 * noise(l * 11.0); }
+    case 2u: {
+      // 石头：大块深浅、凿过的小面、少量裂纹、朝天的地方长苔
+      let a = fbm(l * 1.7); let b = noise(l * 7.0); let f = noise(l * 31.0);
+      c *= (0.62 + 0.62 * a) * (0.90 + 0.20 * b);
+      c = mix(c, c * vec3f(1.10, 1.0, 0.86), smoothstep(0.42, 0.62, noise(l * 0.9 + 30.0)));
+      c *= 1.0 + (f - 0.5) * 0.22 * near;
+      let wr = abs(noise(l * 1.5 + (b - 0.5) * 0.7) - 0.5);
+      let crack = smoothstep(0.018, 0.004, wr) * smoothstep(0.50, 0.62, noise(l * 0.8 + 9.0));
+      c *= 1.0 - 0.55 * crack;
+      // 大块的石墙和石塔砌成错缝的砖石
+      var course = 1.0; let big = min(max(o.sz.x, o.sz.z), o.sz.y);
+      if ((box || cyl) && big > 0.45 && (box || o.sz.x > 0.8) && ln.y < 0.6) {
+        let rows = max(round(o.sz.y / 0.19), 1.0); let hh = 2.0 * o.sz.y / rows; let y = (q0.y + o.sz.y) / hh; let row = floor(y);
+        var u = select(q0.x, q0.z, ln.x > ln.z); var span = 0.72;
+        if (cyl) { let cnt = max(round(o.sz.x * 6.283 / 0.72), 3.0); u = atan2(q0.z, q0.x) / 6.283 * cnt; span = 1.0; }
+        let t = u / span + fract(row * 0.5) + 0.2 * h31(vec3f(row, 5.0, seed * 31.0)); let col = floor(t);
+        let d = min(min(fract(y), 1.0 - fract(y)) * hh, min(fract(t), 1.0 - fract(t)) * 0.72);
+        course = mix(0.88, smoothstep(0.006, 0.030, d + (b - 0.5) * 0.012), mid);
+        c *= 0.80 + 0.40 * h31(vec3f(row, col, seed * 57.0));
+        c *= mix(0.48, 1.0, course);
+      }
+      h = (a * 0.030 + b * 0.007 + f * 0.0016 * near - crack * 0.008 - (1.0 - course) * 0.012) * mid;
+      c *= 1.0 + 0.38 * smoothstep(0.045, 0.0, edge) * (0.3 + b);
+      let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y);
+      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * smoothstep(0.16, 0.34, max(o.sz.x, o.sz.z)));
+      s.rough = 0.90;
+    }
+    case 3u: {
+      // 金属：拉丝、暗斑，棱上磨得发亮
+      let t = noise(l * vec3f(6.0, 90.0, 6.0)); let b = fbm(l * 4.0);
+      c = c * (0.78 + 0.34 * b) * (0.94 + 0.12 * t) + vec3f(0.03);
+      let wear = smoothstep(0.030, 0.0, edge) * smoothstep(0.25, 0.7, noise(l * 7.0) + 0.2);
+      c = mix(c, c * 1.9 + 0.06, wear);
+      s.metal = 0.92; s.rough = mix(0.26 + 0.34 * b, 0.20, wear); h = (b * 0.004 + t * 0.0004) * near;
+    }
     case 4u: { s.rough = 0.06; }
-    case 5u: { c *= 0.55 + 0.9 * noise(l * 7.0); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.5); s.trans = 0.5; s.rough = 0.8; }
-    case 6u: { c *= 0.8 + 0.25 * step(0.5, fract(l.x * 60.0)) + 0.15 * noise(l * 80.0); s.rough = 0.95; }
-    case 7u: { c *= 0.62 + 0.7 * fbm(l * 6.0); s.rough = 0.93; }
-    case 8u: { c *= 0.7 + 0.5 * h31(floor(l * 130.0)) ; s.rough = 0.9; }
-    case 9u: { let g = fbm(l * 2.5); c = mix(c * 0.75, vec3f(0.95, 0.98, 1.0), smoothstep(0.5, 0.75, g)); s.rough = 0.16; s.trans = 0.6; }
+    case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03 * mid; }
+    case 6u: { let w = step(0.5, fract(l.x * 60.0)); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near; }
+    case 7u: { // 砖
+      let rows = max(round(o.sz.y / 0.045), 1.0); let y = (q0.y + o.sz.y) / (2.0 * o.sz.y) * rows; let row = floor(y);
+      let t = select(q0.x, q0.z, ln.x > ln.z) / 0.24 + fract(row * 0.5); let col = floor(t); var j = 1.0;
+      if (o.sz.y > 0.07 && ln.y < 0.6) { j = smoothstep(0.003, 0.010, min(min(fract(y), 1.0 - fract(y)) * 0.09, min(fract(t), 1.0 - fract(t)) * 0.24)); }
+      let f = fbm(l * 6.0);
+      c = mix(vec3f(0.26, 0.24, 0.21), c * (0.62 + 0.45 * f) * (0.8 + 0.4 * h31(vec3f(row, col, seed * 19.0))), j); h = (f * 0.004 + j * 0.006) * near; s.rough = 0.93;
+    }
+    case 8u: { let g = h31(floor(l * 130.0)); c *= 0.7 + 0.5 * g; h = g * 0.002 * near; s.rough = 0.9; }
+    case 9u: { let g = fbm(l * 2.5); c = mix(c * 0.75, vec3f(0.95, 0.98, 1.0), smoothstep(0.5, 0.75, g)); s.rough = 0.16; s.trans = 0.6; h = g * 0.02; }
     case 10u: { s.rough = 0.08; }
+    default: { c *= 0.88 + 0.2 * fbm(l * 8.0); }
     case 11u: { c = pow(o.ct.xyz, vec3f(1.7)) * 1.08; s.rough = 0.30; } // 光面塑料：颜色干净，没有纹理
-    default: { c *= 0.85 + 0.25 * fbm(l * 8.0); }
   }
   let burnt = noise(l * 9.0);
   let k = smoothstep(burnt * 0.7, burnt * 0.7 + 0.3, ch);
-  c = mix(c, vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), k);
+  c = mix(c, vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), k); s.metal *= 1.0 - k * 0.7;
   c *= 1.0 - wet * 0.45; s.rough = mix(s.rough, 0.22, wet * 0.7);
   let t = o.ct.w;
   let frost = smoothstep(0.0, -25.0, t) * step(f32(look), 8.5);
@@ -218,10 +363,18 @@ fn surface(o: VO) -> Surf {
   if (look != 3u && look != 10u) { e *= pow(noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0)), 2.0) * 1.3 * (0.12 + k); }
   s.emit = e + o.ct.xyz * o.st.w * 7.0;
   s.alb = c;
-  return s;
+  return Skin(s, h);
 }
 @fragment fn fs_part(o: VO) -> @location(0) vec4f {
-  return vec4f(fog(light(o.p, normalize(o.n), surface(o)), o.p), 1.0);
+  let dx = dpdx(o.p); let dy = dpdy(o.p); let foot = max(length(dx), length(dy));
+  let ax = dpdx(o.n); let ay = dpdy(o.n);
+  var k = surface(o, foot);
+  // 不到一个像素宽的倒角，法线在像素里转了大半圈，亮成一粒白点；转得越急就当得越粗糙
+  k.s.rough = min(sqrt(k.s.rough * k.s.rough + min(0.6 * (dot(ax, ax) + dot(ay, ay)), 0.9)), 1.0);
+  let hx = dpdx(k.h); let hy = dpdy(k.h);
+  var n = normalize(o.n);
+  if (G.mood.w > 1.5 && distance(o.p, G.cam.xyz) < 45.0) { n = dent(o.p, n, dx, dy, hx, hy); }
+  return vec4f(fog(light(o.p, n, k.s), o.p), 1.0);
 }
 @fragment fn fs_glass(o: VO) -> @location(0) vec4f {
   let n = normalize(o.n); let v = normalize(G.cam.xyz - o.p);
@@ -254,11 +407,23 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let q = p * f;
   let a = fbm(q * 1.3); let b = noise(q * 9.0); let g = noise(q * 38.0 * min(f + 0.2, 1.0));
   let e = 0.02;
-  var n = normalize(n0 + vec3f(noise(q * 9.0 + vec3f(e * 9.0, 0, 0)) - b, 0.0, noise(q * 9.0 + vec3f(0, 0, e * 9.0)) - b) * 0.9);
+  // 细小的起伏走远会糊成布纹，收掉，看不见就不算
+  var n = n0;
+  let bump = 0.9 * smoothstep(48.0, 10.0, distance(p, G.cam.xyz));
+  if (bump > 0.0) { n = normalize(n0 + vec3f(noise(q * 9.0 + vec3f(e * 9.0, 0, 0)) - b, 0.0, noise(q * 9.0 + vec3f(0, 0, e * 9.0)) - b) * bump); }
   let dirt = mix(vec3f(0.235, 0.165, 0.105), vec3f(0.36, 0.275, 0.185), a) * (0.8 + 0.3 * g);
-  var grass = mix(vec3f(0.115, 0.17, 0.045), vec3f(0.25, 0.27, 0.085), a) * (0.72 + 0.5 * b);
+  var grass = mix(vec3f(0.066, 0.118, 0.030), vec3f(0.165, 0.198, 0.058), a) * (0.70 + 0.5 * b);
   grass = mix(grass, grass * vec3f(0.60, 0.58, 0.62), z.w);
-  let rock = mix(vec3f(0.24, 0.215, 0.18), vec3f(0.36, 0.33, 0.28), a) * (0.8 + 0.4 * b);
+  let steep = smoothstep(0.80, 0.62, n0.y + (a - 0.5) * 0.15);
+  var rock = vec3f(0.30, 0.27, 0.23);
+  if (steep > 0.0) {
+    // 岩壁：斜着的岩层一层深一层浅，竖着的裂缝把它切成大块
+    let w = noise(p * 0.22) * 4.0 + noise(p * 0.9) * 0.9 + noise(p * 3.1) * 0.35;
+    let y = p.y * 0.9 + p.x * 0.12 + w; let band = h31(vec3f(floor(y), 3.0, 8.0)); let lip = smoothstep(0.0, 0.30, fract(y));
+    let split = smoothstep(0.012, 0.045, abs(noise(vec3f(p.x * 0.55, p.y * 0.10 + floor(y) * 3.7, p.z * 0.55)) - 0.5));
+    rock = mix(vec3f(0.215, 0.195, 0.175), vec3f(0.385, 0.35, 0.295), 0.65 * band + 0.35 * a) * (0.86 + 0.28 * b) * mix(0.80, 1.0, lip) * mix(0.86, 1.0, split);
+    n = normalize(n - vec3f(0.0, (1.0 - lip) * 0.35 * steep, 0.0));
+  }
   var c = mix(dirt, vec3f(0.115, 0.095, 0.06) * (0.7 + 0.6 * a), z.w);
   // 沙漠：风吹出的细纹
   let rip = 0.5 + 0.5 * sin((p.x * 0.8 + p.z * 0.5 + noise(p * 0.35) * 5.0) * 4.0);
@@ -267,7 +432,6 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   // 火山灰地：黑里透一点红
   c = mix(c, mix(vec3f(0.045, 0.042, 0.042), vec3f(0.13, 0.105, 0.095), a) * (0.8 + 0.4 * g), z.z);
   c = mix(c, grass, smoothstep(0.12, 0.45, s0.x + (b - 0.5) * 0.3));
-  let steep = smoothstep(0.80, 0.62, n0.y + (a - 0.5) * 0.15);
   c = mix(c, mix(mix(rock, vec3f(0.36, 0.155, 0.075) * (0.65 + 0.5 * a + 0.25 * sin(p.y * 2.3 + a * 3.0)), z.y), vec3f(0.085, 0.078, 0.078) * (0.7 + 0.7 * b), z.z), steep);
   // 碎石
   let pb = smoothstep(0.82, 0.88, noise(q * 10.5 + 40.0)) * (1.0 - smoothstep(0.1, 0.4, s0.x)) * (1.0 - z.y);
@@ -366,8 +530,8 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
 }
 @fragment fn fs_grass(o: GO) -> @location(0) vec4f {
   var s: Surf;
-  let c = mix(vec3f(0.12, 0.17, 0.045), mix(vec3f(0.30, 0.36, 0.10), vec3f(0.46, 0.41, 0.16), o.r.x), o.k);
-  s.alb = mix(c * mix(vec3f(1.0), vec3f(0.62, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
+  let c = mix(vec3f(0.050, 0.092, 0.022), mix(vec3f(0.165, 0.245, 0.062), vec3f(0.36, 0.34, 0.13), o.r.x * o.r.x), o.k);
+  s.alb = mix(c * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
   return vec4f(fog(light(o.p, vec3f(0.0, 1.0, 0.0), s), o.p), 1.0);
 }
 
@@ -400,28 +564,49 @@ struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) 
   o.clip = G.vp * vec4f(o.p, 1.0); return o;
 }
 fn eye(z: f32) -> f32 { return 0.05 * 2600.0 / (2600.0 - z * 2599.95); }
+// 雨点打在水面上的圈
+fn rings(p: vec2f, t: f32) -> vec2f {
+  var o = vec2f(0.0);
+  for (var k = 0; k < 2; k++) {
+    let q = p * 2.6 + f32(k) * 13.7; let i = floor(q);
+    let r = h31(vec3f(i, f32(k))); let age = fract(t * 1.3 + r); let c = i + 0.5 + (vec2f(h31(vec3f(i, 7.0)), h31(vec3f(i, 9.0))) - 0.5) * 0.4;
+    let d = q - c; let l = length(d); let w = l - age * 0.5;
+    o += d / max(l, 0.01) * sin(w * 42.0) * smoothstep(0.10, 0.0, abs(w)) * (1.0 - age) * step(r, 0.9);
+  }
+  return o;
+}
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
-  let v = normalize(G.cam.xyz - o.p); let t = G.cam.w;
+  let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
   let glow = o.c.w;
   let ice = smoothstep(0.01, 0.045, o.ice);
   let film = smoothstep(0.0, 0.06, o.d);
-  let w = p2(o.p.xz, t) / (1.0 + distance(G.cam.xyz, o.p) * 0.06) * (1.0 - ice) * film;
+  var w = p2(o.p.xz, t) / (1.0 + far * 0.06) * (1.0 - ice) * film;
+  if (G.env.y > 0.03 && far < 28.0) { w += rings(o.p.xz, t) * 0.16 * min(G.env.y * 1.5, 1.0) * (1.0 - ice) * film * smoothstep(28.0, 8.0, far); }
   var n = normalize(vec3f(w.x, 1.0, w.y));
   if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice); }
   let f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  var s: Surf; s.alb = o.c.xyz * 0.6; s.rough = mix(0.06, 0.2, ice);
-  var a = clamp(1.0 - exp(-thick * mix(2.6, 8.0, step(o.c.z, 0.1))), 0.0, 0.95);
-  a = max(a, 0.32 * film);
+  let clear = 1.0 - step(o.c.z, 0.1);
+  // 浅处透着青绿，深处沉成墨蓝
+  let deep = 1.0 - exp(-thick * 0.55);
+  let shoal = o.c.xyz * vec3f(1.0, 2.3, 1.9) + vec3f(0.0, 0.03, 0.03);
+  var s: Surf; s.alb = mix(o.c.xyz * 0.6, mix(shoal, o.c.xyz * vec3f(0.35, 0.50, 0.75), deep), clear * step(o.c.x, 0.05)); s.rough = mix(0.05, 0.2, ice);
+  var a = clamp(1.0 - exp(-thick * mix(8.0, 1.5, clear)), 0.0, 0.96);
+  a = max(a, 0.30 * film);
   var c = light(o.p, n, s);
-  // 岸边泡沫
-  let foam = (1.0 - smoothstep(0.0, 0.12, thick)) * smoothstep(0.35, 0.7, noise(vec3f(o.p.xz * 7.0, t * 0.6))) * film;
-  c = mix(c, vec3f(0.8) * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.35), foam * 0.5 * (1.0 - glow)); a = max(a, foam * 0.5);
+  // 岸边的泡沫：一圈圈往岸上推的细线，加上水边的碎沫
+  let wave = noise(vec3f(o.p.xz * 1.1, t * 0.10));
+  let line = smoothstep(0.62, 0.95, sin(thick * 13.0 + t * 1.1 + wave * 7.0)) * (1.0 - smoothstep(0.05, 0.55, thick));
+  let rim = 1.0 - smoothstep(0.0, 0.10, thick);
+  let foam = clamp(max(line * 0.75, rim), 0.0, 1.0) * smoothstep(0.38, 0.62, noise(vec3f(o.p.xz * 6.0, t * 0.5))) * film * clear;
+  c = mix(c, vec3f(0.85) * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.35), foam * 0.65 * (1.0 - glow)); a = max(a, foam * 0.6);
   let crack = smoothstep(0.03, 0.0, abs(noise(o.p * 2.3) - 0.5)) + smoothstep(0.02, 0.0, abs(noise(o.p * 5.1 + 7.0) - 0.5)) * 0.5;
-  s.alb = mix(vec3f(0.62, 0.78, 0.87), vec3f(0.92, 0.96, 0.99), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.4;
-  c = mix(c, light(o.p, n, s), ice); a = mix(a, 0.93, ice);
+  if (ice > 0.0) {
+    s.alb = mix(vec3f(0.62, 0.78, 0.87), vec3f(0.92, 0.96, 0.99), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.4;
+    c = mix(c, light(o.p, n, s), ice); a = mix(a, 0.93, ice);
+  }
   if (glow > 0.0) { c = blackbody(1500.0) * (0.35 + 0.9 * pow(fbm(vec3f(o.p.xz * 3.0, t * 0.15)), 2.0) * 3.0) * glow; a = mix(a, 1.0, glow); }
   a = max(a, f * film);
   return vec4f(fog(c, o.p) * a, a);
@@ -433,54 +618,88 @@ fn p2(p: vec2f, t: f32) -> vec2f {
 }
 
 // ───────── 粒子 ─────────
-struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f };
+struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f, @location(4) side: vec3f };
 @vertex fn vs_fx(@builtin(vertex_index) i: u32, @location(0) ps: vec4f, @location(1) c: vec4f, @location(2) k: vec4f, @location(3) vel: vec4f) -> PO {
   var o: PO; let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
   var r = G.right.xyz; var u = G.up.xyz;
   let cs = cos(k.y); let sn = sin(k.y);
   var a = r * cs + u * sn; var b = u * cs - r * sn;
   let sp = length(vel.xyz);
-  var sz = vec2f(ps.w);
+  var sz = vec2f(ps.w); o.k = k;
   if (abs(k.x) < 0.5) {
     // 直立的火舌，底部固定
     let toe = normalize(ps.xyz - G.cam.xyz);
     // 俯视时火舌转向镜头，免得拉成长条
     u = normalize(mix(vec3f(0.0, 1.0, 0.0), G.up.xyz, pow(abs(toe.y), 1.5) * 0.92)); r = normalize(cross(u, toe)); a = r; b = normalize(u + vel.xyz * 0.12);
-    sz = vec2f(ps.w, ps.w * 2.1);
-  }
-  if (k.x > 2.5 && sp > 0.01) { b = vel.xyz / sp; a = normalize(cross(b, ps.xyz - G.cam.xyz)); sz = vec2f(ps.w, max(ps.w, sp * vel.w)); }
+    sz = vec2f(ps.w * 1.25, ps.w * 2.1);
+  } else if (k.x > 4.5) { a = vec3f(1.0, 0.0, 0.0); b = vec3f(0.0, 0.0, 1.0); o.k.y = vel.w; }
+  else if (k.x > 3.5 || (k.x > 0.5 && k.x < 1.5)) { o.k.y = vel.w; }
+  else if (k.x > 2.5 && sp > 0.01) { b = vel.xyz / sp; a = normalize(cross(b, ps.xyz - G.cam.xyz)); sz = vec2f(ps.w, max(ps.w, sp * vel.w)); }
+  o.side = a * q.x + b * q.y;
   o.p = ps.xyz + a * q.x * sz.x + b * q.y * sz.y;
-  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c; o.k = k; return o;
+  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c; return o;
 }
-// k.x：0 火焰 1 烟 2 光晕 3 拉长的火星/水滴
+// 烟团受的光：当成一个鼓起来的球，朝太阳的一面亮，背光和厚的地方暗，近处的火从下面照红
+fn puff(o: PO, n: f32, thick: f32) -> vec3f {
+  let r2 = min(dot(o.uv, o.uv), 1.0);
+  let v = normalize(G.cam.xyz - o.p);
+  let nn = normalize(o.side * (0.85 + (n - 0.5) * 1.8) + v * sqrt(1.0 - r2 * 0.9) * 0.8);
+  let sun = max(dot(nn, G.sun.xyz) * 0.62 + 0.38, 0.0);
+  let rim = pow(max(dot(-v, G.sun.xyz), 0.0), 4.0) * (1.0 - thick);
+  var li = G.amb.xyz * (0.75 + 0.35 * nn.y) + G.sunc.xyz * G.sun.w * (sun * sun * 0.62 * (0.65 + 0.7 * n) + rim * 0.6);
+  for (var i = 0; i < i32(G.amb.w); i++) {
+    let q = G.lp[i].xyz - o.p; let d = length(q); let rr = G.lp[i].w * 1.4;
+    if (d < rr) { li += G.lc[i].xyz * pow(1.0 - d / rr, 2.0) / (1.0 + d * d * 0.35) * (0.45 + 0.55 * max(dot(nn, q / max(d, 0.01)), 0.0)) * 0.8; }
+  }
+  return li;
+}
+// k.x：-1 喷出的火团 0 火焰 1 烟 2 光晕 3 拉长的火星/水滴 4 爆炸火球（从炽热冷成黑烟） 5 水面波纹
 @fragment fn fs_fx(o: PO) -> @location(0) vec4f {
   let r = length(o.uv); if (r > 1.0) { discard; }
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
-  let soft = clamp((zs - zw) / 0.25, 0.0, 1.0) * clamp((zw - 0.15) / 0.4, 0.0, 1.0);
+  let gap = select(0.25, 0.7, o.k.x > 0.5);
+  let soft = clamp((zs - zw) / gap, 0.0, 1.0) * clamp((zw - 0.15) / 0.4, 0.0, 1.0);
   if (o.k.x < 0.5 && o.k.x > -0.5) {
     let y = o.uv.y * 0.5 + 0.5; let sd = o.k.z * 37.0;
-    let wob = (noise(vec3f(sd, y * 2.6 - o.k.w * 3.4, o.k.w)) - 0.5) * 1.1 * y;
-    let n = fbm(vec3f(o.uv.x * 1.6 + sd, y * 2.2 - o.k.w * 3.0, sd));
-    let wid = mix(0.72, 0.10, y) * smoothstep(0.0, 0.16, y) * (0.72 + n * 0.6);
+    let wob = (noise(vec3f(sd, y * 2.6 - o.k.w * 3.4, o.k.w)) - 0.5) * 1.3 * y;
+    let n = fbm(vec3f(o.uv.x * 2.0 + sd, y * 2.6 - o.k.w * 3.4, sd));
+    let wid = mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y) * (0.62 + n * 0.8);
     let x = abs(o.uv.x + wob) / max(wid, 0.01);
-    let body = smoothstep(1.0, 0.25, x) * smoothstep(1.0, 0.62, y + (n - 0.45) * 0.5) * o.c.a * soft;
-    let core = smoothstep(0.75, 0.0, x) * (1.0 - y);
-    let col = mix(o.c.rgb * vec3f(1.0, 0.62, 0.4), o.c.rgb * vec3f(1.25, 1.65, 1.9), core);
-    return vec4f(col * body * 0.62, body * 0.22);
+    let body = smoothstep(1.0, 0.15, x) * smoothstep(1.0, 0.5, y + (n - 0.45) * 0.9) * o.c.a * soft;
+    // 根部黄白，往上转橙，梢头暗红
+    let heat = clamp((1.0 - x) * 0.9 + (0.55 - y) * 0.9 + (n - 0.5) * 0.7, 0.0, 1.0);
+    let col = mix(vec3f(1.5, 0.14, 0.012), mix(vec3f(3.0, 0.72, 0.06), vec3f(4.0, 2.0, 0.50), smoothstep(0.45, 1.0, heat)), smoothstep(0.0, 0.5, heat)) * (o.c.r / 4.2);
+    return vec4f(col * body * 0.58, body * 0.55);
   }
   if (o.k.x < 0.5) {
     let n = fbm(vec3f(o.uv * 1.7 + vec2f(o.k.z * 31.0, 0.0), o.k.w * 2.0 + o.k.z * 9.0));
     let m = smoothstep(0.28, 0.75, (1.0 - r) * 0.9 + (n - 0.42) * 1.1) * o.c.a * soft;
-    return vec4f(o.c.rgb * m * (0.5 + 1.6 * m), m * 0.12);
+    return vec4f(o.c.rgb * m * (0.5 + 1.6 * m), m * 0.25);
   }
   if (o.k.x < 1.5) {
-    let n = fbm(vec3f(o.uv * 1.3 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
-    let m = smoothstep(0.15, 0.8, (1.0 - r) + (n - 0.5) * 0.9) * o.c.a * soft;
-    var li = G.amb.xyz * 1.1 + G.sunc.xyz * G.sun.w * (0.30 + 0.25 * o.uv.y);
-    for (var i = 0; i < i32(G.amb.w); i++) { let q = G.lp[i].xyz - o.p; let d = length(q); if (d < G.lp[i].w) { li += G.lc[i].xyz * pow(1.0 - d / G.lp[i].w, 2.0) / (1.0 + d * d) * 0.5; } }
-    return vec4f(fog(o.c.rgb * li, o.p) * m, m);
+    let n = fbm(vec3f(o.uv * 1.5 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
+    // 越老越散：边缘先化开
+    let body = smoothstep(0.12 + 0.22 * o.k.y, 0.62 + 0.25 * o.k.y, (1.0 - r) + (n - 0.5) * 1.15);
+    let m = body * o.c.a * soft;
+    return vec4f(fog(o.c.rgb * puff(o, n, body), o.p) * m, m);
   }
   if (o.k.x < 2.5) { let m = pow(1.0 - r, 2.2) * o.c.a * soft; return vec4f(o.c.rgb * m, 0.0); }
+  if (o.k.x > 4.5) {
+    // 一圈圈荡开的波纹，贴着水面，只加一点亮边
+    let ph = o.k.y; let w = (r - 0.25 - ph * 0.6);
+    let m = (smoothstep(0.10, 0.0, abs(w)) + 0.6 * smoothstep(0.07, 0.0, abs(w + 0.2)) + 0.8 * (1.0 - ph) * smoothstep(0.35, 0.0, r) * step(0.45, noise(vec3f(o.p.xz * 7.0, o.k.w * 2.0)))) * o.c.a;
+    return vec4f(o.c.rgb * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.3) * m, m);
+  }
+  if (o.k.x > 3.5) {
+    let n = fbm(vec3f(o.uv * 1.6 + o.k.z * 31.0, o.k.w * 0.9 + o.k.z * 7.0));
+    let body = smoothstep(0.10 + 0.2 * o.k.y, 0.50 + 0.3 * o.k.y, (1.0 - r) + (n - 0.5) * 1.2);
+    let m = body * o.c.a * soft;
+    // 缝里最后凉下来
+    let t = mix(1650.0, 250.0, clamp(o.k.y * 2.4 + (n - 0.5) * 1.3 + r * 0.25, 0.0, 1.0));
+    return vec4f((fog(o.c.rgb * puff(o, n, body), o.p) + blackbody(t) * 0.75) * m, m);
+  }
   let m = smoothstep(1.0, 0.3, r) * o.c.a;
-  return vec4f(o.c.rgb * m, m * o.k.z);
+  // 水滴、雨丝和土块自己不发光
+  let li = select(vec3f(1.0), G.amb.xyz * 1.15 + G.sunc.xyz * G.sun.w * 0.20, o.k.z > 0.25);
+  return vec4f(o.c.rgb * li * m, m * o.k.z);
 }

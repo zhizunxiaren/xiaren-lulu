@@ -75,11 +75,11 @@ impl Vista {
             tops: vec![],
         }
     }
-    /// 准备这一帧要画的地块和树林。sees 判断一个球在不在画面里
-    pub fn prepare(&mut self, queue: &wgpu::Queue, sim: &Sim, eye: Vec3, sees: &dyn Fn(Vec3, f32) -> bool) -> Seen {
+    /// 准备这一帧要画的地块和树林；另外给出附近会投影子的树林，不管看不看得见。sees 判断一个球在不在画面里
+    pub fn prepare(&mut self, queue: &wgpu::Queue, sim: &Sim, eye: Vec3, sees: &dyn Fn(Vec3, f32) -> bool) -> (Seen, Seen) {
         self.count = 0;
         if !sim.sea {
-            return vec![];
+            return (vec![], vec![]);
         }
         let fresh = self.world != sim.stream.uid;
         if fresh {
@@ -126,7 +126,7 @@ impl Vista {
             (0..SIDE * SIDE).map(|k| (c.0 + k % SIDE - SIDE / 2, c.1 + k / SIDE - SIDE / 2)).collect();
         order.sort_by_key(|b| (b.0 - c.0).pow(2) + (b.1 - c.1).pow(2));
         let mut budget = if fresh { usize::MAX } else { 5 };
-        let mut out = vec![];
+        let (mut out, mut near) = (vec![], vec![]);
         for b in order {
             let slot = (b.1.rem_euclid(SIDE) * SIDE + b.0.rem_euclid(SIDE)) as usize;
             let mid = vec2(b.0 as f32 + 0.5, b.1 as f32 + 0.5) * BLOCK;
@@ -145,11 +145,14 @@ impl Vista {
                 }
             }
             let w = &self.woods[slot];
+            if w.key.is_some() && w.lo < w.hi && mid.distance(vec2(eye.x, eye.z)) < 190.0 {
+                near.push(w.ranges.clone());
+            }
             if w.key.is_some() && w.lo < w.hi && sees(vec3(mid.x, (w.lo + w.hi) / 2.0, mid.y), vec3(BLOCK / 2.0, (w.hi - w.lo) / 2.0, BLOCK / 2.0).length() + 3.0) {
                 out.push(w.ranges.clone());
             }
         }
-        out
+        (out, near)
     }
     fn top(&self, x: f32, z: f32, s: f32) -> f32 {
         let k = (FAR_N / 16) as i32;

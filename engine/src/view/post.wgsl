@@ -1,5 +1,7 @@
 struct Globals {
   vp: mat4x4f, ivp: mat4x4f, svp: mat4x4f, cam: vec4f, sun: vec4f, sunc: vec4f, amb: vec4f, screen: vec4f,
+  right: vec4f, up: vec4f, env: vec4f, wind: vec4f, org: vec4f, lp: array<vec4f, 16>, lc: array<vec4f, 16>,
+  svp2: mat4x4f, mood: vec4f, zen: vec4f, hor: vec4f, grade: vec4f,
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(1) @binding(0) var tex: texture_2d<f32>;
@@ -25,19 +27,63 @@ fn wpos(uv: vec2f) -> vec3f {
   let dx = select(mx, px, dot(px, px) < dot(mx, mx)); let dy = select(my, py, dot(py, py) < dot(my, my));
   let n = normalize(cross(dy, dx));
   let r0 = fract(52.9829 * fract(dot(floor(o.clip.xy), vec2f(0.06711, 0.00584)))) * 6.283;
-  var occ = 0.0; let R = 0.55; let sr = clamp(R / d * 0.9, 0.004, 0.18);
-  for (var i = 0; i < 12; i++) {
-    let a = r0 + f32(i) * 2.39996; let r = sr * sqrt((f32(i) + 0.6) / 12.0);
-    let v = wpos(o.uv + vec2f(cos(a), sin(a) * G.screen.x * G.screen.w) * r) - p;
+  let asp = G.screen.x * G.screen.w;
+  // 小半径压住接缝和落地处，大半径让墙角、树下整片暗下来
+  var fine = 0.0; var wide = 0.0;
+  let cnt = select(12, 16, G.mood.w > 1.5);
+  for (var i = 0; i < cnt; i++) {
+    let big = (i & 1) == 1; let R = select(0.38, 1.7, big);
+    let sr = clamp(R / d * 0.9, 0.004, 0.22);
+    let a = r0 + f32(i) * 2.39996; let r = sr * sqrt((f32(i) + 0.6) / f32(cnt));
+    let v = wpos(o.uv + vec2f(cos(a), sin(a) * asp) * r) - p;
     let l = length(v);
-    occ += max(dot(n, v / max(l, 1e-4)) - 0.2, 0.0) * smoothstep(R * 1.6, R * 0.2, l);
+    let k = max(dot(n, v / max(l, 1e-4)) - 0.16, 0.0) * smoothstep(R * 1.6, R * 0.2, l);
+    if (big) { wide += k; } else { fine += k; }
   }
-  return vec4f(clamp(1.0 - occ / 12.0 * 2.3, 0.0, 1.0));
+  let half = f32(cnt) * 0.5;
+  let ao = clamp(1.0 - fine / half * 1.9, 0.0, 1.0) * clamp(1.0 - wide / half * 1.5, 0.0, 1.0);
+  // 接触阴影：朝太阳走一小段，看有没有被眼前的东西挡住
+  var hit = 0.0;
+  if (G.mood.w > 1.5 && d < 30.0 && dot(n, G.sun.xyz) > 0.05) {
+    let reach = 0.22 + d * 0.012; let jit = fract(r0 * 3.7);
+    for (var i = 0; i < 7; i++) {
+      let t = (f32(i) + 0.35 + jit * 0.65) / 7.0;
+      let w = p + n * (0.006 + d * 0.0012) + G.sun.xyz * reach * t;
+      let q = G.vp * vec4f(w, 1.0); let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
+      if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { break; }
+      let front = distance(w, G.cam.xyz) - distance(wpos(uv), G.cam.xyz);
+      if (front > 0.012 + d * 0.0015 && front < 0.30) { hit = max(hit, 1.0 - t * 0.7); }
+    }
+  }
+  return vec4f(ao, 1.0 - hit * smoothstep(30.0, 18.0, d), 0.0, 1.0);
 }
 @fragment fn ao_apply(o: FO) -> @location(0) vec4f {
-  let e = 1.0 / vec2f(textureDimensions(tex)); var s = 0.0;
-  for (var i = 0; i < 16; i++) { s += textureSampleLevel(tex, smp, o.uv + (vec2f(f32(i % 4), f32(i / 4)) - 1.5) * e, 0.0).r; }
-  return vec4f(vec3f(mix(0.28, 1.0, s / 16.0)), 1.0);
+  let e = 1.0 / vec2f(textureDimensions(tex)); var s = vec2f(0.0);
+  for (var i = 0; i < 16; i++) { s += textureSampleLevel(tex, smp, o.uv + (vec2f(f32(i % 4), f32(i / 4)) - 1.5) * e, 0.0).rg; }
+  s /= 16.0;
+  // 遮蔽处偏冷，不是死黑
+  let a = mix(vec3f(0.20, 0.22, 0.27), vec3f(1.0), s.r);
+  return vec4f(a * mix(1.0 - 0.5 * (1.0 - G.env.x), 1.0, s.g), 1.0);
+}
+// ───────── 光柱 ─────────
+fn sun_uv() -> vec2f { let q = G.vp * vec4f(G.cam.xyz + G.sun.xyz * 100.0, 1.0); return q.xy / max(q.w, 0.01) * vec2f(0.5, -0.5) + 0.5; }
+@fragment fn shaft(o: FO) -> @location(0) vec4f {
+  let to = sun_uv(); let asp = G.screen.x * G.screen.w; let sz = vec2f(textureDimensions(depth_tex));
+  let jit = fract(52.9829 * fract(dot(floor(o.clip.xy), vec2f(0.06711, 0.00584))));
+  var s = 0.0; let cnt = 24;
+  for (var i = 0; i < cnt; i++) {
+    let k = (f32(i) + jit) / f32(cnt); let uv = mix(o.uv, to, k * 0.92);
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(0.9999))) { continue; }
+    let z = textureLoad(depth_tex, vec2i(uv * sz), 0);
+    let glare = exp(-length((uv - to) * vec2f(asp, 1.0)) * 3.2);
+    s += step(1.0, z) * glare * (1.0 - k * 0.5);
+  }
+  return vec4f(G.sunc.xyz * s / f32(cnt) * G.zen.w, 1.0);
+}
+@fragment fn shaft_add(o: FO) -> @location(0) vec4f {
+  let e = 1.0 / vec2f(textureDimensions(tex)); var s = vec3f(0.0);
+  for (var i = 0; i < 9; i++) { s += textureSampleLevel(tex, smp, o.uv + (vec2f(f32(i % 3), f32(i / 3)) - 1.0) * e * 1.4, 0.0).rgb; }
+  return vec4f(s / 9.0, 0.0);
 }
 fn shrink(uv: vec2f) -> vec3f {
   let e = 1.0 / vec2f(textureDimensions(tex)); var c = vec3f(0.0); var w = 0.0;
@@ -58,9 +104,10 @@ fn shrink(uv: vec2f) -> vec3f {
 fn aces(x: vec3f) -> vec3f { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0)); }
 @fragment fn tone(o: FO) -> @location(0) vec4f {
   var c = textureSampleLevel(tex, smp, o.uv, 0.0).rgb + textureSampleLevel(tex2, smp, o.uv, 0.0).rgb * 0.16;
-  c = aces(c * 0.50);
-  let g = dot(c, vec3f(0.2126, 0.7152, 0.0722)); c = max(mix(vec3f(g), c, 1.14), vec3f(0.0));
-  let q = o.uv - 0.5; c *= 1.0 - dot(q, q) * 0.45;
+  c = aces(c * 0.50 * G.grade.w * G.grade.xyz);
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);
+  let g = dot(c, vec3f(0.2126, 0.7152, 0.0722)); c = max(mix(vec3f(g), c, G.hor.w), vec3f(0.0));
+  let q = o.uv - 0.5; c *= 1.0 - dot(q, q) * 0.38;
   c = pow(c, vec3f(1.0 / 2.2));
   return vec4f(c, dot(c, vec3f(0.299, 0.587, 0.114)));
 }
