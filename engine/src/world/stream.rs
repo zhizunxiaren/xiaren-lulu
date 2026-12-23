@@ -5,6 +5,7 @@
 //! - 地表：13×13 个区块（208 米见方）实时计算
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
 mod blaze;
+pub(crate) mod scorch;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -48,6 +49,8 @@ pub(crate) struct Nap {
     /// 收起来的时刻（世界时间，秒），当时有没有在烧
     pub at: f64,
     pub hot: bool,
+    /// 收起来时正在塌：已经塌了多少步，再加一；没在塌是 0
+    pub fall: u32,
 }
 /// 一种长相的植物：怎么造，近看和远看怎么画
 struct Form {
@@ -82,6 +85,8 @@ pub struct Stream {
     since: Map<Tid, f64>,
     /// 没加载的地方正在烧的草
     blazes: BTreeMap<Tid, blaze::Blaze>,
+    /// 远处烧着的草，还没算对旁边东西的影响
+    flames: BTreeMap<Tid, Vec<scorch::Flame>>,
     /// 换地方时路上花掉、还没算进去的时间（秒）
     late: f32,
     grounds: Map<Tid, ColliderHandle>,
@@ -131,6 +136,7 @@ impl Stream {
             patches: Map::default(),
             since: Map::default(),
             blazes: BTreeMap::new(),
+            flames: BTreeMap::new(),
             late: 0.0,
             grounds: Map::default(),
             dug: Set::default(),
@@ -315,11 +321,12 @@ impl Sim {
                 self.wake_tile(t, green);
             }
         } else if self.ticks % 60 == 30 {
+            self.scorch_when_ready();
             self.smoulder();
             self.sweep();
         }
         if self.ticks % 15 == 0 {
-            self.creep(0.25);
+            self.creep(0.25, self.time);
         }
         if !self.stream.dug.is_empty() {
             self.resurface();
@@ -348,8 +355,9 @@ impl Sim {
     }
     fn elapse(&mut self) {
         let secs = std::mem::take(&mut self.stream.late);
+        let from = self.time;
         self.time += secs as f64;
-        (0..(secs * 4.0) as usize).for_each(|_| self.creep(0.25));
+        (0..(secs * 4.0) as usize).for_each(|k| self.creep(0.25, from + k as f64 * 0.25));
     }
     pub(crate) fn recentre(&mut self, c: Tid) {
         let first = self.stream.centre.is_none();
@@ -423,6 +431,7 @@ impl Sim {
                 }
             }
         }
+        self.scorch();
         let r = HALF_TILES + 2;
         terrain.ask((-r..=r).flat_map(|z| (-r..=r).map(move |x| (c.0 + x, c.1 + z))).filter(|t| ring(*t, c) > HALF_TILES));
     }
@@ -566,44 +575,59 @@ impl Sim {
             }
         } else {
             for i in self.stream.plan.get(&t).cloned().unwrap_or_default() {
-                let (id, p) = self.stream.placed[i].clone();
-                if self.stream.gone.contains(&id) || self.stream.src.contains_key(&id) {
-                    continue;
+                let id = self.stream.placed[i].0;
+                if !self.stream.gone.contains(&id) && !self.stream.src.contains_key(&id) {
+                    self.raise(i);
                 }
-                let at = self.rest(&p.built, vec2(p.pos[0], p.pos[1]), p.yaw, p.z);
-                let e = self.spawn_at(&p.asset, &p.built, at);
-                self.settle(e, id);
             }
-            self.rouse(t);
+            self.rouse(&[t], vec![], vec![]);
         }
         self.stream.mark(t);
         self.rebuild();
     }
-    /// 放出一个区块里收着的东西，补上离开期间的燃烧、融化和变干
-    fn rouse(&mut self, t: Tid) {
+    /// 照摆放放出一件还没动过的东西
+    fn raise(&mut self, k: usize) -> usize {
+        let (id, p) = self.stream.placed[k].clone();
+        let at = self.rest(&p.built, vec2(p.pos[0], p.pos[1]), p.yaw, p.z);
+        let e = self.spawn_at(&p.asset, &p.built, at);
+        self.settle(e, id);
+        e
+    }
+    /// 放出这些区块里收着的东西，补上离开期间的燃烧、融化和变干。
+    /// flames 是这期间烧到它们的草火，raised 是为此刚放出来的摆放
+    fn rouse(&mut self, seeds: &[Tid], raised: Vec<usize>, flames: Vec<scorch::Flame>) {
         // 火会烧过区块的边界，附近有火就连周围一圈一起算，算完不该醒的再收回去
-        let ring: Vec<Tid> = (-1..=1).flat_map(|z| (-1..=1).map(move |x| (t.0 + x, t.1 + z))).filter(|c| self.stream.asleep.contains_key(c)).collect();
-        let hot = ring.iter().flat_map(|c| &self.stream.asleep[c]).filter(|n| n.hot).map(|n| n.at).min_by(f64::total_cmp);
-        let list = if hot.is_some() { ring } else { vec![t] };
+        let mut ring: Vec<Tid> = seeds.iter().flat_map(|t| scorch::nine(*t)).filter(|c| self.stream.asleep.contains_key(c)).collect();
+        ring.sort_by_key(|t| (t.1, t.0));
+        ring.dedup();
+        let lit = ring.iter().flat_map(|c| &self.stream.asleep[c]).filter(|n| n.hot).map(|n| n.at);
+        let hot = lit.chain(flames.iter().map(|f| f.from)).min_by(f64::total_cmp);
+        let list = if hot.is_some() { ring } else { seeds.to_vec() };
         let mut ids = vec![];
         for c in &list {
             for n in self.stream.asleep.remove(c).unwrap_or_default() {
-                ids.extend(store::thaw(self, n.blob).into_iter().map(|i| (i, n.at)));
+                let made = store::thaw(self, n.blob);
+                if n.fall > 0 {
+                    self.fall_on(made.clone(), n.fall - 1);
+                }
+                ids.extend(made.into_iter().map(|i| (i, n.at)));
             }
-            if *c != t {
+            if !seeds.contains(c) {
                 self.stream.mark(*c);
             }
         }
         if let Some(at) = hot {
             // 旁边没动过的东西也可能被引着
-            for k in list.iter().flat_map(|c| self.stream.plan.get(c)).flatten() {
-                if let Some(e) = self.stream.src.get(&self.stream.placed[*k].0) {
-                    ids.extend(self.ents[*e].parts.iter().filter(|i| self.parts[**i].alive).map(|i| (*i, at)));
-                }
+            let still = list.iter().flat_map(|c| self.stream.plan.get(c)).flatten().filter_map(|k| self.stream.src.get(&self.stream.placed[*k].0));
+            let mut still: Vec<usize> = still.copied().chain(raised).collect();
+            still.sort_unstable();
+            still.dedup();
+            for e in still {
+                ids.extend(self.ents[e].parts.iter().filter(|i| self.parts[**i].alive).map(|i| (*i, at)));
             }
         }
-        self.lapse(ids);
-        if list.iter().any(|c| !self.stream.live.contains(c)) {
+        self.lapse(ids, &flames);
+        if list.iter().chain(seeds).any(|c| !self.stream.live.contains(c)) {
             self.sweep();
         }
     }
@@ -612,7 +636,7 @@ impl Sim {
         let old = self.time - 15.0;
         let t = self.stream.asleep.iter().filter(|(_, v)| v.iter().any(|n| n.hot && n.at < old)).map(|x| *x.0).min();
         if let Some(t) = t {
-            self.rouse(t);
+            self.rouse(&[t], vec![], vec![]);
             self.stream.mark(t);
         }
     }
@@ -723,7 +747,8 @@ impl Sim {
     fn nap(&mut self, ids: &[usize]) -> Nap {
         let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).collect();
         let hot = ids.iter().any(|i| self.parts[*i].burning);
-        Nap { blob: store::freeze(self, ids), ghosts, at: self.time, hot }
+        let fall = self.fallen(ids).map_or(0, |n| n + 1);
+        Nap { blob: store::freeze(self, ids), ghosts, at: self.time, hot, fall }
     }
     fn ghost(&self, i: usize) -> Option<Ghost> {
         let (p, at) = (&self.parts[i], self.pose(i));
@@ -771,6 +796,7 @@ impl Sim {
     }
     /// 存档用：现在的世界里所有动过的东西，不影响正在运行的世界
     pub(crate) fn snapshot(&mut self) -> Snapshot {
+        self.scorch();
         let mut gone = self.stream.gone.clone();
         let mut fresh = Set::default();
         for (id, e) in &self.stream.src {

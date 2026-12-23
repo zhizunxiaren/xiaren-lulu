@@ -12,6 +12,9 @@ use crate::content::matter::*;
 use crate::world::sim::*;
 
 pub const SPEED: f32 = 8.0;
+/// 草火烤旁边东西的火力（kW/平方米），和火苗的温度
+pub(super) const GRASS_FIRE: f32 = 60.0;
+pub(super) const GRASS_FLAME: f32 = 800.0;
 
 fn radiate(t: f32, air: f32) -> f32 {
     // 对流 + 辐射散热 kW/m²

@@ -37,11 +37,14 @@ impl Blaze {
         }
         b
     }
-    fn ignite(&mut self, k: usize, soak: f32) {
-        if self.grass[k] > 0.12 && self.fire[k] <= 0.0 && self.damp[k].max(soak) < 0.35 && !self.pool[k] {
+    /// 点着了就返回真
+    fn ignite(&mut self, k: usize, soak: f32) -> bool {
+        let ok = self.grass[k] > 0.12 && self.fire[k] <= 0.0 && self.damp[k].max(soak) < 0.35 && !self.pool[k];
+        if ok {
             self.fire[k] = 0.05;
             self.lit.push(k as u16);
         }
+        ok
     }
 }
 /// 世界上第几格 → 区块和区块里的格号
@@ -55,6 +58,9 @@ impl Sim {
     pub(super) fn kindle(&mut self, t: Tid, p: &Patch) {
         if p.iter().any(|(_, v)| v[FIRE] > 0.0) {
             let b = Blaze::new(&self.stream.terrain.tile(t), Some(p));
+            for k in &b.lit {
+                self.singe(t, *k as usize, b.grass[*k as usize], self.time);
+            }
             if !b.lit.is_empty() {
                 self.stream.blazes.insert(t, b);
             }
@@ -106,7 +112,7 @@ impl Sim {
         out
     }
     /// 远处的草火走一步
-    pub(super) fn creep(&mut self, dt: f32) {
+    pub(super) fn creep(&mut self, dt: f32, now: f64) {
         let (soak, wind) = (self.field.soak, self.field.wind);
         // 挑一个方向，顺风蔓延得快；返回方向、这一步传不传、和草密不密比的运气
         let toss = |rng: &mut Rng| {
@@ -168,8 +174,9 @@ impl Sim {
                 self.stream.terrain.ask((-1..=1).flat_map(|a| (-1..=1).map(move |b| (t.0 + a, t.1 + b))));
             }
             let b = self.stream.blazes.get_mut(&t).unwrap();
-            if luck < b.grass[k] * (1.0 - b.damp[k].max(soak)) {
-                b.ignite(k, soak);
+            let grass = b.grass[k];
+            if luck < grass * (1.0 - b.damp[k].max(soak)) && b.ignite(k, soak) {
+                self.singe(t, k, grass, now);
             }
         }
         // 烧完的写回去；还在烧的隔几秒写一次，远景跟着变黑
