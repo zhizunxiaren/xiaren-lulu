@@ -308,10 +308,14 @@ impl Renderer {
             fxaa: pipe(&post, &l_post, "vs", Some(("fxaa", fmt, None)), &[], Z::Off, false, false),
             ui: pipe(&post, &l_post, "vs_ui", Some(("fs_ui", fmt, Some(over))), &quads, Z::Off, false, true),
         };
-        let (mut mv, ranges) = meshes(18, 5, 4);
-        let (lv, low) = meshes(7, 1, 1);
-        let low = low.map(|r| r.start + mv.len() as u32..r.end + mv.len() as u32);
-        mv.extend(lv);
+        let (mut mv, mut mi) = (vec![], vec![]);
+        let ranges = share(meshes(18, 5, 4), &mut mv, &mut mi);
+        let low = share(meshes(7, 1, 1), &mut mv, &mut mi);
+        let corners = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&mi),
+            usage: U::INDEX,
+        });
         let mesh = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&mv),
@@ -340,6 +344,7 @@ impl Renderer {
             bg_ui,
             smp,
             mesh,
+            corners,
             ranges,
             grid,
             seen: (0, 0),

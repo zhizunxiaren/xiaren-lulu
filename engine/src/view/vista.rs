@@ -224,7 +224,7 @@ impl Vista {
         for r in seen {
             for (m, r) in mesh.iter().zip(r) {
                 if !r.is_empty() {
-                    ps.draw(m.clone(), r.clone());
+                    ps.draw_indexed(m.clone(), 0, r.clone());
                 }
             }
         }

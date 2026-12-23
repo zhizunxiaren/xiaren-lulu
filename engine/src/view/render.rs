@@ -32,7 +32,7 @@ mod ui;
 
 use clock::Clock;
 use land::Land;
-use mesh::{grid, meshes};
+use mesh::{grid, meshes, share};
 pub use panel::Panel;
 use parts::Parts;
 use passes::Scene;
@@ -122,6 +122,8 @@ pub struct Renderer {
     depth_l: wgpu::BindGroupLayout,
     smp: wgpu::Sampler,
     mesh: wgpu::Buffer,
+    /// 基本形状的顶点次序；ranges 和 low 是里面的段落
+    corners: wgpu::Buffer,
     ranges: [Range<u32>; 3],
     grid: wgpu::Buffer,
     /// 已经上传的是哪一片地形

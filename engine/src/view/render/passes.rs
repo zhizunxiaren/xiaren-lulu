@@ -85,12 +85,17 @@ impl Renderer {
             c.sent(names);
         }
     }
+    /// 换上基本形状的顶点
+    fn shapes(&self, ps: &mut Pass) {
+        ps.set_vertex_buffer(0, self.mesh.slice(..));
+        ps.set_index_buffer(self.corners.slice(..), wgpu::IndexFormat::Uint32);
+    }
     fn draw_parts(&self, ps: &mut Pass, parts: &Parts, rs: &[Range<u32>], glass: bool, seen: bool) {
         ps.set_vertex_buffer(1, self.inst.slice(..));
-        ps.set_vertex_buffer(0, self.mesh.slice(..));
+        self.shapes(ps);
         for (k, r) in rs.iter().enumerate() {
             if !r.is_empty() {
-                ps.draw(self.ranges[k].clone(), r.clone());
+                ps.draw_indexed(self.ranges[k].clone(), 0, r.clone());
             }
         }
         ps.set_vertex_buffer(0, self.hulls.slice(..));
@@ -115,7 +120,7 @@ impl Renderer {
         let land = |ps: &mut Pass| {
             ps.set_pipeline(&self.p.shadow);
             ps.set_bind_group(0, &self.bg_shadow, &[]);
-            ps.set_vertex_buffer(0, self.mesh.slice(..));
+            self.shapes(ps);
             self.vista.draw_woods(ps, &self.low, &s.groves);
             ps.set_pipeline(&self.p.near_land);
             self.draw_cells(ps, &s.land.close);
@@ -129,10 +134,10 @@ impl Renderer {
         ps.set_pipeline(&self.p.wide_land);
         self.draw_cells(&mut ps, &[0..(NB * NB * B * B * 6) as u32]);
         ps.set_pipeline(&self.p.wide);
-        ps.set_vertex_buffer(0, self.mesh.slice(..));
+        self.shapes(&mut ps);
         ps.set_vertex_buffer(1, self.inst.slice(..));
         for (k, r) in s.parts.wide.iter().enumerate().filter(|r| !r.1.is_empty()) {
-            ps.draw(self.low[k].clone(), r.clone());
+            ps.draw_indexed(self.low[k].clone(), 0, r.clone());
         }
         self.vista.draw_woods(&mut ps, &self.low, &s.groves);
     }
@@ -156,7 +161,7 @@ impl Renderer {
                 }),
                 ("树林", &|ps| {
                     on(ps, &self.p.part);
-                    ps.set_vertex_buffer(0, self.mesh.slice(..));
+                    self.shapes(ps);
                     self.vista.draw_woods(ps, &self.low, &s.woods);
                 }),
                 ("远景", &|ps| {
