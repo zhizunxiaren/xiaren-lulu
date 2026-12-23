@@ -4,11 +4,14 @@ use std::collections::HashMap;
 use engine::base::math::*;
 use engine::base::pace::Glide;
 use engine::view::audio::{Ambient, Crunch, Knock, Puff, Src, Stuff};
+use engine::view::fx::Effects;
 use engine::view::render::{Extra, FxInst, Light, Renderer, Ui, View};
 use engine::world::sim::DT;
+use engine::world::soft::Strand;
 
+use super::cues::{ailment, Ear, Voicing};
 use super::{Game, Input, Mode};
-use crate::hero::{self, smooth, Act, Beat, Hero};
+use crate::hero::{self, smooth, Act, Beat, Hero, Plight};
 use crate::people::{Mood, People};
 use crate::wild;
 
@@ -28,6 +31,10 @@ pub(super) struct Scene {
     /// 到这个时刻之前不再哼声
     hush: f32,
     ears: Ears,
+    /// 身上着着火的人：在哪、多大
+    pub torches: Vec<(Vec3, f32)>,
+    /// 手里正牵着、还没系好的绳子
+    pub cord: Option<Strand>,
 }
 /// 朝几个方向听
 const WAYS: usize = 12;
@@ -56,7 +63,88 @@ impl Scene {
         Scene { folk: p.npcs.iter().map(|_| Hero::new()).collect(), ..Default::default() }
     }
 }
+/// 身上冒出来的东西：火舌、烟、火星、水滴、哈气、电弧。first 是第一人称时眼睛的位置，太近的不画
+pub(super) fn aura(fx: &mut Effects, body: &[Extra], (p, soot, mouth): (Plight, f32, Vec3), vel: Vec3, dt: f32, first: Option<Vec3>, torches: &mut Vec<(Vec3, f32)>) {
+    if body.is_empty() || p == Plight::default() && soot == 0.0 {
+        return;
+    }
+    let few = if fx.tier == 0 { 0.4 } else { 1.0 };
+    let hit = |fx: &mut Effects, rate: f32| fx.roll(0.0, 1.0) < rate * few * dt;
+    // 身上随便一处的表面
+    let spot = |fx: &mut Effects| {
+        let e = &body[(fx.roll(0.0, 0.9999) * body.len() as f32) as usize];
+        e.pos + e.rot * (vec3(fx.roll(-1.0, 1.0), fx.roll(-1.0, 1.0), fx.roll(-1.0, 1.0)) * e.size)
+    };
+    let clear = |q: Vec3| first.is_none_or(|e| q.distance(e) > 0.6);
+    if p.burn > 0.08 {
+        let feet = body.iter().map(|e| e.pos.y).fold(f32::MAX, f32::min);
+        torches.push((vec3(mouth.x, feet + 1.1, mouth.z), p.burn));
+        for _ in 0..2 {
+            if hit(fx, 11.0 * p.burn) {
+                let q = spot(fx);
+                let s = fx.roll(0.05, 0.10) * (0.6 + 0.6 * p.burn);
+                if clear(q) {
+                    fx.lick(q + Vec3::Y * s, s, vel * 0.55);
+                }
+            }
+        }
+        if hit(fx, 6.0 * p.burn) {
+            let q = spot(fx);
+            if clear(q) {
+                fx.wisp(q + Vec3::Y * 0.25, 0.10, vel * 0.25 + Vec3::Y * 1.1, 0.13, 0.30 * p.burn, 1.7);
+            }
+        }
+        if hit(fx, 5.0 * p.burn) {
+            let q = spot(fx);
+            fx.ember(q);
+        }
+    } else if soot > 0.25 && p.wet < 0.5 && hit(fx, 2.0 * soot) {
+        // 刚灭的火还冒着青烟
+        let q = spot(fx);
+        if clear(q) {
+            fx.wisp(q, 0.05, vec3(0.0, 0.6, 0.0), 0.45, 0.14, 1.6);
+        }
+    }
+    if p.wet > 0.15 && hit(fx, 13.0 * p.wet) {
+        let q = spot(fx);
+        if clear(q) {
+            fx.drip(q, vel * 0.8);
+        }
+    }
+    // 热得冒汗：汗珠从头上甩下来
+    if p.hot > 0.35 && hit(fx, 2.6 * p.hot) {
+        let j = vec3(fx.roll(-0.14, 0.14), 0.12, fx.roll(-0.14, 0.14));
+        if clear(mouth) {
+            fx.drip(mouth + j, vel * 0.8 + j * 3.0 + Vec3::Y * 0.6);
+        }
+    }
+    if p.shock > 0.2 {
+        for _ in 0..2 {
+            if hit(fx, 9.0 * p.shock) {
+                let (a, b) = (spot(fx), spot(fx));
+                if clear(a) && clear(b) {
+                    let l = (0.45 / a.distance(b).max(0.05)).min(1.0);
+                    fx.arc(a, a.lerp(b, l));
+                }
+            }
+        }
+    }
+}
 impl Game {
+    /// 照着身上着火的人的光
+    pub(super) fn torchlight(&mut self) {
+        for (n, (p, k)) in self.scene.torches.iter().take(3).enumerate() {
+            let fl = 0.85 + 0.15 * (self.time * 12.0 + n as f32).sin() * (self.time * 19.0).sin();
+            self.scene.lights.insert(0, Light { p: *p, r: 4.0 + 4.0 * k, c: vec3(1.7, 0.75, 0.24) * 1.7 * k.sqrt() * fl });
+        }
+        self.scene.lights.truncate(16);
+    }
+    /// 让村民身上出现某种状况，检查用。名字不对就返回 false
+    pub fn afflict(&mut self, name: &str, p: Option<Plight>) -> bool {
+        let Some(k) = self.people.npcs.iter().position(|n| n.name == name) else { return false };
+        self.scene.folk[k].ail.force = p;
+        true
+    }
     /// 主菜单背后的小岛
     pub(super) fn backdrop(&mut self, dt: f32) {
         self.me.body.clear();
@@ -82,6 +170,8 @@ impl Game {
         let ship = self.ship();
         let f = &self.sim.field;
         self.scene.crowd.clear();
+        self.scene.torches.clear();
+        let right = self.me.right();
         let (tick, blend, folk) = (self.sim.ticks, self.sim.blend, self.people.npcs.len());
         let glide = &mut self.scene.glide;
         let mut seen = |k: usize, p: Vec3, yaw: f32| glide.entry(k).or_insert(Glide::new(p, yaw)).see(tick, blend, p, yaw);
@@ -106,7 +196,13 @@ impl Game {
             };
             let d = vec2(-yaw.sin(), -yaw.cos()) * 0.5;
             let tilt = if far < 60.0 { f.ground(pos.x + d.x, pos.z + d.y) - f.ground(pos.x - d.x, pos.z - d.y) } else { 0.0 };
+            let from = self.scene.crowd.len();
             hero::beast(&shape, pos, yaw, b.phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
+            let p = super::player::plight(&b.body);
+            if far < 40.0 && p != Plight::default() {
+                let soot = hero::ail::coat(&mut self.scene.crowd, from, &p, self.time);
+                aura(&mut self.fx, &self.scene.crowd[from..], (p, soot, pos + Vec3::Y * 0.4), vec3(b.vel.x, 0.0, b.vel.y), dt, None, &mut self.scene.torches);
+            }
         }
         for (k, (n, h)) in self.people.npcs.iter().zip(&mut self.scene.folk).enumerate() {
             if n.pos.distance(eye) > 110.0 {
@@ -118,7 +214,13 @@ impl Game {
             let vel = if still { Vec3::ZERO } else { vec3(n.vel.x, 0.0, n.vel.z) };
             if n.beast {
                 h.pace(vel, dt);
+                let from = self.scene.crowd.len();
                 self.scene.crowd.extend(h.sheep(feet, yaw, n.shy > 0.0));
+                let p = super::player::plight(&n.body);
+                if p != Plight::default() && n.pos.distance(eye) < 40.0 {
+                    let soot = hero::ail::coat(&mut self.scene.crowd, from, &p, self.time);
+                    aura(&mut self.fx, &self.scene.crowd[from..], (p, soot, pos), vel, dt, None, &mut self.scene.torches);
+                }
                 continue;
             }
             let Some(d) = pg.def("npc", &n.name) else { continue };
@@ -146,11 +248,18 @@ impl Game {
                 plight: super::player::plight(&n.body),
             };
             h.update(&act, dt);
-            h.beats.clear();
             if still {
                 h.yaw = yaw;
             }
-            self.scene.crowd.extend(h.build(&act, |x, z| f.ground(x, z), false));
+            let body = h.build(&act, |x, z| f.ground(x, z), false);
+            // 走路抡锤这些不出声，身上的状况听得见也看得见
+            let beats: Vec<Beat> = h.beats.drain(..).filter(Beat::ailing).collect();
+            if h.ail.any() && n.pos.distance(eye) < 30.0 {
+                let who = Voicing { ear: Ear::of(h.mouth.0, eye, right), pitch: 0.85 + 0.35 * (k as f32 * 0.618).fract() };
+                beats.into_iter().for_each(|b| ailment(&mut self.fx, &self.audio, b, h.mouth, who));
+                aura(&mut self.fx, &body, (h.ail.now, h.ail.soot, h.mouth.0), vel, dt, None, &mut self.scene.torches);
+            }
+            self.scene.crowd.extend(body);
         }
     }
     fn floor(&self, part: Option<usize>, at: Vec3) -> Floor {
@@ -184,10 +293,15 @@ impl Game {
         let e = &mut self.scene.ears;
         let gale = sim.field.wind.length();
         let flat = vec2(right.x, right.z).normalize_or(Vec2::X);
+        // 自己或身边的人着着火，也听得见火声
+        let own = self.scene.torches.iter().map(|(p, k)| k * 0.55 / (1.0 + p.distance_squared(eye) * 0.05)).sum::<f32>();
+        let fire = (fire + own).min(1.0);
+        let side = |(gain, at): (f32, Vec3)| Src { gain, pan: (at - eye).dot(right) / (at.distance(eye) + 1.0) };
+        let (buzz, fizz) = (side(self.fx.hum), side(self.fx.fizz));
         // 室内实验场没有野外
         if !sim.sea {
             let fire = Src { gain: fire, pan: 0.0 };
-            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
+            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
             return;
         }
         let way = |k: usize| Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
@@ -257,6 +371,8 @@ impl Game {
             fire: Src { gain: fire, pan: blaze.dot(right) / (blaze.length() + 1.0) },
             jet: (jet == Some(1)) as u8 as f32,
             hiss: (jet == Some(2)) as u8 as f32,
+            buzz,
+            fizz,
             birds: day * dawn * green * wild * (1.0 - 0.6 * e.roof),
             gulls: day * sea.gain * (1.0 - ash) * (1.0 - snow * 0.5),
             crickets: night * (0.25 + 0.75 * s.grass) * wild * (1.0 - 0.5 * e.roof),
@@ -338,6 +454,10 @@ impl Game {
     pub(super) fn footfall(&mut self) {
         let feet = self.me.pos - Vec3::Y * 0.87;
         for b in std::mem::take(&mut self.me.hero.beats) {
+            if b.ailing() {
+                ailment(&mut self.fx, &self.audio, b, self.me.hero.mouth, Voicing { ear: Ear { near: 1.0, pan: 0.0, far: 0.6 }, pitch: 1.0 });
+                continue;
+            }
             let rub = Puff { from: 700.0, to: 420.0, time: 0.12, peak: 0.3, gain: 0.05, pan: 0.0, wait: 0.0, throat: None };
             match b {
                 Beat::Step { foot, speed } => {
@@ -397,6 +517,7 @@ impl Game {
                     self.audio.puff(Puff { from: 420.0, to: 1100.0, time: 0.16, peak: 0.5, gain: 0.22, ..rub });
                     self.grunt(175.0 - 30.0 * k, 0.18 + 0.12 * k, 0.25 + 0.5 * k, 0.10 + 0.06 * k);
                 }
+                _ => {}
             }
         }
     }
@@ -530,6 +651,9 @@ impl Game {
         // 镜头被挤到贴身时不画身体，免得糊住画面
         r.extra = if self.cine().is_some() || self.cam.third && self.cam.boom > 0.75 || !self.cam.third { self.me.body.clone() } else { vec![] };
         r.extra.extend_from_slice(&self.scene.crowd);
+        self.fx.tier = r.tier();
+        r.strands.retain(|s| s.id != usize::MAX);
+        r.strands.extend(self.scene.cord.clone());
         r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);

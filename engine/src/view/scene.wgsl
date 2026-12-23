@@ -212,9 +212,20 @@ struct VO {
   @location(6) ln: vec3f,
   @location(7) @interpolate(flat) sz: vec4f,  // 半尺寸, 形状（圆柱小于 1.5，盒子 2，碎块 2.2，球 3）
 };
+// 外观编号后面还捎着两样：被酸蚀了几成（0..7）、有没有通电。见 render.rs 的 mark
+fn plain(look: u32) -> u32 { return look & 31u; }
+fn etched(look: u32) -> f32 { return f32((look >> 5u) & 7u) / 7.0; }
+fn live(look: u32) -> bool { return (look & 256u) != 0u; }
+fn flows(look: u32) -> bool { return (look & 512u) != 0u; }
 fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   var o: VO;
-  let look = u32(i.sl.w + 0.5);
+  let whole = u32(i.sl.w + 0.5); let look = plain(whole);
+  if (look == 13u) {
+    // 软布：顶点已经在世界里。ins 是布上的位置（米）和烧焦（超过 1 的部分是烧红），法线的长度带着湿度
+    o.p = v; o.n = n; o.clip = G.vp * vec4f(v, 1.0); o.l = vec3f(ins.xy, 0.0); o.ln = vec3f(ins.z, 0.0, 0.0);
+    o.sz = vec4f(1.0, 1.0, 1.0, 2.2); o.look = whole; o.ct = i.ct; o.st = i.st;
+    return o;
+  }
   var s = i.sl.xyz;
   let bev = min(0.018, min(s.x, min(s.y, s.z)) * 0.35);
   var l = v * s - ins * bev;
@@ -242,7 +253,7 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   o.p = i.pt.xyz + qrot(i.q, l);
   o.n = qrot(i.q, nn);
   o.clip = G.vp * vec4f(o.p, 1.0);
-  o.l = l + i.st.z * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = look; o.ct = i.ct; o.st = i.st;
+  o.l = l + i.st.z * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = whole; o.ct = i.ct; o.st = i.st;
   return o;
 }
 @vertex fn vs_part(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> VO { return place(v, n, ins, i); }
@@ -270,9 +281,12 @@ struct Skin { s: Surf, h: f32 };
 // foot：一个像素盖住多宽的表面（米）。比它还细的纹理画出来只会闪，要收掉
 fn surface(o: VO, foot: f32) -> Skin {
   var s: Surf; var h = 0.0;
-  let look = o.look; let wet = o.st.x; let ch = o.st.y; let seed = o.st.z;
+  let look = plain(o.look); var wet = o.st.x; var ch = o.st.y; var seed = o.st.z;
+  if (look == 13u) { ch = min(o.ln.x, 1.0); wet = clamp((length(o.n) - 1.0) * 2.2, 0.0, 1.0); }
+  // 绳子的种子是绕到第几圈，不能拿来变颜色
+  let turn = seed; if (look == 12u) { seed = 0.5; }
   var c = pow(mix(vec3f(dot(o.ct.xyz, vec3f(0.3, 0.55, 0.15))), o.ct.xyz, 1.02), vec3f(1.75)) * (0.88 + 0.24 * seed);
-  let q0 = o.l - seed * 17.0;            // 以物体中心为原点
+  let q0 = o.l - turn * 17.0;            // 以物体中心为原点
   let near = smoothstep(0.022, 0.005, foot);
   let mid = smoothstep(0.060, 0.012, foot);
   // 每件东西取噪声里不同的一块，朝向也不同，纹路就不重复
@@ -366,6 +380,20 @@ fn surface(o: VO, foot: f32) -> Skin {
     case 10u: { s.rough = 0.08; }
     default: { c *= 0.88 + 0.2 * fbm(l * 8.0); }
     case 11u: { c = pow(o.ct.xyz, vec3f(1.7)) * 1.08; s.rough = 0.30; } // 光面塑料：颜色干净，没有纹理
+    case 12u: {
+      // 绳子：三股拧在一起，股与股之间是深沟
+      let a = atan2(q0.z, q0.x) / 6.283 + turn + q0.y / (o.sz.x * 7.0);
+      let f = abs(fract(a * 3.0) - 0.5) * 2.0; let groove = smoothstep(1.0, 0.55, f);
+      c *= mix(0.80, (0.42 + 0.62 * groove) * (0.86 + 0.26 * noise(vec3f(a * 60.0, q0.y * 90.0, turn * 9.0))), mid);
+      s.rough = 0.92; h = groove * o.sz.x * 0.22 * near;
+    }
+    case 13u: {
+      // 布：经纬线，每隔一段有一道深一点的织纹；迎光的一面透一点亮
+      let u = o.l.xy; let w = sin(u.x * 520.0) * sin(u.y * 520.0) * smoothstep(0.0034, 0.0012, foot);
+      let band = smoothstep(0.42, 0.47, abs(fract(u.y / 0.62) - 0.5)) ;
+      c *= (0.92 + 0.14 * noise(vec3f(u * 9.0, 2.0)) + 0.16 * w) * (1.0 - 0.22 * band);
+      s.rough = 0.95; s.trans = 0.55 * (1.0 - ch); h = w * 0.0006;
+    }
   }
   var k = 0.0;
   if (ch > 0.0) {
@@ -373,13 +401,62 @@ fn surface(o: VO, foot: f32) -> Skin {
     k = smoothstep(burnt * 0.7, burnt * 0.7 + 0.3, ch);
     c = mix(c, vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), k); s.metal *= 1.0 - k * 0.7;
   }
-  c *= 1.0 - wet * 0.45; s.rough = mix(s.rough, 0.22, wet * 0.7);
-  let t = o.ct.w;
-  let frost = smoothstep(0.0, -25.0, t) * step(f32(look), 8.5);
-  if (frost > 0.0) { c = mix(c, vec3f(0.86, 0.93, 0.98), frost * (0.45 + 0.4 * noise(l * 16.0))); }
+  var t = o.ct.w; if (look == 13u && o.ln.x > 1.0) { t = 480.0 + (o.ln.x - 1.0) * 900.0; }
+  let acid = etched(o.look);
+  if (acid > 0.0) {
+    // 酸蚀：先失去光泽，再烂出一个个坑，坑里积着黄绿的盐渣
+    let a = noise(l * 19.0); let pit = smoothstep(0.78 - 0.42 * acid, 0.86 - 0.36 * acid, a * 0.75 + 0.25 * noise(l * 47.0));
+    c = mix(c, c * vec3f(0.80, 0.92, 0.62) + vec3f(0.05, 0.06, 0.02), min(acid * 1.6, 1.0));
+    c = mix(c, vec3f(0.17, 0.19, 0.055) * (0.5 + 0.9 * noise(l * 60.0)), pit * 0.85);
+    s.metal *= 1.0 - min(acid * 1.5, 0.9); s.rough = mix(s.rough, 0.92, min(acid * 2.0, 1.0)); h -= pit * 0.010 * mid;
+  }
+  if (wet > 0.0) {
+    c *= 1.0 - wet * select(select(0.45, 0.58, look >= 12u), 0.36, look == 11u); s.rough = mix(s.rough, select(0.22, 0.12, look == 11u), wet * 0.7);
+    if (look == 11u) {
+      // 塑料不吸水：挂着一粒粒水珠
+      let q = l * 26.0; let id = floor(q); let o3 = vec3f(h31(id), h31(id + 7.0), h31(id + 19.0)) * 0.5 + 0.25;
+      let d = length(fract(q) - o3); let bead = smoothstep(0.26, 0.10, d) * step(1.0 - wet * 0.7, h31(id + 31.0)) * mid;
+      h += bead * 0.006; c = mix(c, c * 1.5 + 0.10, bead); s.rough = mix(s.rough, 0.05, bead);
+    }
+  }
+  if (look == 3u && t > 170.0) {
+    // 铁烧热了先变色：草黄、紫、蓝，再暗下去开始发红
+    let x = (t - 170.0) / 330.0 + (noise(l * 3.0) - 0.5) * 0.30;
+    let tint = mix(mix(vec3f(0.74, 0.50, 0.16), vec3f(0.36, 0.10, 0.30), smoothstep(0.22, 0.45, x)), mix(vec3f(0.07, 0.14, 0.42), vec3f(0.10, 0.09, 0.09), smoothstep(0.80, 1.10, x)), smoothstep(0.48, 0.68, x));
+    c = mix(c, tint, smoothstep(0.0, 0.18, x) * 0.80);
+  }
+  if ((look == 2u || look == 7u) && t > 140.0) {
+    // 石头和砖烤热了先发红发暗，边角熏黑
+    let x = smoothstep(140.0, 420.0, t); let n0 = noise(l * 4.0);
+    c = mix(c, c * vec3f(1.02, 0.56, 0.38), x * (0.55 + 0.45 * n0)); c *= 1.0 - 0.55 * x * smoothstep(0.50, 0.75, noise(l * 6.0 + 21.0));
+  }
+  let chill = smoothstep(2.0, -45.0, t) * select(1.0, 0.0, look == 9u || look == 10u);
+  if (chill > 0.0) {
+    // 霜从朝天的面和棱角长起，越冷盖得越满，近看是一根根针
+    var grow = chill * 0.82 + 0.22 * o.n.y * chill + 0.25 * smoothstep(0.05, 0.0, edge) * chill;
+    // 人身上只在头顶、肩膀和棱边结一层
+    if (look == 11u) { grow = chill * (0.42 + 2.4 * smoothstep(0.1, 0.8, o.n.y) + 1.2 * smoothstep(0.022, 0.004, edge)); }
+    let n0 = noise(l * 11.0) * 0.65 + 0.35 * noise(l * vec3f(70.0, 24.0, 70.0)); let f = smoothstep(n0, n0 + 0.22, grow);
+    c = mix(c, vec3f(0.80, 0.90, 0.98) * (0.82 + 0.3 * n0), f * 0.74); s.metal *= 1.0 - f; s.rough = mix(s.rough, 0.55, f); h += f * 0.003 * near;
+  }
   // 高温发光；木炭表面的余烬有明暗
   var e = blackbody(t);
-  if (t > 480.0 && look != 3u && look != 10u) { e *= pow(noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0)), 2.0) * 1.3 * (0.12 + k); }
+  if (t > 480.0 && look != 3u && look != 10u) {
+    let g = noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0));
+    // 石头和砖从裂缝里透出红光
+    if (look == 2u || look == 7u) { e *= 0.22 + 1.3 * smoothstep(0.16, 0.02, abs(noise(l * 5.0) - 0.5)) * (0.5 + g); } else { e *= g * g * 1.3 * (0.12 + k); }
+  }
+  if (flows(o.look)) {
+    // 弱电：一道道微光顺着流过去
+    let f = fract((l.x + l.y + l.z) * 1.1 - G.cam.w * 0.8); e += vec3f(0.10, 0.32, 0.85) * smoothstep(0.16, 0.0, abs(f - 0.5));
+  }
+  if (live(o.look)) {
+    // 通电：细细的电弧在表面爬。最低档只泛一层蓝光
+    if (G.mood.w < 0.5) { e += vec3f(0.10, 0.22, 0.60); } else {
+      let q = l * 4.5 + vec3f(0.0, G.cam.w * 1.9, floor(G.cam.w * 9.0) * 0.37); let a = abs(noise(q) - 0.5); let b = abs(noise(q * 2.3 + 9.0) - 0.5);
+      e += vec3f(0.9, 2.4, 7.0) * (smoothstep(0.030, 0.0, a) + 0.6 * smoothstep(0.030, 0.0, b) * smoothstep(0.16, 0.04, a)) + vec3f(0.015, 0.035, 0.10);
+    }
+  }
   s.emit = e + o.ct.xyz * o.st.w * 7.0;
   s.alb = c;
   return Skin(s, h);
@@ -399,8 +476,11 @@ fn surface(o: VO, foot: f32) -> Skin {
   let n = normalize(o.n); let v = normalize(G.cam.xyz - o.p);
   let f = 0.05 + 0.95 * pow(1.0 - abs(dot(n, v)), 4.0);
   var s: Surf; s.alb = o.ct.xyz * 0.15; s.rough = 0.08; s.emit = blackbody(o.ct.w) * 0.6 + o.ct.xyz * o.st.w * 7.0;
-  let c = light(o.p, n, s) + sky(reflect(-v, n)) * f * 0.6;
-  let a = clamp(0.20 + f * 0.6 + o.st.y * 0.6 + o.st.w, 0.0, 1.0);
+  let chill = smoothstep(2.0, -28.0, o.ct.w); var ice = 0.0;
+  if (chill > 0.0) { ice = smoothstep(0.75, 0.35, noise(o.l * 9.0) + 0.75 - chill) * 0.85; s.alb = mix(s.alb, vec3f(0.80, 0.90, 0.98), ice); s.rough = mix(s.rough, 0.6, ice); }
+  if (live(o.look)) { s.emit += vec3f(0.10, 0.25, 0.7); }
+  let c = light(o.p, n, s) + sky(reflect(-v, n)) * f * 0.6 * (1.0 - ice);
+  let a = clamp(0.20 + f * 0.6 + o.st.y * 0.6 + o.st.w + ice, 0.0, 1.0);
   return vec4f(c * a, a);
 }
 

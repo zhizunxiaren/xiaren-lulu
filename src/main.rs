@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use lulu::game::{settings, Game, Input, Mode, TOOLS};
+use lulu::game::{settings, Game, Input, Mode, QUIET, TOOLS};
 use engine::base::math::*;
 use engine::base::meter::time;
 use engine::base::pace::Pace;
@@ -357,6 +357,10 @@ fn main() {
         }
     }
     std::panic::set_hook(Box::new(|i| {
+        // 试着读新内容时出的错不影响正在玩的世界
+        if std::thread::current().name().is_some_and(|n| QUIET.contains(&n)) {
+            return;
+        }
         report(&i.to_string());
         std::process::exit(1);
     }));
@@ -364,6 +368,8 @@ fn main() {
     engine::base::os::first();
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
+    let mut game = Game::new(true);
+    game.watch(lulu::content::DIR.as_ref());
     let mut app = App {
         boot: Some(vec![]),
         mark,
@@ -372,7 +378,7 @@ fn main() {
         cfg: None,
         r: None,
         next: None,
-        game: Game::new(true),
+        game,
         input: Input::default(),
         keys: Default::default(),
         lmb: false,

@@ -551,3 +551,88 @@ fn villagers_walk_without_sliding() {
         assert!(down == [true; 2] && s[0].distance(s[1]) < 0.45, "{}：没站稳", d.title);
     }
 }
+/// 站着，身上是这种状况
+fn sick(p: Plight) -> Act {
+    Act { plight: p, ..act(Vec3::ZERO, Vec3::ZERO) }
+}
+fn plights() -> [(&'static str, Plight); 7] {
+    let o = Plight::default();
+    [
+        ("着火", Plight { burn: 1.0, ..o }),
+        ("湿", Plight { wet: 1.0, ..o }),
+        ("冷", Plight { cold: 1.0, ..o }),
+        ("热", Plight { hot: 1.0, ..o }),
+        ("触电", Plight { shock: 1.0, ..o }),
+        ("呛烟", Plight { choke: 1.0, ..o }),
+        ("全都有", Plight { burn: 1.0, wet: 1.0, cold: 1.0, hot: 1.0, shock: 1.0, choke: 1.0 }),
+    ]
+}
+/// 每种状况都有自己的样子和声音；没事的时候和从前一模一样；好了以后恢复原样
+#[test]
+fn plights_show_and_go_away() {
+    let look = |p: Plight, h: &mut Hero, n: usize| {
+        let (mut at, mut last, mut beats) = (Vec3::ZERO, vec![], vec![]);
+        play(h, &mut at, n, |_| sick(p), |_, b, _| last = b.to_vec());
+        beats.append(&mut h.beats);
+        (last, beats)
+    };
+    let (well, quiet) = look(Plight::default(), &mut Hero::new(), 120);
+    assert!(!quiet.iter().any(Beat::ailing), "没事也出声");
+    assert!(well.iter().all(|e| e.wet == 0.0 && e.char == 0.0 && e.look < 32 && e.t == 20.0));
+    let arms = |b: &[Extra]| b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos).collect::<Vec<_>>();
+    for (name, p) in plights() {
+        let mut h = Hero::new();
+        let (b, beats) = look(p, &mut h, 200);
+        assert!(b.iter().all(|e| e.pos.is_finite() && e.rot.is_finite() && e.size.is_finite()), "{name}：身体算坏了");
+        let heard = beats.iter().filter(|b| b.ailing()).count();
+        let moved = arms(&b).iter().zip(arms(&well)).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+        let feet = soles(&b).iter().zip(soles(&well)).map(|(a, b)| a.distance(b)).fold(0.0, f32::max);
+        println!("{name}：出声 {heard} 次，手挪了 {moved:.2} 米，脚挪了 {feet:.3} 米，多了 {} 件", b.len() - well.len());
+        assert!(heard > 0, "{name}：听不见");
+        assert!(feet < 0.02, "{name}：脚跟着抖，人会显得在滑");
+        assert!(moved > 0.05 || name == "热", "{name}：看不出动作");
+        // 好了：一分钟后和没事的人一样
+        let (b, _) = look(Plight::default(), &mut h, 3600);
+        assert_eq!(b.len(), well.len(), "{name}：好了以后身上还留着东西");
+        assert!(b.iter().all(|e| e.wet < 0.01 && e.char < 0.05 && e.look < 32 && e.t > 19.5), "{name}：好不干净");
+    }
+}
+/// 手上有活时，身上再难受也不影响准头：杖头几乎不动，锤子照样抡到位
+#[test]
+fn plights_do_not_spoil_the_aim() {
+    let tip = |p: Plight| {
+        let (mut h, mut at, mut v) = (Hero::new(), Vec3::ZERO, vec![]);
+        play(&mut h, &mut at, 120, |_| Act { tool: 2, using: true, ..sick(p) }, |h, _, _| v.push(h.tip));
+        v.split_off(60)
+    };
+    let well = tip(Plight::default());
+    for (name, p) in plights() {
+        let off = tip(p).iter().zip(&well).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+        println!("{name}：杖头偏了 {off:.3} 米");
+        assert!(off < 0.10, "{name}：举着火杖抖得太厉害");
+    }
+}
+/// 难受着走、跑，身子只比平常多抖一点，没有哪一帧突然跳一下
+#[test]
+fn plights_move_smoothly() {
+    let jump = |p: Plight, v: f32| {
+        let (mut h, mut at, mut last, mut worst, mut n) = (Hero::new(), Vec3::ZERO, None::<Vec3>, 0.0f32, 0);
+        play(&mut h, &mut at, 260, |_| Act { plight: p, ..act(Vec3::ZERO, vec3(0.0, 0.0, -v)) }, |_, b, at| {
+            let belt = part(b, BELT).pos - at;
+            n += 1;
+            if let (Some(l), true) = (last, n > 60) {
+                worst = worst.max(l.distance(belt));
+            }
+            last = Some(belt);
+        });
+        worst
+    };
+    for v in [0.0f32, 2.4, 7.0] {
+        let well = jump(Plight::default(), v);
+        for (name, p) in plights() {
+            let sick = jump(p, v);
+            println!("{name} 速度 {v}：腰一帧最多挪 {sick:.3} 米，平常 {well:.3}");
+            assert!(sick < well + 0.025, "{name}：身子一跳一跳");
+        }
+    }
+}

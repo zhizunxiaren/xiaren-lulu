@@ -551,6 +551,21 @@ impl Sim {
             }
         })
     }
+    /// 脚下的地升降了：从编号 first 起的绳和布跟着走。up 说一个地方升了多少
+    pub(crate) fn ride_softs(&mut self, first: usize, up: impl Fn(Vec3) -> f32) {
+        for s in self.softs.iter_mut().filter(|s| s.id >= first) {
+            let by: Vec<f32> = s.pts.iter().map(|p| up(*p)).collect();
+            if by.iter().all(|y| y.abs() < 0.005) {
+                continue;
+            }
+            for v in [&mut s.pts, &mut s.old] {
+                v.iter_mut().zip(&by).for_each(|(p, y)| p.y += y);
+            }
+            s.pins.iter_mut().filter(|p| p.part.is_none()).for_each(|p| p.at.y += by[p.k]);
+            s.bound();
+            s.stir();
+        }
+    }
     /// 没拴着部件、也不属于原样摆放的绳和布
     pub(crate) fn loose_softs(&self, fresh: &Set<usize>) -> Vec<usize> {
         let v = self.softs.iter().filter(|s| s.pins.iter().all(|p| p.part.is_none()) && !s.ent.is_some_and(|e| fresh.contains(&e)));

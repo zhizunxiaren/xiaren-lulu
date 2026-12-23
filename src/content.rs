@@ -15,24 +15,22 @@ pub const SCHEMA: Schema = Schema {
     links: &[("home", "place"), ("work", "place"), ("eve", "place"), ("at", "place"), ("who", "npc"), ("after", "quest")],
 };
 pub fn compile(files: &[(String, String)]) -> Result<Program, Vec<Error>> {
-    Program::compile(files, &SCHEMA)
+    let pg = Program::compile(files, &SCHEMA)?;
+    let lost = pg.defs("npc").filter(|d| d.str("home").is_empty() && d.str("work").is_empty());
+    let bad: Vec<Error> = lost.map(|d| Error { file: d.file.clone(), line: d.line, msg: format!("人物 `{}` 没有写住在哪，要有 home", d.name) }).collect();
+    if bad.is_empty() { Ok(pg) } else { Err(bad) }
 }
+
+/// 内容放在程序旁边的这个文件夹里
+pub const DIR: &str = "content";
+/// 内容文件的后缀
+pub const EXT: &str = "lulu";
 
 /// 内置内容。程序旁边有 content 文件夹时优先读那里的文件，方便直接改。
 pub fn sources() -> Vec<(String, String)> {
-    let dir = std::path::Path::new("content");
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        let mut v: Vec<_> = rd
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "lulu"))
-            .filter_map(|e| {
-                Some((e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).ok()?))
-            })
-            .collect();
-        v.sort();
-        if !v.is_empty() {
-            return v;
-        }
+    let v = engine::host::watch::read(DIR.as_ref(), EXT);
+    if !v.is_empty() {
+        return v;
     }
     builtin()
 }

@@ -22,6 +22,8 @@ pub enum Stage {
 }
 pub struct Talk {
     pub npc: usize,
+    /// 说话的人叫什么；内容更新后人的次序会变
+    name: String,
     pub lines: Vec<String>,
     pub at: usize,
     /// 当前这句已经显示了多久
@@ -289,7 +291,7 @@ impl Story {
             }
         }
         if !lines.is_empty() {
-            self.talk = Some(Talk { npc: k, lines, at: 0, age: 0.0, start });
+            self.talk = Some(Talk { npc: k, name, lines, at: 0, age: 0.0, start });
         }
     }
     /// 下一句；全部说完时开始任务
@@ -368,6 +370,10 @@ impl Story {
                 _ => {}
             }
         }
+    }
+    /// 内容更新了：接过、做完的都算数，只是说话的人可能换了位置或者不在了
+    pub fn renew(&mut self, people: &People) {
+        self.talk = self.talk.take().and_then(|t| Some(Talk { npc: people.npcs.iter().position(|n| n.name == t.name)?, ..t }));
     }
     /// 每帧推进：检查条件、完成任务
     pub fn update(&mut self, sim: &mut Sim, people: &mut People, dt: f32) {

@@ -6,6 +6,7 @@ use crate::story::Stage;
 
 /// 后台建世界时按钮上的字
 const LOADING: &str = "正在载入…";
+const WRONG: &str = "content 里的文件有错，先不用它，世界照旧。改好保存就会更新";
 
 impl Game {
     pub fn ui(&mut self, u: &mut Ui, input: &Input) {
@@ -150,7 +151,7 @@ impl Game {
         if !self.errors.is_empty() {
             let n = self.errors.len().min(8);
             u.rect(w / 2.0 - 380.0, 90.0, 760.0, 70.0 + n as f32 * 23.0, 12.0, [0.20, 0.05, 0.04, 0.92]);
-            u.label(w / 2.0 - 356.0, 104.0, 18.0, gold, "content 里的文件有错，当前使用内置内容。改好后按 F5");
+            u.label(w / 2.0 - 356.0, 104.0, 18.0, gold, WRONG);
             for (k, e) in self.errors.iter().take(n).enumerate() {
                 u.label(w / 2.0 - 356.0, 138.0 + k as f32 * 23.0, 15.0, ink, e);
             }
@@ -282,6 +283,9 @@ impl Game {
         }
         for (k, t) in self.toasts.iter().rev().enumerate() {
             u.label(x, h - 60.0 - k as f32 * 26.0, 16.0, [1.0, 0.86, 0.6, 1.0], &t.text);
+        }
+        if !self.errors.is_empty() {
+            u.label(x + 360.0, h * 0.17 + 132.0, 16.0, [1.0, 0.86, 0.6, 1.0], WRONG);
         }
         for (k, e) in self.errors.iter().take(6).enumerate() {
             u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);

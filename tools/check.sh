@@ -10,11 +10,13 @@ cargo test --release --test world travel_is_smooth >"$out/world-timed" 2>&1 || b
 cargo test --release --test stress -- --nocapture --test-threads 1 >"$out/stress" 2>&1 || bad=1
 # rules 里这一项也计时
 cargo test --release --test rules coming_back_is_smooth >"$out/rules-timed" 2>&1 || bad=1
+# 内容更新那一帧也计时
+cargo test --release --test renew big_changes_are_quick >"$out/renew-timed" 2>&1 || bad=1
 # 其余的不计时，一起跑
 pids=()
 cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 & pids+=($!)
-for t in body camera layers rope rules motion soft story; do
-  cargo test --release --test $t -- --skip coming_back_is_smooth >"$out/$t" 2>&1 & pids+=($!)
+for t in body camera layers look rope renew rules motion soft story; do
+  cargo test --release --test $t -- --skip coming_back_is_smooth --skip big_changes_are_quick >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
 for f in "$out"/*; do echo "$(basename "$f")：$(grep 'test result' "$f" || echo 没有跑完)"; done
