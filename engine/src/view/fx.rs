@@ -193,8 +193,15 @@ impl Effects {
                     let at = skin(&mut self.rng);
                     self.smoke(at, 0.07, vec3(0.05, 0.9, 0.0), Vec3::splat(0.50), 0.10 + 0.16 * near, 2.0);
                 }
-            } else if lib.get(p.mat).look == 3 && roll(&mut self.rng, 0.7 * k) {
-                self.cries.push((c, Cry::Tick));
+            } else {
+                if lib.get(p.mat).look == 3 && roll(&mut self.rng, 0.7 * k) {
+                    self.cries.push((c, Cry::Tick));
+                }
+                // 烫手的石头和铁上面热气往上飘，淡淡的
+                if roll(&mut self.rng, 4.0 * k * smooth(150.0, 400.0, p.t)) {
+                    let at = skin(&mut self.rng);
+                    self.smoke(at, 0.06, vec3(0.03, 0.9, 0.0), vec3(1.0, 0.90, 0.78), 0.09, 1.2);
+                }
             }
         }
         if p.t < -8.0 {

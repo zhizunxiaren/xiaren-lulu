@@ -13,7 +13,7 @@ cargo test --release --test rules coming_back_is_smooth >"$out/rules-timed" 2>&1
 # 其余的不计时，一起跑
 pids=()
 cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 & pids+=($!)
-for t in body camera layers rope rules motion story; do
+for t in body camera layers look rope rules motion story; do
   cargo test --release --test $t -- --skip coming_back_is_smooth >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done

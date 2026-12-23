@@ -214,3 +214,81 @@ impl Renderer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn line(n: usize) -> Strand {
+        let f = |i: usize| i as f32 / (n - 1) as f32;
+        let pts = (0..n).map(|i| vec3(f(i) * 2.0, 2.0 - 3.0 * f(i) * (1.0 - f(i)), (f(i) * 7.0).sin() * 0.2)).collect();
+        Strand { id: 0, pts, r: 0.02, mat: Default::default(), color: [0.7, 0.5, 0.3], t: vec![20.0; n], wet: vec![0.0; n], char: (0..n).map(f).collect() }
+    }
+    fn flag(w: usize, h: usize) -> Sheet {
+        let pts = (0..w * h).map(|i| vec3((i % w) as f32 * 0.2, 2.0 - (i / w) as f32 * 0.2, ((i % w) as f32).sin() * 0.05)).collect();
+        let n = w * h;
+        Sheet { id: 0, w, pts, mat: Default::default(), color: [0.7, 0.2, 0.2], t: vec![20.0; n], wet: vec![1.0; n], char: vec![0.0; n], gone: vec![false; (w - 1) * (h - 1)] }
+    }
+    /// 每一节的头接着上一节的尾，绳股的花纹也接得上
+    #[test]
+    fn ropes_have_no_gaps() {
+        for fine in [1, 2] {
+            let (s, mut l) = (line(14), vec![]);
+            rope(&s, fine, &mut |i| l.push(i));
+            assert_eq!(l.len(), 13 * fine);
+            let end = |i: &Inst, k: f32| {
+                let q = Quat::from_array(i.q);
+                (vec3(i.pt[0], i.pt[1], i.pt[2]) + q * Vec3::Y * (i.sl[1] - i.sl[0] * 0.35) * k, q)
+            };
+            for w in l.windows(2) {
+                let ((a, qa), (b, qb)) = (end(&w[0], 1.0), end(&w[1], -1.0));
+                assert!(a.distance(b) < 1e-3, "两节之间断开 {}", a.distance(b));
+                // 截面没有突然打转
+                assert!((qa * Vec3::X).dot(qb * Vec3::X) > 0.85);
+                let lay = |i: &Inst, k: f32| i.st[2] + k * (i.sl[1] - i.sl[0] * 0.35) / (s.r * LAY);
+                let d = (lay(&w[0], 1.0) - lay(&w[1], -1.0)).rem_euclid(1.0);
+                assert!(d.min(1.0 - d) < 0.02, "绳股错开了 {d}");
+            }
+            assert!(l.last().unwrap().sl[0] < l[0].sl[0] * 0.7, "烧焦的一头没有变细");
+        }
+    }
+    /// 布有两面，烧掉的格子不画，湿度藏在法线的长度里；少给了数也不会崩
+    #[test]
+    fn cloth_has_two_sides_and_holes() {
+        let mut s = flag(6, 5);
+        let mut whole = vec![];
+        cloth(&s, 1, &mut whole);
+        assert_eq!(whole.len(), 5 * 4 * 12);
+        assert!(whole.iter().all(|v| v.p.is_finite() && ((v.n.length() - 1.0) * 2.2 - 1.0).abs() < 0.01));
+        for t in whole.chunks(3) {
+            let n = (t[1].p - t[0].p).cross(t[2].p - t[0].p);
+            assert!(n.dot(t[0].n) > 0.0, "三角形的正面和法线不在一边，会整片看不见");
+        }
+        s.gone[7] = true;
+        for (fine, lost) in [(1, 12), (2, 48)] {
+            let (mut a, mut b) = (vec![], vec![]);
+            cloth(&flag(6, 5), fine, &mut a);
+            cloth(&s, fine, &mut b);
+            assert_eq!(a.len() - b.len(), lost);
+            assert!(b.iter().any(|v| v.ins.z > 0.8), "洞边没有焦");
+        }
+        let mut out = vec![];
+        cloth(&Sheet { t: vec![], wet: vec![], char: vec![], gone: vec![], ..s.clone() }, 2, &mut out);
+        cloth(&Sheet { w: 0, pts: vec![], ..s.clone() }, 2, &mut out);
+        cloth(&Sheet { w: 6, pts: s.pts[..6].to_vec(), ..s }, 2, &mut out);
+        rope(&Strand { pts: vec![Vec3::ZERO; 5], ..line(5) }, 2, &mut |_| panic!("没有长度的绳子不该画"));
+        rope(&Strand { t: vec![], wet: vec![], char: vec![], ..line(5) }, 2, &mut |_| {});
+        rope(&Strand { pts: vec![], ..line(5) }, 2, &mut |_| {});
+    }
+    #[test]
+    fn marks_do_not_mix() {
+        for look in 0..14u32 {
+            for (etch, power) in [(0.0, 0.0), (0.4, 0.0), (1.0, 1.5), (0.0, 0.5)] {
+                let m = mark(look, etch, power);
+                assert_eq!(m & 31, look);
+                assert_eq!((m >> 5) & 7, (etch * 7.0f32).ceil() as u32);
+                assert_eq!(((m & LIVE) != 0, (m & FLOW) != 0), (power > WEAK, power > 0.0 && power <= WEAK));
+                assert_eq!(m as f32 as u32, m);
+            }
+        }
+    }
+}

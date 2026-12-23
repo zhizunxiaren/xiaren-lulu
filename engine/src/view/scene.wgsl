@@ -425,10 +425,15 @@ fn surface(o: VO, foot: f32) -> Skin {
     let tint = mix(mix(vec3f(0.74, 0.50, 0.16), vec3f(0.36, 0.10, 0.30), smoothstep(0.22, 0.45, x)), mix(vec3f(0.07, 0.14, 0.42), vec3f(0.10, 0.09, 0.09), smoothstep(0.80, 1.10, x)), smoothstep(0.48, 0.68, x));
     c = mix(c, tint, smoothstep(0.0, 0.18, x) * 0.80);
   }
+  if ((look == 2u || look == 7u) && t > 140.0) {
+    // 石头和砖烤热了先发红发暗，边角熏黑
+    let x = smoothstep(140.0, 420.0, t); let n0 = noise(l * 4.0);
+    c = mix(c, c * vec3f(1.02, 0.56, 0.38), x * (0.55 + 0.45 * n0)); c *= 1.0 - 0.55 * x * smoothstep(0.50, 0.75, noise(l * 6.0 + 21.0));
+  }
   let chill = smoothstep(2.0, -45.0, t) * select(1.0, 0.0, look == 9u || look == 10u);
   if (chill > 0.0) {
     // 霜从朝天的面和棱角长起，越冷盖得越满，近看是一根根针
-    var grow = chill * 1.35 + 0.22 * o.n.y * chill + 0.25 * smoothstep(0.05, 0.0, edge) * chill;
+    var grow = chill * 0.82 + 0.22 * o.n.y * chill + 0.25 * smoothstep(0.05, 0.0, edge) * chill;
     // 人身上只在头顶、肩膀和棱边结一层
     if (look == 11u) { grow = chill * (0.42 + 2.4 * smoothstep(0.1, 0.8, o.n.y) + 1.2 * smoothstep(0.022, 0.004, edge)); }
     let n0 = noise(l * 11.0) * 0.65 + 0.35 * noise(l * vec3f(70.0, 24.0, 70.0)); let f = smoothstep(n0, n0 + 0.22, grow);
