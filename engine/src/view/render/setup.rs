@@ -376,6 +376,7 @@ impl Renderer {
             every: 8,
             turn: 0,
             extra: vec![],
+            reveal: None,
             globals,
             globals_ui,
             tex_l,

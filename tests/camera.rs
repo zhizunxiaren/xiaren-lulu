@@ -77,8 +77,9 @@ struct Jolt {
     slip: f32,
     /// 朝向一帧最多转多少弧度
     turn: f32,
-    /// 镜头和人之间隔着墙的帧数，和总帧数
+    /// 镜头和人之间隔着没藏起来的墙的帧数、镜头贴身看不见人的帧数，和总帧数
     walled: usize,
+    close: usize,
     all: usize,
 }
 fn ride(g: &mut Game, legs: &[(f32, Input)]) -> Jolt {
@@ -96,8 +97,9 @@ fn ride(g: &mut Game, legs: &[(f32, Input)]) -> Jolt {
             let o = g.me.pos + Vec3::Y * 0.5;
             let to = v.eye - o;
             let hit = g.sim.ray(o, to.normalize(), to.length() - 0.05);
-            let wall = hit.is_some_and(|h| h.0.map_or(true, |p| g.sim.is_fixed(p) && !g.sim.lib().get(g.sim.parts[p].mat).soft));
-            j.walled += wall as usize;
+            let wall = hit.is_some_and(|h| h.0.is_none_or(|p| g.sim.is_fixed(p) && !g.sim.lib().get(g.sim.parts[p].mat).soft));
+            j.walled += (wall && !g.cam.cuts()) as usize;
+            j.close += (!g.cam.cuts() && g.cam.boom < 0.75 || to.length() < 0.8) as usize;
             j.all += 1;
         });
     }
@@ -119,9 +121,10 @@ fn never_jumps() {
         put(&mut g, x, y, yaw, pitch);
         let j = ride(&mut g, &legs);
         println!("{name} {j:?}");
-        assert!(j.step < 0.8, "{name}：镜头一帧动了 {:.2} 米", j.step);
-        assert!(j.slip < 0.65, "{name}：除去人走的路，镜头一帧跳了 {:.2} 米", j.slip);
-        assert!(j.turn < 0.02, "{name}：没碰鼠标，镜头一帧转了 {:.3} 弧度", j.turn);
+        assert!(j.step < 0.45, "{name}：镜头一帧动了 {:.2} 米", j.step);
+        assert!(j.slip < 0.25, "{name}：除去人走的路，镜头一帧跳了 {:.2} 米", j.slip);
+        assert!(j.turn < 0.022, "{name}：没碰鼠标，镜头一帧转了 {:.3} 弧度", j.turn);
+        assert!(j.close * 50 < j.all, "{name}：{} 帧里有 {} 帧看不见人", j.all, j.close);
         assert!(j.walled * 50 < j.all, "{name}：{} 帧里有 {} 帧镜头和人隔着墙", j.all, j.walled);
     }
 }
