@@ -52,5 +52,13 @@ fn layers_point_down() {
             bad.extend(no.iter().filter(|n| l.contains(*n)).map(|n| format!("{f}.rs 不该用 {n}")));
         }
     }
+    // 音色只写在提示音和动作声两处，玩法用 Cue 说出了什么事
+    let mut files = vec![];
+    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    for f in files.iter().filter(|f| !f.ends_with("cues.rs") && !f.ends_with("scene.rs")) {
+        if std::fs::read_to_string(f).unwrap().contains("Voice {") {
+            bad.push(format!("{} 不该自己写音色，用 Cue", f.display()));
+        }
+    }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

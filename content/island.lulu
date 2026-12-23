@@ -21,10 +21,11 @@ land island {
 place camp "南滩" { at = [0, -60]; r = 5; }
 place fire_camp "营火" { at = [4, -61]; r = 1.4; }
 place south "断桥南岸" { at = [0, -47]; r = 3; }
-place planks "木板堆" { at = [-2.9, -49.5]; r = 2; }
+place plank "木板堆" { at = [-2.9, -49.5]; r = 2; }
 place gap "桥的缺口" { at = [0, -37]; r = 2; }
-place bank_n "断桥北岸" { at = [0, -28]; r = 4; }
-place acid "酸液坛" { at = [-29, 8.6]; r = 1; }
+place bank_n "断桥北岸" { at = [3.6, -30]; r = 3; }
+place bank_s "断桥南岸的水边" { at = [3.6, -46]; r = 2; }
+place acid_jar "酸液坛" { at = [-29, 8.6]; r = 1; }
 place bars "铁栅" { at = [-36.4, 12.2]; r = 2; }
 place village "灰湾村" { at = [0, -2]; r = 7; }
 place fire_square "广场火堆" { at = [3, 3]; r = 2.8; }
@@ -42,6 +43,7 @@ place farm "牧场" { at = [46, -10]; r = 6; }
 place pen "羊圈" { at = [54, -3]; r = 3.6; }
 place hayfield "草垛场" { at = [47, -17]; r = 7; }
 place mine "矿坑" { at = [-52, 21]; r = 3; }
+place ship_anchor "旧船锚" { at = [-30.5, -22.5]; r = 1; }
 place gate "矿口" { at = [-34, 11.5]; r = 3; }
 place hill "东山" { at = [47, 40]; r = 5; }
 place beacon "灯塔" { at = [5, 71]; r = 4.5; }

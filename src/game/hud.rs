@@ -268,7 +268,6 @@ impl Game {
     /// 头顶的气泡、感叹号，和任务地点的指引
     fn signs(&self, u: &mut Ui) {
         let gold = [0.98, 0.76, 0.36, 1.0];
-        let pg = self.sim.pg.clone();
         for n in &self.people.npcs {
             let far = n.pos.distance(self.me.pos);
             if far > 45.0 {
@@ -291,10 +290,11 @@ impl Game {
         if self.cam.shot.is_some() {
             return;
         }
-        let main = self.story.main_quest(&self.sim).map(|q| q.0);
-        let side = pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0 && self.story.stage(q) == Stage::Active);
-        for (q, c) in main.into_iter().map(|q| (q, gold)).chain(side.map(|q| (q, [0.62, 0.82, 0.95, 1.0]))) {
-            let Some(at) = self.story.target(&self.sim, &self.people, q) else { continue };
+        // 眼前的事指着“下一步”说的那个地方，别的事指着任务地点
+        let now = self.story.focus(&self.sim).map(|q| (q.0, gold, self.guide_at()));
+        let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, [0.62, 0.82, 0.95, 1.0], None));
+        for (q, c, at) in now.into_iter().chain(rest) {
+            let Some(at) = at.or_else(|| self.story.target(&self.sim, &self.people, q)) else { continue };
             let d = vec2(at.x - self.me.pos.x, at.z - self.me.pos.z).length();
             // 人头顶已经有感叹号，看得见就不再重复；转到身后时还要指
             let seen = self.project(u, at).is_some_and(|p| p.x > 0.0 && p.x < u.w() && p.y > 0.0 && p.y < u.h());
@@ -330,7 +330,7 @@ impl Game {
         let pg = self.sim.pg.clone();
         let mut y = 18.0;
         let name = |n: &str| pg.def("npc", n).map_or(String::new(), |d| d.title.clone());
-        let main = self.story.main_quest(&self.sim);
+        let main = self.story.focus(&self.sim);
         let text = match &main {
             Some((q, Stage::Active)) => q.str("hint").to_string(),
             Some((q, _)) => format!("去找{}聊聊。", name(q.str("who"))),
@@ -345,8 +345,18 @@ impl Game {
             u.label(32.0, y + 39.0 + k as f32 * 23.0, 16.0, ink, l);
         }
         y += hh + 8.0;
-        for q in pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0 && self.story.stage(q) == Stage::Active) {
-            let lines = wrap(u, q.str("hint"), 14.0, 262.0);
+        let rest = self.story.others(&self.sim);
+        for (k, (q, s)) in rest.iter().take(4).enumerate() {
+            // 只有一两件时写明做什么，多了只列名字，不占满屏幕
+            let text = match s {
+                _ if rest.len() > 2 => String::new(),
+                Stage::Active => q.str("hint").to_string(),
+                _ => format!("去找{}聊聊。", name(q.str("who"))),
+            };
+            let mut lines = if text.is_empty() { vec![] } else { wrap(u, &text, 14.0, 262.0) };
+            if k + 1 == rest.len().min(4) {
+                lines.push("按 J 换一个任务看".into());
+            }
             let hh = 38.0 + lines.len() as f32 * 20.0;
             u.rect(18.0, y, 290.0, hh, 10.0, bg);
             u.label(32.0, y + 9.0, 15.0, [0.62, 0.82, 0.95, 1.0], &q.title);
@@ -470,6 +480,7 @@ impl Game {
             ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
             ("E", "和人说话，拿起东西，或从锅里取出一份"),
             ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),
+            ("J", "手上有好几件事时，换一个看"),
             ("M", "看地图，回到走到过的路碑"),
             ("Tab", "打开物体清单"),
             ("V", "切换背后视角和第一人称"),

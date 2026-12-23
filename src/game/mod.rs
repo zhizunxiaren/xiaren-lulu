@@ -9,6 +9,7 @@
 //! - guide.rs  开头的引导：下一步该做什么
 //! - hud.rs    界面
 pub mod camera;
+mod cues;
 mod guide;
 mod hands;
 mod hud;
@@ -21,7 +22,7 @@ use std::rc::Rc;
 
 use engine::base::math::*;
 use engine::content::lang::{Error, Program};
-use engine::view::audio::{Audio, Voice};
+use engine::view::audio::Audio;
 use engine::view::fx::Effects;
 use engine::view::render::Light;
 use engine::world::sim::{Sim, DT};
@@ -33,6 +34,7 @@ use crate::save;
 use crate::story::Story;
 use crate::wild::Wild;
 use camera::{Aim, Camera};
+use cues::Cue;
 use player::Player;
 use scene::Scene;
 
@@ -69,6 +71,8 @@ pub struct Input {
     pub hide: bool,
     /// 看地图
     pub map: bool,
+    /// 换一个任务看
+    pub next: bool,
     /// 切换第一、第三人称
     pub camera: bool,
     /// 暂停菜单
@@ -369,6 +373,13 @@ impl Game {
         if i.map {
             self.map = !self.map && self.can_map();
         }
+        if i.next && !lab {
+            match self.story.next_focus(&mut self.sim) {
+                Some(t) if !self.story.others(&self.sim).is_empty() => self.say(format!("现在看：{t}")),
+                _ => self.say("手上只有这一件事"),
+            }
+            self.guide.hurry();
+        }
         if i.help {
             self.help = !self.help;
         }
@@ -514,7 +525,7 @@ impl Game {
             if !self.done.contains(&e.name) && e.str("when").split(',').any(|w| self.sim.happened.contains(w.trim())) {
                 self.done.insert(e.name.clone());
                 self.cheer = Some((format!("实验完成：{}", e.title), 0.0));
-                chime(&self.audio);
+                self.cue(Cue::Done);
             }
         }
         if let Some(c) = &mut self.cheer {
@@ -582,16 +593,10 @@ impl Game {
         self.since += dt;
         if self.cheer.is_none() && !self.story.cheer.is_empty() {
             self.cheer = Some((self.story.cheer.remove(0), 0.0));
-            chime(&self.audio);
+            self.cue(Cue::Done);
         }
         if self.story.done.len() != done || self.since > 90.0 && self.story.talk.is_none() {
             self.save_now();
         }
-    }
-
-}
-fn chime(au: &Audio) {
-    for (f, g) in [(660.0, 0.22), (990.0, 0.18)] {
-        au.play(Voice { freq: f, noise: 0.0, decay: 0.35, gain: g, pan: 0.0 });
     }
 }
