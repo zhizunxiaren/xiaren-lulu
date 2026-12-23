@@ -7,10 +7,13 @@ cargo test --release --workspace --no-run || exit 1
 cargo test --release --test world >"$out/world" 2>&1 || bad=1
 # 压力场景量每一步要算多久，一个一个来
 cargo test --release --test stress -- --nocapture --test-threads 1 >"$out/stress" 2>&1 || bad=1
-cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 || bad=1
+# 其余的不计时，一起跑
+pids=()
+cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 & pids+=($!)
 for t in layers rules motion story; do
-  cargo test --release --test $t >"$out/$t" 2>&1 || bad=1
+  cargo test --release --test $t >"$out/$t" 2>&1 & pids+=($!)
 done
+for p in "${pids[@]}"; do wait "$p" || bad=1; done
 for f in "$out"/*; do echo "$(basename "$f")：$(grep 'test result' "$f" || echo 没有跑完)"; done
 grep -h "步，中位" "$out/stress"
 if [ -n "$bad" ]; then grep -h -A8 "panicked\|^error" "$out"/*; exit 1; fi
