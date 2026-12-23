@@ -25,6 +25,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use engine::base::math::*;
+use engine::base::meter::time;
 use engine::content::lang::{Error, Program};
 use engine::view::audio::Audio;
 use engine::view::fx::Effects;
@@ -476,8 +477,8 @@ impl Game {
         }
         self.cam.trail(&mut self.me, i, dt);
         self.advise(i, dt);
-        self.walk(i, dt);
-        self.use_tool(i);
+        time("·走", || self.walk(i, dt));
+        time("·用工具", || self.use_tool(i));
         let jet = (i.lmb && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
             let reach = [7.0, 9.0, 8.0][k];
@@ -517,11 +518,11 @@ impl Game {
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
-        self.bodies(dt);
+        time("·人偶", || self.bodies(dt));
         let (eye, right) = (self.me.eye(), self.me.right());
         self.fx.consume(&mut self.sim, &self.audio, eye, right);
         let fdt = dt * if self.slow { 0.2 } else { 1.0 };
-        let (l, loud) = self.fx.update(&self.sim, fdt, self.time, eye);
+        let (l, loud) = time("·粒子", || self.fx.update(&self.sim, fdt, self.time, eye));
         self.scene.lights = l;
         // 火把本身也照明
         if self.me.tool == 2 && !self.menu {
@@ -529,12 +530,12 @@ impl Game {
             self.scene.lights.truncate(16);
         }
         self.shelter();
-        self.listen(eye, right, loud, jet);
+        time("·听", || self.listen(eye, right, loud, jet));
         for s in std::mem::take(&mut self.sim.log) {
             self.say(s);
         }
         if !lab {
-            self.tell(dt);
+            time("·剧情", || self.tell(dt));
         }
         let pg = self.sim.pg.clone();
         for e in pg.defs("experiment").filter(|_| lab) {
@@ -553,18 +554,18 @@ impl Game {
     /// 世界走一步，然后人走一步
     fn step_world(&mut self) {
         self.sim.step();
-        self.people.step(&mut self.sim);
+        time("·村民", || self.people.step(&mut self.sim));
         if self.mode != Mode::Island {
             return;
         }
         if self.sim.ticks % 30 == 7 {
             let keep: Vec<Vec2> = self.people.spots.iter().filter(|s| s.way).map(|s| s.at).chain([Vec2::ZERO]).collect();
-            self.wild.populate(&mut self.sim, &keep);
+            time("·动物", || self.wild.populate(&mut self.sim, &keep));
             self.explore();
         }
         let torch = self.me.tool == 2 && self.me.held.is_none();
         let still = vec2(self.me.vel.x, self.me.vel.z).length() < 2.0;
-        self.wild.step(&mut self.sim, torch, still);
+        time("·动物", || self.wild.step(&mut self.sim, torch, still));
         if let Some(d) = self.wild.bite.take() {
             self.fx.push += d * 5.0 + Vec3::Y * 2.2;
             self.fx.shake = self.fx.shake.max(0.5);

@@ -1,6 +1,9 @@
 //! 活动窗口的地表：把变过的格子传给显卡，挑出要画的区块。
 use super::*;
 
+/// 一个区块多少格
+const CELLS: usize = B * B;
+
 /// 要画的区块，都是地形格子里的一段
 #[derive(Default)]
 pub(super) struct Land {
@@ -10,19 +13,23 @@ pub(super) struct Land {
     pub close: Vec<Range<u32>>,
 }
 impl Renderer {
-    pub(super) fn upload_land(&mut self, sim: &Sim) {
+    /// 世界每秒只变几十次，画面每秒可能要画一百多次，所以变过的区块分几帧传完：
+    /// 脚边的当帧就传，其余的轮流，每帧只传一部分。和上次一样的不传。
+    pub(super) fn upload_land(&mut self, sim: &Sim, eye: Vec3) {
         let f = &sim.field;
         let lib = sim.lib();
         let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), lib.get(*m).name == "molten_iron")).collect();
         let cell = |i: usize| {
-            let a = [vec4(f.h[i], f.depth(i), f.t[i], f.ice[i]), vec4(f.grass[i], f.soot[i], f.damp[i], f.fire[i])];
             let (mut c, mut s, mut hot) = (Vec3::ZERO, 0.0, 0.0);
-            for (k, (col, m)) in cols.iter().enumerate() {
-                let d = f.liq[k][i];
-                c += *col * d;
-                s += d;
-                hot += if *m { d } else { 0.0 };
+            for ((col, m), l) in cols.iter().zip(&f.liq) {
+                let d = l[i];
+                if d != 0.0 {
+                    c += *col * d;
+                    s += d;
+                    hot += if *m { d } else { 0.0 };
+                }
             }
+            let a = [vec4(f.h[i], s, f.t[i], f.ice[i]), vec4(f.grass[i], f.soot[i], f.damp[i], f.fire[i])];
             (a, if s > 0.0 { (c / s).extend(hot / s) } else { Vec4::ZERO })
         };
         let span_of = |b: usize| {
@@ -38,9 +45,9 @@ impl Renderer {
             o
         };
         // 显存里按世界坐标循环存放：窗口移动时，留下的部分不用重传
-        let slot = |x: usize, z: usize| {
-            let r = |v: i32| v.rem_euclid(N as i32) as usize;
-            r(f.at.1 + z as i32) * N + r(f.at.0 + x as i32)
+        let slot = |b: usize| {
+            let r = |v: i32| v.div_euclid(B as i32).rem_euclid(NB as i32) as usize;
+            r(f.at.1 + (b / NB * B) as i32) * NB + r(f.at.0 + (b % NB * B) as i32)
         };
         let seen = (sim.stream.uid, f.id);
         let all = self.seen.0 != seen.0;
@@ -48,41 +55,101 @@ impl Renderer {
         let moved = self.seen != seen;
         (self.seen, self.corner) = (seen, f.at);
         if moved {
-            self.blocks = (0..NB * NB).map(span_of).collect();
+            // 留下的区块，高度范围和没传完的记号跟着挪
+            let was = std::mem::take(&mut self.blocks);
+            let late = std::mem::replace(&mut self.late, vec![true; NB * NB]);
+            self.blocks = (0..NB * NB)
+                .map(|b| {
+                    let (x, z) = ((b % NB) as i32 + old.0, (b / NB) as i32 + old.1);
+                    let had = |v: i32| (0..NB as i32).contains(&v);
+                    // 原来在边上的区块少看了一格，也重算
+                    let inner = |v: i32| (1..NB as i32 - 1).contains(&v);
+                    let k = (z * NB as i32 + x) as usize;
+                    if !all && had(x) && had(z) {
+                        self.late[b] = late[k];
+                    }
+                    if !all && inner(x) && inner(z) { was[k] } else { span_of(b) }
+                })
+                .collect();
         }
-        let stale = |x: usize, z: usize| {
-            let had = |v: usize, d: i32| (0..NB as i32).contains(&(v as i32 + d));
-            all || f.awake[z * NB + x] > 0 || moved && !(had(x, old.0) && had(z, old.1))
+        // 离上次画隔了好几步（读档、截图），一次传完
+        let jump = all || sim.ticks.saturating_sub(self.ticks) > 12;
+        self.ticks = sim.ticks;
+        for (late, awake) in self.late.iter_mut().zip(&f.awake) {
+            *late |= *awake > 0;
+        }
+        let me = [eye.x, eye.z].map(|v| (v / (B as f32 * CELL)).floor() as i32);
+        let near = |b: usize| {
+            let (x, z) = ((b % NB) as i32 + f.at.0 / B as i32, (b / NB) as i32 + f.at.1 / B as i32);
+            (x - me[0]).abs().max((z - me[1]).abs()) <= 1
         };
-        // 只传有变化的区块，相邻的合成一段；跨过缓冲边界时断开
-        for z in 0..NB {
-            let mut x = 0;
-            while x < NB {
-                if !stale(x, z) {
-                    x += 1;
+        // 新露出来的区块显存里是别处的旧数据，必须马上换掉
+        let fresh = |b: usize| {
+            let had = |v: usize, d: i32| (0..NB as i32).contains(&(v as i32 + d));
+            moved && !(had(b % NB, old.0) && had(b / NB, old.1))
+        };
+        // 换了世界或走得太远，留不下多少，整片一次写完最快
+        let whole = all || moved && (0..NB * NB).filter(|b| fresh(*b)).count() > NB * NB / 2;
+        if whole {
+            self.late.fill(true);
+        }
+        let jump = jump || whole;
+        let mut bulk = (vec![], vec![], vec![]);
+        if whole {
+            bulk = (vec![Vec4::ZERO; N * N * 2], vec![Vec4::ZERO; N * N], vec![0u32; N * N]);
+        }
+        let (mut line, mut zone) = ([Vec4::ZERO; CELLS * 3], [0u32; CELLS]);
+        let mut left = self.late.iter().filter(|l| **l).count().div_ceil(6).max(8);
+        let from = self.cursor;
+        for k in 0..NB * NB {
+            let b = (from + k) % (NB * NB);
+            if !self.late[b] {
+                continue;
+            }
+            if !(jump || fresh(b) || near(b)) {
+                if left == 0 {
                     continue;
                 }
-                let from = x;
-                while x < NB && stale(x, z) && (x == from || slot(x * B, z * B) > slot(from * B, z * B)) {
-                    self.blocks[z * NB + x] = span_of(z * NB + x);
-                    x += 1;
-                }
-                for row in z * B..(z + 1) * B {
-                    let (a, b) = (row * N + from * B, row * N + x * B);
-                    let (mut fd, mut ld) = (Vec::with_capacity((b - a) * 2), Vec::with_capacity(b - a));
-                    for i in a..b {
-                        let (q, l) = cell(i);
-                        fd.extend(q);
-                        ld.push(l);
-                    }
-                    let to = slot(from * B, row) as u64;
-                    self.queue.write_buffer(&self.field, to * 32, bytemuck::cast_slice(&fd));
-                    self.queue.write_buffer(&self.liquid, to * 16, bytemuck::cast_slice(&ld));
-                    if moved {
-                        self.queue.write_buffer(&self.zone, to * 4, bytemuck::cast_slice(&f.zone[a..b]));
-                    }
+                left -= 1;
+                self.cursor = b + 1;
+            }
+            self.late[b] = false;
+            let (x0, z0) = (b % NB * B, b / NB * B);
+            for k in 0..CELLS {
+                let (q, l) = cell((z0 + k / B) * N + x0 + k % B);
+                (line[k * 2], line[k * 2 + 1], line[CELLS * 2 + k]) = (q[0], q[1], l);
+                zone[k] = f.zone[(z0 + k / B) * N + x0 + k % B];
+            }
+            let to = slot(b);
+            let had = &mut self.sent[to * CELLS * 3..][..CELLS * 3];
+            let (a, c) = (had[..CELLS * 2] != line[..CELLS * 2], had[CELLS * 2..] != line[CELLS * 2..]);
+            if a || c {
+                had.copy_from_slice(&line);
+                if !moved {
+                    self.blocks[b] = span_of(b);
                 }
             }
+            if whole {
+                bulk.0[to * CELLS * 2..][..CELLS * 2].copy_from_slice(&line[..CELLS * 2]);
+                bulk.1[to * CELLS..][..CELLS].copy_from_slice(&line[CELLS * 2..]);
+                bulk.2[to * CELLS..][..CELLS].copy_from_slice(&zone);
+                continue;
+            }
+            let at = (to * CELLS) as u64;
+            if a {
+                self.queue.write_buffer(&self.field, at * 32, bytemuck::cast_slice(&line[..CELLS * 2]));
+            }
+            if c {
+                self.queue.write_buffer(&self.liquid, at * 16, bytemuck::cast_slice(&line[CELLS * 2..]));
+            }
+            if moved {
+                self.queue.write_buffer(&self.zone, at * 4, bytemuck::cast_slice(&zone));
+            }
+        }
+        if whole {
+            self.queue.write_buffer(&self.field, 0, bytemuck::cast_slice(&bulk.0));
+            self.queue.write_buffer(&self.liquid, 0, bytemuck::cast_slice(&bulk.1));
+            self.queue.write_buffer(&self.zone, 0, bytemuck::cast_slice(&bulk.2));
         }
     }
     pub(super) fn pick_land(&self, sim: &Sim, f: &Frame) -> Land {

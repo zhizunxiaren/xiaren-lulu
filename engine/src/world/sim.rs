@@ -625,19 +625,19 @@ impl Sim {
     pub fn step(&mut self) {
         self.time += DT as f64;
         self.ticks += 1;
-        self.follow();
+        time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
         time("·物理", || self.phys.step());
-        self.calm();
-        self.tear();
+        time("·静下来", || self.calm());
+        time("·断裂", || self.tear());
         // 刚摆好的世界先让物体落稳，不算撞击
         if self.ticks > 40 {
             self.impacts();
         }
         if self.ticks % 4 == 0 {
             time("·化学", || self.chemistry(DT * 4.0));
-            self.sync_ice();
+            time("·冰", || self.sync_ice());
             self.weather(DT * 4.0);
         }
         self.explode_pending();

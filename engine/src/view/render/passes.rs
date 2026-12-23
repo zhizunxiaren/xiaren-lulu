@@ -80,7 +80,8 @@ impl Renderer {
         if let Some(c) = clock {
             c.copy(&mut enc, names.len());
         }
-        self.queue.submit([enc.finish()]);
+        let done = enc.finish();
+        self.queue.submit(if self.dry { None } else { Some(done) });
         if let Some(c) = self.clock.as_mut().filter(|_| timed) {
             c.sent(names);
         }

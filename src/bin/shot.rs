@@ -370,6 +370,54 @@ fn main() {
                 r.shot(&g.sim, &v, &l, &fx, w, h);
                 println!("显卡 {}\n处理器 {}", if r.timed() { r.gpu.report() } else { "不支持计时".into() }, cpu.report());
             }
+            // 按每秒 144 帧玩 n 秒，只量处理器：pace 秒 键…（w a s d run jump lmb look）。look 是一直转镜头
+            "pace" => {
+                let k = |s: &str| v[2..].contains(&s);
+                let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
+                let i = Input { fwd: ax("w", "s"), side: ax("d", "a"), run: k("run"), jump: k("jump"), lmb: k("lmb"), look: vec2(k("look") as i32 as f32 * 0.01, 0.0), ..idle.clone() };
+                let t = r.dev.create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: shot_format(),
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                }).create_view(&Default::default());
+                (r.dry, r.every) = (true, 0);
+                let mut all = vec![];
+                let mut cpu = Meter::default();
+                meter::take();
+                for _ in 0..(n(1) * 144.0) as usize {
+                    let t0 = std::time::Instant::now();
+                    meter::time("更新", || g.update(&i, 1.0 / 144.0));
+                    let (view, l, fx) = meter::time("布景", || g.render(&mut r));
+                    let mut u = std::mem::replace(&mut r.ui, engine::view::render::Ui::empty());
+                    meter::time("界面", || g.ui(&mut u, &i));
+                    r.ui = u;
+                    meter::time("画", || r.draw(&g.sim, &view, &l, &fx, &t, w, h));
+                    let ms = t0.elapsed().as_secs_f32() * 1000.0;
+                    let s = meter::take();
+                    cpu.frame(&s);
+                    all.push((ms, s, g.sim.ticks));
+                    let _ = r.dev.poll(wgpu::PollType::Poll);
+                }
+                (r.dry, r.every) = (false, 8);
+                let mut ms: Vec<f32> = all.iter().map(|x| x.0).collect();
+                ms.sort_by(f32::total_cmp);
+                let at = |k: f32| ms[((ms.len() as f32 * k) as usize).min(ms.len() - 1)];
+                let over = |k: f32| ms.iter().filter(|x| **x > k).count();
+                println!("每帧处理器：中位 {:.2}　90% {:.2}　99% {:.2}　最长 {:.1}　超过 3.5 毫秒 {}　超过 6.9 毫秒 {}　共 {} 帧，走到 {:?}", at(0.5), at(0.9), at(0.99), at(1.0), over(3.5), over(6.9), ms.len(), g.me.pos);
+                println!("{}", cpu.report());
+                all.sort_by(|a, b| b.0.total_cmp(&a.0));
+                for (ms, s, t) in all.iter().take(6) {
+                    let mut s = s.clone();
+                    s.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    println!("  最慢 {ms:.1} 第 {t} 步：{}", s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
+                }
+            }
             // 只放爆炸的画面，不炸坏东西
             "boom" => {
                 let p = vec3(n(1), g.sim.ground(n(1), -n(2)) + 0.4, -n(2));
