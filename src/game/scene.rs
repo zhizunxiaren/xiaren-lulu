@@ -528,6 +528,7 @@ impl Game {
         // 镜头被挤到贴身时不画身体，免得糊住画面
         r.extra = if self.cine().is_some() || self.cam.third && self.cam.boom > 0.75 || !self.cam.third { self.me.body.clone() } else { vec![] };
         r.extra.extend_from_slice(&self.scene.crowd);
+        r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);
         self.beams(&mut fx);

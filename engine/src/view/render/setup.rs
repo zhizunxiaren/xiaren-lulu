@@ -381,6 +381,7 @@ impl Renderer {
             turn: 0,
             dry: false,
             extra: vec![],
+            reveal: None,
             globals,
             globals_ui,
             tex_l,

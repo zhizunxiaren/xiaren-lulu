@@ -24,8 +24,14 @@ const SIDE: f32 = 0.55;
 pub const REST: f32 = -0.20;
 /// 自动跟随最快每秒转多少弧度（约 30 度）
 const TURN: f32 = 0.52;
-/// 墙突然挡住时，每秒最多收近多少米
-const PULL: f32 = 36.0;
+/// 被挡住时每秒最多收近多少米；60 赫兹下一帧 0.2 米，看着是滑过去的
+const PULL: f32 = 12.0;
+/// 提前多久看人要去的地方，好在挡住之前就开始收
+const AHEAD: [f32; 4] = [0.1, 0.2, 0.35, 0.5];
+/// 背贴着墙、身后不到这么多米时，镜头不再往里挤，留在墙后隔着墙看
+const TIGHT: f32 = 1.4;
+/// 隔着墙看时离人多远
+const APART: f32 = 3.4;
 
 /// 从 a 往 b 靠，每秒靠近的快慢是 rate；一帧分成几帧算，结果一样
 fn ease(a: f32, b: f32, rate: f32, dt: f32) -> f32 {
@@ -68,6 +74,10 @@ pub struct Camera {
     /// 上一帧人在哪，和镜头落在后面多少
     last: Vec3,
     lag: Vec2,
+    /// 镜头是不是留在墙后
+    apart: bool,
+    /// 还要把镜头和人之间的墙藏多少秒；大于 0 时不画它们
+    cut: f32,
     /// 开场绕着主角看一圈，走到几成；到 1 就结束
     intro: f32,
     /// 开场时画面用的位置和方向。准星和玩法仍按平时的镜头算
@@ -93,6 +103,8 @@ impl Camera {
             drift: 0.0,
             last: Vec3::ZERO,
             lag: Vec2::ZERO,
+            apart: false,
+            cut: 0.0,
             intro: 1.0,
             shot: None,
         }
@@ -164,20 +176,26 @@ impl Camera {
         let far = self.dist * (1.0 + 0.30 * down - 0.45 * up);
         let want = far + (NEAR.min(self.dist) * (1.0 - 0.25 * up) - far) * self.near;
         let (hard, soft) = Camera::room(sim, o, d, r, want);
-        let to = hard.min(soft);
+        let to = hard.min(soft).min(self.coming(me, sim, o, d, want));
+        // 身后几乎没地方：隔着墙看，墙不画出来，总看得见人。只有地面挡得住
+        let land = Camera::land(sim, o, -d, want + 0.2) - 0.2;
+        self.apart = self.near < 0.5 && !talk && land > TIGHT + 0.6 && to < if self.apart { TIGHT + 0.8 } else { TIGHT };
+        let (to, hard) = if self.apart { (land.min(want).min(APART), land) } else { (to, hard) };
         if snap {
             self.boom = to;
         } else if to < self.boom {
             self.open = 0.0;
             // 看着快被挡住时先慢慢收，真挡住了就赶紧收，都不在一帧里跳过去
             let slow = ease(self.boom, to, if self.near > 0.5 { 7.0 } else { 9.0 }, dt);
-            self.boom = slow.min(hard.max(self.boom - PULL * dt));
+            self.boom = slow.min(hard).max(self.boom - PULL * dt);
         } else {
             self.open += dt;
             if self.open > 0.25 {
                 self.boom = ease(self.boom, to, 3.5, dt);
             }
         }
+        let wall = Camera::room(sim, o, d, r, self.boom).0 < self.boom - 0.05;
+        self.cut = if wall { 0.2 } else { self.cut - dt };
         self.at = o - d * self.boom;
         self.at.y = self.at.y.max(sim.field.ground(self.at.x, self.at.z) + 0.25);
         self.shot = (self.intro < 1.0).then(|| {
@@ -192,6 +210,41 @@ impl Camera {
             eye.y = eye.y.max(sim.field.ground(eye.x, eye.z) + 0.15);
             (eye, v)
         });
+    }
+    /// 照现在的速度走下去，接下来半秒里身后会剩多少地方；还来得及慢慢收的不算
+    fn coming(&self, me: &Player, sim: &Sim, o: Vec3, d: Vec3, want: f32) -> f32 {
+        let v = vec3(me.vel.x, if me.grounded { 0.0 } else { me.vel.y }, me.vel.z);
+        let speed = v.length();
+        if speed < 1.0 || me.pace < speed * 0.4 {
+            return want;
+        }
+        // 从头顶出发走两小段：撞上墙角就贴着墙滑过去，和人一样
+        let mut p = vec3(me.pos.x, o.y, me.pos.z);
+        let (mut v, mut most, mut was) = (v, want, 0.0);
+        for t in AHEAD {
+            let step = v * (t - was);
+            was = t;
+            let l = step.length();
+            if l < 1e-3 {
+                break;
+            }
+            match sim.ray(p, step / l, l + 0.3) {
+                Some((k, at, n)) if !k.is_some_and(|k| !sim.is_fixed(k) || sim.lib().get(sim.parts[k].mat).soft) => {
+                    let go = (at.distance(p) - 0.3).max(0.0);
+                    p += step / l * go;
+                    let left = (l - go).max(0.0) / v.length();
+                    v -= n * v.dot(n).min(0.0);
+                    v.y = v.y.min(0.0);
+                    p += v * left;
+                }
+                _ => p += step,
+            }
+            // 沿着坡走时高度跟着地面变
+            let y = if me.grounded { p.y + sim.field.ground(p.x, p.z) - sim.field.ground(me.pos.x, me.pos.z) } else { p.y };
+            let l = (Camera::clear(sim, vec3(p.x, y, p.z), -d, want + 0.2) - 0.2).max(0.3);
+            most = most.min(l + PULL * 0.7 * t);
+        }
+        most
     }
     /// 身后有多少地方：前一个数是墙和地面，不能穿过去；后一个数是最好收到哪里，
     /// 包括树干、大片树叶，以及再转一点或再走几步就会碰到的墙
@@ -216,6 +269,25 @@ impl Camera {
             }
         }
         (hard, soft)
+    }
+    /// 镜头和人之间有墙，画面里要藏起来
+    pub fn cuts(&self) -> bool {
+        self.third && self.cut > 0.0
+    }
+    /// 只算地面，离挡住还有多远
+    fn land(sim: &Sim, o: Vec3, d: Vec3, max: f32) -> f32 {
+        let mut s = 0.0;
+        for _ in 0..12 {
+            match sim.ray(o + d * s, d, max - s) {
+                None => return max,
+                Some((None, at, _)) => return at.distance(o),
+                Some((_, at, _)) => s = at.distance(o) + 0.05,
+            }
+            if s >= max {
+                return max;
+            }
+        }
+        max
     }
     /// 镜头能否穿过去：叶子和能踢开的小东西不挡镜头
     fn clear(sim: &Sim, o: Vec3, d: Vec3, max: f32) -> f32 {

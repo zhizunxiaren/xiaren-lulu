@@ -154,6 +154,8 @@ pub struct Renderer {
     target: Option<Target>,
     pub ui: Ui,
     pub extra: Vec<Extra>,
+    /// 这个人要看得见：镜头和人之间的部件只留影子，不画出来
+    pub reveal: Option<Vec3>,
     pub scale: f32,
     /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
     pub tier: Option<u8>,

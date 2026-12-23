@@ -34,6 +34,8 @@ impl Renderer {
             let pose = sim.seen(i);
             let r = p.size.length() * p.scale + 0.1;
             let (show, cast) = (f.shows(pose.translation, r), f.casts(pose.translation, r));
+            let half = p.size * p.scale;
+            let show = show && !self.reveal.is_some_and(|p| f.hides(pose.translation, pose.rotation, half, p));
             let wide = f.broad(pose.translation, r);
             if !show && !cast && !wide {
                 continue;

@@ -123,6 +123,19 @@ impl Frame {
     pub fn sees(&self, p: Vec3, r: f32) -> bool {
         self.planes.iter().all(|n| n.dot(p - self.eye) > -r) && self.fwd.dot(p - self.eye) > -r
     }
+    /// 这个部件在镜头和 who 之间，会挡住 who。half 是半边长
+    pub fn hides(&self, at: Vec3, turn: Quat, half: Vec3, who: Vec3) -> bool {
+        let (d, v) = (who - self.eye, at - self.eye);
+        let k = v.dot(d) / d.length_squared().max(0.01);
+        if k < 1.0 && (v - d * k.max(0.0)).length() < half.length() + 1.0 {
+            return true;
+        }
+        // 长板子的中心可能在人的另一边：看视线穿不穿过它，四周放宽半个身位
+        let inv = turn.inverse();
+        let (o, l, h) = (inv * -v, inv * d * 0.97 + Vec3::splat(1e-5), half + Vec3::splat(0.5));
+        let (a, b) = ((-h - o) / l, (h - o) / l);
+        a.min(b).max_element().max(0.0) <= a.max(b).min_element().min(1.0)
+    }
     /// 太远太小、在画面里不到一个像素的不画
     pub fn shows(&self, p: Vec3, r: f32) -> bool {
         r > p.distance(self.eye) * 0.0011 && self.sees(p, r)
