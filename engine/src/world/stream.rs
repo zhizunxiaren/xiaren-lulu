@@ -6,13 +6,14 @@
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
 mod blaze;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rapier3d::parry::utils::Array2;
 use rapier3d::prelude::*;
 
 use crate::base::math::*;
+use crate::base::table::*;
 use crate::content::geom::Shape as Geo;
 use crate::content::lang::{Built, Placement, Prim};
 use crate::world::field::*;
@@ -55,7 +56,7 @@ struct Form {
     far: Vec<Ghost>,
 }
 /// 动过的摆放、收起来的物体、变过的地表
-pub(crate) type Snapshot = (HashSet<u64>, Vec<(Tid, Nap)>, Vec<(Tid, f64, Patch)>);
+pub(crate) type Snapshot = (Set<u64>, Vec<(Tid, Nap)>, Vec<(Tid, f64, Patch)>);
 pub struct Stream {
     /// 每个新建的世界都不同，画面据此决定要不要全部重画
     pub uid: u32,
@@ -65,31 +66,31 @@ pub struct Stream {
 
     forms: Vec<(String, Vec<Form>)>,
     placed: Vec<(u64, Placement)>,
-    plan: HashMap<Tid, Vec<usize>>,
+    plan: Map<Tid, Vec<usize>>,
     centre: Option<Tid>,
-    live: HashSet<Tid>,
-    green: HashSet<Tid>,
+    live: Set<Tid>,
+    green: Set<Tid>,
     /// 等着放出来的区块；true 表示草木
     queue: Vec<(Tid, bool)>,
     /// 摆放编号对应现在的哪个物体
-    src: HashMap<u64, usize>,
+    src: Map<u64, usize>,
     /// 动过的摆放，不再照原样重摆
-    pub(crate) gone: HashSet<u64>,
-    pub(crate) asleep: HashMap<Tid, Vec<Nap>>,
-    pub(crate) patches: HashMap<Tid, Patch>,
+    pub(crate) gone: Set<u64>,
+    pub(crate) asleep: Map<Tid, Vec<Nap>>,
+    pub(crate) patches: Map<Tid, Patch>,
     /// 变过的地表是什么时候离开的
-    since: HashMap<Tid, f64>,
+    since: Map<Tid, f64>,
     /// 没加载的地方正在烧的草
     blazes: BTreeMap<Tid, blaze::Blaze>,
     /// 换地方时路上花掉、还没算进去的时间（秒）
     late: f32,
-    grounds: HashMap<Tid, ColliderHandle>,
-    pub(crate) dug: HashSet<Tid>,
-    ice: HashMap<Tid, Vec<ColliderHandle>>,
-    iced: HashSet<u32>,
-    thaw: HashSet<Tid>,
+    grounds: Map<Tid, ColliderHandle>,
+    pub(crate) dug: Set<Tid>,
+    ice: Map<Tid, Vec<ColliderHandle>>,
+    iced: Set<u32>,
+    thaw: Set<Tid>,
     /// 每个区块的画面版本，变了就要重画远处的样子
-    pub rev: HashMap<Tid, u32>,
+    pub rev: Map<Tid, u32>,
     pub revs: u32,
     /// 地表变过、需要更新远景的区块
     pub faded: Vec<Tid>,
@@ -97,7 +98,7 @@ pub struct Stream {
 fn plant_id(c: Tid, k: usize) -> u64 {
     1 << 63 | ((c.0 + 4096) as u64) << 32 | ((c.1 + 4096) as u64) << 8 | k as u64
 }
-fn place_id(p: &Placement, used: &mut HashSet<u64>) -> u64 {
+fn place_id(p: &Placement, used: &mut Set<u64>) -> u64 {
     let b = p.asset.bytes().chain(p.pos[0].to_le_bytes()).chain(p.pos[1].to_le_bytes()).chain(p.z.to_le_bytes());
     let mut h = b.fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) >> 1;
     while !used.insert(h) {
@@ -119,24 +120,24 @@ impl Stream {
 
             forms: vec![],
             placed: vec![],
-            plan: HashMap::new(),
+            plan: Map::default(),
             centre: None,
-            live: HashSet::new(),
-            green: HashSet::new(),
+            live: Set::default(),
+            green: Set::default(),
             queue: vec![],
-            src: HashMap::new(),
-            gone: HashSet::new(),
-            asleep: HashMap::new(),
-            patches: HashMap::new(),
-            since: HashMap::new(),
+            src: Map::default(),
+            gone: Set::default(),
+            asleep: Map::default(),
+            patches: Map::default(),
+            since: Map::default(),
             blazes: BTreeMap::new(),
             late: 0.0,
-            grounds: HashMap::new(),
-            dug: HashSet::new(),
-            ice: HashMap::new(),
-            iced: HashSet::new(),
-            thaw: HashSet::new(),
-            rev: HashMap::new(),
+            grounds: Map::default(),
+            dug: Set::default(),
+            ice: Map::default(),
+            iced: Set::default(),
+            thaw: Set::default(),
+            rev: Map::default(),
             revs: 0,
             faded: vec![],
         }
@@ -203,7 +204,7 @@ impl Sim {
     /// 把内容里的场景排进各个区块，并准备好会自然生长的植物
     pub(crate) fn furnish(&mut self, name: &str) {
         let pg = self.pg.clone();
-        let mut used = HashSet::new();
+        let mut used = Set::default();
         for p in pg.scene(name).unwrap_or_default() {
             let c = tile_of(p.pos[0], p.pos[1]);
             self.stream.plan.entry(c).or_default().push(self.stream.placed.len());
@@ -455,7 +456,7 @@ impl Sim {
     /// 地形被挖过、炸过之后更新碰撞体
     fn resurface(&mut self) {
         let dug = std::mem::take(&mut self.stream.dug);
-        let mut all = HashSet::new();
+        let mut all = Set::default();
         for t in dug {
             // 边上的点和左边、上边的邻居共用
             all.extend([t, (t.0 - 1, t.1), (t.0, t.1 - 1), (t.0 - 1, t.1 - 1)]);
@@ -673,7 +674,7 @@ impl Sim {
     fn sweep(&mut self) {
         let mut off: Vec<(u64, usize, Tid)> = self.stream.src.iter().map(|(id, e)| (*id, *e, self.home(*id))).collect();
         off.sort_unstable();
-        let mut fresh = HashSet::new();
+        let mut fresh = Set::default();
         for (id, e, t) in off {
             let near = if id >> 63 == 1 { self.stream.green.contains(&t) } else { self.stream.live.contains(&t) };
             let same = self.pristine(e);
@@ -694,7 +695,7 @@ impl Sim {
         }
         // 剩下的按现在的位置决定去留
         let held = self.held;
-        let away: HashSet<RigidBodyHandle> = self
+        let away: Set<RigidBodyHandle> = self
             .body_parts()
             .filter(|(h, ps)| Some(**h) != held && !ps.is_empty() && !ps.iter().any(|i| fresh.contains(&self.parts[*i].ent)))
             .filter(|(h, _)| self.phys.bodies.get(**h).is_some_and(|b| !self.stream.live.contains(&tile_of(b.translation().x, b.translation().z))))
@@ -739,10 +740,10 @@ impl Sim {
         Some(Ghost { pos: at.translation, rot: at.rotation, size: size * p.scale, kind, taper, color: p.color.unwrap_or(m.color), look: m.look as u32, char: p.char, soft: m.soft })
     }
     /// 用铰链连着的刚体算一组，按所在区块分好
-    fn bundles(&self, set: &HashSet<RigidBodyHandle>) -> Vec<(Tid, Vec<usize>)> {
+    fn bundles(&self, set: &Set<RigidBodyHandle>) -> Vec<(Tid, Vec<usize>)> {
         let mut left: Vec<RigidBodyHandle> = set.iter().copied().collect();
         left.sort_by_key(|h| h.into_raw_parts());
-        let mut seen = HashSet::new();
+        let mut seen = Set::default();
         let mut out = vec![];
         for h in left {
             if !seen.insert(h) {
@@ -771,7 +772,7 @@ impl Sim {
     /// 存档用：现在的世界里所有动过的东西，不影响正在运行的世界
     pub(crate) fn snapshot(&mut self) -> Snapshot {
         let mut gone = self.stream.gone.clone();
-        let mut fresh = HashSet::new();
+        let mut fresh = Set::default();
         for (id, e) in &self.stream.src {
             if self.pristine(*e) {
                 fresh.insert(*e);
@@ -785,7 +786,7 @@ impl Sim {
         for t in self.stream.blazes.keys().copied().collect::<Vec<_>>() {
             self.embers(t);
         }
-        let mut patches: HashMap<Tid, Patch> = self.stream.patches.clone();
+        let mut patches: Map<Tid, Patch> = self.stream.patches.clone();
         for t in self.field.tiles() {
             let p = self.field.patch(&self.stream.terrain, t);
             if p.is_empty() {
@@ -801,7 +802,7 @@ impl Sim {
         naps.sort_by(|a, b| a.0.cmp(&b.0));
         (gone, naps, patches)
     }
-    pub(crate) fn restore(&mut self, gone: HashSet<u64>, naps: Vec<(Tid, Nap)>, patches: Vec<(Tid, f64, Patch)>) {
+    pub(crate) fn restore(&mut self, gone: Set<u64>, naps: Vec<(Tid, Nap)>, patches: Vec<(Tid, f64, Patch)>) {
         self.stream.gone = gone;
         for (t, nap) in naps {
             self.stream.asleep.entry(t).or_default().push(nap);

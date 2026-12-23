@@ -404,14 +404,19 @@ fn ice_melts_and_wet_dries_while_away() {
 /// 离开期间下过大雨：露天的火被浇灭，没烧完的留着
 #[test]
 fn rain_puts_out_fires_while_away() {
-    let mut s = lit_crates();
-    s.arrive(AWAY);
-    s.set_sky(engine::world::weather::Sky::Storm, true);
-    s.run(100.0);
-    s.arrive(HERE);
     let old = left(&island(HERE), "wood", HERE, 8.0).0;
-    let l = left(&s, "wood", HERE, 8.0);
-    assert!(l.0 - old > 150.0, "雨没起作用，只剩 {}", l.0 - old);
+    let after = |sky| {
+        let mut s = lit_crates();
+        s.arrive(AWAY);
+        s.set_sky(sky, true);
+        s.run(100.0);
+        s.arrive(HERE);
+        left(&s, "wood", HERE, 8.0).0 - old
+    };
+    let (rain, dry) = (after(engine::world::weather::Sky::Storm), after(engine::world::weather::Sky::Clear));
+    eprintln!("剩下的木头：下雨 {rain:.0}，没下雨 {dry:.0} kg");
+    assert!(rain > 150.0, "雨没起作用，只剩 {rain}");
+    assert!(rain > dry + 40.0, "下不下雨一个样：{rain} 和 {dry}");
 }
 /// 走开时草地还在烧：火在看不见的地方接着蔓延，最后自己熄灭，烧过的地方是黑的
 #[test]
