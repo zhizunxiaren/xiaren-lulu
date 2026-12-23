@@ -21,6 +21,11 @@ land island {
 place camp "南滩" { at = [0, -60]; r = 5; }
 place fire_camp "营火" { at = [4, -61]; r = 1.4; }
 place south "断桥南岸" { at = [0, -47]; r = 3; }
+place planks "木板堆" { at = [-2.9, -49.5]; r = 2; }
+place gap "桥的缺口" { at = [0, -37]; r = 2; }
+place bank_n "断桥北岸" { at = [0, -28]; r = 4; }
+place acid "酸液坛" { at = [-29, 8.6]; r = 1; }
+place bars "铁栅" { at = [-36.4, 12.2]; r = 2; }
 place village "灰湾村" { at = [0, -2]; r = 7; }
 place fire_square "广场火堆" { at = [3, 3]; r = 2.8; }
 place square "广场" { at = [-1, 2]; r = 4; }
@@ -48,7 +53,7 @@ scene island {
   at([4, -61]) fire_ring(wet = 1);
   at([-5, -63], rot = 25) hay();
   at([6.6, -57.5], rot = 15) crate();
-  at([-2.6, -66], rot = 75) boat();
+  at([-4.6, -67.2], rot = 60) boat();
   at([7.6, -64]) empty_barrel();
   at([-6.5, -58], rot = 10) tent();
 

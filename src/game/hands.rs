@@ -10,6 +10,19 @@ use super::camera::Aim;
 use super::player::Held;
 use super::{Game, Input};
 
+/// 端着东西时，东西表面和身体中轴之间留多少：身体半径加一点空
+const GAP: f32 = 0.42;
+
+impl Held {
+    /// 最近能收到哪（沿准星方向的距离）
+    fn near(&self) -> f32 {
+        match self.bulk {
+            Some(b) => (GAP + b.x - 0.25).max(0.3),
+            None if self.long.is_some() => 0.6,
+            None => 1.1,
+        }
+    }
+}
 impl Game {
     /// 手里的东西烧没了、碎了或进了锅，就当作已经松手
     pub(super) fn check_held(&mut self) {
@@ -19,6 +32,7 @@ impl Game {
         }
     }
     pub(super) fn carry(&mut self) {
+        self.fit_hand();
         let Some(h) = &self.me.held else { return };
         let i = h.part;
         if !self.sim.parts[i].alive || self.sim.is_fixed(i) {
@@ -28,12 +42,22 @@ impl Game {
         let m = self.sim.body_mass(i);
         let at = self.sim.pose(i).transform_point(h.local);
         let mut to = self.cam.origin(&self.me) + self.me.dir() * h.dist;
-        if self.cam.third {
+        let mut low = 0.3f32;
+        if let Some(b) = h.bulk {
+            // 收在手边时正对身体、整个低于准星；推出去以后慢慢对上准星
+            let k = (1.0 - (h.dist - h.near()) / 1.2).clamp(0.0, 1.0);
+            let (f, r) = (vec3(-self.me.yaw.sin(), 0.0, -self.me.yaw.cos()), self.me.right());
+            to -= r * ((to - self.me.pos).dot(r) * 0.7 * k);
+            to.y -= 0.22f32.max((b.y + 0.10) * k);
+            // 低头抬头都不穿进身体
+            to += f * (GAP + b.x - (to - self.me.pos).dot(f)).max(0.0);
+            low = low.max((b.y + 0.05) * k);
+        } else if self.cam.third {
             // 稍低于准星，不挡视线
             to.y -= 0.22;
         }
         // 低头时也不往地里按
-        to.y = to.y.max(self.sim.field.ground(to.x, to.z) + 0.3);
+        to.y = to.y.max(self.sim.field.ground(to.x, to.z) + low);
         let d = to - at;
         // 被门框、树枝挂住了：手边有空位就直接拿过来
         let stuck = if d.length() > 1.2 { h.stuck + DT } else { 0.0 };
@@ -108,7 +132,7 @@ impl Game {
             0 => {
                 if i.wheel != 0.0 {
                     if let Some(h) = &mut self.me.held {
-                        h.dist = (h.dist + i.wheel * 0.25).clamp(1.1, 4.0);
+                        h.dist = (h.dist + i.wheel * 0.3).clamp(h.near(), 4.0);
                     }
                 }
                 if let Some(h) = &self.me.held {
@@ -267,10 +291,43 @@ impl Game {
             local = -l * (half - 0.35).max(0.0);
             (l, t)
         });
-        let dist = if long.is_some() { 1.5 } else { dist.clamp(1.3, 3.0) };
-        self.me.held = Some(Held { part: p, local, dist, long, stuck: 0.0 });
+        // 搬得动的端在手边，拖不动的保持原来的距离
+        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, stuck: 0.0 };
+        if held.long.is_none() && self.sim.body_mass(p) < 100.0 {
+            let (mid, half) = self.extent(p);
+            held.local = self.sim.pose(p).inverse_transform_point(mid);
+            held.bulk = Some(self.thick(half));
+        }
+        if held.bulk.is_some() {
+            held.dist = held.near();
+        } else if held.long.is_some() {
+            // 长条要伸得出去才能搭桥、接线
+            held.dist = 1.5;
+        }
+        self.me.held = Some(held);
         self.me.tool = 0;
         self.audio.play(Voice { freq: 320.0, noise: 0.9, decay: 0.03, gain: 0.2, pan: 0.0 });
+    }
+    /// 从身体这边看过去，物体的半厚和半高
+    fn thick(&self, half: Vec3) -> Vec2 {
+        vec2(self.me.yaw.sin().abs() * half.x + self.me.yaw.cos().abs() * half.z, half.y)
+    }
+    /// 转身或物体翻了面，厚薄会变，跟着调整距离
+    fn fit_hand(&mut self) {
+        let Some(h) = self.me.held.as_ref().filter(|h| h.bulk.is_some() && self.sim.parts[h.part].alive) else { return };
+        let b = self.thick(self.extent(h.part).1);
+        if let Some(h) = &mut self.me.held {
+            let old = h.near();
+            h.bulk = Some(b);
+            h.dist = (h.dist + h.near() - old).min(4.0);
+        }
+    }
+    /// 整个物体此刻的中心和半边长
+    fn extent(&self, i: usize) -> (Vec3, Vec3) {
+        let phys = &self.sim.phys;
+        let all = phys.bodies[self.sim.parts[i].body].colliders().iter().map(|c| phys.colliders[*c].compute_aabb());
+        let (a, b) = all.fold((Vec3::MAX, Vec3::MIN), |s, b| (s.0.min(b.mins), s.1.max(b.maxs)));
+        if a.x > b.x { (self.sim.pos(i), Vec3::splat(0.2)) } else { ((a + b) / 2.0, (b - a) / 2.0) }
     }
     /// 单独一根的长条：长轴、薄轴和半长
     fn long_axis(&self, i: usize) -> Option<(Vec3, Vec3, f32)> {
@@ -310,7 +367,7 @@ impl Game {
         }
         let at = self.cam.origin(&self.me) + self.me.dir() * 0.9;
         let id = self.sim.spawn_loose(m, kg, at, Vec3::ZERO, t);
-        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 1.1, long: None, stuck: 0.0 });
+        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), stuck: 0.0 });
         self.sim.held = Some(self.sim.parts[id].body);
         self.me.tool = 0;
         self.say(format!("取出{} {:.1} kg", pg.lib.get(m).title, kg));

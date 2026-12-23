@@ -47,7 +47,11 @@ pub struct Story {
     supply: f32,
 }
 
-fn call(s: &str) -> (&str, Vec<&str>) {
+/// give 指令里各件工具的名字
+pub const NAMES: [&str; 7] = ["hand", "hammer", "fire", "water", "cold", "zap", "place"];
+
+/// 把“名字(参数, 参数)”拆开
+pub(crate) fn call(s: &str) -> (&str, Vec<&str>) {
     let Some((f, rest)) = s.trim().split_once('(') else { return (s.trim(), vec![]) };
     (f.trim(), rest.trim_end_matches(')').split(',').map(|x| x.trim()).collect())
 }
@@ -239,8 +243,7 @@ impl Story {
                     }
                 }
                 "give" => {
-                    let names = ["hand", "hammer", "fire", "water", "cold", "zap", "place"];
-                    if let Some(i) = names.iter().position(|x| Some(x) == v.get(1)) {
+                    if let Some(i) = NAMES.iter().position(|x| Some(x) == v.get(1)) {
                         if !self.tools[i] {
                             self.tools[i] = true;
                             let t = ["", "", "火", "水", "寒气", "电", ""][i];

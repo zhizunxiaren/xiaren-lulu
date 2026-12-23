@@ -29,6 +29,9 @@ impl Game {
             self.dialogue(u);
             return self.over(u, input);
         }
+        if self.cam.shot.is_some() {
+            return self.over(u, input);
+        }
         // 准星
         if !self.menu {
             u.rect(w / 2.0 - 3.0, h / 2.0 - 3.0, 6.0, 6.0, 3.0, [0.0, 0.0, 0.0, 0.45]);
@@ -64,9 +67,12 @@ impl Game {
             let c = if self.me.breath < 0.25 { [0.90, 0.34, 0.22, 1.0] } else { [0.62, 0.82, 0.42, 1.0] };
             u.rect(w / 2.0 - bw / 2.0, y, bw * self.me.breath.max(0.0), 6.0, 3.0, c);
         }
-        // 开场只给一行提示，不挡人物
-        if self.time < 25.0 && !self.help && !self.menu {
+        if !story && self.time < 25.0 && !self.help && !self.menu {
             self.shadow_text(u, y0 - 66.0, 18.0, gold, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
+        }
+        // 现在该做什么：放在画面上方，不挡人物
+        if story && !self.help && !self.menu && !self.guide().is_empty() {
+            self.shadow_text(u, 26.0, 21.0, gold, self.guide());
         }
         if story {
             self.journal(u);
@@ -85,6 +91,11 @@ impl Game {
                     Some(p) => self.sim.describe(p),
                     None => self.ground_info(a.at),
                 };
+                // 够得着又搬得动的东西，说明怎么拿
+                let hand = |p: usize| self.me.tool == 0 && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
+                if let (Some(_), Some(n), None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing()) {
+                    self.shadow_text(u, h * 0.62, 17.0, ink, &format!("左键　拿起{}", n.split('　').next().unwrap_or(n)));
+                }
                 let mut lines = vec![];
                 for l in &v {
                     lines.extend(wrap(u, l, 15.0, 300.0));
@@ -277,13 +288,18 @@ impl Game {
                 u.label(p.x - tw / 2.0, p.y - 24.0, 15.0, [0.98, 0.96, 0.90, 0.95], &n.title);
             }
         }
+        if self.cam.shot.is_some() {
+            return;
+        }
         let main = self.story.main_quest(&self.sim).map(|q| q.0);
         let side = pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0 && self.story.stage(q) == Stage::Active);
         for (q, c) in main.into_iter().map(|q| (q, gold)).chain(side.map(|q| (q, [0.62, 0.82, 0.95, 1.0]))) {
             let Some(at) = self.story.target(&self.sim, &self.people, q) else { continue };
             let d = vec2(at.x - self.me.pos.x, at.z - self.me.pos.z).length();
-            // 近处的人头顶已经有感叹号
-            if d < 5.0 || d < 45.0 && self.story.stage(q) == Stage::Open {
+            // 人头顶已经有感叹号，看得见就不再重复；转到身后时还要指
+            let seen = self.project(u, at).is_some_and(|p| p.x > 0.0 && p.x < u.w() && p.y > 0.0 && p.y < u.h());
+            let open = self.story.stage(q) == Stage::Open;
+            if d < 5.0 && (seen || !open) || d < 45.0 && open && seen {
                 continue;
             }
             let (w, h) = (u.w(), u.h());
