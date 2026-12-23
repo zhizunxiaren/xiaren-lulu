@@ -323,7 +323,7 @@ fn surface(o: VO) -> Skin {
       h = (a * 0.030 + b * 0.007 + f * 0.0016 * near) - crack * 0.008 - (1.0 - course) * 0.012;
       c *= 1.0 + 0.38 * smoothstep(0.045, 0.0, edge) * (0.3 + b);
       let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y);
-      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85);
+      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * smoothstep(0.16, 0.34, max(o.sz.x, o.sz.z)));
       s.rough = 0.90;
     }
     case 3u: {
