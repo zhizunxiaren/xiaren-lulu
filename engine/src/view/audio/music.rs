@@ -184,7 +184,7 @@ const CALM: Score = Score {
     ],
     rest: (45.0, 80.0),
     fade: (4.0, 3.5),
-    gain: 1.0,
+    gain: 0.68,
 };
 const NIGHT: Score = Score {
     bpm: 60.0,
@@ -207,7 +207,7 @@ const NIGHT: Score = Score {
     ],
     rest: (50.0, 95.0),
     fade: (5.0, 3.5),
-    gain: 0.95,
+    gain: 0.72,
 };
 const DANGER: Score = Score {
     bpm: 132.0,
@@ -231,7 +231,7 @@ const DANGER: Score = Score {
     ],
     rest: (0.0, 0.0),
     fade: (0.25, 2.6),
-    gain: 0.95,
+    gain: 0.80,
 };
 /// 结局用的是平静探索的旋律，从一架八音盒慢慢长成整个乐队，最后升一个调
 const ENDING: Score = Score {
@@ -251,7 +251,7 @@ const ENDING: Score = Score {
     ],
     rest: (14.0, 20.0),
     fade: (1.2, 4.0),
-    gain: 1.05,
+    gain: 0.90,
 };
 /// 分解和弦的几种走法，一小节八个，数字是第几个声部，9 是不弹
 const ROLLS: [[usize; 8]; 5] = [[0, 2, 3, 1, 2, 3, 1, 2], [0, 1, 2, 3, 9, 2, 1, 2], [0, 9, 2, 1, 3, 9, 2, 9], [3, 2, 1, 0, 9, 1, 2, 3], [0, 2, 9, 3, 1, 9, 2, 3]];
@@ -542,7 +542,7 @@ impl Music {
             }
         }
         for t in &mut self.sting {
-            let s = t.next(rng, dt);
+            let s = t.next(rng, dt) * 0.75;
             let p = spread(t.pan);
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
             wet += s * 0.3;

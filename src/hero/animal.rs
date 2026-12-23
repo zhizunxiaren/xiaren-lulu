@@ -96,8 +96,10 @@ impl Hero {
         b.studs(h(0.0, 0.140, 0.040), hq, (2, 2), vec2(0.090, 0.075), 0.030, wool);
         for s in [-1.0f32, 1.0] {
             b.block(h(s * 0.135, 0.030, 0.035), hq * Quat::from_rotation_z(-s * 0.35), vec3(0.055, 0.014, 0.034), face);
-            b.drum(h(s * 0.052, 0.022, -0.107), hq * Quat::from_rotation_x(TAU / 4.0), 0.025, 0.006, [0.95; 3], 1.0);
-            b.drum(h(s * 0.050, 0.020, -0.112), hq * Quat::from_rotation_x(TAU / 4.0), 0.014, 0.006, INK, 1.0);
+            // 脸是黑的，眼睛要有一圈白
+            let t = hq * Quat::from_rotation_z(-s * TAU / 4.0);
+            b.drum(h(s * 0.088, 0.026, -0.062), t, 0.027, 0.006, [0.95; 3], 1.0);
+            b.drum(h(s * 0.092, 0.024, -0.068), t, 0.016, 0.006, INK, 1.0);
         }
         b.out
     }

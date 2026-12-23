@@ -374,6 +374,12 @@ fn main() {
                     go(&mut g, &idle, 0.1);
                 }
             }
+            // 在面前敲一下：hit 材料 能量（焦），听各种材料的声音
+            "hit" => {
+                let mat = g.sim.lib().find(v[1]).expect("没有这种材料");
+                let p = g.me.eye() + g.me.dir() * 1.5;
+                g.sim.fx.push(Fx::Hit { p, mat, e: n(2) });
+            }
             "splash" => {
                 let y = g.sim.field.level(n(1), -n(2)).map_or(0.0, |l| l.0);
                 g.sim.fx.push(Fx::Splash { p: vec3(n(1), y, -n(2)), v: n(3) });
