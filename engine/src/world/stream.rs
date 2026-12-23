@@ -278,6 +278,7 @@ impl Sim {
                     soft: m.soft,
                 }
             })
+            .chain(b.softs.iter().filter(|s| s.step > 0.0).map(|s| crate::world::soft::far_sheet(s, root, lib)))
             .collect()
     }
     /// 一个区块里只画不算的东西。far 时用最简单的样子
@@ -633,7 +634,11 @@ impl Sim {
         let mut ids = vec![];
         for c in &list {
             for n in self.stream.asleep.remove(c).unwrap_or_default() {
+                let first = self.soft_id;
                 let made = store::thaw(self, n.blob);
+                for id in first..self.soft_id {
+                    self.soft_lapse(id, (self.time - n.at) as f32);
+                }
                 if n.fall > 0 {
                     self.fall_on(made.clone(), n.fall - 1);
                 }
@@ -697,10 +702,27 @@ impl Sim {
         // 刚摆出来时会轻轻落稳，这一下不算磕碰
         self.ents[e].born = self.ticks;
     }
+    /// 带绳子的东西摆好后要垂一会儿才稳：头几秒里记的样子跟着它走
+    pub(crate) fn sag(&mut self, e: usize) {
+        let x = &self.ents[e];
+        if x.src.is_none() || self.ticks > x.born + 240 {
+            return;
+        }
+        for k in 0..x.was.len().min(x.parts.len()) {
+            let at = self.pos(self.ents[e].parts[k]);
+            let was = &mut self.ents[e].was[k].0;
+            if at.distance(*was) < 0.5 {
+                *was = at;
+            }
+        }
+    }
     /// 和刚摆好时一样，没有必要记住
     fn pristine(&self, e: usize) -> bool {
         let x = &self.ents[e];
+        // 吊着的东西被风吹着晃，不算动过
+        let slack = if self.softs.iter().any(|s| s.ent == Some(e)) { 0.25 } else { 0.06 };
         x.src.is_some()
+            && self.untouched_softs(e)
             && x.parts.iter().zip(&x.was).all(|(i, (at, bonds))| {
                 let p = &self.parts[*i];
                 p.alive
@@ -712,7 +734,7 @@ impl Sim {
                     && (p.mass - p.mass0).abs() < p.mass0 * 0.01
                     && p.mix.as_ref().is_none_or(|m| m.items.len() <= 1 && (m.mass().max(0.001) - p.mass0).abs() < 0.5)
                     && p.power <= 0.0
-                    && self.pos(*i).distance(*at) < 0.06
+                    && self.pos(*i).distance(*at) < slack
             })
     }
     fn home(&self, id: u64) -> Tid {
@@ -733,6 +755,7 @@ impl Sim {
                 let mut hs: Vec<RigidBodyHandle> = self.ents[e].parts.iter().map(|i| self.parts[*i].body).collect();
                 hs.dedup();
                 self.vanish(&hs);
+                self.softs.retain(|s| s.ent != Some(e));
                 self.stream.src.remove(&id);
                 self.ents[e].src = None;
                 self.stream.mark(t);
@@ -742,6 +765,18 @@ impl Sim {
                 self.stream.src.remove(&id);
                 self.stream.gone.insert(id);
                 self.ents[e].src = None;
+            }
+        }
+        // 没拴着部件的绳和布自己一份
+        for id in self.loose_softs(&fresh) {
+            let k = self.softs.iter().position(|s| s.id == id).unwrap();
+            let p = self.softs[k].pts[0];
+            let t = tile_of(p.x, p.z);
+            if !self.stream.live.contains(&t) && !self.stream.bare {
+                let nap = self.nap(&[], Some(k));
+                self.softs.remove(k);
+                self.stream.asleep.entry(t).or_default().push(nap);
+                self.stream.mark(t);
             }
         }
         // 剩下的按现在的位置决定去留
@@ -756,7 +791,7 @@ impl Sim {
             return;
         }
         for (t, ids) in self.bundles(&away) {
-            let nap = self.nap(&ids);
+            let nap = self.nap(&ids, None);
             let mut hs: Vec<RigidBodyHandle> = ids.iter().map(|i| self.parts[*i].body).collect();
             hs.sort_by_key(|h| h.into_raw_parts());
             hs.dedup();
@@ -771,11 +806,13 @@ impl Sim {
             self.stream.mark(t);
         }
     }
-    fn nap(&mut self, ids: &[usize]) -> Nap {
-        let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).collect();
+    fn nap(&mut self, ids: &[usize], loose: Option<usize>) -> Nap {
+        let softs: Vec<usize> = self.softs_on(ids).into_iter().chain(loose).collect();
+        let sheets = softs.iter().filter_map(|k| self.softs[*k].ghost(self.lib()));
+        let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).chain(sheets).collect();
         let hot = ids.iter().any(|i| self.parts[*i].burning);
         let fall = self.fallen(ids).map_or(0, |n| n + 1);
-        Nap { blob: store::freeze(self, ids), ghosts, at: self.time, hot, fall }
+        Nap { blob: store::freeze(self, ids, loose), ghosts, at: self.time, hot, fall }
     }
     fn ghost(&self, i: usize) -> Option<Ghost> {
         let (p, at) = (&self.parts[i], self.pose(i));
@@ -811,6 +848,12 @@ impl Sim {
                         }
                     }
                 }
+                for s in &self.softs {
+                    let on: Vec<RigidBodyHandle> = s.pins.iter().filter_map(|p| p.part).map(|i| self.parts[i].body).collect();
+                    if on.contains(&q[k]) {
+                        q.extend(on.into_iter().filter(|h| Some(*h) != self.held && seen.insert(*h)));
+                    }
+                }
                 k += 1;
             }
             let at = self.phys.bodies[h].translation();
@@ -834,7 +877,12 @@ impl Sim {
             }
         }
         let set = self.body_parts().filter(|(_, ps)| !ps.is_empty() && !ps.iter().any(|i| fresh.contains(&self.parts[*i].ent))).map(|x| *x.0).collect();
-        let mut naps: Vec<_> = self.bundles(&set).into_iter().map(|(t, ids)| (t, self.nap(&ids))).collect();
+        let mut naps: Vec<_> = self.bundles(&set).into_iter().map(|(t, ids)| (t, self.nap(&ids, None))).collect();
+        for id in self.loose_softs(&fresh) {
+            let k = self.softs.iter().position(|s| s.id == id).unwrap();
+            let p = self.softs[k].pts[0];
+            naps.push((tile_of(p.x, p.z), self.nap(&[], Some(k))));
+        }
         naps.extend(self.stream.asleep.iter().flat_map(|(t, v)| v.iter().map(|n| (*t, n.clone()))));
         for t in self.stream.blazes.keys().copied().collect::<Vec<_>>() {
             self.embers(t);

@@ -20,6 +20,8 @@ use crate::base::table::*;
 use crate::content::matter::*;
 
 pub const DT: f32 = 1.0 / 60.0;
+/// 物理引擎把一步分成几小步
+pub(crate) const SUBSTEPS: usize = 4;
 /// 碰撞体编号达到这个值就不是部件（地形、冰面、人物）
 pub const NOT_PART: u128 = 1 << 100;
 /// 游戏自己的活动角色用 AGENT + 序号做碰撞体编号，被撞时会记进 bumps
@@ -209,6 +211,11 @@ pub struct Sim {
     /// 失去支撑、正在倒的结构：有哪些部件，从哪一步开始倒
     falling: Vec<(Vec<usize>, u64)>,
     pub(crate) aura: crate::world::touch::Aura,
+    /// 绳子和布，见 soft.rs
+    pub(crate) softs: Vec<crate::world::soft::Soft>,
+    pub(crate) soft_id: usize,
+    /// 系在地上的绳子拉着的刚体
+    pub(crate) ground_peg: Option<RigidBodyHandle>,
 }
 
 pub fn groups(m: u32, f: u32) -> InteractionGroups {
@@ -232,7 +239,7 @@ impl Sim {
         phys.integration_parameters.dt = DT;
         // 合并接触面会让斜坡上的碎块一直轻轻摇，睡不着
         phys.integration_parameters.contact_clustering = false;
-        phys.integration_parameters.num_solver_iterations = 4;
+        phys.integration_parameters.num_solver_iterations = SUBSTEPS;
         let mut s = Sim {
             sky: crate::world::weather::Weather::new(sea),
             nav: crate::world::nav::Nav::new(),
@@ -272,6 +279,9 @@ impl Sim {
             blast: false,
             falling: vec![],
             aura: Default::default(),
+            softs: vec![],
+            soft_id: 1,
+            ground_peg: None,
         };
         s.recentre((0, 0));
         s.fence();
@@ -450,6 +460,7 @@ impl Sim {
             });
         }
         self.ents[ent].parts = ids.concat();
+        self.spawn_softs(ent, b, root);
         self.rebuild();
         ent
     }
@@ -501,6 +512,7 @@ impl Sim {
             }
             self.phys.remove_body(*h);
         }
+        self.softs.retain(|s| s.pins.iter().all(|p| p.part.is_none_or(|i| self.parts[i].alive)));
         self.joints.retain(|j| self.parts[j.a].alive && self.parts[j.b].alive);
     }
     /// （重新）生成碰撞体
@@ -653,6 +665,7 @@ impl Sim {
         let few = self.phys.active_bodies().take(CROWD).count() < CROWD;
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
         time("·物理", || self.phys.step());
+        time("·绳布", || self.sway());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());
         // 刚摆好的世界先让物体落稳，不算撞击

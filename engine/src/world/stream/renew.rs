@@ -76,6 +76,11 @@ fn rebase(p: &mut Patch, a: &Tile, b: &Tile, water: Option<usize>) {
         }
     }
 }
+/// 旱地上这一处升了多少
+fn rise(ta: &Terrain, tb: &Terrain, p: Vec3) -> f32 {
+    let (a, b) = (ta.at(p.x, p.z), tb.at(p.x, p.z));
+    if a.water <= 0.0 && a.h > 0.0 { b.h - a.h } else { 0.0 }
+}
 fn same_forms(a: &(String, Vec<Form>), b: &(String, Vec<Form>)) -> bool {
     a.0 == b.0 && a.1.len() == b.1.len() && a.1.iter().zip(&b.1).all(|(a, b)| a.built.alike(&b.built))
 }
@@ -226,6 +231,7 @@ impl Sim {
                 b.set_translation(to, true);
             }
         }
+        self.ride_softs(0, |p| if bent.contains(&tile_of(p.x, p.z)) { rise(ta, tb, p) } else { 0.0 });
         self.resurface();
         self.freeze_over();
         if self.field.bound != tb.bound() {
@@ -244,22 +250,26 @@ impl Sim {
         for (t, naps) in list {
             let bent = differs(&ta.tile(*t), &tb.tile(*t));
             for n in naps.iter_mut().filter(|_| recast || bent) {
+                let first = far.soft_id;
                 let ids = store::thaw(far, std::mem::take(&mut n.blob));
                 far.retune(&ids, old);
                 let mut hs: Vec<RigidBodyHandle> = ids.iter().map(|i| far.parts[*i].body).collect();
                 hs.sort_by_key(|h| h.into_raw_parts());
                 hs.dedup();
                 for h in hs.iter().filter(|_| bent) {
-                    let p = far.phys.bodies[*h].center_of_mass();
-                    let (a, b) = (ta.at(p.x, p.z), tb.at(p.x, p.z));
-                    if a.water <= 0.0 && a.h > 0.0 {
-                        let to = far.phys.bodies[*h].translation() + Vec3::Y * (b.h - a.h);
-                        far.phys.bodies[*h].set_translation(to, false);
-                    }
+                    let up = rise(ta, tb, far.phys.bodies[*h].center_of_mass());
+                    let to = far.phys.bodies[*h].translation() + Vec3::Y * up;
+                    far.phys.bodies[*h].set_translation(to, false);
                 }
-                n.ghosts = ids.iter().filter_map(|i| far.ghost(*i)).collect();
-                n.blob = store::freeze(far, &ids);
+                if bent {
+                    far.ride_softs(first, |p| rise(ta, tb, p));
+                }
+                // 没拴着部件的绳和布是单独收着的
+                let loose = far.softs.iter().position(|s| s.id >= first).filter(|_| ids.is_empty());
+                let new = far.nap(&ids, loose);
+                (n.ghosts, n.blob) = (new.ghosts, new.blob);
                 far.vanish(&hs);
+                far.softs.retain(|s| s.id < first);
             }
         }
     }
@@ -372,6 +382,8 @@ impl Sim {
         hs.sort_by_key(|h| h.into_raw_parts());
         hs.dedup();
         self.vanish(&hs);
+        // 只搭在地上的绳和布没有拴着部件，不会跟着走
+        self.softs.retain(|s| !s.ent.is_some_and(|e| list.contains(&e)));
         for (a, b) in room {
             self.wake_box(a - Vec3::splat(0.1), b + Vec3::splat(0.1));
             // 碰撞查询要等下一步才跟上，那之前探到的都不算

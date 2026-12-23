@@ -286,6 +286,7 @@ impl Sim {
         let r = 2.2 * k;
         self.fx.push(Fx::Boom { p: at, r });
         self.event("boom");
+        self.soft_blast(at, r);
         let list = self.near(at - Vec3::splat(r), at + Vec3::splat(r));
         let force = |s: &Sim, i: usize| {
             let d = (s.pos(i) - at).length();

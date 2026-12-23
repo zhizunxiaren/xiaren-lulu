@@ -408,3 +408,66 @@ fn only_what_changed() {
         assert!(d.g.said("改了 1 件"));
     }
 }
+
+/// 带绳子和布的东西：摆上、改样子、挪走都不留下多余的绳布；玩家拴过绳子的算动过
+#[test]
+fn ropes_and_cloth() {
+    use engine::world::soft::Knot;
+    let mut d = Desk::new("soft", false);
+    d.put(6.0, -12.0);
+    let had = (d.g.sim.strands().len(), d.g.sim.sheets().len());
+    let count = |d: &Desk| (d.g.sim.strands().len() - had.0, d.g.sim.sheets().len() - had.1);
+    let flag = |v: f32| {
+        format!(
+            "asset t_flag \"旗\" () {{\n  wood() anchor() translate([-0.05, -0.05, 0]) cube([0.1, 0.1, 3]);\n  cloth() translate([0, 0, 2]) drape(u = [0, 0, 0.9], v = [{v:.1}, 0, 0], r = 0.001);\n  rope() cord(from = [0, 0, 2.9], to = [0, 2, 0.02]);\n}}\n"
+        )
+    };
+    let place = "at([8, -13], rot = 20) crate();";
+    d.edit("assets.lulu", "asset crate", &(flag(1.4) + "asset crate"));
+    d.wait();
+    assert_eq!(count(&d), (0, 0));
+    d.edit("island.lulu", place, &format!("{place} at([5, -9]) t_flag();"));
+    d.wait();
+    d.play(2.0);
+    assert_eq!(count(&d), (1, 1), "旗没有摆出来");
+    d.edit("assets.lulu", &flag(1.4), &flag(1.0));
+    d.wait();
+    d.play(1.0);
+    assert_eq!(count(&d), (1, 1), "改了样子，旧的绳布没有收走");
+    d.edit("island.lulu", "at([5, -9]) t_flag();", "");
+    d.wait();
+    d.play(1.0);
+    assert_eq!(count(&d), (0, 0), "拿掉以后还留着绳布");
+    // 把绳子系在箱子上再从内容里挪它：箱子和绳子都留着
+    let i = d.part("crate", 8.0, -13.0);
+    let p = d.g.sim.pos(i);
+    let g = p + vec3(1.5, 0.0, 0.0);
+    let g = vec3(g.x, d.g.sim.ground(g.x, g.z), g.z);
+    d.g.sim.tie(Knot { part: Some(i), at: p }, Knot { part: None, at: g }, 2.5).expect("系不住");
+    d.play(0.5);
+    d.edit("island.lulu", place, "at([5, -10], rot = 20) crate();");
+    d.wait();
+    d.play(0.5);
+    assert_eq!((count(&d).0, d.find("crate", 8.0, -13.0, 0.6).len(), d.find("crate", 5.0, -10.0, 0.4).len()), (1, 1, 0));
+}
+/// 地面抬高了，系在地上的绳子跟着抬，不会把东西往下拽
+#[test]
+fn ropes_ride_the_ground() {
+    use engine::world::soft::Knot;
+    let mut d = Desk::new("ropeland", false);
+    d.put(6.0, -12.0);
+    let i = d.part("crate", 8.0, -13.0);
+    let p = d.g.sim.pos(i);
+    let g = vec3(p.x + 1.5, d.g.sim.ground(p.x + 1.5, p.z), p.z);
+    let id = d.g.sim.tie(Knot { part: Some(i), at: p }, Knot { part: None, at: g }, 2.0).expect("系不住");
+    d.play(0.5);
+    let up = d.g.sim.ground(6.0, 12.0) + 2.0;
+    d.edit("island.lulu", "scene island", &format!("land island {{ brush = [[\"flat\", 6, -12, 30, {up}]]; }}\nscene island"));
+    d.wait();
+    d.play(1.0);
+    let s = d.g.sim.strands().into_iter().find(|s| s.id == id).expect("绳子没了");
+    let over = |p: &Vec3| p.y - d.g.sim.ground(p.x, p.z);
+    assert!(s.pts.iter().all(|p| over(p) > -0.1), "绳子埋在地里");
+    assert!(over(s.pts.last().unwrap()).abs() < 0.1 || over(&s.pts[0]).abs() < 0.1, "地上那头没有跟着抬");
+    assert!(d.g.sim.pos(i).y > p.y + 1.0, "箱子没有跟着抬");
+}

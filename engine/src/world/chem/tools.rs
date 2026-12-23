@@ -7,6 +7,7 @@ impl Sim {
     /// 火：向命中处输入热量，最高 1300 ℃
     pub fn tool_fire(&mut self, at: Vec3, dt: f32) {
         let r = 0.45;
+        self.soft_fire(at, dt);
         for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
             if self.parts[i].t < 1300.0 {
                 let a = self.parts[i].area.min(0.8);
@@ -45,6 +46,7 @@ impl Sim {
         }
     }
     pub fn tool_water(&mut self, at: Vec3, dir: Vec3, dt: f32) {
+        self.soft_water(at, dir, dt);
         let pg = self.pg.clone();
         let Some(w) = pg.lib.find("water") else { return };
         let mut kg = 14.0 * dt;
@@ -90,6 +92,7 @@ impl Sim {
         }
     }
     pub fn tool_cold(&mut self, at: Vec3, dt: f32) {
+        self.soft_cold(at, dt);
         let pg = self.pg.clone();
         let r = 0.6;
         for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
@@ -116,6 +119,7 @@ impl Sim {
     pub fn tool_zap(&mut self, from: Vec3, at: Vec3, hit: Option<usize>) {
         self.fx.push(Fx::Spark { a: from, b: at });
         self.jolt(from, at, 30.0);
+        self.soft_spark(at);
         if let Some(i) = hit {
             self.heat_part(i, 500.0 * self.parts[i].area.min(1.0));
             self.ignite_part(i);

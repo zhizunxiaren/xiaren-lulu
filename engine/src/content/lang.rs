@@ -494,8 +494,31 @@ pub struct JointSpec {
     pub child: usize,
     pub at: Vec3,
 }
+/// 一根绳子，或者一块布
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoftSpec {
+    pub at: Vec3,
+    /// 布的两条边；绳子只用 v，从头到尾
+    pub u: Vec3,
+    pub v: Vec3,
+    /// 布的网眼（米）；0 是绳子
+    pub step: f32,
+    /// 绳子的半径，布的半个厚度
+    pub r: f32,
+    /// 绳子实际多长
+    pub len: f32,
+    /// 中间经过的部件也系住
+    pub hold: bool,
+    /// 贴地的边钉在地上
+    pub peg: bool,
+    pub mat: MatId,
+    pub color: Option<[f32; 3]>,
+    pub temp: Option<f32>,
+    pub wet: f32,
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Built {
+    pub softs: Vec<SoftSpec>,
     pub parts: Vec<PartSpec>,
     pub joints: Vec<JointSpec>,
     pub warnings: Vec<String>,
@@ -1045,6 +1068,38 @@ impl Eval<'_> {
                 };
                 return self.emit(Prim::Cyl, vec3(a, h / 2.0, a), b / a, &c, line);
             }
+            // 绳子和布：碰到部件的地方自己系上，见 world/soft.rs
+            "cord" | "drape" => {
+                let cord = name == "cord";
+                let v = if cord { a!("from", "to", "r", "len", "hold") } else { a!("u", "v", "step", "peg", "r") };
+                let Some(mat) = c.mat else {
+                    return self.err(line, format!("{name} 没有材料，例如写成 {}() {name}(...)", if cord { "rope" } else { "cloth" }));
+                };
+                let (Some(a), Some(b)) = (v[0].as_ref().and_then(|v| v.vec3()), v[1].as_ref().and_then(|v| v.vec3())) else {
+                    return self.err(line, if cord { "cord 需要 from 和 to，都是 [x,y,z]" } else { "drape 需要 u 和 v 两条边，都是 [x,y,z]" });
+                };
+                let step = num(&v[2], 0.2);
+                if cord && a.distance(b) < 0.02 || !cord && (a.length() < 0.05 || b.length() < 0.05 || step < 0.05) {
+                    return self.err(line, format!("{name} 太短了"));
+                }
+                let whole = |k: Vec3| conv(c.m * k);
+                let (at, u, v2) = if cord { (c.p + c.m * a, Vec3::ZERO, whole(b - a)) } else { (c.p, whole(a), whole(b)) };
+                self.out.softs.push(SoftSpec {
+                    at: conv(at),
+                    u,
+                    v: v2,
+                    step: if cord { 0.0 } else { step },
+                    r: if cord { num(&v[2], 0.015) } else { num(&v[4], 0.002) },
+                    len: if cord { num(&v[3], 0.0) } else { 0.0 },
+                    hold: cord && truth(&v[4]),
+                    peg: !cord && truth(&v[3]),
+                    mat,
+                    color: c.color,
+                    temp: c.temp,
+                    wet: c.wet,
+                });
+                return Ok(());
+            }
             // 由木板围成的筒，记录内腔供 inside() 使用
             "tube" | "pot" => {
                 let v = a!("h", "r", "wall", "staves", "lid");
@@ -1264,7 +1319,9 @@ fn check(mut b: Built, lib: &Matter) -> Built {
     for i in 0..n {
         let r = find(&mut root, i);
         let alone = (0..n).all(|j| j == i || find(&mut root, j) != r);
-        if alone && n > 1 && boxes[i].0.y > 0.05 && !b.parts[i].anchor && b.parts[i].group == 0 && seen.insert(r) {
+        // 用绳子吊着的不算悬空
+        let hung = b.softs.iter().any(|s| [s.at, s.at + s.v].iter().any(|p| (boxes[i].0 - *p).max(*p - boxes[i].1).max_element() < 0.08) || s.hold);
+        if alone && !hung && n > 1 && boxes[i].0.y > 0.05 && !b.parts[i].anchor && b.parts[i].group == 0 && seen.insert(r) {
             let p = &b.parts[i];
             b.warnings.push(format!("第 {} 行：{}部件悬空，没有接触其他部件", p.line, lib.get(p.mat).title));
         }
