@@ -36,14 +36,14 @@ const TORSO: Vec3 = vec3(0.185, 0.225, 0.112);
 const HEAD: (f32, f32) = (0.150, 0.142);
 /// 头连同头发帽子一起放大多少：大头才像玩具
 const BIG: f32 = 1.14;
-const INK: [f32; 3] = [0.07, 0.05, 0.06];
+pub(super) const INK: [f32; 3] = [0.07, 0.05, 0.06];
 const CREAM: [f32; 3] = [0.88, 0.82, 0.68];
 
-fn tone(c: [f32; 3], k: f32, up: f32) -> [f32; 3] {
+pub(super) fn tone(c: [f32; 3], k: f32, up: f32) -> [f32; 3] {
     c.map(|x| (x * k + up).min(0.95))
 }
 /// y 朝着 dir，x 尽量朝着 side 的朝向
-fn frame(dir: Vec3, side: Vec3) -> Quat {
+pub(super) fn frame(dir: Vec3, side: Vec3) -> Quat {
     let y = dir.normalize_or(Vec3::Y);
     let x = (side - y * side.dot(y)).normalize_or(y.any_orthonormal_vector());
     Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()

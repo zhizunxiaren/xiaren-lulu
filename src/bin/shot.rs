@@ -6,6 +6,7 @@
 //! 角度是绕世界竖轴的方位：人朝 face 0 时，90 是右侧面，0 是背后，180 是正面。
 //! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`eye` 固定机位，`bench 帧数` 量画一帧的耗时。
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
+//! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
 //! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|night|danger|ending|quiet` 换音乐，`stop` 存盘
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
@@ -200,6 +201,36 @@ fn main() {
                     g.me.body = h.build(&act, |_, _| y, false);
                     f.frame(g, &mut r);
                 }
+                f.save();
+            }
+            "zoo" => {
+                let g = &mut g;
+                let dist = if v.len() > 3 { n(3) } else { 3.6 };
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist, tick: 0, tiles: vec![] };
+                let feet = g.me.pos - Vec3::Y * 0.87;
+                let yaw = g.me.yaw;
+                let mut h = hero::Hero::new();
+                for (k, alert) in [(0.0f32, true), (0.0, false), (0.8, true)] {
+                    for _ in 0..if alert { 40 } else { 240 } {
+                        h.pace(vec3(0.0, 0.0, -k), 1.0 / 60.0);
+                    }
+                    g.me.body = h.sheep(feet, yaw, alert);
+                    f.frame(g, &mut r);
+                }
+                for i in 0..g.wild.kinds.len() {
+                    let k = &g.wild.kinds[i];
+                    // 大的站远点拍，小的凑近
+                    f.dist = dist * (0.35 + 0.65 * k.size * (k.legs + k.neck * 0.6 + 0.35) / 1.2);
+                    g.me.pos.y = feet.y + k.size * (k.legs + 0.10);
+                    let s = hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
+                    for (phase, speed, head) in [(0.0, 0.0, 1.0), (0.2, 1.0, 0.1), (0.55, 6.5, 0.7)] {
+                        let mut out = vec![];
+                        hero::beast(&s, feet, yaw, phase, speed, head, 0.0, false, &mut out);
+                        g.me.body = out;
+                        f.frame(g, &mut r);
+                    }
+                }
+                g.me.pos = feet + Vec3::Y * 0.87;
                 f.save();
             }
             // 站到某个人面前看着他：meet 名字 [离多远]

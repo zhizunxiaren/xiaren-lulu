@@ -235,3 +235,40 @@ fn everyone_has_a_face() {
     println!("{} 个人，零件最多 {most} 个", seen.len());
     assert!(seen.len() >= 12 && most < 140);
 }
+/// 每种动物拼出来都是积木：脚踩在地上，最高最低都对得上个头，每种长得不一样
+#[test]
+fn animals_are_bricks() {
+    let g = lab();
+    let feet = vec3(3.0, 1.0, 2.0);
+    let mut seen: Vec<(String, usize)> = vec![];
+    for k in &g.wild.kinds {
+        let s = lulu::hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
+        let make = |phase, speed, head, far| {
+            let mut out = vec![];
+            lulu::hero::beast(&s, feet, 0.7, phase, speed, head, 0.0, far, &mut out);
+            out
+        };
+        // 零件最低的一点：方块按八个角算，圆柱按外接方块算
+        let low = |v: &[Extra]| {
+            let y = |e: &Extra| {
+                let m = Mat3::from_quat(e.rot);
+                e.pos.y - m.x_axis.y.abs() * e.size.x - m.y_axis.y.abs() * e.size.y - m.z_axis.y.abs() * e.size.z
+            };
+            v.iter().map(y).fold(f32::MAX, f32::min) - feet.y
+        };
+        let near = make(0.0, 0.0, 1.0, false);
+        let sole = low(&near);
+        println!("{} 零件 {}，远处 {}，脚底离地 {sole:.3}", k.name, near.len(), make(0.0, 0.0, 1.0, true).len());
+        assert!(near.iter().all(|e| e.look == 11 && e.kind < 2 && e.pos.is_finite() && e.rot.is_finite()), "{} 有不是积木的零件", k.name);
+        assert!(sole.abs() < 0.03, "{} 的脚没踩在地上 {sole}", k.name);
+        assert!(near.len() <= 64 && make(0.0, 0.0, 1.0, true).len() * 2 < near.len(), "{} 零件太多", k.name);
+        for i in 0..12 {
+            for (speed, head) in [(1.0, 0.0), (7.0, 0.7)] {
+                let l = low(&make(i as f32 / 12.0, speed, head, false));
+                assert!(l > -0.09, "{} 动起来陷进地里 {l}", k.name);
+            }
+        }
+        seen.push((k.name.clone(), near.len()));
+    }
+    assert!(seen.len() >= 7);
+}

@@ -2,8 +2,10 @@
 use engine::base::math::*;
 use engine::view::render::Extra;
 
+pub mod animal;
 pub mod brick;
 pub mod gait;
+pub use animal::{beast, Shape};
 use brick::{CHEST, HIP, LEG, PLASTIC, SHOULDER};
 use gait::{Gait, Move};
 
@@ -691,116 +693,6 @@ impl Hero {
         ease(&mut self.speed, vel.length(), 8.0, dt);
         self.phase += self.speed * dt * 0.9;
     }
-    pub fn sheep(&self, feet: Vec3, yaw: f32, alert: bool) -> Vec<Extra> {
-        let mut b = Body { out: vec![] };
-        let q = Quat::from_rotation_y(yaw);
-        let w = |x: f32, y: f32, z: f32| feet + q * vec3(x, y, z);
-        let (wool, face) = ([0.86, 0.83, 0.74], [0.20, 0.17, 0.15]);
-        let go = (self.speed / 0.8).min(1.0);
-        let ph = self.phase * TAU;
-        let bob = (ph * 2.0).cos() * 0.012 * go;
-        for (k, (x, z)) in [(-0.14, -0.24), (0.14, -0.24), (-0.14, 0.24), (0.14, 0.24)].into_iter().enumerate() {
-            let p = ph + if k == 0 || k == 3 { 0.0 } else { TAU / 2.0 };
-            let foot = w(x, 0.03 + p.cos().max(0.0) * 0.07 * go, z + p.sin() * 0.13 * go);
-            b.limb(w(x, 0.40, z), foot, 0.045, 0.034, face, 0);
-        }
-        b.put(2, w(0.0, 0.56 + bob, 0.02), q, vec3(0.29, 0.27, 0.42), wool, 8, 3.0);
-        b.put(2, w(0.0, 0.64 + bob, -0.26), q, vec3(0.20, 0.20, 0.20), wool, 8, 3.0);
-        b.put(2, w(0.0, 0.56 + bob, 0.44), q, vec3(0.07, 0.08, 0.07), wool, 8, 3.0);
-        // 平时低头吃草，警觉时抬头
-        let graze = if alert || go > 0.3 { 0.0 } else { (self.time * 0.35 + yaw).sin().max(0.0).sqrt() };
-        let hy = 0.74 - 0.46 * graze + bob;
-        let hz = -0.50 - 0.05 * graze;
-        let hq = q * Quat::from_rotation_x(-0.45 - 0.65 * graze);
-        b.limb(w(0.0, 0.64 + bob, -0.32), w(0.0, hy, hz + 0.05), 0.10, 0.075, wool, 8);
-        b.put(2, w(0.0, hy, hz - 0.03), hq, vec3(0.075, 0.085, 0.135), face, 0, 3.0);
-        b.put(2, w(0.0, hy + 0.07, hz + 0.05), hq, vec3(0.085, 0.06, 0.08), wool, 8, 3.0);
-        for s in [-1.0f32, 1.0] {
-            b.put(2, w(s * 0.105, hy + 0.03, hz + 0.05), q * Quat::from_rotation_z(s * 0.5), vec3(0.055, 0.020, 0.030), face, 0, 3.0);
-            b.put(2, w(s * 0.060, hy + 0.025, hz - 0.06), hq, vec3(0.012, 0.016, 0.014), [0.85, 0.75, 0.45], 0, 3.0);
-        }
-        b.out
-    }
-}
-/// 野兽的长相
-pub struct Shape {
-    pub coat: [f32; 3],
-    pub pale: [f32; 3],
-    pub size: f32,
-    pub legs: f32,
-    pub neck: f32,
-    pub horn: bool,
-    pub ear: f32,
-    pub tail: f32,
-}
-/// 四条腿的野兽。head 为 1 时抬头，0 时低头贴地；far 时省掉细节
-#[allow(clippy::too_many_arguments)]
-pub fn beast(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32, tilt: f32, far: bool, out: &mut Vec<Extra>) {
-    let mut b = Body { out: std::mem::take(out) };
-    let q = Quat::from_rotation_y(yaw);
-    let z = k.size;
-    let w = |x: f32, y: f32, d: f32| feet + q * (vec3(x, y + d * -tilt, d) * z);
-    let go = (speed / 1.2).min(1.0);
-    let run = ((speed - 2.5) / 3.0).clamp(0.0, 1.0);
-    let ph = phase * TAU;
-    let bob = (ph * if run > 0.5 { 1.0 } else { 2.0 }).sin() * (0.012 + 0.05 * run) * go;
-    let back = k.legs + 0.16 + bob;
-    let dark = k.coat.map(|c| c * 0.6);
-    for (n, (x, d)) in [(-0.12, -0.30), (0.12, -0.30), (-0.12, 0.32), (0.12, 0.32)].into_iter().enumerate() {
-        // 走是对角步，跑起来前后腿各成一对
-        let walk = if n == 0 || n == 3 { 0.0 } else { TAU / 2.0 };
-        let gallop = if n < 2 { 0.3 * n as f32 } else { TAU / 2.0 + 0.3 * n as f32 };
-        let p = ph + walk + (gallop - walk) * run;
-        let foot = w(x, 0.03 + p.cos().max(0.0) * (0.10 + 0.14 * run) * go, d + p.sin() * (0.15 + 0.22 * run) * go);
-        let top = w(x, k.legs + 0.04 + bob, d);
-        if far {
-            b.put(1, (top + foot) / 2.0, Quat::from_rotation_arc(Vec3::Y, (foot - top).normalize_or(Vec3::Y)), vec3(0.04 * z, (foot - top).length() / 2.0, 0.04 * z), dark, 0, 0.7);
-            continue;
-        }
-        let mut f = foot;
-        let knee = joint(top, &mut f, k.legs * 0.52 * z, k.legs * 0.56 * z, q * vec3(0.0, 0.0, if n < 2 { -1.0 } else { 1.0 }));
-        b.limb(top, knee, 0.062 * z, 0.040 * z, k.coat, 0);
-        b.limb(knee, f, 0.036 * z, 0.026 * z, dark, 0);
-    }
-    let lean = q * Quat::from_rotation_x(tilt.atan());
-    b.put(2, w(0.0, back, 0.0), lean, vec3(0.185, 0.20, 0.47) * z, k.coat, 0, 3.0);
-    b.put(2, w(0.0, back + 0.01, -0.26), lean, vec3(0.175, 0.21, 0.23) * z, k.coat, 0, 3.0);
-    b.put(2, w(0.0, back - 0.07, 0.02), lean, vec3(0.155, 0.15, 0.36) * z, k.pale, 0, 3.0);
-    // 脖子和头
-    let base = w(0.0, back + 0.08, -0.38);
-    let low = (0.12 - back).max(-k.neck - 0.3);
-    let up = low + (k.neck - low) * head;
-    let out_z = -0.44 - (k.neck * 0.45 + 0.10 * (1.0 - head));
-    let skull = w(0.0, back + 0.06 + up, out_z);
-    b.limb(base, skull, 0.105 * z, 0.070 * z, k.coat, 0);
-    let hq = lean * Quat::from_rotation_x(-0.25 - 0.9 * (1.0 - head));
-    let h = |v: Vec3| skull + hq * (v * z);
-    b.put(2, h(vec3(0.0, 0.01, -0.03)), hq, vec3(0.080, 0.085, 0.110) * z, k.coat, 0, 3.0);
-    b.put(1, h(vec3(0.0, -0.02, -0.15)), hq * Quat::from_rotation_x(-TAU / 4.0), vec3(0.055, 0.075, 0.050) * z, k.pale, 0, 0.75);
-    b.ball(h(vec3(0.0, -0.012, -0.225)), 0.024 * z, [0.06, 0.05, 0.05], 0);
-    for s in [-1.0f32, 1.0] {
-        let e = 0.075 * k.ear;
-        b.put(2, h(vec3(s * (0.055 + e * 0.3), 0.08 + e * 0.7, 0.03)), hq * Quat::from_rotation_z(-s * 0.35), vec3(0.026, e, 0.018) * z, k.coat, 0, 3.0);
-        if far {
-            continue;
-        }
-        b.ball(h(vec3(s * 0.064, 0.025, -0.075)), 0.014 * z, [0.05, 0.04, 0.03], 0);
-        if k.horn {
-            let c = [0.62, 0.52, 0.38];
-            let (r, m, t) = (h(vec3(s * 0.04, 0.09, 0.0)), h(vec3(s * 0.17, 0.27, 0.07)), h(vec3(s * 0.20, 0.47, -0.03)));
-            b.limb(r, m, 0.016 * z, 0.013 * z, c, 0);
-            b.limb(m, t, 0.013 * z, 0.006 * z, c, 0);
-            b.limb(m, h(vec3(s * 0.14, 0.36, -0.10)), 0.011 * z, 0.006 * z, c, 0);
-        }
-    }
-    // 尾巴
-    let root = w(0.0, back + 0.06, 0.45);
-    if k.tail > 0.2 {
-        b.limb(root, w(0.0, back - 0.06 + 0.12 * run, 0.45 + k.tail), 0.055 * z, 0.030 * z, k.coat, 0);
-    } else {
-        b.put(2, root, lean, Vec3::splat(k.tail.max(0.04) * z), k.pale, 8, 3.0);
-    }
-    *out = b.out;
 }
 /// 手掌贴在物体的哪里；够不着就是 None
 fn palm((mid, rot, half): (Vec3, Quat, Vec3), shoulder: Vec3, look: Quat, s: f32) -> Option<Vec3> {

@@ -8,7 +8,7 @@ pub const SCHEMA: Schema = Schema {
         ("quest", &["who", "after", "hint", "when", "say", "done", "gift", "begin", "finish", "side", "at", "wait", "stock", "open", "guide", "early", "aside"]),
         (
             "animal",
-            &["size", "coat", "pale", "legs", "neck", "horn", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
+            &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
         ),
         ("experiment", &["hint", "when"]),
     ],

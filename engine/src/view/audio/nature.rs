@@ -173,7 +173,9 @@ pub(super) struct Nature {
     brook: Soft,
     ash: [Soft; 2],
     jet: Soft,
-    t: f32,
+    /// 火苗的抖动，和两群虫各自的音高、振翅、停歇。各记各的相位，放多久都不会走音
+    flick: f32,
+    bugs: [[f32; 3]; 2],
 }
 impl Nature {
     pub fn new() -> Nature {
@@ -195,7 +197,8 @@ impl Nature {
             brook: Soft::default(),
             ash: Default::default(),
             jet: Soft::default(),
-            t: 0.0,
+            flick: 0.0,
+            bugs: [[0.0, 0.0, 0.0], [0.0, 0.5, 0.3]],
         }
     }
     /// 每 256 个采样调用一次：跟上周围的变化，决定谁该叫了
@@ -225,7 +228,7 @@ impl Nature {
                 self.calls.push(Call { notes: v, t: 0.0, phase: 0.0, gain: gain * near / (near + far * 0.6), pan, far, rough });
             }
         };
-        call(rng, n.birds * hush * 0.42, &mut |r| { let k = (r.f() * 7.0) as usize; bird(match k { 0 | 1 => 0, 2 => 1, 3 | 4 => 2, 5 if r.f() < 0.4 => 3, _ => 4 }, r) }, 0.085, 0.05, 14.0);
+        call(rng, n.birds * hush * 0.75, &mut |r| { let k = (r.f() * 7.0) as usize; bird(match k { 0 | 1 => 0, 2 => 1, 3 | 4 => 2, 5 if r.f() < 0.4 => 3, _ => 4 }, r) }, 0.085, 0.05, 14.0);
         call(rng, n.gulls * hush * 0.13, &mut |r| {
             let (p, m) = (r.r(0.9, 1.1), 2 + (r.f() * 4.0) as usize);
             (0..m).map(|i| Note { at: i as f32 * 0.42, len: 0.33, from: 1500.0 * p, to: 980.0 * p, trill: (17.0, 0.02) }).collect()
@@ -242,8 +245,6 @@ impl Nature {
     /// 返回左右两声道，和送去混响的量
     pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
         let a = self.now;
-        self.t += dt;
-        let t = self.t;
         let (mut o, mut wet) = ([0.0f32; 2], 0.0);
         let n = [rng.r(-1.0, 1.0), rng.r(-1.0, 1.0)];
         let gust = [self.gust[0].go(1.1, dt), self.gust[1].go(1.1, dt)];
@@ -318,7 +319,8 @@ impl Nature {
         // ── 火：低低的呼呼声，加上噼啪 ──
         if a.fire.gain > 1e-3 {
             let roar = self.fire[0].go(n[0], 190.0, dt);
-            let roar = self.fire[1].go(roar, 420.0, dt) * (0.75 + 0.25 * (TAU * 3.1 * t).sin() * gust[0]);
+            self.flick = (self.flick + 3.1 * dt).fract();
+            let roar = self.fire[1].go(roar, 420.0, dt) * (0.75 + 0.25 * (TAU * self.flick).sin() * gust[0]);
             if rng.f() < (4.0 + a.fire.gain * 20.0) * dt {
                 self.pop = (rng.r(0.12, 1.0).powi(2), rng.r(260.0, 1100.0));
             }
@@ -338,9 +340,13 @@ impl Nature {
         // ── 虫：左右两群，快慢略微不同 ──
         if a.crickets > 1e-3 && a.rain < 0.3 {
             for (i, (f, r, slow)) in [(4350.0, 15.2, 0.37), (4720.0, 13.4, 0.29)].into_iter().enumerate() {
-                let on = ((TAU * slow * t + i as f32 * 1.9).sin() * 3.0 + 1.2).clamp(0.0, 1.0);
-                let pulse = (TAU * r * t).sin().max(0.0).powi(2);
-                let s = (TAU * f * t).sin() * pulse * on * a.crickets * 0.017;
+                let [tone, wing, rest] = &mut self.bugs[i];
+                for (p, f) in [(&mut *tone, f), (&mut *wing, r), (&mut *rest, slow)] {
+                    *p = (*p + f * dt).fract();
+                }
+                let on = ((TAU * *rest).sin() * 3.0 + 1.2).clamp(0.0, 1.0);
+                let pulse = (TAU * *wing).sin().max(0.0).powi(2);
+                let s = (TAU * *tone).sin() * pulse * on * a.crickets * 0.042;
                 o[i] += s;
                 o[1 - i] += s * 0.35;
                 wet += s * 0.3;
@@ -353,9 +359,6 @@ impl Nature {
             wet += s * (0.25 + c.far * 0.012).min(0.9);
         }
         self.calls.retain(|c| !c.over());
-        if self.t > 4096.0 {
-            self.t -= 4096.0;
-        }
         (o, wet)
     }
 }
