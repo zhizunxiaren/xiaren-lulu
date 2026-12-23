@@ -9,6 +9,8 @@ struct Bot {
     eyes: Option<Renderer>,
     shots: u32,
     name: String,
+    /// 断桥用冻水的办法
+    ice: bool,
 }
 type R = Result<(), String>;
 impl Bot {
@@ -21,7 +23,7 @@ impl Bot {
         let eyes = std::env::var("BOT_PIC").ok().map(|_| {
             Renderer::new(None, &instance(None, engine::view::render::all()), Some(engine::view::render::shot_format())).unwrap()
         });
-        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into() }
+        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false }
     }
     fn pic(&mut self) {
         let Some(r) = &mut self.eyes else { return };
@@ -957,99 +959,361 @@ fn held_close() {
         b.g.sim.rebuild();
     }
 }
-/// 只看画面上方那句“下一步”来玩：每一步都有话说，照做就能过前三个任务
+/// 只看画面上方那句“下一步”来玩：从开局做完前三个任务，每一步都有话说
 #[test]
 fn guide_leads() {
     for ice in [false, true] {
         let mut b = Bot::new(if ice { "guide_ice" } else { "guide" });
-        let mut seen: Vec<String> = vec![];
-        for _ in 0..120 {
-            if b.g.story.done.iter().any(|d| d == "q3") {
-                break;
-            }
-            b.wait(0.25);
-            let s = b.g.guide().to_string();
-            assert!(!s.is_empty(), "没有提示，已完成 {:?}", b.g.story.done);
-            if seen.last() != Some(&s) {
-                b.note(&s);
-                seen.push(s.clone());
-            }
-            let r = b.obey(&s, ice);
-            run(&mut b, &s, r);
-        }
-        assert!(b.g.story.done.iter().any(|d| d == "q3"), "照着提示做没走通：{:#?}", &seen[seen.len().saturating_sub(12)..]);
+        b.ice = ice;
+        let r = b.led("q3", 150);
+        run(&mut b, "照着提示做", r);
         assert!(b.g.story.played < 600.0, "照着提示做也要 {} 秒", b.g.story.played);
     }
 }
+/// 后面的主线和岛上的支线也一样
+macro_rules! led {
+    ($($name:ident $from:literal $who:literal $q:literal)*) => { $(
+        #[test]
+        fn $name() {
+            let mut b = Bot::at(stringify!($name), $from);
+            let r = (|| {
+                b.talk($who)?;
+                b.led($q, 220)
+            })();
+            run(&mut b, "照着提示做", r);
+        }
+    )* };
+}
+led! {
+    guide_q4 "q4" "tiesheng" "q4"
+    guide_q5 "q5" "xiaoman" "q5"
+    guide_q6 "q6" "laodeng" "q6"
+    guide_s1 "q4" "xiaoman" "s1"
+    guide_s2 "q4" "ahai" "s2"
+}
+/// 北岸的六个支线
+macro_rules! led_far {
+    ($($name:ident $x:literal $y:literal $who:literal $q:literal)*) => { $(
+        #[test]
+        fn $name() {
+            boxed(stringify!($name), |b| {
+                b.put($x, $y);
+                b.wait(0.5);
+                b.talk($who)?;
+                b.led($q, 200)
+            });
+        }
+    )* };
+}
+led_far! {
+    guide_w1 110.0 405.0 "huabo" "w1"
+    guide_w2 62.0 386.0 "huaniang" "w2"
+    guide_w3 560.0 142.0 "shashen" "w3"
+    guide_w4_w5 -22.0 648.0 "xueweng" "w5"
+    guide_w6 -503.0 200.0 "wupo" "w6"
+}
+/// 还没有水的时候，桦溪的田要靠挖沟
+#[test]
+fn guide_w1_dig() {
+    let mut b = Bot::new("guide_w1_dig");
+    b.put(110.0, 405.0);
+    b.wait(0.5);
+    let r = b.talk("huabo").and_then(|_| b.led("w1", 60));
+    run(&mut b, "照着提示做", r);
+}
+/// 断桥没修好就自己过了河：海婆照样派活，提示分清两岸，桥随时能补，存档读回来也一样
+#[test]
+fn crossed_early() {
+    let mut b = Bot::at("crossed", "q2");
+    b.talk("song").unwrap();
+    // 和玩家存档里一样，断桥挂了十一分钟
+    *b.g.story.active.get_mut("q2").unwrap() = 660.0;
+    b.put(-28.0, 12.0);
+    b.wait(0.5);
+    for again in [false, true] {
+        if again {
+            b.g.save_now();
+            b.g.to_title();
+            b.g.resume();
+            b.wait(0.5);
+        }
+        assert!(b.g.guide().contains("海婆"), "人在矿口，提示却是：{}", b.g.guide());
+    }
+    // 走回桥边，说的是桥，而且是北岸能做的事
+    b.put(3.0, -26.0);
+    b.wait(0.5);
+    assert!(b.g.guide().contains("老松还过不来") && b.g.guide().contains("按 5"), "{}", b.g.guide());
+    b.put(-2.0, -6.0);
+    b.wait(0.5);
+    let r = b.led("q3", 80);
+    run(&mut b, "先做矿口", r);
+    assert!(!b.g.story.done.iter().any(|d| d == "q2"), "断桥不该自己完成");
+    b.wait(0.5);
+    assert!(b.g.guide().contains("铁生"), "矿口做完该去找铁生：{}", b.g.guide());
+    // 按 J 换回断桥，从北岸照着做也能修好
+    b.pick("断桥");
+    let r = b.led("q2", 80);
+    run(&mut b, "从北岸补桥", r);
+    assert!(b.g.story.tools[3], "补做断桥也要给水");
+    b.wait(0.5);
+    assert!(b.g.guide().contains("铁生"), "{}", b.g.guide());
+}
+/// 在同一步停得越久，说得越具体
+#[test]
+fn guide_gets_clearer() {
+    let mut b = Bot::at("clearer", "q2");
+    b.talk("song").unwrap();
+    let mut said: Vec<String> = vec![];
+    for _ in 0..70 {
+        b.wait(1.0);
+        let s = b.g.guide().split('（').next().unwrap().to_string();
+        if !said.contains(&s) {
+            said.push(s);
+        }
+    }
+    assert!(said.len() == 3 && said[2].contains("走到木板旁"), "{said:#?}");
+}
+/// 存档停在哪一步、人在哪一岸，读回来都有话说，而且不会指着做不了的事
+#[test]
+fn every_step_resumes() {
+    let quests = ["q1", "q2", "q3", "q4", "q5", "q6"];
+    let who = ["ahe", "song", "haipo", "tiesheng", "xiaoman", "laodeng"];
+    for (k, q) in quests.iter().enumerate() {
+        let mut b = Bot::at(&format!("resume_{q}"), q);
+        for (x, y) in [(0.0, -52.0), (-2.0, -6.0), (-28.0, 12.0), (2.0, 60.0)] {
+            for active in [false, true] {
+                b.g.story.active.clear();
+                b.g.sim.happened.retain(|h| !h.contains(':') || h.starts_with("way"));
+                if active {
+                    b.g.story.active.insert(q.to_string(), 600.0);
+                }
+                b.put(x, y);
+                b.g.save_now();
+                b.g.to_title_unsaved();
+                b.g.resume();
+                b.tick(&Input { look: vec2(0.5, 0.0), ..Default::default() });
+                b.wait(0.6);
+                let s = b.g.guide().to_string();
+                assert!(!s.is_empty(), "{q} 停在 ({x},{y})，{active}：没有提示");
+                if !active && !(*q == "q1" && s.contains("W A S D")) {
+                    let n = b.g.people.npc(who[k]).unwrap().title.clone();
+                    // 自己先过了河，就先指后面的海婆
+                    let ok = s.contains(&n) || *q == "q2" && y > -30.0 && s.contains("海婆");
+                    assert!(ok, "{q} 停在 ({x},{y})：{s}");
+                }
+            }
+        }
+    }
+}
 impl Bot {
-    /// 照字面做提示说的事
-    fn obey(&mut self, s: &str, ice: bool) -> R {
+    /// 按 J 直到看着这个任务
+    fn pick(&mut self, title: &str) {
+        for _ in 0..12 {
+            if self.g.story.focus(&self.g.sim).is_some_and(|f| f.0.title == title) {
+                return self.wait(0.3);
+            }
+            self.tick(&Input { next: true, ..Default::default() });
+        }
+        panic!("按 J 换不到 {title}");
+    }
+    /// 一直照提示做，直到完成某个任务
+    fn led(&mut self, q: &str, steps: usize) -> R {
+        let mut seen: Vec<String> = vec![];
+        for _ in 0..steps {
+            if self.g.story.done.iter().any(|d| d == q) {
+                return Ok(());
+            }
+            self.wait(0.25);
+            let s = self.g.guide().to_string();
+            if s.is_empty() {
+                return Err(format!("没有提示，已完成 {:?}，前面说过 {seen:#?}", self.g.story.done));
+            }
+            if seen.last() != Some(&s) {
+                self.note(&s);
+                seen.push(s.clone());
+            }
+            self.obey(&s).map_err(|e| format!("{s}：{e}"))?;
+        }
+        Err(format!("照着提示做没走通：{:#?}", &seen[seen.len().saturating_sub(14)..]))
+    }
+    /// 走到某点附近；太远的地方直接放过去，找路只管眼前这一片
+    fn go(&mut self, p: Vec3, r: f32) -> R {
+        if self.dist(p.x, -p.z) > 75.0 {
+            let d = vec2(self.g.me.pos.x - p.x, self.g.me.pos.z - p.z).normalize() * (r + 5.0);
+            self.put(p.x + d.x, -(p.z + d.y));
+            self.wait(0.5);
+            return Ok(());
+        }
+        self.walk(p.x, -p.z, r).or_else(|_| self.walk(p.x, -p.z, r + 2.0))
+    }
+    /// 不找路，朝一个点直走一小段，和玩家按住 W 一样
+    fn push(&mut self, to: Vec3, s: f32) {
+        for _ in 0..(s * 60.0) as usize {
+            let d = vec2(to.x - self.g.me.pos.x, to.z - self.g.me.pos.z);
+            if d.length() < 0.2 {
+                break;
+            }
+            self.g.me.yaw = (-d.x).atan2(-d.y);
+            self.tick(&Input { fwd: 1.0, ..Default::default() });
+        }
+    }
+    /// 照字面做提示说的事，去哪、对着哪都用画面上那个圆点
+    fn obey(&mut self, s: &str) -> R {
         let has = |k: &str| s.contains(k);
-        let (bars, near) = (self.ground(-36.4, 12.2), self.gate(3.4));
+        let at = self.g.guide_at();
+        let me = self.g.me.pos;
+        let key = s.split("按 ").nth(1).and_then(|r| r.chars().next()?.to_digit(10));
         if has("W A S D") {
             for _ in 0..60 {
                 self.tick(&Input { fwd: 1.0, look: vec2(0.01, 0.0), ..Default::default() });
             }
-        } else if has("说话") {
+            return Ok(());
+        }
+        if has("按 E") {
             let n = self.g.people.npcs.iter().find(|n| s.contains(&n.title)).unwrap().name.clone();
-            self.talk(&n)?;
-        } else if has("按 3 拿出火杖") {
-            self.tool(2);
-        } else if has("走到营火旁") {
-            self.walk(4.0, -61.0, 2.6)?;
-        } else if has("营火里的柴") {
-            let p = self.ground(4.0, -61.0) - Vec3::Y * 0.7;
-            self.spray(2, p, 3.0);
-        } else if has("去看看断桥") || has("游回岸上") {
-            self.walk(0.0, -48.0, 0.8)?;
-        } else if has("一个办法：抱一块木板") || has("路边有木板") {
-            if ice {
+            return self.talk(&n);
+        }
+        if let (true, Some(n)) = (has("拿出") || has("按 5，"), key) {
+            self.tool(n as usize - 1);
+            return Ok(());
+        }
+        // 断桥有几种办法可选
+        if has("一个办法：抱一块木板") || has("路边有木板") {
+            if self.ice {
                 self.tool(4);
-            } else {
-                let i = self.part("plank", "wood", -2.0, -49.5).unwrap();
-                self.grab(i)?;
+                return Ok(());
             }
-        } else if has("抱着木板") {
-            // 直着走上桥头
+            let i = self.part("plank", "wood", -2.0, -49.5).unwrap();
+            return self.grab(i);
+        }
+        if has("抱着木板") {
             self.walk(0.0, -48.0, 0.8)?;
-            for _ in 0..240 {
-                if !self.g.guide().contains("抱着木板") {
-                    break;
-                }
-                let d = vec2(-self.g.me.pos.x, 41.0 - self.g.me.pos.z);
-                self.g.me.yaw = (-d.x).atan2(-d.y);
-                self.tick(&Input { fwd: 1.0, ..Default::default() });
-            }
-        } else if has("让木板搭过缺口") {
+            self.push(vec3(0.0, 0.0, 41.0), 3.0);
+            return Ok(());
+        }
+        if has("让木板搭过缺口") {
             self.drop_at(vec3(0.0, 1.7, 34.5));
-        } else if has("走到水边") {
-            self.walk(3.6, -48.0, 0.7)?;
-        } else if has("冻到对岸") {
-            // 对着身前两三米处冻，再往前走
-            let me = self.g.me.pos;
-            self.spray(4, vec3(3.6, 0.0, me.z - 2.6), 2.0);
-            // 和玩家一样直接往前走，不靠找路
-            for _ in 0..16 {
-                let d = vec2(3.6 - self.g.me.pos.x, -2.0);
+            return Ok(());
+        }
+        // 冻一段，走一段
+        if has("往前冻") || has("冻硬了再往前走") || has("一直连到对岸") || has("没冻实") {
+            let to = at.unwrap();
+            let d = vec3(to.x - me.x, 0.0, to.z - me.z).normalize_or_zero();
+            for k in [1.6, 2.6] {
+                let p = me + d * k;
+                let top = self.g.sim.field.level(p.x, p.z).map(|l| l.0);
+                if let Some(y) = top.filter(|y| *y > self.g.sim.field.ground(p.x, p.z) + 0.03) {
+                    self.spray(4, vec3(p.x, y, p.z), 1.6);
+                }
+            }
+            self.push(to, 0.3);
+            return Ok(());
+        }
+        if has("走到水边") {
+            let p = at.unwrap();
+            return self.walk(p.x, -p.z, 0.7);
+        }
+        if has("石阶") {
+            // 从西边起步，绕着塔走上去
+            self.walk(1.7, 71.0, 0.3)?;
+            for k in 0..14 {
+                let a = (200.0 + k as f32 * 18.0f32).to_radians();
+                self.stand(5.0 + 2.85 * a.cos(), 71.0 + 2.85 * a.sin());
+            }
+            self.stand(5.2, 69.6);
+            return Ok(());
+        }
+        if has("往下刨") {
+            for _ in 0..3 {
+                for k in 0..14 {
+                    let x = 143.0 + k as f32 * 1.15;
+                    self.stand(x - 1.6, 407.6);
+                    for _ in 0..3 {
+                        if self.ground(x, 409.5).y - 0.95 > 8.0 - (158.0 - x) * 0.07 {
+                            self.dig(x, 409.5, false);
+                        }
+                    }
+                }
+            }
+            self.put(118.0, 398.0);
+            self.wait(60.0);
+            return Ok(());
+        }
+        let Some(p) = at else {
+            self.wait(1.0);
+            return Ok(());
+        };
+        if has("抱起") {
+            let near = |s: &engine::world::sim::Sim, i: usize| s.pos(i).distance(p);
+            let sim = &self.g.sim;
+            let i = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive && !sim.is_fixed(*i)).min_by(|a, b| near(sim, *a).total_cmp(&near(sim, *b)));
+            return self.grab(i.unwrap());
+        }
+        if has("按右键扔出去") {
+            self.throw(p - Vec3::Y * 0.6);
+            self.wait(12.0);
+        } else if has("按左键放下") || has("把干草放下") {
+            let p = if has("塔顶") { vec3(5.6, me.y - 0.6, -71.2) } else { p - Vec3::Y * 1.2 };
+            self.drop_at(p);
+        } else if has("冰按右键") {
+            self.face(p);
+            self.tick(&Input { rmb_down: true, ..Default::default() });
+            self.wait(0.42);
+        } else if has("左键一直砸") {
+            for _ in 0..6 {
+                let sim = &self.g.sim;
+                let hard = |i: &usize| sim.parts[*i].alive && ["rock_fall", "mine_gate"].contains(&sim.ents[sim.parts[*i].ent].name.as_str());
+                let i = (0..sim.parts.len()).filter(hard).min_by(|a, b| sim.pos(*a).distance(me).total_cmp(&sim.pos(*b).distance(me)));
+                let Some(i) = i else { break };
+                let q = sim.pos(i);
+                if q.distance(self.g.me.pos) > 2.6 {
+                    self.push(q, 0.5);
+                }
+                self.face(q);
+                self.click();
+                self.wait(0.45);
+            }
+        } else if has("按住左键") {
+            let t = self.g.me.tool;
+            // 汤锅对着圆点就行，火堆对着柴
+            let p = if has("锅") {
+                p
+            } else if has("柴") || has("火堆") || has("烽火台") {
+                self.ground(p.x, -p.z) - Vec3::Y * 0.7
+            } else if has("地") || has("冰") {
+                self.ground(p.x, -p.z) - Vec3::Y * 0.95
+            } else {
+                p
+            };
+            self.spray(t, p, 1.5);
+        } else if has("慢慢走") || has("等羊跟上") {
+            // 从南边的门进羊圈，走一段等一等
+            let to = if me.x < 53.0 && -me.z > -8.5 && (me.x - 54.0).abs() > 1.0 || -me.z > 2.0 { vec3(48.0, 0.0, 9.0) } else { p };
+            let near = vec2(me.x, me.z).distance(vec2(to.x, to.z)) < 1.6;
+            let to = if near { vec3(54.0, 0.0, 9.5) } else { to };
+            let d = vec2(to.x - me.x, to.z - me.z).clamp_length_max(6.0);
+            let _ = self.walk(me.x + d.x, -(me.z + d.y), 0.8);
+            self.wait(3.0);
+        } else if has("站在羊圈") {
+            self.stand(54.0, -1.2);
+            self.wait(8.0);
+        } else if has("白牙峰顶") || has("陡壁") {
+            // 朝着山顶直走，陡的地方按住空格爬，气短了就停下来歇
+            for _ in 0..600 {
+                let d = vec2(p.x - self.g.me.pos.x, p.z - self.g.me.pos.z);
                 self.g.me.yaw = (-d.x).atan2(-d.y);
-                self.tick(&Input { fwd: 1.0, ..Default::default() });
+                let rest = self.g.me.grounded && self.g.me.breath < 0.9 && !self.g.me.climb;
+                self.tick(&Input { fwd: if rest { 0.0 } else { 1.0 }, jump: !rest, ..Default::default() });
             }
-        } else if has("矿口") || has("走到铁栅前") {
-            self.walk(near.0, near.1, 0.6)?;
-        } else if has("铁栅锁死") || has("抱起酸液坛") {
-            let i = self.part("acid_jar", "glass", -29.0, 8.6).ok_or("酸液没了")?;
-            self.grab(i)?;
-        } else if has("按右键扔出去") {
-            self.throw(bars + Vec3::Y * 0.3);
-            self.until("q3", 60.0)?;
-        } else if has("你过来了") {
-            // 回头把近岸的薄冰补厚
-            let me = self.g.me.pos;
-            for d in [1.6, 2.4, 3.2] {
-                self.spray(4, vec3(3.6, 0.0, me.z + d), 2.0);
-            }
+            let me = &self.g.me;
+            let s = format!("上山 {:?} 还有 {:.0} 米，体力 {:.2}", me.pos, self.dist(p.x, -p.z), me.breath);
+            self.note(s);
+        } else if has("米") {
+            // 还没到跟前就继续走
+            let r = [6.0f32, 4.0, 2.0, 1.4].into_iter().find(|r| self.dist(p.x, -p.z) > r + 1.0).unwrap_or(1.0);
+            self.go(p, r)?;
         } else {
-            return Err("机器人不知道怎么照做".into());
+            self.wait(1.0);
         }
         Ok(())
     }
