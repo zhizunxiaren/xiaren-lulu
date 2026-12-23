@@ -1,9 +1,12 @@
 //! 分区加载：物理世界只有玩家周围一圈。窗口跟着玩家走，离开的区块收起来，新来的区块放出来。
 //! 没被动过的东西直接丢掉，回来时照原样重摆；动过的连同温度、裂缝、位置一起收好。
+//! 收好时记下时刻，放出来时按过去的时间补算；只有会蔓延的草火一直在算（blaze.rs）。
 //!
 //! - 地表：13×13 个区块（208 米见方）实时计算
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
-use std::collections::{HashMap, HashSet};
+mod blaze;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use rapier3d::parry::utils::Array2;
@@ -37,9 +40,13 @@ pub struct Ghost {
     pub soft: bool,
 }
 /// 收起来的一组物体
+#[derive(Clone, Default)]
 pub(crate) struct Nap {
     pub blob: Vec<u8>,
     pub ghosts: Vec<Ghost>,
+    /// 收起来的时刻（世界时间，秒），当时有没有在烧
+    pub at: f64,
+    pub hot: bool,
 }
 /// 一种长相的植物：怎么造，近看和远看怎么画
 struct Form {
@@ -48,7 +55,7 @@ struct Form {
     far: Vec<Ghost>,
 }
 /// 动过的摆放、收起来的物体、变过的地表
-pub(crate) type Snapshot = (HashSet<u64>, Vec<(Tid, Vec<u8>, Vec<Ghost>)>, Vec<(Tid, Patch)>);
+pub(crate) type Snapshot = (HashSet<u64>, Vec<(Tid, Nap)>, Vec<(Tid, f64, Patch)>);
 pub struct Stream {
     /// 每个新建的世界都不同，画面据此决定要不要全部重画
     pub uid: u32,
@@ -70,6 +77,12 @@ pub struct Stream {
     pub(crate) gone: HashSet<u64>,
     pub(crate) asleep: HashMap<Tid, Vec<Nap>>,
     pub(crate) patches: HashMap<Tid, Patch>,
+    /// 变过的地表是什么时候离开的
+    since: HashMap<Tid, f64>,
+    /// 没加载的地方正在烧的草
+    blazes: BTreeMap<Tid, blaze::Blaze>,
+    /// 换地方时路上花掉、还没算进去的时间（秒）
+    late: f32,
     grounds: HashMap<Tid, ColliderHandle>,
     pub(crate) dug: HashSet<Tid>,
     ice: HashMap<Tid, Vec<ColliderHandle>>,
@@ -115,6 +128,9 @@ impl Stream {
             gone: HashSet::new(),
             asleep: HashMap::new(),
             patches: HashMap::new(),
+            since: HashMap::new(),
+            blazes: BTreeMap::new(),
+            late: 0.0,
             grounds: HashMap::new(),
             dug: HashSet::new(),
             ice: HashMap::new(),
@@ -298,7 +314,11 @@ impl Sim {
                 self.wake_tile(t, green);
             }
         } else if self.ticks % 60 == 30 {
+            self.smoulder();
             self.sweep();
+        }
+        if self.ticks % 15 == 0 {
+            self.creep(0.25);
         }
         if !self.stream.dug.is_empty() {
             self.resurface();
@@ -320,9 +340,20 @@ impl Sim {
         }
         self.resurface();
     }
+    /// 花 secs 秒去另一个地方：出发地收起来以后时间才往前走，两头都不会漏算
+    pub fn journey(&mut self, focus: Vec3, secs: f32) {
+        self.stream.late = secs.max(0.0);
+        self.arrive(focus);
+    }
+    fn elapse(&mut self) {
+        let secs = std::mem::take(&mut self.stream.late);
+        self.time += secs as f64;
+        (0..(secs * 4.0) as usize).for_each(|_| self.creep(0.25));
+    }
     pub(crate) fn recentre(&mut self, c: Tid) {
         let first = self.stream.centre.is_none();
         if self.stream.centre == Some(c) {
+            self.elapse();
             return;
         }
         self.stream.centre = Some(c);
@@ -339,6 +370,8 @@ impl Sim {
             let p = self.field.patch(&terrain, *t);
             let had = self.stream.patches.remove(t).is_some();
             if !p.is_empty() {
+                self.kindle(*t, &p);
+                self.stream.since.insert(*t, self.time);
                 self.stream.patches.insert(*t, p);
                 self.stream.faded.push(*t);
             } else if had {
@@ -354,8 +387,11 @@ impl Sim {
             ring(t, c) <= HALF_TILES
         });
         self.field.shift(corner);
-        for t in self.field.tiles().filter(|t| !old.contains(t)).collect::<Vec<_>>() {
-            self.field.load(&terrain, t, self.stream.patches.get(&t));
+        // 窗口已经移走，离开的地方归远处管，这时才让时间过去
+        let new: Vec<Tid> = self.field.tiles().filter(|t| !old.contains(t)).collect();
+        self.elapse();
+        for t in new {
+            self.seat(&terrain, t);
             for i in self.field.cells(t).filter(|i| self.field.ice[*i] >= ICE_HOLD) {
                 self.stream.iced.insert(self.field.global(i));
                 self.stream.thaw.insert(t);
@@ -388,6 +424,17 @@ impl Sim {
         }
         let r = HALF_TILES + 2;
         terrain.ask((-r..=r).flat_map(|z| (-r..=r).map(move |x| (c.0 + x, c.1 + z))).filter(|t| ring(*t, c) > HALF_TILES));
+    }
+    /// 把一个区块的地表放进窗口，离开期间的变化一次补上
+    fn seat(&mut self, terrain: &Terrain, t: Tid) {
+        self.embers(t);
+        self.stream.blazes.remove(&t);
+        self.field.load(terrain, t, self.stream.patches.get(&t));
+        let secs = self.stream.since.remove(&t).map_or(0.0, |at| (self.time - at) as f32);
+        if secs > 1.0 {
+            let pg = self.pg.clone();
+            self.field.lapse(&pg.lib, t, secs);
+        }
     }
     /// 一个区块的地面碰撞体
     fn lay(&mut self, t: Tid) {
@@ -526,12 +573,47 @@ impl Sim {
                 let e = self.spawn_at(&p.asset, &p.built, at);
                 self.settle(e, id);
             }
-            for n in self.stream.asleep.remove(&t).unwrap_or_default() {
-                store::thaw(self, n.blob);
-            }
+            self.rouse(t);
         }
         self.stream.mark(t);
         self.rebuild();
+    }
+    /// 放出一个区块里收着的东西，补上离开期间的燃烧、融化和变干
+    fn rouse(&mut self, t: Tid) {
+        // 火会烧过区块的边界，附近有火就连周围一圈一起算，算完不该醒的再收回去
+        let ring: Vec<Tid> = (-1..=1).flat_map(|z| (-1..=1).map(move |x| (t.0 + x, t.1 + z))).filter(|c| self.stream.asleep.contains_key(c)).collect();
+        let hot = ring.iter().flat_map(|c| &self.stream.asleep[c]).filter(|n| n.hot).map(|n| n.at).min_by(f64::total_cmp);
+        let list = if hot.is_some() { ring } else { vec![t] };
+        let mut ids = vec![];
+        for c in &list {
+            for n in self.stream.asleep.remove(c).unwrap_or_default() {
+                ids.extend(store::thaw(self, n.blob).into_iter().map(|i| (i, n.at)));
+            }
+            if *c != t {
+                self.stream.mark(*c);
+            }
+        }
+        if let Some(at) = hot {
+            // 旁边没动过的东西也可能被引着
+            for k in list.iter().flat_map(|c| self.stream.plan.get(c)).flatten() {
+                if let Some(e) = self.stream.src.get(&self.stream.placed[*k].0) {
+                    ids.extend(self.ents[*e].parts.iter().filter(|i| self.parts[**i].alive).map(|i| (*i, at)));
+                }
+            }
+        }
+        self.lapse(ids);
+        if list.iter().any(|c| !self.stream.live.contains(c)) {
+            self.sweep();
+        }
+    }
+    /// 收着的东西里还在烧的，隔一阵算一次，从远处看也会慢慢烧没
+    fn smoulder(&mut self) {
+        let old = self.time - 15.0;
+        let t = self.stream.asleep.iter().filter(|(_, v)| v.iter().any(|n| n.hot && n.at < old)).map(|x| *x.0).min();
+        if let Some(t) = t {
+            self.rouse(t);
+            self.stream.mark(t);
+        }
     }
     fn plant(&mut self, id: u64, p: &Plant) {
         if self.stream.gone.contains(&id) || self.stream.src.contains_key(&id) {
@@ -622,8 +704,7 @@ impl Sim {
             return;
         }
         for (t, ids) in self.bundles(&away) {
-            let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).collect();
-            let blob = store::freeze(self, &ids);
+            let nap = self.nap(&ids);
             let mut hs: Vec<RigidBodyHandle> = ids.iter().map(|i| self.parts[*i].body).collect();
             hs.sort_by_key(|h| h.into_raw_parts());
             hs.dedup();
@@ -634,9 +715,14 @@ impl Sim {
                 }
             }
             self.vanish(&hs);
-            self.stream.asleep.entry(t).or_default().push(Nap { blob, ghosts });
+            self.stream.asleep.entry(t).or_default().push(nap);
             self.stream.mark(t);
         }
+    }
+    fn nap(&mut self, ids: &[usize]) -> Nap {
+        let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).collect();
+        let hot = ids.iter().any(|i| self.parts[*i].burning);
+        Nap { blob: store::freeze(self, ids), ghosts, at: self.time, hot }
     }
     fn ghost(&self, i: usize) -> Option<Ghost> {
         let (p, at) = (&self.parts[i], self.pose(i));
@@ -694,8 +780,11 @@ impl Sim {
             }
         }
         let set = self.body_parts().filter(|(_, ps)| !ps.is_empty() && !ps.iter().any(|i| fresh.contains(&self.parts[*i].ent))).map(|x| *x.0).collect();
-        let mut naps: Vec<_> = self.bundles(&set).into_iter().map(|(t, ids)| (t, store::freeze(self, &ids), ids.iter().filter_map(|i| self.ghost(*i)).collect())).collect();
-        naps.extend(self.stream.asleep.iter().flat_map(|(t, v)| v.iter().map(|n| (*t, n.blob.clone(), n.ghosts.clone()))));
+        let mut naps: Vec<_> = self.bundles(&set).into_iter().map(|(t, ids)| (t, self.nap(&ids))).collect();
+        naps.extend(self.stream.asleep.iter().flat_map(|(t, v)| v.iter().map(|n| (*t, n.clone()))));
+        for t in self.stream.blazes.keys().copied().collect::<Vec<_>>() {
+            self.embers(t);
+        }
         let mut patches: HashMap<Tid, Patch> = self.stream.patches.clone();
         for t in self.field.tiles() {
             let p = self.field.patch(&self.stream.terrain, t);
@@ -705,24 +794,30 @@ impl Sim {
                 patches.insert(t, p);
             }
         }
-        let mut patches: Vec<_> = patches.into_iter().collect();
+        // 窗口里的是现在的样子，窗口外的是离开时的样子
+        let at = |t: &Tid| self.stream.since.get(t).copied().unwrap_or(self.time);
+        let mut patches: Vec<_> = patches.into_iter().map(|(t, p)| (t, at(&t), p)).collect();
         patches.sort_by_key(|p| p.0);
         naps.sort_by(|a, b| a.0.cmp(&b.0));
         (gone, naps, patches)
     }
-    pub(crate) fn restore(&mut self, gone: HashSet<u64>, naps: Vec<(Tid, Vec<u8>, Vec<Ghost>)>, patches: Vec<(Tid, Patch)>) {
+    pub(crate) fn restore(&mut self, gone: HashSet<u64>, naps: Vec<(Tid, Nap)>, patches: Vec<(Tid, f64, Patch)>) {
         self.stream.gone = gone;
-        for (t, blob, ghosts) in naps {
-            self.stream.asleep.entry(t).or_default().push(Nap { blob, ghosts });
+        for (t, nap) in naps {
+            self.stream.asleep.entry(t).or_default().push(nap);
             self.stream.mark(t);
         }
         self.stream.faded = patches.iter().map(|p| p.0).collect();
-        self.stream.patches = patches.into_iter().collect();
+        for (t, at, p) in patches {
+            self.kindle(t, &p);
+            self.stream.since.insert(t, at);
+            self.stream.patches.insert(t, p);
+        }
         // 已经摆进窗口的地表重来一遍
         let terrain = self.stream.terrain.clone();
         for t in self.field.tiles().collect::<Vec<_>>() {
             if self.stream.patches.contains_key(&t) {
-                self.field.load(&terrain, t, self.stream.patches.get(&t));
+                self.seat(&terrain, t);
                 self.stream.dug.insert(t);
                 self.stream.thaw.insert(t);
                 for i in self.field.cells(t).collect::<Vec<_>>() {
