@@ -195,6 +195,8 @@ pub struct Sim {
     bodies: Map<RigidBodyHandle, Body>,
     /// 这一步开始时，正在动的刚体各在哪；只给画面用，不进存档
     was: Map<RigidBodyHandle, Pose>,
+    /// 上一步开始时在动的刚体有多快（最快的一点，米/秒）
+    pace: Map<RigidBodyHandle, f32>,
     /// 画面走到这一步的几成了：0 还在上一步，1 就是现在
     pub blend: f32,
     dirty: Set<RigidBodyHandle>,
@@ -267,6 +269,7 @@ impl Sim {
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
             was: Map::default(),
+            pace: Map::default(),
             blend: 1.0,
             bodies: Map::default(),
             dirty: Set::default(),
@@ -659,6 +662,8 @@ impl Sim {
         self.ticks += 1;
         self.was.clear();
         self.was.extend(self.phys.active_bodies().map(|(h, b)| (h, *b.position())));
+        self.pace.clear();
+        self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, b.linvel().length() + b.angvel().length() * self.bodies.get(&h).map_or(1.0, |b| b.size))));
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();

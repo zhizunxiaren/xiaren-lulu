@@ -1,6 +1,10 @@
 //! 破坏：部件受伤、断开连接、按材料碎成小块。
 use super::*;
 
+/// 断开的木头和金属块块都在，不会碎成灰
+fn tough(m: &Material) -> bool {
+    matches!(m.brk, Break::Splinter | Break::Ductile)
+}
 impl Sim {
     pub(super) fn toughness(&self, i: usize) -> f32 {
         let p = &self.parts[i];
@@ -140,8 +144,9 @@ impl Sim {
             self.parts[i].hp = self.parts[i].hp0;
             return;
         }
-        // 已经碎到头的，撞不碎也不会凭空没了，只是散开；玩家亲手砸的才接着碎，最后成渣
-        if self.chop.is_none() && !m.soft && (vol < 0.0008 || p.level >= 3) {
+        // 木头和金属碎到头以后，撞不碎也不会凭空没了，只是散开；玩家亲手砸的才接着碎
+        let tough = tough(&m);
+        if self.chop.is_none() && !m.soft && tough && (vol < 0.0008 || p.level >= 3) {
             self.parts[i].hp = self.parts[i].hp0;
             for (j, _) in self.parts[i].bonds.clone() {
                 if self.parts[j].mix.is_none() {
@@ -150,8 +155,10 @@ impl Sim {
             }
             return;
         }
+        // 石头、砖和玻璃碎过三回再碎就成了灰：留着大块会把洞口和路堵死
+        let dust = if self.chop.is_none() && !tough && p.level >= 3 { f32::MAX } else { 0.0008 };
         self.fx.push(Fx::Break { p: pose.translation, mat: p.mat, size: vol.cbrt() });
-        if vol < 0.0008 || m.soft {
+        if vol < dust || m.soft {
             return self.remove(i);
         }
         self.burst(i, at, if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 });
@@ -201,12 +208,12 @@ impl Sim {
         let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
             (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
         let (local, old) = (p.local, p.bonds.clone());
-        // 太小的碎屑不单独成块，分量算到别的块里
+        // 太小的碎屑不单独成块：木头和金属的分量算到别的块里，石头的成了灰
         let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && m.0 >= 0.00015).collect();
-        let kept: f32 = cells.iter().map(|c| c.0.0).sum();
+        let whole = if tough(&m) { cells.iter().map(|c| c.0.0).sum() } else { vol };
         let mut made = vec![];
         for ((v, _, area), h, c) in cells {
-            let k = v / kept;
+            let k = v / whole;
             let part = Part {
                 alive: true,
                 ent,

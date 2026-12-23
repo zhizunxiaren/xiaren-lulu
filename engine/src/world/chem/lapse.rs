@@ -146,7 +146,7 @@ impl Sim {
         let (p, lib) = (&self.parts[i], self.lib());
         let rate = lib.solo.get(&p.mat).map_or(0.0, |r| lib.reactions[*r].rate);
         let powder = if lib.get(p.mat).phase == Phase::Powder { 4.0 } else { 1.0 };
-        rate * SPEED * p.area * powder / (3.0 * p.mass0)
+        rate * SPEED * p.area * powder * self.draught(i) / (3.0 * p.mass0)
     }
     /// 在 t 这一刻着火：什么时候熄
     fn kindled(&self, f: &mut Fate, t: f64) {

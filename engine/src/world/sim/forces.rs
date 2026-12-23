@@ -18,6 +18,11 @@ impl Sim {
                 Some(i) if !self.is_fixed(i) => 1.0 / self.phys.bodies[self.parts[i].body].mass().max(0.01),
                 _ => 0.0,
             };
+            let speed = |i: Option<usize>| i.map_or(0.0, |i| {
+                let h = self.parts[i].body;
+                let now = self.phys.bodies.get(h).map_or(0.0, |b| b.linvel().length());
+                self.pace.get(&h).copied().unwrap_or(0.0).max(now)
+            });
             // 都睡着了，留着的是睡前那一步的受力，不能反复算作撞击
             let still = |i: Option<usize>| i.is_none_or(|i| self.asleep(i));
             let w = inv(a) + inv(b);
@@ -26,6 +31,10 @@ impl Sim {
             }
             // 冲量折算成撞击能量；静置的重力冲量对应的能量极小
             let e = j * j * w * 0.5;
+            // 几块石头卡在一起互相顶着时冲量极大，却几乎没动。石头耐压，只怕撞：能量不超过撞上来之前的动能。
+            // 木板压弯了会断，照旧按冲量算
+            let v = speed(a) + speed(b) + 0.15;
+            let blow = e.min(v * v / w);
             if e < 1.5 {
                 continue;
             }
@@ -42,13 +51,14 @@ impl Sim {
                     self.phys.colliders.get(c.collider1).map(|k| k.position().transform_point(p.local_p1))
                 })
                 .unwrap_or(self.pos(i));
-            hits.push((a, b, e, at));
+            hits.push((a, b, e, blow, at));
         }
         self.bumps.extend(bumps);
-        for (a, b, e, at) in hits {
+        for (a, b, e, blow, at) in hits {
             let careful = [a, b].iter().flatten().any(|i| Some(self.parts[*i].body) == self.held);
             // 手里的东西顶着墙推，不能一直积累伤害
-            let e = if careful { (e * 0.12).min(100.0) } else { e };
+            let ease = |e: f32| if careful { (e * 0.12).min(100.0) } else { e };
+            let (e, blow) = (ease(e), ease(blow));
             let safe = |s: &Sim, i: usize| {
                 let e = &s.ents[s.parts[i].ent];
                 Some(s.parts[i].body) == s.held || e.src.is_some() && s.ticks < e.born + 40
@@ -62,11 +72,12 @@ impl Sim {
             // 软的一方吸收更多能量
             let tough = |s: &Sim, i: Option<usize>| i.map_or(60.0, |i| s.lib().get(s.parts[i].mat).tough);
             let (ta, tb) = (tough(self, a), tough(self, b));
+            let hard = |s: &Sim, i: usize| matches!(s.lib().get(s.parts[i].mat).brk, Break::Crumble | Break::Shatter);
             if let Some(i) = a.filter(|i| !safe(self, *i)) {
-                self.damage(i, e * tb / (ta + tb), at);
+                self.damage(i, if hard(self, i) { blow } else { e } * tb / (ta + tb), at);
             }
             if let Some(i) = b.filter(|i| !safe(self, *i)) {
-                self.damage(i, e * ta / (ta + tb), at);
+                self.damage(i, if hard(self, i) { blow } else { e } * ta / (ta + tb), at);
             }
         }
     }

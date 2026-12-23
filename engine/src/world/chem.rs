@@ -92,6 +92,11 @@ impl Sim {
         }
         self.parts[i].t = t.clamp(-120.0, 3000.0);
     }
+    /// 烧透了断下来的木块四面透风，比整块的木料烧得快
+    fn draught(&self, i: usize) -> f32 {
+        let p = &self.parts[i];
+        if p.level > 0 && p.char > 0.95 && !self.lib().get(p.mat).soft { 4.0 } else { 1.0 }
+    }
     fn shrunk(&mut self, i: usize) {
         if self.parts[i].alive {
             if self.parts[i].mass < self.parts[i].mass0 * 0.06 {
@@ -346,7 +351,7 @@ impl Sim {
             self.parts[i].burning = false;
             return;
         }
-        let x = (rx.rate * area * ct).min(p.mass);
+        let x = (rx.rate * area * ct * self.draught(i)).min(p.mass);
         let heat = x * rx.heat;
         let c = self.capacity(i);
         let p = &mut self.parts[i];
@@ -357,7 +362,7 @@ impl Sim {
         let stub = p.mass < p.mass0 * 0.25;
         // 大块木料烧透了先断开、掉下来，断块接着烧到剩一点；不会整块凭空没了
         let snap = stub && p.level == 0 && p.vol > 0.008 && !lib.get(p.mat).soft;
-        let gone = p.mass < p.mass0 * if p.level > 0 && !lib.get(p.mat).soft { 0.06 } else { 0.25 };
+        let gone = p.mass < p.mass0 * if p.level > 0 && !lib.get(p.mat).soft { 0.12 } else { 0.25 };
         self.spread(i, heat * 0.45);
         if gone {
             let (m0, rest) = (self.parts[i].mass0, self.parts[i].mass);
