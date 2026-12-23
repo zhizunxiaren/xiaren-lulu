@@ -119,7 +119,7 @@ impl Game {
                         let b = &mut self.sim.phys.bodies[self.sim.parts[p].body];
                         b.set_linvel(dir * v + Vec3::Y * 1.2, true);
                         self.me.held = None;
-                        self.audio.play(Voice { freq: 500.0, noise: 1.0, decay: 0.07, gain: 0.25, pan: 0.0 });
+                        self.me.hero.throw();
                     } else if i.lmb_down {
                         self.me.held = None;
                     }
