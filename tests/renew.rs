@@ -158,8 +158,7 @@ fn material_value() {
     d.g.sim.phys.bodies[b].set_translation(to, true);
     d.play(1.0);
     d.edit("materials.lulu", "density = 600; cp = 1.7;", "density = 1200; cp = 1.7;");
-    let ms = d.wait();
-    assert!(ms < 150.0, "{ms}");
+    d.wait();
     d.play(0.2);
     let p = &d.g.sim.parts[i];
     assert!((p.mass / kg - 2.0).abs() < 0.01 && p.hp / hp > 1.5 && (weigh(&d) / whole - 2.0).abs() < 0.05, "{} {}", p.mass / kg, weigh(&d) / whole);
@@ -346,7 +345,7 @@ fn on_title_and_while_loading() {
     d.put(6.0, -12.0);
     assert_eq!((d.find("crate", 5.0, -10.0, 0.3).len(), d.find("crate", 4.0, -10.0, 0.3).len()), (0, 1));
 }
-/// 改动最大的几种：全岛的材料、整片地形、几十件摆放一起变
+/// 计时的，要单独跑。改动最大的几种：全岛的材料、整片地形、几十件摆放一起变
 #[test]
 fn big_changes_are_quick() {
     let mut d = Desk::new("big", false);
@@ -366,7 +365,7 @@ fn big_changes_are_quick() {
     worst.push(("整片地形", d.wait()));
     for (what, ms) in worst {
         println!("{what}：{ms:.1} 毫秒");
-        assert!(ms < 150.0, "{what} 用了 {ms} 毫秒");
+        assert!(ms < 50.0, "{what} 用了 {ms} 毫秒");
     }
     // 之后把远处的树一块块摆出来，每帧也不长
     let mut most = 0.0f32;
