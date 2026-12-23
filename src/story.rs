@@ -1,5 +1,5 @@
 //! 剧情：对话、任务和完成条件。条件只看世界状态，玩家用什么办法都算数。
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use engine::content::lang::Def;
 use engine::base::math::*;
@@ -45,6 +45,21 @@ pub struct Story {
     pub played: f32,
     chat: usize,
     supply: f32,
+    /// 前置没做完，但人已经自己走到了后面，可以先接
+    early: HashSet<String>,
+    /// 还没做完，不过人已经走远了，先不拿它当眼前的事
+    aside: HashSet<String>,
+}
+
+/// 同样记在世界大事里，所以跟着存档走：提前能接的任务、最近接下的任务、玩家自己选来看的任务
+const EARLY: &str = "early:";
+const TRACK: &str = "track:";
+const PIN: &str = "pin:";
+fn mark(sim: &mut Sim, tag: &str, q: Option<&str>) {
+    sim.happened.retain(|h| !h.starts_with(TRACK) && !h.starts_with(PIN));
+    if let Some(q) = q {
+        sim.happened.insert(format!("{tag}{q}"));
+    }
 }
 
 /// give 指令里各件工具的名字
@@ -85,7 +100,14 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
     if f == "link" {
         return a.len() == 2 && people.linked(a[0], a[1]);
     }
+    if f == "north" {
+        // 人在这条东西线的北边
+        return -w.focus.z > num(0);
+    }
     let Some(s) = a.first().and_then(|n| people.spot(n)).cloned() else { return false };
+    if f == "at" {
+        return vec2(w.focus.x, w.focus.z).distance(s.at) < num(1);
+    }
     let flat = |p: Vec3| vec2(p.x, p.z).distance(s.at);
     if f == "reach" {
         // 路通了，或者人已经自己翻过去了
@@ -159,7 +181,7 @@ impl Story {
             Stage::Done
         } else if self.active.contains_key(&q.name) {
             Stage::Active
-        } else if a.is_empty() || self.done.iter().any(|d| d == a) {
+        } else if a.is_empty() || self.done.iter().any(|d| d == a) || self.early.contains(&q.name) {
             Stage::Open
         } else {
             Stage::Locked
@@ -167,7 +189,69 @@ impl Story {
     }
     /// 正在进行或等着接的主线
     pub fn main_quest<'a>(&self, sim: &'a Sim) -> Option<(&'a Def, Stage)> {
-        sim.pg.defs("quest").filter(|q| q.num("side", 0.0) == 0.0).map(|q| (q, self.stage(q))).find(|x| x.1 != Stage::Done)
+        let left = || sim.pg.defs("quest").filter(|q| q.num("side", 0.0) == 0.0).map(|q| (q, self.stage(q))).filter(|x| x.1 != Stage::Done);
+        // 人已经走到后面去了，就先说后面的；后面没有能做的再回头
+        left().find(|x| x.1 != Stage::Locked && !self.aside.contains(&x.0.name)).or_else(|| left().next())
+    }
+    /// 玩家眼前在做的任务：最近接下或者自己选的那个，没有就是主线
+    pub fn focus<'a>(&self, sim: &'a Sim) -> Option<(&'a Def, Stage)> {
+        let pick = |tag: &str| sim.happened.iter().find_map(|h| h.strip_prefix(tag)).and_then(|n| sim.pg.def("quest", n));
+        let live = |q: &Def| matches!(self.stage(q), Stage::Open | Stage::Active);
+        let q = pick(PIN).filter(|q| live(q)).or_else(|| pick(TRACK).filter(|q| live(q) && !self.aside.contains(&q.name)));
+        q.map(|q| (q, self.stage(q))).or_else(|| self.main_quest(sim))
+    }
+    /// 手上除了眼前这个，还有哪些没做完的
+    pub fn others<'a>(&self, sim: &'a Sim) -> Vec<(&'a Def, Stage)> {
+        let now = self.focus(sim).map(|f| f.0.name.clone());
+        let main = self.main_quest(sim).map(|m| m.0.name.clone());
+        let all = sim.pg.defs("quest").map(|q| (q, self.stage(q)));
+        all.filter(|(q, s)| Some(&q.name) != now.as_ref() && (*s == Stage::Active || Some(&q.name) == main.as_ref())).collect()
+    }
+    /// 换一个任务看
+    pub fn next_focus(&self, sim: &mut Sim) -> Option<String> {
+        let pg = sim.pg.clone();
+        let mut list: Vec<String> = self.others(sim).iter().map(|o| o.0.name.clone()).collect();
+        let now = self.focus(sim)?.0.name.clone();
+        list.push(now.clone());
+        let order = |n: &String| pg.defs("quest").position(|q| q.name == *n);
+        list.sort_by_key(order);
+        let k = list.iter().position(|n| *n == now)?;
+        let to = list[(k + 1) % list.len()].clone();
+        mark(sim, PIN, Some(&to));
+        pg.def("quest", &to).map(|q| q.title.clone())
+    }
+    /// 前面的事没做完也能往后走：看人到了哪里
+    fn wander(&mut self, sim: &mut Sim, people: &mut People) {
+        let pg = sim.pg.clone();
+        for q in pg.defs("quest") {
+            let key = format!("{EARLY}{}", q.name);
+            if self.early.contains(&q.name) || sim.happened.contains(&key) {
+                self.early.insert(q.name.clone());
+            } else if !q.str("early").is_empty() && self.stage(q) == Stage::Locked && self.meets(sim, people, q.str("early")) {
+                sim.happened.insert(key);
+                self.early.insert(q.name.clone());
+            }
+            let away = !q.str("aside").is_empty() && self.stage(q) != Stage::Done && self.meets(sim, people, q.str("aside"));
+            if away {
+                self.aside.insert(q.name.clone());
+            } else {
+                self.aside.remove(&q.name);
+            }
+        }
+    }
+    /// 除了世界的状态，还能问哪些任务接过、做完了
+    fn meets(&self, sim: &mut Sim, people: &mut People, cond: &str) -> bool {
+        cond.split('&').all(|c| {
+            let c = c.trim();
+            let (no, c) = c.strip_prefix('!').map_or((false, c), |c| (true, c));
+            let (f, a) = call(c);
+            let quest = a.first().copied().unwrap_or("");
+            no != match f {
+                "done" => self.done.iter().any(|d| d == quest),
+                "begun" => self.done.iter().any(|d| d == quest) || self.active.contains_key(quest),
+                _ => holds(sim, people, c),
+            }
+        })
     }
     /// 这个人现在有没有事要说
     pub fn wants(&self, sim: &Sim, npc: &str) -> bool {
@@ -225,6 +309,7 @@ impl Story {
         self.talk = None;
         if let Some(q) = start {
             self.active.insert(q.clone(), 0.0);
+            mark(sim, TRACK, Some(&q));
             let pg = sim.pg.clone();
             if let Some(d) = pg.def("quest", &q) {
                 self.run(sim, people, d.str("begin"));
@@ -294,6 +379,7 @@ impl Story {
             t.age += dt;
             people.npcs[t.npc].busy = 0.6;
         }
+        self.wander(sim, people);
         let pg = sim.pg.clone();
         self.supply += dt;
         let refill = self.supply > 20.0;
@@ -321,6 +407,11 @@ impl Story {
             self.thanks.push(q.name.clone());
             self.cheer.push(format!("任务完成：{}", q.title));
             self.run(sim, people, q.str("finish"));
+            // 看着的任务做完了：支线有下文就接着指下文，没有就回到主线
+            if sim.happened.contains(&format!("{TRACK}{}", q.name)) || sim.happened.contains(&format!("{PIN}{}", q.name)) {
+                let next = pg.defs("quest").find(|n| n.num("side", 0.0) > 0.0 && q.num("side", 0.0) > 0.0 && n.str("after") == q.name);
+                mark(sim, TRACK, next.map(|n| n.name.as_str()));
+            }
             let who = q.str("who");
             let near = people.npc(who).is_some_and(|n| n.pos.distance(sim.focus) < 14.0);
             if let (Some(l), true) = (q.lines("done").first(), near) {

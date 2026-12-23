@@ -125,15 +125,14 @@ impl Game {
         // 正在做的事
         let pg = self.sim.pg.clone();
         for q in pg.defs("quest") {
-            let side = q.num("side", 0.0) > 0.0;
-            let main = !side && self.story.main_quest(&self.sim).is_some_and(|m| m.0.name == q.name);
-            if !(main || side && self.story.stage(q) == Stage::Active) {
+            let now = self.story.focus(&self.sim).is_some_and(|m| m.0.name == q.name);
+            if !now && self.story.stage(q) != Stage::Active {
                 continue;
             }
             let Some(t) = self.story.target(&self.sim, &self.people, q) else { continue };
             let p = at(vec2(t.x, t.z));
             u.rect(p.x - 7.0, p.y - 7.0, 14.0, 14.0, 3.0, [0.05, 0.05, 0.05, 0.9]);
-            u.rect(p.x - 5.0, p.y - 5.0, 10.0, 10.0, 2.0, if side { [0.62, 0.82, 0.95, 1.0] } else { [1.0, 0.50, 0.24, 1.0] });
+            u.rect(p.x - 5.0, p.y - 5.0, 10.0, 10.0, 2.0, if !now { [0.62, 0.82, 0.95, 1.0] } else { [1.0, 0.50, 0.24, 1.0] });
         }
         // 自己：一点加朝向
         let p = at(vec2(self.me.pos.x, self.me.pos.z));

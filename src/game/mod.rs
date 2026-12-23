@@ -69,6 +69,8 @@ pub struct Input {
     pub hide: bool,
     /// 看地图
     pub map: bool,
+    /// 换一个任务看
+    pub next: bool,
     /// 切换第一、第三人称
     pub camera: bool,
     /// 暂停菜单
@@ -368,6 +370,13 @@ impl Game {
         self.sim.hour = (self.sim.hour + dt / if lab { 100.0 } else { 150.0 }) % 24.0;
         if i.map {
             self.map = !self.map && self.can_map();
+        }
+        if i.next && !lab {
+            match self.story.next_focus(&mut self.sim) {
+                Some(t) if !self.story.others(&self.sim).is_empty() => self.say(format!("现在看：{t}")),
+                _ => self.say("手上只有这一件事"),
+            }
+            self.guide.hurry();
         }
         if i.help {
             self.help = !self.help;
