@@ -340,14 +340,20 @@ fn settings_page_changes_and_remembers() {
     assert!(g.paused);
     // 暂停菜单第二个按钮进设置
     poke(&mut g, &mut u, 700.0, 216.0 + 76.0 + 58.0 + 20.0, true);
-    let (x, y) = (480.0, 215.0);
+    let (x, y) = (480.0, 140.0);
     // 音乐拖到最左，音效点在中间
     poke(&mut g, &mut u, x + 160.0, y + 94.0, true);
     poke(&mut g, &mut u, x + 170.0 + 170.0, y + 144.0, true);
     // 画质选最后一档，难度选最后一档
     poke(&mut g, &mut u, x + 170.0 + 360.0, y + 250.0, true);
     poke(&mut g, &mut u, x + 170.0 + 360.0, y + 300.0, true);
-    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard };
+    // 镜头跟随关掉，上下反转，奔跑改成切换
+    poke(&mut g, &mut u, x + 170.0 + 100.0, y + 410.0, true);
+    poke(&mut g, &mut u, x + 170.0 + 100.0, y + 456.0, true);
+    poke(&mut g, &mut u, x + 170.0 + 100.0, y + 502.0, true);
+    g.settings.zoom = 6.0;
+    g.keep_settings();
+    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard, zoom: 6.0, follow: false, invert: true, toggle_run: true };
     assert_eq!(g.settings, want);
     // Esc 先回暂停菜单，再按才回到游戏
     tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);

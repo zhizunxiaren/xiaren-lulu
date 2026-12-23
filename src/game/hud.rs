@@ -56,6 +56,9 @@ impl Game {
         if self.me.tool == 1 && self.me.soil > 0.05 {
             tip = format!("{tip}　背着 {:.1} 方土", self.me.soil);
         }
+        if self.me.held.is_some() {
+            tip = "左键放下　右键扔出　滚轮推远收近".into();
+        }
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
         }
@@ -498,6 +501,7 @@ impl Game {
             ("J", "手上有好几件事时，换一个看"),
             ("M", "看地图，回到走到过的路碑"),
             ("Tab", "打开物体清单"),
+            ("滚轮", "调镜头远近；拿着东西时推远收近"),
             ("V", "切换背后视角和第一人称"),
             ("Q", "慢动作"),
             ("T", "时间往后三小时（实验场）"),

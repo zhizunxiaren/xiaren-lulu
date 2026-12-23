@@ -211,7 +211,9 @@ impl Game {
     fn thing(&self, name: &str, fixed: bool) -> Option<Vec3> {
         let s = &self.sim;
         let mut all: HashMap<usize, (usize, Vec3)> = HashMap::new();
-        for i in (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name) {
+        // 坛子和桶碎了就不算还在
+        let whole = |i: &usize| !["acid_jar", "powder_keg"].contains(&name) || s.siblings(*i).iter().any(|j| s.parts[*j].mix.is_some());
+        for i in (0..s.parts.len()).filter(whole).filter(|i| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name) {
             let e = all.entry(s.parts[i].ent).or_insert((0, s.pos(i)));
             e.0 += 1;
         }

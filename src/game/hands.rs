@@ -75,6 +75,7 @@ impl Game {
         }
         if let Some(h) = &mut self.me.held {
             h.stuck = stuck;
+            h.age += DT;
         }
         let Some(h) = &self.me.held else { return };
         // 猛一转身时东西跟得慢，等一会儿再算脱手
@@ -87,7 +88,7 @@ impl Game {
         b.wake_up(true);
         if m < LIGHT {
             // 轻的东西直接跟手
-            b.set_linvel((d * 11.0).clamp_length_max(9.0), true);
+            b.set_linvel((d * 11.0).clamp_length_max((2.5 + h.age * 16.0).min(9.0)), true);
             let w = match h.long {
                 // 长条顺着视线端平，一头伸向前方，方便搭桥和进门
                 Some((l, t)) => {
@@ -142,8 +143,12 @@ impl Game {
                         let p = h.part;
                         let m = self.sim.body_mass(p);
                         let v = (13.0 * (14.0 / m.max(1.0)).sqrt()).clamp(2.5, 13.0);
+                        // 东西端在准星下面，出手时抬高一点，让它落在准星指着的地方；太远的就扔到哪算哪
+                        let to = self.aim(14.0).map_or(eye + dir * 14.0, |a| a.at) - self.sim.pos(p);
+                        let near = to.length() < 0.8 || to.dot(dir) < 0.0;
+                        let (dir, rise) = if near { (dir, 1.2) } else { (to.normalize(), 4.9 * (to.length() / v).min(0.9)) };
                         let b = &mut self.sim.phys.bodies[self.sim.parts[p].body];
-                        b.set_linvel(dir * v + Vec3::Y * 1.2, true);
+                        b.set_linvel(dir * v + Vec3::Y * rise, true);
                         self.me.held = None;
                         self.me.hero.throw();
                     } else if i.lmb_down {
@@ -164,7 +169,7 @@ impl Game {
             }
             1 if self.me.strike && self.me.dig && self.me.swing > 0.48 => {
                 (self.me.strike, self.me.dig) = (false, false);
-                self.dig(i.run);
+                self.dig(self.shift);
             }
             1 if self.me.strike && self.me.swing > 0.48 => {
                 // 锤头落到身前的那一刻才算砸中
@@ -294,7 +299,7 @@ impl Game {
             (l, t)
         });
         // 搬得动的端在手边，拖不动的保持原来的距离
-        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, stuck: 0.0 };
+        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, stuck: 0.0, age: 0.0 };
         if held.long.is_none() && self.sim.body_mass(p) < LIGHT {
             let (mid, half) = self.extent(p);
             held.local = self.sim.pose(p).inverse_transform_point(mid);
@@ -369,7 +374,7 @@ impl Game {
         }
         let at = self.cam.origin(&self.me) + self.me.dir() * 0.9;
         let id = self.sim.spawn_loose(m, kg, at, Vec3::ZERO, t);
-        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), stuck: 0.0 });
+        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), stuck: 0.0, age: 0.0 });
         self.sim.held = Some(self.sim.parts[id].body);
         self.me.tool = 0;
         self.say(format!("取出{} {:.1} kg", pg.lib.get(m).title, kg));
