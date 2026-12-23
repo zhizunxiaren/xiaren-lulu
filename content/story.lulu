@@ -8,19 +8,19 @@
 //   flock(地点)    羊都在里面     wet(地点, 比例) 地里有这么大一片是湿的
 //   thawed(地点)   冰化开了        用 & 连起来表示都要满足
 
-npc ahe "阿禾" { home = "home_he"; work = "camp"; eve = "camp"; size = 0.84; coat = [0.72, 0.42, 0.20]; hair = [0.16, 0.10, 0.08]; hat = "none";
+npc ahe "阿禾" { home = "home_he"; work = "camp"; eve = "camp"; size = 0.84; coat = [0.72, 0.42, 0.20]; hair = [0.16, 0.10, 0.08]; hat = "none"; wear = "tuft overalls blush";
   lines = ["海浪把你冲上来的时候，你怀里还抱着那根法杖。", "师父说，火怕水，水怕冷，冷怕火。你说对不对？", "我数过，岛上一共有七只海鸥，都叫阿白。"]; }
-npc song "老松" { home = "home_song"; work = "south"; eve = "fire_square"; coat = [0.40, 0.30, 0.18]; hair = [0.55, 0.52, 0.48]; hat = "straw";
+npc song "老松" { home = "home_song"; work = "south"; eve = "fire_square"; coat = [0.40, 0.30, 0.18]; hair = [0.55, 0.52, 0.48]; hat = "straw"; wear = "beard check tan";
   lines = ["木头会漂，也会烧。桥这东西，两头都得小心。", "想放倒一棵树，就砸它的根。站远点，别让它砸着你。"]; }
-npc haipo "海婆" { home = "home_hai"; work = "square"; eve = "fire_square"; size = 0.92; coat = [0.34, 0.26, 0.42]; hair = [0.80, 0.80, 0.78]; hat = "none";
+npc haipo "海婆" { home = "home_hai"; work = "square"; eve = "fire_square"; size = 0.92; coat = [0.34, 0.26, 0.42]; hair = [0.80, 0.80, 0.78]; hat = "none"; wear = "bun robe shawl glasses";
   lines = ["灯塔灭了以后，已经有三条船绕着岛走了。", "我年轻时，海湾冬天会结冰，大家推着车过海。"]; }
-npc tiesheng "铁生" { home = "forge"; work = "anvil"; eve = "fire_square"; size = 1.06; coat = [0.26, 0.26, 0.28]; hair = [0.12, 0.10, 0.09]; hat = "band";
+npc tiesheng "铁生" { home = "forge"; work = "anvil"; eve = "fire_square"; size = 1.06; coat = [0.26, 0.26, 0.28]; hair = [0.12, 0.10, 0.09]; hat = "band"; wear = "crop mustache apron tan";
   lines = ["铁锈配铝粉，点着了比炉子还烫，人要站远。", "铁能导电，铜也能，水也能。所以我从不在雨里打铁。"]; }
-npc xiaoman "小满" { home = "home_man"; work = "farm"; eve = "farm"; size = 0.95; coat = [0.52, 0.56, 0.30]; hair = [0.36, 0.20, 0.10]; hat = "straw";
+npc xiaoman "小满" { home = "home_man"; work = "farm"; eve = "farm"; size = 0.95; coat = [0.52, 0.56, 0.30]; hair = [0.36, 0.20, 0.10]; hat = "straw"; wear = "braid overalls blush";
   lines = ["羊怕火，也怕人追，可它们看见干草就走不动路。", "这两天风大，火要是起来，顺着风跑得比羊还快。"]; }
-npc laodeng "老灯" { home = "keeper"; work = "yard"; eve = "yard"; coat = [0.20, 0.30, 0.46]; hair = [0.70, 0.70, 0.68]; hat = "cap";
+npc laodeng "老灯" { home = "keeper"; work = "yard"; eve = "yard"; coat = [0.20, 0.30, 0.46]; hair = [0.70, 0.70, 0.68]; hat = "cap"; wear = "whisker button";
   lines = ["四十年了，这座塔只灭过这一次。", "风车还在转，电是有的，只是到不了塔上。"]; }
-npc ahai "阿海" { home = "dock"; work = "dock"; eve = "dock"; coat = [0.30, 0.46, 0.50]; hair = [0.20, 0.16, 0.12]; hat = "band";
+npc ahai "阿海" { home = "dock"; work = "dock"; eve = "dock"; coat = [0.30, 0.46, 0.50]; hair = [0.20, 0.16, 0.12]; hat = "band"; wear = "short stripe tan";
   lines = ["今天的鱼都躲在深水里。", "往水里放寒气？那我可以走着去钓鱼了。", "东北角有一道沙堤，能一直走到北岸。那边大得很，走几天都走不完。"]; }
 npc sheep1 "羊" { home = "hill"; beast = 1; }
 npc sheep2 "羊" { home = "hill"; beast = 1; }
@@ -33,9 +33,9 @@ quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
   open = "say ahe 你醒啦！快过来，我在这儿！";
   guide = ["hold() & !near(fire_camp, 2.4) => 抱着它走到营火旁：{fire_camp}",
     "hold() => 对准营火，滚轮把它推到柴上，再按左键放下引火",
-    "!tool(fire) => 按 3 拿出火杖",
+    "!tool(fire) => 按 3 拿出火杖{@fire_camp}",
     "!near(fire_camp, 5.5) => 走到营火旁：{fire_camp}",
-    "=> 对准营火里的柴按住左键，先把它烤干（已烘干 {dry}）"];
+    "=> 对准营火里的柴按住左键，先把它烤干（已烘干 {dry}）{@fire_camp}"];
   hint = "让南滩的营火烧起来。湿木头要先烤干，也可以搬干草或木箱来引火。";
   when = "burning(fire_camp)";
   done = ["着了着了！好暖和。", "咦，你的法杖又亮了一截，冒着白气，好冷！", "老松在断桥那边发愁呢，就在北边，你去看看他吧。"];
@@ -43,16 +43,18 @@ quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
 quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
   say = ["风暴把桥冲断了，我回不了村，阿禾也回不了家。", "木板堆在路边，岸边也有几棵大树。你有什么办法，随便用。", "只要人能走过去就行，桥长什么样我不挑。"];
   stock = ["plank -3.6 -47", "plank -3.6 -46.4"];
-  guide = ["swim() & near(gap, 40) => 掉进水里了，先游回岸上：{south}",
-    "near(bank_n, 5) & tool(cold) => 你过来了，老松还过不来。回头对着岸边没冻实的水面再喷一会儿，让冰连成一整条",
-    "near(bank_n, 5) => 你过来了，老松还过不来。按 5 用寒气把两岸之间的水面冻成一整条",
+  aside = "north(-31) & !at(gap, 20)";
+  guide = ["swim() & near(gap, 40) & !north(-31, -44) => 掉进水里了，先游回岸上：{south}",
+    "swim() & near(gap, 40) => 掉进水里了，先游上岸：{bank_n}",
+    "north(-31, -44) & !tool(cold) & !near(gap, 16) => 断桥还没修好，老松过不来。先回到桥边：{bank_n}",
+    "north(-31, -44) & !tool(cold) => 你过来了，但老松还过不来。按 5 拿出寒气，从这一边把水面冻到对岸 | 老松还在对岸。按 5，对着桥边的水面冻出一条路：{bank_s}。想先进村就往北走，桥以后再修",
+    "north(-31, -44) => 你过来了，但老松还过不来。对准水面按住左键，冻出两步宽的一条冰，一直连到对岸：{bank_s} | 按住左键把脚前没冻实的水面再喷一会儿，走几步冻几步，一直连到对岸：{bank_s}",
     "hold(plank) & !near(gap, 4.6) => 抱着木板走上断桥的桥头：{gap}",
     "hold(plank) => 正对着对面的桥头，按左键放下，让木板搭过缺口",
-    "tool(cold) & !near(gap, 12) => 走到水边：{gap}",
-    "tool(cold) => 对准脚前的水面按住左键，冻硬了再往前走，一直冻到对岸",
+    "tool(cold) & !near(gap, 12) => 走到水边：{bank_s}",
+    "tool(cold) => 对准脚前的水面按住左键，冻硬了再往前走，一直冻到对岸：{bank_n} | 每次冻两步远，喷两三秒，走上去，再往前冻，一直连到对岸：{bank_n}",
     "!near(gap, 16) => 去看看断桥：{gap}",
-    "!late(25) => 找找能用的东西：路边有木板，岸边有大树，法杖能放寒气",
-    "=> 一个办法：抱一块木板搭过缺口（{planks}，按 1 再左键）。或者按 5 冻住水面"];
+    "=> 找找能用的东西：路边有木板，岸边有大树，法杖能放寒气 | 一个办法：抱一块木板搭过缺口（{plank}，按 1 再左键）。或者按 5 冻住水面 | 走到木板旁（{plank}），按 1，对准木板按左键抱起来，再走上桥头放下"];
   hint = "让人能从南滩走到村子。可以搭木板、把树放倒横在水上，或者把水面冻住。";
   when = "link(south, village)";
   done = ["嘿，真能走人了！这法子我可想不出来。", "你的法杖尖在滴水，看来又醒了一样本事。", "走，我们回村。海婆在广场，她有事要找人帮忙。"];
@@ -60,14 +62,16 @@ quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
 quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
   say = ["你就是阿禾说的那个学徒？来得正好。", "灯塔灭了，船不敢靠岸。修灯要铁，铁在西边的矿坑里。", "可矿口的铁栅锁死了，钥匙早就丢了。旁边放着酸液和一桶火药，你看着办，小心别伤着自己。"];
   stock = ["acid_jar -29 8.6", "powder_keg -25.8 12"];
+  early = "done(q1) & north(-30)";
   guide = ["hold(acid_jar) & !near(bars, 5) => 抱着酸液坛走到铁栅前：{bars}",
-    "hold(acid_jar) => 对准铁栅按右键扔出去，然后退开，等酸把铁蚀穿",
+    "hold(acid_jar) => 对准铁栅按右键扔出去，然后退开，等酸把铁蚀穿{@bars}",
     "hold(powder_keg) & !near(bars, 3.6) => 抱着火药桶走到铁栅前：{bars}",
-    "hold(powder_keg) => 按左键放在铁栅边，退到八步以外，再按 3 用火点它",
+    "hold(powder_keg) => 按左键放在铁栅边，退到八步以外，再按 3 用火点它{@bars}",
     "!near(bars, 12) => 去矿口：{bars}",
-    "tool(hammer) => 对准铁栅按左键一直砸，也砸得开",
-    "!late(60) => 铁栅锁死了。旁边有酸液和火药桶，你手里还有锤子和火",
-    "=> 一个办法：抱起酸液坛（{acid}，按 1 再左键），扔到铁栅上"];
+    "tool(hammer) & !near(bars, 3) => 走到铁栅跟前：{bars}",
+    "tool(hammer) => 对准铁栅按左键一直砸，也砸得开{@bars}",
+    "any(acid_jar) => 铁栅锁死了。旁边有酸液和火药桶，你手里还有锤子和火{@acid_jar} | 一个办法：抱起酸液坛（{acid_jar}，按 1 再左键），扔到铁栅上 | 酸液坛和火药桶都不想用，就按 2 拿锤子，走到铁栅跟前一直砸：{bars}",
+    "=> 按 2 拿锤子，走到铁栅跟前一直砸：{bars}"];
   hint = "打通村子到矿坑的路。铁栅怕酸和高温，门柱是石灰岩做的，也可以炸开。";
   when = "reach(village, mine)";
   done = ["矿口通了？我在这儿都听见动静了。", "去找铁生吧，他的铺子在村子东边。"];
@@ -75,6 +79,12 @@ quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
 quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
   say = ["灯座断了，我得重铸一个。给我八公斤铁，放到铁砧旁边就行。", "矿坑里有铁锈和铝粉，锅也有现成的。不想炼铁，去捡现成的也行，码头那条破船边上好像就有。"];
   stock = ["ship_anchor -30.5 -22.5", "rust_pile -50.6 23.4", "rust_pile -49.8 22.6", "rust_pile -51.4 24", "aluminum_pile -54.5 24", "aluminum_pile -55.3 23.4"];
+  early = "begun(q3) & at(forge, 9)";
+  guide = ["hold(ship_anchor) & !near(anvil, 2.6) => 抱着船锚去铁匠铺，放到铁砧旁：{anvil}",
+    "hold() & near(anvil, 2.6) => 对准铁砧旁的空地，按左键放下{@anvil}",
+    "near(ship_anchor, 4) => 按 1，对准旧船锚按左键抱起来：{ship_anchor}",
+    "any(ship_anchor) => 要 8 公斤铁。码头的破船边有一只旧船锚，去搬过来：{ship_anchor} | 船锚靠在码头西边的破船旁，正好够用：{ship_anchor}。矿坑里的铁锈配铝粉也能炼出铁",
+    "=> 要 8 公斤铁。去矿坑，把铝粉堆和铁锈堆放在一起，按 3 点着，就能炼出铁：{rust_pile}"];
   hint = "把 8 公斤铁放到铁匠铺的铁砧旁。可以用铁锈和铝粉炼，也可以拆现成的铁。";
   when = "iron(anvil, 8)";
   done = ["好铁！灯座交给我，一会儿就送到塔上去。", "剩下的料我打了两根铁条，放在铁砧边，修电缆用得上。", "对了，刚才你的法杖冒了火花，电的那一截也醒了。"];
@@ -82,6 +92,13 @@ quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
 quest q5 "雷火" { who = "xiaoman"; after = "q4"; at = "hayfield"; wait = 8;
   say = ["你看海上那片云，要变天了，我的草垛还没盖好。", "这种天最怕干打雷，草垛一点就着……等等，你听！"];
   begin = "hour 17.4; sky cloudy; strike 45.2 -17.5; strike 46.1 -19.4; say xiaoman 雷劈中草垛了，快帮我灭火！";
+  guide = ["!late(8) => 听，要打雷了。往草垛场走：{hayfield}",
+    "!any(fire) => 火苗都灭了，等一会儿，看看还会不会复燃：{hayfield}",
+    "!near(hayfield, 14) => 草垛着火了，快过去：{hayfield}",
+    "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",
+    "!has(water) & !tool(cold) => 按 5 拿出寒气，也能把火压灭{@fire}",
+    "!near(fire, 6) => 走近还在烧的地方：{fire}",
+    "=> 对准火苗按住左键，把火浇灭：{fire} | 一处一处来，先灭最近的，浇到不冒火再换下一处：{fire} | 有些火藏在草垛背后，绕过去对准冒火的那一面：{fire}"];
   hint = "扑灭草垛场的火。可以浇水、放寒气，或者把没着火的草垛搬开。";
   when = "calm(hayfield)";
   done = ["火灭了……谢谢你，差一点整个牧场都没了。", "风暴今晚就到。老灯在灯塔那边等你，天黑前快去吧，往北一直走。"];
@@ -90,6 +107,12 @@ quest q6 "点亮灯塔" { who = "laodeng"; after = "q5"; at = "beacon";
   say = ["你可算来了。灯座装好了，可电缆断了一截，风车的电送不过来。", "海上有一条船，灯火忽明忽暗，它在找我们。", "接上电也好，在塔顶生一堆大火也好，让它看见光！"];
   begin = "sky storm";
   stock = ["iron_bar 30 3", "iron_bar 30 4", "hay -8.6 66", "crate -1.6 58.6"];
+  guide = ["hold(hay) & !high(beacon, 4.2) => 抱着干草，沿灯塔外面的石阶绕上塔顶：{beacon} | 石阶从灯塔西边起步，贴着塔身往南绕一圈就到顶：{beacon}",
+    "hold(hay) => 到塔顶了。看着脚前，按左键把干草放下{@beacon}",
+    "high(beacon, 4.2) & near(hay, 3.2) & !tool(fire) => 按 3 拿出火杖{@hay}",
+    "high(beacon, 4.2) & near(hay, 3.2) => 对准干草按住左键，雨里要多烧一会儿{@hay}",
+    "near(hay, 4) => 按 1，对准干草按左键抱起来，搬上塔顶去烧：{hay}",
+    "=> 在塔顶生一堆大火最省事。先去抱一捆干草：{hay} | 灯塔西边的地上就有一捆干草：{hay}。也可以用铁条接上塔东边断开的铜缆"];
   hint = "让灯塔亮起来。用铁条接上断开的铜缆，或者把能烧的东西搬上塔顶点着。";
   when = "lit(beacon)";
   done = ["亮了！亮了！看，船在转向！", "四十年来，这是我见过最亮的一次。", "你师父要是在船上，一定认得出这是谁干的。"];
@@ -98,12 +121,23 @@ quest q6 "点亮灯塔" { who = "laodeng"; after = "q5"; at = "beacon";
 quest s1 "走丢的羊" { who = "xiaoman"; after = "q2"; side = 1; at = "pen";
   say = ["我的三只羊跑到东山上去了，就在北边那片坡上。", "它们怕人，你一靠近就跑。不过要是你抱着干草，它们会跟着你走。"];
   stock = ["hay 42 -14"];
+  guide = ["!any(sheep) => 羊都进圈了，站一会儿别吓着它们{@pen}",
+    "!hold(hay) & near(hay, 4) => 按 1，对准干草按左键抱起来：{hay}",
+    "!hold(hay) => 去抱一捆干草，羊会跟着干草走：{hay}",
+    "near(pen, 3.2) => 站在羊圈里别动，等羊自己走进来{@pen} | 还有羊在外面，抱着干草出去把它领进来：{sheep}",
+    "!near(sheep, 9) => 抱着干草去找羊，慢慢靠近：{sheep}",
+    "=> 羊跟上来了，慢慢走，从南边的口子进羊圈：{pen} | 走几步停一停，等羊跟上。羊圈的门开在南边：{pen}"];
   hint = "把东山上的三只羊带回牧场的羊圈。抱着干草引路，或者从后面赶。";
   when = "flock(pen)";
   done = ["一只、两只、三只，都回来了！你真厉害。"]; finish = ""; }
 quest s2 "热汤" { who = "ahai"; after = "q2"; side = 1; at = "soup";
   say = ["忙了一早上，就想喝口热的。", "汤锅里连水都没有。火我怕，你的法杖不怕，帮我弄一锅热汤吧。"];
   stock = ["quicklime_pile -23 -14.6"];
+  guide = ["!near(soup, 2.4) => 去码头的汤锅旁：{soup}",
+    "!water(8) & !tool(water) => 按 4 拿出水{@pot}",
+    "!water(8) => 对准锅口按住左键，往锅里加水（现在 {water}）{@pot}",
+    "!tool(fire) => 水够了。按 3 拿出火杖，把汤烧热{@pot}",
+    "=> 对准锅身按住左键，烧到 70 ℃（现在 {heat}）{@pot} | 靠近一点，一直对着锅烧（现在 {heat}）。旁边的生石灰倒进锅里也会发热{@pot}"];
   hint = "往码头的汤锅里加水，再烧到 70 ℃ 以上。旁边的生石灰遇水也会发热。";
   when = "hot(soup, 70)";
   done = ["呼，好烫！鲜。你坐，这碗给你。"]; finish = ""; }

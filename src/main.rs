@@ -245,6 +245,7 @@ impl ApplicationHandler for App {
                     KeyCode::KeyQ => i.slow = true,
                     KeyCode::KeyV => i.camera = true,
                     KeyCode::KeyM => i.map = true,
+                    KeyCode::KeyJ => i.next = true,
                     KeyCode::KeyH => i.hide = true,
                     KeyCode::Tab => i.tab = true,
                     KeyCode::F1 => i.help = true,

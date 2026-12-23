@@ -122,6 +122,9 @@ place oasis "北边的商路" { at = [632, 328]; r = 6; way = 1; }
 place snow "雪线营地" { at = [-20, 651]; r = 6; way = 1; }
 place snow_home "雪翁的帐篷" { at = [-27, 658]; r = 2; }
 place ice_hole "冰面下的网" { at = [-84, 668]; r = 2.2; }
+place birch_dam "田东边的土坎" { at = [150, 409.5]; r = 4; }
+place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
+place rock_fall "塌方的石头" { at = [630.6, 288]; r = 3; }
 place summit "白牙峰顶" { at = [40, 797]; r = 4; way = 1; }
 place marsh "雾沼" { at = [-500, 202]; r = 6; way = 1; }
 place marsh_home "雾婆家" { at = [-494, 210]; r = 0.9; }
@@ -130,44 +133,70 @@ place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
 place reef "礁屿" { at = [-430, -420]; r = 10; way = 1; }
 
 // ───────── 岛外的人 ─────────
-npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; coat = [0.42, 0.44, 0.26]; hair = [0.62, 0.60, 0.56]; hat = "straw";
+npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; coat = [0.42, 0.44, 0.26]; hair = [0.62, 0.60, 0.56]; hat = "straw"; wear = "beard vest";
   lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"]; }
-npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none";
+npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none"; wear = "braid apron robe blush";
   lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"]; }
-npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band";
+npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band"; wear = "long poncho robe tan";
   lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"]; }
-npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "cap";
+npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "fur"; wear = "beard fur";
   lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按住空格，风会托着你。"]; }
-npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw";
+npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw"; wear = "bun shawl robe";
   lines = ["沼泽看着浅，脚下全是空的。", "芦苇一点就着，雾天也一样。"]; }
 
 // ───────── 岛外的支线 ─────────
 quest w1 "干渴的田" { who = "huabo"; side = 1; at = "birch_field";
   say = ["外面来的？稀客。我是桦伯。", "两个月没下雨了，田都裂了。湖水就在东边，偏偏隔着一道土坎。", "你要是能让水流进田里，桦溪一村人都记着你。"];
+  guide = ["has(water) & !near(birch_field, 9) => 去东边的田里：{birch_field}",
+    "has(water) & !tool(water) => 按 4 拿出水{@birch_field}",
+    "has(water) & !near(parched, 5) => 走到还干着的地方：{parched}",
+    "has(water) => 对准干裂的地按住左键，一片一片浇（湿了 {wet}，要 40%）{@parched} | 对准还干着的地按住左键，湿了就换旁边一片（湿了 {wet}，要 40%）：{parched}",
+    "!tool(hammer) => 按 2 拿出锤子，另一头能刨地{@birch_dam}",
+    "!near(birch_dam, 9) => 去田东边的土坎：{birch_dam}",
+    "=> 对准地面按右键往下刨，从湖边一直挖到田边，让湖水流过来{@birch_dam} | 沟要比湖面低，越靠近田越深，中间不能留坎。挖几下就沿着沟往前走一步{@birch_dam}"];
   hint = "让桦溪的田湿透。可以用锤子右键在东边的土坎上挖一条沟，让湖水自己流过来，也可以自己浇。";
   when = "wet(birch_field, 0.4)";
   done = ["水来了！听见没有，田在喝水！", "这条沟以后就叫学徒渠。"]; finish = ""; }
 quest w2 "守夜的火" { who = "huaniang"; side = 1; at = "birch_n";
   say = ["天一黑，林子里的狼就往村里凑，昨晚叼走了两只鸡。", "狼最怕火。村北和村南各有一个火堆，两边都点着，它们就不敢来了。"];
   stock = ["fire_ring 52 412", "fire_ring 66 362"];
+  guide = ["!burning(birch_n) & !near(birch_n, 5) => 去村北的火堆：{birch_n}",
+    "!burning(birch_n) & !tool(fire) => 按 3 拿出火杖{@birch_n}",
+    "!burning(birch_n) => 对准火堆按住左键，点着它{@birch_n}",
+    "!burning(birch_s) & !near(birch_s, 5) => 村北点着了，再去村南的火堆：{birch_s}",
+    "!burning(birch_s) & !tool(fire) => 按 3 拿出火杖{@birch_s}",
+    "=> 对准火堆按住左键，点着它{@birch_s}"];
   hint = "让桦溪村南北两个村口的火堆同时烧着。";
   when = "burning(birch_n) & burning(birch_s)";
   done = ["两边都亮了，今晚能睡个好觉。", "你要是夜里赶路，把火杖举在手上，狼会绕着你走。"]; finish = ""; }
 quest w3 "塌掉的山口" { who = "shashen"; side = 1; at = "pass_s";
   say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];
   stock = ["powder_keg 566 158", "powder_keg 568 158", "acid_jar 564 159"];
+  guide = ["!near(rock_fall, 6) => 去东北边塌方的山口：{rock_fall} | 沿着路往东北走，石头堵在两座山中间：{rock_fall}",
+    "!tool(hammer) => 按 2 拿出锤子，这种石头经不住一直砸{@rock_fall}",
+    "!near(rock_fall, 4) => 走到石头跟前：{rock_fall}",
+    "=> 对准石头按左键一直砸，砸出一条能走的缝{@rock_fall} | 砸碎一块就换旁边一块，一直砸到对面：{rock_fall}。驿站后面的火药更快"];
   hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
   when = "link(pass_s, pass_n)";
   done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
 quest w4 "冰下的网" { who = "xueweng"; side = 1; at = "ice_hole";
   say = ["坐，烤烤火。我下在湖里的网，一夜之间全冻在冰里了。", "就在西边冰湖靠岸的地方，插着一根旗。把那块冰化开，我就能收网。"];
   stock = ["quicklime_pile -29 648", "quicklime_pile -30 649"];
+  guide = ["!near(ice_hole, 6) => 去西边冰湖上插小旗的地方：{ice_hole}",
+    "!any(ice) => 冰化开了，等一等{@ice_hole}",
+    "!tool(hammer) => 按 2 拿出锤子，用另一头砸冰{@ice}",
+    "swim() => 掉进水里了，朝冰面游，爬上去再砸：{ice}",
+    "!near(ice, 3.3) => 走近还冻着的地方：{ice}",
+    "=> 对准小旗旁边的冰按右键，把它砸开{@ice} | 一处砸开就换旁边一处，动作要快，慢了又会冻上。对准剩下的冰按右键：{ice}"];
   hint = "化开西边冰湖上小旗旁边的冰。火、生石灰和炸药都行，挖也行，但天冷，很快又会冻上。";
   when = "thawed(ice_hole)";
   done = ["网收上来了，还有三条大鱼。你有口福。"]; finish = ""; }
 quest w5 "峰顶的烽火" { who = "xueweng"; after = "w4"; side = 1; at = "summit";
   say = ["你手脚利索，我有件东西想给你，不过得先看看你的胆子。", "北边白牙峰顶上有座旧烽火台，三十年没亮过了。", "爬上去，点着它。陡的地方抱紧石壁，按住空格往上爬。"];
   stock = ["fire_ring 40 797"];
+  guide = ["!near(summit, 7) => 去北边的白牙峰顶：{summit} | 往北上山。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{summit}",
+    "!tool(fire) => 到了。按 3 拿出火杖{@fire_ring}",
+    "=> 对准烽火台按住左键，点着它{@fire_ring}"];
   hint = "登上白牙峰，把峰顶的烽火点着。面朝陡坡按住空格可以攀爬，注意体力。";
   when = "burning(summit)";
   done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按住空格就会张开。"];
@@ -175,6 +204,10 @@ quest w5 "峰顶的烽火" { who = "xueweng"; after = "w4"; side = 1; at = "summ
 quest w6 "沼心岛" { who = "wupo"; side = 1; at = "marsh_isle";
   say = ["年轻人，你走路轻一点，别惊了水。", "沼心岛上有我老伴的碑。栈道去年烂掉了，我这把年纪游不过去。", "给我弄条能走的路吧，什么路都行。"];
   stock = ["plank -516 212", "plank -516 213", "plank -517 214"];
+  guide = ["swim() => 掉进水里了，先游上岸：{marsh_bank}",
+    "!near(marsh_isle, 26) => 去沼泽边，对面就是沼心岛：{marsh_bank}",
+    "!tool(cold) & has(cold) => 按 5 拿出寒气，冻出一条路{@marsh_isle}",
+    "=> 对准脚前的水面按住左键，冻硬了再往前走，一直冻到沼心岛：{marsh_isle} | 每次冻两步远，喷两三秒，走上去再往前冻。岸边也要连上：{marsh_isle}"];
   hint = "让人能从岸边走到沼心岛。可以冻住水面，可以搭木板，也可以用锤子右键挖土、按住 Shift 再右键把土填进水里。";
   when = "link(marsh, marsh_isle)";
   done = ["谢谢你。我去跟他说会儿话。"]; finish = "move wupo marsh_isle"; }

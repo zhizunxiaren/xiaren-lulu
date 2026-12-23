@@ -5,14 +5,30 @@
 //! 条件用 & 连接，前面加 ! 表示相反：
 //!   near(地点, 米)  人在这个范围里     hold(物体)  手里拿着它，不写名字表示拿着任何东西
 //!   tool(工具)      正拿着这件工具     late(秒)    任务已经做了这么久
+//!   north(甲, 乙)   过了北边的甲线，直到退回南边的乙线
 //!   swim()          正在水里
 //!   其余的和任务的 when 一样，例如 burning(地点)
-//! 说法里的 {地点} 换成方向和距离，{dry} 换成任务地点的柴烘干了几成。
+//!   any(名字)       有这样东西
+//!   water(公斤)     任务地点的锅里有这么多水
+//!   has(工具)       法杖的这件本事已经醒了
+//!   high(地点, 米)  人在这个地点上方这么高
+//! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
+//! 说法里的 {名字} 换成方向和距离，{@名字} 只标在画面上，不写进句子。名字可以是物体（最近的一件）、地点，或者
+//!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
+//! {dry} {water} {heat} {wet} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成。
+use std::collections::HashMap;
+
 use engine::base::math::*;
 use engine::content::lang::Def;
 
 use super::{Game, Input, Mode};
 use crate::story::{call, holds, Stage, NAMES};
+
+/// 同一步停留多少秒以后换下一句
+const TIERS: [f32; 2] = [25.0, 60.0];
+
+/// 隔多久重新想一次
+const STEP: f32 = 0.2;
 
 #[derive(Default)]
 pub(super) struct Guide {
@@ -24,16 +40,30 @@ pub(super) struct Guide {
     turned: f32,
     /// 柴最湿的时候有多湿
     soak: f32,
+    /// 玩家算在河的哪一边
+    north: Option<bool>,
+    /// 这句话指着哪里
+    at: Option<Vec3>,
+    /// 在每一步上一共停了多久
+    stay: HashMap<(String, usize), f32>,
 }
 impl Guide {
     fn moved(&self) -> bool {
         self.walked > 2.0 && self.turned > 0.4
+    }
+    /// 马上重新想一遍
+    pub fn hurry(&mut self) {
+        self.wait = 0.0;
     }
 }
 impl Game {
     /// 现在该做什么；不需要说时为空
     pub fn guide(&self) -> &str {
         &self.guide.text
+    }
+    /// 这句话指着的地方，画面上的圆点画在这里
+    pub fn guide_at(&self) -> Option<Vec3> {
+        self.guide.at
     }
     pub(super) fn advise(&mut self, i: &Input, dt: f32) {
         self.guide.walked += self.me.pace * dt;
@@ -42,25 +72,39 @@ impl Game {
         if self.guide.wait > 0.0 {
             return;
         }
-        self.guide.wait = 0.2;
+        self.guide.wait = STEP;
+        self.guide.at = None;
         self.guide.text = if self.mode == Mode::Island { self.advice() } else { String::new() };
+    }
+    /// 在这一步停得越久，说得越具体
+    fn tier(&mut self, q: &Def, line: usize, say: &str) -> String {
+        let t = self.guide.stay.entry((q.name.clone(), line)).or_insert(0.0);
+        if self.story.talk.is_none() {
+            *t += STEP;
+        }
+        let k = TIERS.iter().filter(|x| **x <= *t).count();
+        let v: Vec<&str> = say.split('|').collect();
+        v[k.min(v.len() - 1)].trim().to_string()
     }
     fn advice(&mut self) -> String {
         let pg = self.sim.pg.clone();
-        let Some((q, stage)) = self.story.main_quest(&self.sim).map(|(q, s)| (q.name.clone(), s)) else { return String::new() };
+        let Some((q, stage)) = self.story.focus(&self.sim).map(|(q, s)| (q.name.clone(), s)) else { return String::new() };
         let Some(q) = pg.def("quest", &q) else { return String::new() };
         if stage != Stage::Active {
-            if q.str("after").is_empty() && !self.guide.moved() && self.facing().is_none() {
+            if q.str("after").is_empty() && q.num("side", 0.0) == 0.0 && !self.guide.moved() && self.facing().is_none() {
                 return "按 W A S D 走动，移动鼠标看看四周".into();
             }
             let Some(n) = self.people.npc(q.str("who")) else { return String::new() };
-            let way = self.way(vec2(n.pos.x, n.pos.z));
-            return format!("走到{}跟前，按 E 说话：{way}", n.title);
+            let (name, at) = (n.title.clone(), n.pos);
+            self.guide.at = Some(at + Vec3::Y * 1.2);
+            let way = self.way(vec2(at.x, at.z));
+            return self.tier(q, 99, &format!("走到{name}跟前，按 E 说话：{way} | 跟着画面上的金色圆点走，走到{name}跟前按 E：{way}"));
         }
-        for l in q.lines("guide") {
-            let (cond, say) = l.split_once("=>").unwrap_or(("", &l));
+        for (k, l) in q.lines("guide").iter().enumerate() {
+            let (cond, say) = l.split_once("=>").unwrap_or(("", l));
             if cond.split('&').all(|c| self.fits_step(q, c.trim())) {
-                return self.fill(q, say.trim());
+                let say = self.tier(q, k, say);
+                return self.fill(q, &say);
             }
         }
         // 没写步骤的任务：至少说清去哪
@@ -78,10 +122,24 @@ impl Game {
         let num = |i: usize| a.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
         match f {
             "" => true,
-            "near" => self.people.spot(first).is_some_and(|s| self.off(s.at) < num(1)),
-            "tool" => NAMES.get(self.me.tool) == Some(&first),
+            "near" => self.locate(q, first).is_some_and(|p| self.off(vec2(p.x, p.z)) < num(1)),
+            "any" => self.locate(q, first).is_some(),
+            "high" => self.people.spot(first).is_some_and(|s| {
+                self.off(s.at) < s.r && self.me.pos.y - 0.87 > self.sim.field.ground(s.at.x, s.at.y) + num(1)
+            }),
+            "tool" => self.me.held.is_none() && NAMES.get(self.me.tool) == Some(&first),
+            "has" => NAMES.iter().position(|n| *n == first).is_some_and(|k| self.story.tools[k]),
             "swim" => self.me.swim,
+            // 过了河就算在北岸，回到南岸才改口；站在河中间时不变
+            "north" => {
+                let y = -self.me.pos.z;
+                let was = self.guide.north.unwrap_or(y > (num(0) + num(1)) / 2.0);
+                let now = y > num(0) || was && y > num(1);
+                self.guide.north = Some(now);
+                now
+            }
             "late" => self.story.active.get(&q.name).is_some_and(|t| *t >= num(0)),
+            "water" => self.pot(q).0 >= num(0),
             "hold" => self.me.held.as_ref().is_some_and(|h| {
                 first.is_empty() || self.sim.ents[self.sim.parts[h.part].ent].name == first
             }),
@@ -94,14 +152,94 @@ impl Game {
         while let Some((a, b)) = rest.split_once('{') {
             let (key, tail) = b.split_once('}').unwrap_or((b, ""));
             out += a;
-            if key == "dry" {
-                out += &format!("{:.0}%", self.dry(q.str("at")) * 100.0);
-            } else if let Some(s) = self.people.spot(key) {
-                out += &self.way(s.at);
+            match key {
+                "dry" => out += &format!("{:.0}%", self.dry(q.str("at")) * 100.0),
+                "water" => out += &format!("{:.0} 公斤", self.pot(q).0),
+                "heat" => out += &format!("{:.0} ℃", self.pot(q).1),
+                "wet" => out += &format!("{:.0}%", self.damp(q) * 100.0),
+                _ => {
+                    let (quiet, name) = key.strip_prefix('@').map_or((false, key), |k| (true, k));
+                    if let Some(p) = self.locate(q, name) {
+                        self.guide.at = Some(p);
+                        if !quiet {
+                            out += &self.way(vec2(p.x, p.z));
+                        }
+                    }
+                }
             }
             rest = tail;
         }
         out + rest
+    }
+    /// 一个名字指的是哪里，见文件开头
+    fn locate(&self, q: &Def, name: &str) -> Option<Vec3> {
+        let s = &self.sim;
+        let spot = self.people.spot(q.str("at"));
+        let cells = |ok: &dyn Fn(usize) -> bool, grow: f32| {
+            let l = spot?;
+            let v = s.field.around(l.at, l.r + grow).into_iter().filter(|c| ok(*c));
+            v.map(|c| s.field.pos(c)).min_by(|a, b| self.off(*a).total_cmp(&self.off(*b)))
+        };
+        let near = |a: &Vec3, b: &Vec3| a.distance(self.me.pos).total_cmp(&b.distance(self.me.pos));
+        let floor = |p: Vec2| vec3(p.x, s.ground(p.x, p.y).max(0.0) + 0.3, p.y);
+        match name {
+            "fire" => {
+                let l = spot?;
+                let part = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].burning).map(|i| s.pos(i));
+                let part = part.filter(|p| vec2(p.x, p.z).distance(l.at) < l.r + 1.5);
+                part.chain(cells(&|c| s.field.fire[c] > 0.0, 1.5).map(floor)).min_by(near)
+            }
+            "sheep" => {
+                let l = spot?;
+                let out = self.people.npcs.iter().filter(|n| n.beast && vec2(n.pos.x, n.pos.z).distance(l.at) > l.r + 0.4);
+                out.map(|n| n.pos).min_by(near)
+            }
+            "parched" => cells(&|c| s.field.damp[c] <= 0.35 && s.field.depth(c) <= 0.01, 0.0).map(floor),
+            // 先指身前够得着的，脚边的留到最后，免得把自己站的地方砸开
+            "ice" => {
+                let ice = |c: usize| s.field.ice[c] >= 0.02;
+                let p = cells(&|c| ice(c) && self.off(s.field.pos(c)) > 1.5, 0.0).or_else(|| cells(&ice, 0.0))?;
+                Some(vec3(p.x, s.field.level(p.x, p.y)?.0, p.y))
+            }
+            "pot" => self.pots(q).map(|i| s.pos(i)).next(),
+            // 能搬走的东西看它现在在哪，其余的看地点
+            _ => self.thing(name, false).or_else(|| self.people.spot(name).map(|l| floor(l.at) + Vec3::Y * 1.3)).or_else(|| self.thing(name, true)),
+        }
+    }
+    /// 最近的一件还完好的物体
+    fn thing(&self, name: &str, fixed: bool) -> Option<Vec3> {
+        let s = &self.sim;
+        let mut all: HashMap<usize, (usize, Vec3)> = HashMap::new();
+        for i in (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name) {
+            let e = all.entry(s.parts[i].ent).or_insert((0, s.pos(i)));
+            e.0 += 1;
+        }
+        let most = all.values().map(|e| e.0).max()?;
+        let good = all.values().filter(|e| e.0 * 3 >= most * 2).map(|e| e.1);
+        good.min_by(|a, b| a.distance(self.me.pos).total_cmp(&b.distance(self.me.pos)))
+    }
+    /// 任务地点里能盛东西的容器
+    fn pots(&self, q: &Def) -> impl Iterator<Item = usize> + '_ {
+        let (s, l) = (&self.sim, self.people.spot(q.str("at")));
+        (0..s.parts.len()).filter(move |i| {
+            let p = s.pos(*i);
+            s.parts[*i].alive && s.parts[*i].mix.is_some() && l.is_some_and(|l| vec2(p.x, p.z).distance(l.at) < l.r)
+        })
+    }
+    /// 任务地点的锅里有多少水、多烫
+    fn pot(&self, q: &Def) -> (f32, f32) {
+        let (s, water) = (&self.sim, self.sim.lib().find("water"));
+        let v = self.pots(q).filter_map(|i| {
+            let x = s.parts[i].mix.as_ref()?;
+            Some((x.items.iter().filter(|w| Some(w.0) == water).map(|w| w.1).sum::<f32>().max(0.0), s.parts[i].t))
+        });
+        v.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, 0.0))
+    }
+    /// 任务地点的地湿了几成
+    fn damp(&self, q: &Def) -> f32 {
+        let Some(l) = self.people.spot(q.str("at")) else { return 0.0 };
+        let (f, c) = (&self.sim.field, self.sim.field.around(l.at, l.r));
+        c.iter().filter(|i| f.damp[**i] > 0.35 || f.depth(**i) > 0.01).count() as f32 / c.len().max(1) as f32
     }
     /// 这个地点最干的一块木头干到几成
     fn dry(&mut self, spot: &str) -> f32 {
