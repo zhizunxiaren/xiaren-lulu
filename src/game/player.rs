@@ -17,6 +17,9 @@ const EYE: f32 = 0.72;
 const WALK: f32 = 4.2;
 const RUN: f32 = 7.0;
 const SPRINT: f32 = 1.4;
+/// 比这快时往回跑，要先刹住再转身；刹步每秒减多少速度
+const RUSH: f32 = 5.0;
+const BRAKE: f32 = 45.0;
 
 pub(crate) struct Held {
     pub part: usize,
@@ -43,6 +46,10 @@ pub struct Player {
     pub pace: f32,
     /// 一直往前跑了多久，越跑越快，1 为最快
     stride: f32,
+    /// 掉头起刹时的速度，没在刹步是 0
+    brake: f32,
+    /// 上次跑得快是多久以前：松开前进再按后退，中间隔一两帧也算掉头
+    rush: f32,
     /// 身体比脚下高出多少：上台阶那一下平滑过去，腾空时不管
     bob: f32,
     coyote: f32,
@@ -85,6 +92,8 @@ impl Player {
             swim: false,
             pace: 0.0,
             stride: 0.0,
+            brake: 0.0,
+            rush: 9.0,
             bob: 0.0,
             coyote: 0.0,
             jump: 0.0,
@@ -184,10 +193,29 @@ impl Player {
         // 刚离开边缘还能跳；落地前一瞬按跳也算数
         self.coyote = if self.grounded { 0.12 } else { self.coyote - dt };
         self.jump = if i.jump { if self.jump > -1.0 { self.jump - dt } else { self.jump } } else { 0.13 };
-        self.vel.x += (want.x * sp - self.vel.x) * k;
-        self.vel.z += (want.z * sp - self.vel.z) * k;
+        let run = vec3(was.x, 0.0, was.z);
+        let speed = run.length();
+        self.rush = if speed.min(self.pace) > RUSH { 0.0 } else { self.rush + dt };
+        // 高速掉头：脚先蹬住，沿原方向匀减速滑一小步，刹停了才朝新方向加速。慢走和拐弯不受影响
+        let hold = self.grounded && !swim && !self.climb && !self.glide && !i.jump && want.length() > 0.5;
+        let back = want.dot(run) < -0.5 * want.length() * speed;
+        if !hold || want.dot(run) > 0.0 {
+            self.brake = 0.0;
+        } else if self.brake == 0.0 && back && self.rush < 0.1 && speed > 2.0 {
+            self.brake = speed;
+        }
+        let stop = if self.brake > 0.0 { (speed / BRAKE).min(dt) } else { 0.0 };
+        let slow = run * (1.0 - BRAKE * stop / speed.max(1e-3));
+        let slid = (run + slow) * 0.5 * stop;
+        // 刹停后这一帧剩下的时间照常加速
+        let (rest, k) = if stop > 0.0 { (dt - stop, 1.0 - (-(dt - stop) * rate).exp()) } else { (dt, k) };
+        let go = slow + (want * sp - slow) * k;
+        (self.vel.x, self.vel.z) = (go.x, go.z);
+        if stop < dt {
+            self.brake = 0.0;
+        }
         // 这一帧实际走过的路按速度变化的过程算，不按最后的速度算，所以每秒多少帧走出来都一样
-        let mut slip = (was - want * sp) * (k / rate) + (want * sp - self.vel) * dt;
+        let mut slip = slid + want * sp * rest + (slow - want * sp) * (k / rate) - go * dt;
         slip.y = 0.0;
         if swim {
             let up = if i.jump { 2.0 } else { (deep - 1.15) * 2.5 };
@@ -325,6 +353,7 @@ impl Player {
             target,
             glide: self.glide,
             climb: self.climb,
+            brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
         }
     }
 }

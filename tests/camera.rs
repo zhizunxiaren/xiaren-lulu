@@ -258,3 +258,71 @@ fn switches() {
     let two = g.me.pitch - was;
     assert!(one.abs() > 0.05 && (one + two).abs() < 0.02, "反转上下没起作用：{one} {two}");
 }
+
+/// 高速掉头：先沿原方向滑一小步刹停，再加速往回跑。不同帧率下滑多远、用多久一致，镜头不抖
+#[test]
+fn turns_back_with_a_skid() {
+    let mut seen = vec![];
+    for hz in [30.0, 60.0, 144.0] {
+        let mut g = island(&format!("skid{hz}"));
+        put(&mut g, 0.0, -62.0, 90.0, -11.0);
+        run(&mut g, 1.0, &go(1.0, 0.0, true), 1.0 / hz, |_| {});
+        let (from, dir) = (g.me.pos, g.me.dir().with_y(0.0).normalize());
+        let (mut far, mut stop, mut back, mut t) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let (mut eye, mut pos, mut slip, mut shake) = (g.cam.at, g.me.pos, None::<Vec3>, 0.0f32);
+        run(&mut g, 1.0, &go(-1.0, 0.0, true), 1.0 / hz, |g| {
+            t += 1.0 / hz;
+            let v = g.me.vel.dot(dir);
+            far = far.max((g.me.pos - from).dot(dir));
+            if v > 0.0 { stop = t }
+            if v > -6.0 { back = t }
+            // 镜头相对人的移动应当一点点变，不能一帧往前一帧往后
+            let s = (g.cam.at - eye) - (g.me.pos - pos);
+            shake = shake.max(slip.map_or(0.0, |l| (s - l).length()));
+            (eye, pos, slip) = (g.cam.at, g.me.pos, Some(s));
+        });
+        println!("{hz} 赫兹：滑 {far:.3} 米，{stop:.3} 秒刹停，{back:.3} 秒跑回 6 米每秒，镜头一帧变 {shake:.3}");
+        assert!((0.35..0.85).contains(&far), "滑了 {far} 米");
+        assert!(stop > 0.1 && back < 0.5, "刹得太急或掉头太慢");
+        if hz >= 60.0 {
+            assert!(shake < 0.08, "刹步时镜头抖了 {shake}");
+        }
+        seen.push((far, stop, back, (g.me.pos - from).dot(dir), 1.0 / hz));
+    }
+    let b = seen[1];
+    for a in &seen {
+        assert!((a.0 - b.0).abs() < 0.03 && (a.3 - b.3).abs() < 0.12, "滑的距离随帧率变：{seen:?}");
+        assert!((a.1 - b.1).abs() < a.4 + b.4 && (a.2 - b.2).abs() < a.4 + b.4, "用的时间随帧率变：{seen:?}");
+    }
+}
+/// 走路往回、跑着拐直角弯、停下都不刹步；刹到一半能跳，也能改主意
+#[test]
+fn skids_only_when_it_should() {
+    let mut g = island("noskid");
+    let mut braked = |a: Input, b: Input, gap: f32| {
+        put(&mut g, 0.0, -62.0, 90.0, -11.0);
+        run(&mut g, 1.0, &a, HZ, |_| {});
+        if gap > 0.0 {
+            run(&mut g, gap, &go(0.0, 0.0, false), HZ, |_| {});
+        }
+        let mut n = 0;
+        run(&mut g, 0.6, &b, HZ, |g| n += g.me.act(&g.sim, Vec3::ZERO).brake.is_some() as i32);
+        n
+    };
+    assert_eq!(braked(go(1.0, 0.0, false), go(-1.0, 0.0, false), 0.0), 0, "慢走往回也刹步");
+    assert_eq!(braked(go(1.0, 0.0, true), go(0.0, 1.0, true), 0.0), 0, "拐直角弯也刹步");
+    assert_eq!(braked(go(1.0, 0.0, true), go(0.0, 0.0, false), 0.0), 0, "停下也算掉头");
+    assert!(braked(go(1.0, 0.0, true), go(-1.0, 0.0, true), 0.0) > 5);
+    assert!(braked(go(1.0, 0.0, true), go(-1.0, 1.0, true), 0.0) > 5, "斜着往回没刹步");
+    assert!(braked(go(1.0, 0.0, true), go(-1.0, 0.0, true), 0.034) > 1, "换键时松开两帧就不刹步了");
+    // 刹到一半
+    for (i, what) in [(Input { jump: true, ..go(-1.0, 0.0, true) }, "跳"), (go(1.0, 0.0, true), "继续往前跑")] {
+        put(&mut g, 0.0, -62.0, 90.0, -11.0);
+        run(&mut g, 1.0, &go(1.0, 0.0, true), HZ, |_| {});
+        run(&mut g, 0.06, &go(-1.0, 0.0, true), HZ, |_| {});
+        assert!(g.me.act(&g.sim, Vec3::ZERO).brake.is_some_and(|p| p > 0.2 && p < 0.8));
+        run(&mut g, HZ, &i, HZ, |_| {});
+        assert!(g.me.act(&g.sim, Vec3::ZERO).brake.is_none(), "刹步时想{what}，没有马上听");
+        assert!(what != "跳" || g.me.vel.y > 3.0, "刹步时跳不起来");
+    }
+}
