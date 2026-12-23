@@ -1,4 +1,5 @@
 //! 活动窗口的地表：把变过的格子传给显卡，挑出要画的区块。
+use crate::base::crew::together;
 use rayon::prelude::*;
 
 use super::*;
@@ -61,17 +62,19 @@ impl Renderer {
             // 留下的区块，高度范围和没传完的记号跟着挪
             let was = std::mem::take(&mut self.blocks);
             let late = std::mem::take(&mut self.late);
-            let (late_now, blocks): (Vec<bool>, Vec<_>) = (0..NB * NB)
-                .into_par_iter()
-                .map(|b| {
-                    let (x, z) = ((b % NB) as i32 + old.0, (b / NB) as i32 + old.1);
-                    let had = |v: i32| (0..NB as i32).contains(&v);
-                    // 原来在边上的区块少看了一格，也重算
-                    let inner = |v: i32| (1..NB as i32 - 1).contains(&v);
-                    let k = (z * NB as i32 + x) as usize;
-                    (all || !had(x) || !had(z) || late[k], if !all && inner(x) && inner(z) { was[k] } else { span_of(b) })
-                })
-                .unzip();
+            let (late_now, blocks): (Vec<bool>, Vec<_>) = together(|| {
+                (0..NB * NB)
+                    .into_par_iter()
+                    .map(|b| {
+                        let (x, z) = ((b % NB) as i32 + old.0, (b / NB) as i32 + old.1);
+                        let had = |v: i32| (0..NB as i32).contains(&v);
+                        // 原来在边上的区块少看了一格，也重算
+                        let inner = |v: i32| (1..NB as i32 - 1).contains(&v);
+                        let k = (z * NB as i32 + x) as usize;
+                        (all || !had(x) || !had(z) || late[k], if !all && inner(x) && inner(z) { was[k] } else { span_of(b) })
+                    })
+                    .unzip()
+            });
             (self.late, self.blocks) = (late_now, blocks);
         }
         // 离上次画隔了好几步（读档、截图），一次传完

@@ -3,8 +3,9 @@
 cd "$(dirname "$0")/.." || exit 1
 out=$(mktemp -d)
 cargo test --release --workspace --no-run || exit 1
-# world 里有计时的检查，单独先跑，免得被别的测试拖慢
-cargo test --release --test world >"$out/world" 2>&1 || bad=1
+# world 里有计时的检查，单独先跑，免得被别的测试拖慢；量长途移动的那一项再单独跑
+cargo test --release --test world -- --skip travel_is_smooth >"$out/world" 2>&1 || bad=1
+cargo test --release --test world travel_is_smooth >"$out/world-timed" 2>&1 || bad=1
 # 压力场景量每一步要算多久，一个一个来
 cargo test --release --test stress -- --nocapture --test-threads 1 >"$out/stress" 2>&1 || bad=1
 # rules 里这一项也计时

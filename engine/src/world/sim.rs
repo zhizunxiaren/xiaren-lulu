@@ -13,6 +13,7 @@ use crate::world::field::*;
 use crate::world::terrain::Terrain;
 use crate::content::geom::{self, Hull, Shape as Geo};
 use crate::content::lang::{Built, Fill, JointKind, Program};
+use crate::base::crew::{alone, team};
 use crate::base::math::*;
 use crate::base::meter::time;
 use crate::base::table::*;
@@ -211,25 +212,14 @@ pub fn groups(m: u32, f: u32) -> InteractionGroups {
     InteractionGroups::new(Group::from_bits_truncate(m), Group::from_bits_truncate(f), InteractionTestMode::And)
 }
 
-/// 物理并行计算时留一个核给画面、声音和别的程序。
-/// 全占满的话，任何一个线程被抢走，其他线程都得等它，偶尔就会卡一下。线程多少不影响结果
-fn spare_a_core() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if std::env::var_os("RAYON_NUM_THREADS").is_none() {
-            let n = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1));
-            // 别处已经设过就照别处的
-            let _ = rayon::ThreadPoolBuilder::new().num_threads(n).start_handler(|_| crate::base::os::first()).build_global();
-        }
-    });
-}
+/// 醒着的刚体到了这么多，才值得几个核一起算
+const CROWD: usize = 64;
 impl Sim {
     pub fn empty(pg: Arc<Program>) -> Sim {
         Sim::on(pg, "")
     }
     /// 只有地形、没有物体的世界
     pub fn on(pg: Arc<Program>, land: &str) -> Sim {
-        spare_a_core();
         let shape = pg.lands.iter().find(|l| l.name == land);
         let sea = shape.is_some();
         let terrain = Terrain::of(shape);
@@ -649,6 +639,8 @@ impl Sim {
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
+        let few = self.phys.active_bodies().take(CROWD).count() < CROWD;
+        self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
         time("·物理", || self.phys.step());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());
@@ -656,10 +648,11 @@ impl Sim {
         if self.ticks > 40 {
             self.impacts();
         }
-        if self.ticks % 4 == 0 {
-            time("·化学", || self.chemistry(DT * 4.0));
-            time("·冰", || self.sync_ice());
-            self.weather(DT * 4.0);
+        time("·化学", || self.chemistry(DT * 4.0));
+        match self.ticks % 4 {
+            0 => time("·冰", || self.sync_ice()),
+            1 => self.weather(DT * 4.0),
+            _ => {}
         }
         self.explode_pending();
         self.rebuild();

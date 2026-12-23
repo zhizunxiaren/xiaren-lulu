@@ -1,3 +1,4 @@
+pub mod crew;
 pub mod math;
 pub mod meter;
 pub mod os;

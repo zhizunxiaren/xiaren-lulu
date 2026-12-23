@@ -2,6 +2,7 @@
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
+use crate::base::crew::together;
 use rayon::prelude::*;
 use wgpu::BufferUsages as U;
 
@@ -175,7 +176,7 @@ impl Vista {
             (b.0, b.1, far, rev)
         };
         // 刚换世界时全都要重排，几个核一起
-        let ready: Vec<_> = if fresh { order.par_iter().map(|b| grow(sim, key_of(*b))).collect() } else { vec![] };
+        let ready: Vec<_> = if fresh { together(|| order.par_iter().map(|b| grow(sim, key_of(*b))).collect()) } else { vec![] };
         ready.into_iter().zip(&order).for_each(|(g, b)| self.fill(queue, slot_of(*b), key_of(*b), g));
         for b in order {
             let (slot, mid, key) = (slot_of(b), mid_of(b), key_of(b));
