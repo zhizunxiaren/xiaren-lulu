@@ -367,7 +367,7 @@ fn surface(o: VO, foot: f32) -> Skin {
     }
     case 4u: { s.rough = 0.06; }
     case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03 * mid; }
-    case 6u: { let w = step(0.5, fract(l.x * 60.0)); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near; }
+    case 6u: { let w = mix(0.5, step(0.5, fract(l.x * 60.0)), mid); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near; if (o.sz.y < 0.012) { s.trans = 0.55 * (1.0 - ch); } } // 远处的旗子、帐篷是薄板，和近处的布一样透光
     case 7u: { // 砖
       let rows = max(round(o.sz.y / 0.045), 1.0); let y = (q0.y + o.sz.y) / (2.0 * o.sz.y) * rows; let row = floor(y);
       let t = select(q0.x, q0.z, ln.x > ln.z) / 0.24 + fract(row * 0.5); let col = floor(t); var j = 1.0;

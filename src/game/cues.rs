@@ -24,6 +24,8 @@ pub(super) enum Cue {
     Dig,
     /// 拿起东西
     Grab,
+    /// 砍断绳子、撕开布
+    Snap,
     /// 从路碑走到了另一处
     Travel,
 }
@@ -43,6 +45,10 @@ impl Game {
             Cue::Blocked => {
                 knock(Stuff::Stone, 0.30, 0.9, 0.34, 0.0);
                 knock(Stuff::Metal, 0.12, 0.4, 0.07, 0.0);
+            }
+            Cue::Snap => {
+                knock(Stuff::Wood, 0.18, 0.9, 0.26, 0.0);
+                au.puff(Puff { from: 1500.0, to: 500.0, time: 0.10, peak: 0.2, gain: 0.14, pan: 0.0, wait: 0.0, throat: None });
             }
             Cue::Ice => {
                 knock(Stuff::Ice, 0.7, 1.0, 0.45, 0.0);

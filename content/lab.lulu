@@ -39,6 +39,9 @@ scene lab {
   at([1.6, 3.6]) iron_ball();
   at([-5, 0], rot = 30) seesaw();
   at([-3, 2.5]) swing_lamp();
+  at([-10.5, -4], rot = 20) tent();
+  at([4.5, -5]) gallows();
+  at([4.5, -7.2]) crate(s = 0.6);
   at([-8.4, 11]) hay();
   at([-3.4, 11.3], rot = 70) hay();
   for (p = [[-13, 14], [-15, 10], [-11, 17], [0, 19], [8, 20], [17, 17], [18, 7], [-17, 17], [-4, 20], [14, 21]])
@@ -55,3 +58,6 @@ experiment sodium "钠不能碰水" { hint = "把钠块扔进水池，离远一�
 experiment acid "酸能开门" { hint = "把酸液罐砸在石灰石或铁上。"; when = "acid_lime,acid_iron"; }
 experiment freeze "在水面上走路" { hint = "对着水池用寒气，冻出一条路。"; when = "freeze"; }
 experiment circuit "接通电路" { hint = "用铁条把电池和灯柱或铁门连起来。"; when = "circuit"; }
+experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
+experiment haul "隔着老远拖过来" { hint = "对准木箱或空木桶按 G 系上绳子，退开几步，按住左键往外走。隔着火和水也能拖。"; when = "haul"; }
+experiment snap "烧断吊灯的绳子" { hint = "对着吊灯上面的绳子喷火，或用锤子砸断它。"; when = "burn_rope,cut_rope"; }

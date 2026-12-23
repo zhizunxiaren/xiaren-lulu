@@ -470,7 +470,7 @@ impl Sim {
                     at.y = up;
                 }
                 if let Some(i) = self.grip(at, Some(&parts)) {
-                    // 一块板沿着绳子系头尾两处，才不会翻过去；第三处来了就顶替第二处
+                    // 一样东西沿着绳子系头尾两处，宽桥板才不会翻
                     let same = s.pins.iter().rev().take_while(|q: &&Pin| q.part == Some(i)).count();
                     if !end && w == 1 && same > 1 {
                         s.pins.pop();
