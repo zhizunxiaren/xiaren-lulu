@@ -1,0 +1,347 @@
+//! 离开期间的补算：一组部件收起来以后过去了这么久，火烧到哪、冰化了多少、湿东西干没干。
+//! 不按步重算，而是在“着火”“烧完”这些时刻之间直接跨过去，所以离开再久也一样快。
+//! 用的速率和 chem.rs 里每步的计算相同。
+use super::*;
+use crate::content::geom::{self, Shape as Geo};
+
+/// 部件烧到剩这么高的比例（长度）就没了，对应质量剩四分之一
+const STUB: f32 = 0.63;
+const NEVER: f64 = f64::INFINITY;
+
+/// 一个部件在离开期间的经历
+struct Fate {
+    i: usize,
+    from: f64,
+    span: (Vec3, Vec3),
+    air: f32,
+    /// 露天，淋得到雨
+    open: bool,
+    /// 要吸多少热才会着火（或爆炸、分解），一直吸着多少，最多吸过多少（kJ）
+    need: f32,
+    got: f32,
+    most: f32,
+    seen: f64,
+    /// 旁边的火给的热，和自己散掉的热（kW）
+    gain: f32,
+    lose: f32,
+    /// 着火和熄灭的时刻；gone 表示是烧没的
+    lit: f64,
+    out: f64,
+    gone: bool,
+    spent: bool,
+    /// 烧着时够得着谁、各占多少份额，现在给了谁多少（kW）
+    near: Vec<(usize, f32)>,
+    warms: Vec<(usize, f32)>,
+}
+impl Fate {
+    /// 把吸的热算到这一刻
+    fn soak_heat(&mut self, now: f64) {
+        self.got = (self.got + (self.gain - self.lose) * (now - self.seen).max(0.0) as f32).max(0.0);
+        self.most = self.most.max(self.got);
+        self.seen = self.seen.max(now);
+    }
+    fn next(&self) -> f64 {
+        if self.lit < NEVER || self.need.is_infinite() || self.gain <= self.lose || self.most >= self.need {
+            return NEVER;
+        }
+        self.seen + ((self.need - self.got) / (self.gain - self.lose)) as f64
+    }
+}
+
+impl Sim {
+    /// ids：部件和它收起来的时刻
+    pub(crate) fn lapse(&mut self, ids: Vec<(usize, f64)>) {
+        let now = self.time;
+        let ids: Vec<_> = ids.into_iter().filter(|x| now - x.1 > 1.0).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let (fx, log) = (self.fx.len(), self.log.len());
+        let mut all = self.fates(&ids);
+        if all.iter().any(|f| f.lit < NEVER) {
+            self.play(&mut all, now);
+        }
+        self.leave_ash(&all, now);
+        for f in &all {
+            if self.parts[f.i].alive && !self.parts[f.i].burning {
+                self.settle_heat(f, now);
+            }
+            if self.parts[f.i].alive {
+                self.settle_water(f, now);
+            }
+        }
+        self.rebuild();
+        // 早就发生过的事，不再冒烟作响
+        self.fx.truncate(fx);
+        self.log.truncate(log);
+    }
+    fn local_air(&self, p: Vec3) -> f32 {
+        self.field.cell(p.x, p.z).map_or_else(|| self.wild_spot(vec2(p.x, p.z)).air, |c| self.field.air[c])
+    }
+    fn fates(&self, ids: &[(usize, f64)]) -> Vec<Fate> {
+        let lib = self.lib();
+        let spans: Vec<_> = ids.iter().map(|x| self.part_aabb(x.0)).collect();
+        // 刚放出来的东西还查不到射线，先看彼此有没有遮着
+        let rained = self.sky.spells.iter().any(|s| ids.iter().any(|x| s.1 > x.1));
+        let covered = |k: usize| {
+            let (lo, hi) = spans[k];
+            let c = (lo + hi) / 2.0;
+            spans.iter().enumerate().any(|(j, s)| j != k && s.0.y >= hi.y - 0.02 && s.0.x < c.x && s.1.x > c.x && s.0.z < c.z && s.1.z > c.z)
+        };
+        let make = |(k, &(i, from)): (usize, &(usize, f64))| {
+            let p = &self.parts[i];
+            let span = spans[k];
+            let top = vec3((span.0.x + span.1.x) / 2.0, span.1.y + 0.03, (span.0.z + span.1.z) / 2.0);
+            let air = self.local_air(top);
+            let mut f = Fate {
+                i, from, span, air, open: rained && !covered(k) && self.open_sky(top), need: f32::INFINITY, got: 0.0, most: 0.0, seen: from,
+                gain: 0.0, lose: 0.0, lit: NEVER, out: NEVER, gone: false, spent: false, near: vec![], warms: vec![],
+            };
+            if p.mix.is_some() {
+                return f;
+            }
+            let rx = lib.solo.get(&p.mat).map(|r| &lib.reactions[*r]);
+            // 紧挨着火时局部先着，和 ignite_near 一样
+            let at = rx.map_or(300.0, |r| if r.air > 0.0 { r.at * 0.78 } else { r.at });
+            f.lose = radiate(at, air).max(0.0) * p.area * p.scale * p.scale * SPEED * 0.5;
+            if rx.is_some() {
+                f.need = (self.capacity(i) * (at - p.t)).max(0.0) + p.wet * 2257.0 + 0.01;
+            }
+            if p.burning {
+                self.kindled(&mut f, from);
+            }
+            f
+        };
+        ids.iter().enumerate().map(make).collect()
+    }
+    /// 烧起来每秒缩短多少（长度的比例）
+    fn eating(&self, i: usize) -> f32 {
+        let (p, lib) = (&self.parts[i], self.lib());
+        let rate = lib.solo.get(&p.mat).map_or(0.0, |r| lib.reactions[*r].rate);
+        let powder = if lib.get(p.mat).phase == Phase::Powder { 4.0 } else { 1.0 };
+        rate * SPEED * p.area * powder / (3.0 * p.mass0)
+    }
+    /// 在 t 这一刻着火：什么时候熄
+    fn kindled(&self, f: &mut Fate, t: f64) {
+        let p = &self.parts[f.i];
+        let s = (p.mass / p.mass0).cbrt();
+        f.lit = t;
+        f.out = t + ((s - STUB) / self.eating(f.i).max(1e-9)).max(0.0) as f64;
+        f.gone = true;
+        // 雨下一阵才浇得灭
+        for r in self.sky.spells.iter().filter(|r| f.open && r.1 > t) {
+            let dead = r.0.max(t) + (30.0 / r.2.max(0.05)) as f64;
+            if dead < r.1 && dead < f.out {
+                (f.out, f.gone) = (dead, false);
+                break;
+            }
+        }
+    }
+    /// 火在这组部件之间怎么传：每次跳到下一个“着火”或“熄灭”的时刻
+    fn play(&self, all: &mut [Fate], now: f64) {
+        for k in 0..all.len() {
+            if all[k].lit < NEVER {
+                self.surround(all, k);
+                self.give(all, k, all[k].lit);
+            }
+        }
+        loop {
+            let when = |f: &Fate| f.next().min(if f.spent { NEVER } else { f.out });
+            let next = (0..all.len()).map(|k| (k, when(&all[k]))).min_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((k, t)) = next.filter(|x| x.1 < now) else { break };
+            if all[k].lit < NEVER {
+                // 熄了，不再给旁边热
+                all[k].spent = true;
+                self.take_back(all, k, t);
+                continue;
+            }
+            all[k].soak_heat(t);
+            all[k].most = all[k].most.max(all[k].need);
+            let p = &self.parts[all[k].i];
+            let burns = self.lib().solo.get(&p.mat).is_some_and(|r| self.lib().reactions[*r].air > 0.0);
+            if burns && !self.under(self.pos(all[k].i)) {
+                self.kindled(&mut all[k], t);
+                self.surround(all, k);
+                self.give(all, k, t);
+                // 烧旺了就不再吸热，原先给它的热分给别人
+                for o in 0..all.len() {
+                    if all[o].warms.iter().any(|w| w.0 == k) {
+                        self.give(all, o, t);
+                    }
+                }
+            }
+        }
+        all.iter_mut().filter(|f| f.gain > 0.0 || f.got > 0.0).for_each(|f| f.soak_heat(now));
+    }
+    /// 着火的部件够得着谁，份额和 spread 一样
+    fn surround(&self, all: &mut [Fate], k: usize) {
+        let area = self.parts[all[k].i].area;
+        let (a, (r, up)) = (all[k].span, reach(area));
+        let (lo, hi) = (a.0 - vec3(r, 0.15, r), a.1 + vec3(r, up, r));
+        let near = |f: &Fate| f.span.0.cmple(hi).all() && lo.cmple(f.span.1).all() && f.from < all[k].out;
+        all[k].near = (0..all.len())
+            .filter(|j| *j != k && near(&all[*j]))
+            .map(|j| (j, warmth(a, area, all[j].span, self.parts[all[j].i].area)))
+            .filter(|x| x.1 > 0.0)
+            .collect();
+    }
+    /// 从 t 起把热分给还没着的邻居；烧着烧着会变小，按平均算
+    fn give(&self, all: &mut [Fate], k: usize, t: f64) {
+        self.take_back(all, k, t);
+        let p = &self.parts[all[k].i];
+        let rx = &self.lib().reactions[self.lib().solo[&p.mat]];
+        let share: Vec<_> = all[k].near.iter().filter(|x| all[x.0].lit == NEVER).copied().collect();
+        let total = share.iter().map(|x| x.1).sum::<f32>() + p.area * 0.6;
+        let power = rx.rate * p.area * SPEED * rx.heat * 0.45 * 0.8;
+        for (j, w) in share {
+            all[j].soak_heat(t);
+            all[j].gain += power * w / total;
+            all[k].warms.push((j, power * w / total));
+        }
+    }
+    fn take_back(&self, all: &mut [Fate], k: usize, t: f64) {
+        for (j, q) in std::mem::take(&mut all[k].warms) {
+            all[j].soak_heat(t);
+            all[j].gain = (all[j].gain - q).max(0.0);
+        }
+    }
+    /// 按各自的经历改变部件，留下炭和灰
+    fn leave_ash(&mut self, all: &[Fate], now: f64) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let mut heaps: Vec<(MatId, Vec3, f32, f64)> = vec![];
+        for f in all {
+            let i = f.i;
+            let at = (f.span.0 + f.span.1) / 2.0;
+            let Some(rx) = lib.solo.get(&self.parts[i].mat).map(|r| &lib.reactions[*r]) else { continue };
+            if f.lit == NEVER {
+                if f.most < f.need || rx.air > 0.0 {
+                    continue;
+                }
+                if rx.blast {
+                    let kg = self.parts[i].mass;
+                    self.pending.push((at, kg * rx.heat));
+                    self.remove(i);
+                } else {
+                    // 烤熟、煅烧：够热以后多出来的热都用在分解上
+                    let x = ((f.most - f.need) / (-rx.heat).max(1.0)).min(self.parts[i].mass);
+                    self.parts[i].mass -= x;
+                    for (o, w) in rx.out.iter().filter(|o| lib.get(o.0).phase != Phase::Gas) {
+                        self.emit(*o, x * w, at, f.air);
+                    }
+                    self.shrunk(i);
+                }
+                continue;
+            }
+            let s = (self.parts[i].mass / self.parts[i].mass0).cbrt() - self.eating(i) * (f.out.min(now) - f.lit) as f32;
+            let p = &mut self.parts[i];
+            if f.gone && f.out <= now {
+                let kg = p.mass0 * (1.0 - STUB.powi(3));
+                for (o, w) in rx.out.iter().filter(|o| lib.get(o.0).phase != Phase::Gas) {
+                    match heaps.iter_mut().find(|h| h.0 == *o && vec2(h.1.x - at.x, h.1.z - at.z).length() < 0.45) {
+                        Some(h) => (h.1.y, h.2, h.3) = (h.1.y.min(at.y), h.2 + kg * w, h.3.max(f.out)),
+                        None => heaps.push((*o, at, kg * w, f.out)),
+                    }
+                }
+                if let Some(c) = self.field.cell(at.x, at.z) {
+                    self.field.soot[c] = (self.field.soot[c] + 0.5).min(1.0);
+                }
+                self.remove(i);
+                continue;
+            }
+            let m = p.mass0 * s.max(STUB).powi(3);
+            p.char = (p.char + (p.mass - m) / p.mass0 * 2.5).min(1.0);
+            p.mass = m;
+            p.burning = f.out > now;
+            p.t = if p.burning { p.t.max(rx.flame * 0.85) } else { rx.at };
+            p.wet = 0.0;
+            self.resize(i);
+        }
+        for (m, at, kg, t) in heaps {
+            let mut kg = kg;
+            let mut heat = self.local_air(at);
+            // 刚烧出来的炭还红着，会接着烧
+            if let Some(rx) = lib.solo.get(&m).map(|r| &lib.reactions[*r]).filter(|r| r.air > 0.0 && r.at < 500.0) {
+                let r = (kg / lib.get(m).density).cbrt();
+                let area = geom::measure(&Geo::Cyl(0.25), vec3(r * 0.9, r * 0.45, r * 0.9)).1;
+                let s = 1.0 - rx.rate * SPEED * area * 4.0 / (3.0 * kg) * (now - t) as f32;
+                kg = if s < STUB { 0.0 } else { kg * s.powi(3) };
+                heat = 600.0;
+            }
+            self.emit(m, kg, at, heat);
+        }
+    }
+    /// 没在烧的：冷热回到当地气温，冰块化掉
+    fn settle_heat(&mut self, f: &Fate, now: f64) {
+        let i = f.i;
+        let start = if f.lit < NEVER { f.out } else { f.from };
+        let mut left = (now - start) as f32;
+        let m = self.lib().get(self.parts[i].mat).clone();
+        let p = &self.parts[i];
+        let area = match &p.mix {
+            // 锅里的东西经过锅壁散热
+            Some(x) => p.bonds.iter().map(|b| self.parts[b.0].area).sum::<f32>() * 0.5 + 0.1 * x.r * x.r,
+            None => p.area * p.scale * p.scale,
+        };
+        let melts = m.melts.filter(|_| p.mix.is_none());
+        let c = self.capacity(i);
+        let mut t = p.t;
+        for _ in 0..60 {
+            if left <= 0.0 || (t - f.air).abs() < 0.5 || melts.is_some() && t >= m.melt {
+                break;
+            }
+            let rate = radiate(t, f.air) * area * SPEED / c;
+            let dt = ((t - f.air) / rate * 0.3).clamp(0.01, left.max(0.01));
+            left -= dt;
+            t -= rate * dt;
+        }
+        if let (Some(to), true) = (melts, t >= m.melt && f.air > m.melt) {
+            t = m.melt;
+            let p = &mut self.parts[i];
+            let speed = -radiate(m.melt, f.air) * SPEED * p.area / (3.0 * p.mass0 * m.latent);
+            let s = (p.mass / p.mass0).cbrt();
+            let at = |left: f32| p.mass0 * (s - speed * left).max(0.0).powi(3);
+            // 早先化出来的水已经渗走、蒸干，只留下最近的
+            let (rest, late) = (at(left.max(0.0)), at((left - 60.0).max(0.0)));
+            p.mass = rest;
+            self.emit(to, late - rest, (f.span.0 + f.span.1) / 2.0, m.melt + 5.0);
+            self.shrunk(i);
+        }
+        if f.got > 0.0 {
+            t = (t + f.got / c).min(t.max(600.0));
+            self.parts[i].wet = (self.parts[i].wet - f.got / 2257.0).max(0.0);
+        }
+        self.parts[i].t = t;
+    }
+    /// 淋过几场雨，中间和之后又干了多久
+    fn settle_water(&mut self, f: &Fate, now: f64) {
+        let pg = self.pg.clone();
+        let (lo, hi) = f.span;
+        // 泡在水里的那一截一直是湿的
+        let pool = self.field.contact(lo, hi).filter(|c| c.0 > lo.y - 0.05 && self.field.main_liquid(c.1) == pg.lib.find("water"));
+        let deep = pool.map_or(0.0, |c| ((c.0 - lo.y) / (hi.y - lo.y).max(1e-3)).clamp(0.01, 1.0));
+        let rains: Vec<_> = self.sky.spells.iter().filter(|r| f.open && r.1 > f.from).copied().collect();
+        let p = &mut self.parts[f.i];
+        if let (Some(x), Some(w)) = (&mut p.mix, pg.lib.find("water")) {
+            if x.open {
+                let room = (0.5 - x.level(&pg.lib)).max(0.0) * std::f32::consts::PI * x.r * x.r * x.h * pg.lib.get(w).density;
+                let kg: f32 = rains.iter().map(|r| 0.05 * r.2 * (r.1 - r.0.max(f.from)) as f32).sum();
+                if kg > 0.0 && room > 0.0 {
+                    x.add(w, kg.min(room));
+                }
+            }
+            return;
+        }
+        let area = p.area * p.scale * p.scale;
+        let cap = (pg.lib.get(p.mat).absorb * p.mass).min(p.area * 0.5) * 0.7;
+        let dry = if f.air > 0.0 { DRY * area } else { 0.0 };
+        let mut t = f.from;
+        for (a, b, r) in rains {
+            p.wet = (p.wet - dry * (a - t).max(0.0) as f32).max(0.0);
+            p.wet = (p.wet + r * p.area * 0.02 * (b - a.max(t)) as f32).min(cap.max(p.wet));
+            t = b;
+        }
+        let soaked = (pg.lib.get(p.mat).absorb * p.mass).min(p.area * 1.2) * deep;
+        p.wet = (p.wet - dry * (now - t).max(0.0) as f32).max(soaked);
+    }
+}

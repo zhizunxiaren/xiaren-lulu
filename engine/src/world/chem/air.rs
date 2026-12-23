@@ -60,7 +60,9 @@ impl Sim {
                         self.field.liq[m][i] = 0.0;
                         let kg = d * AREA * 7000.0;
                         let iron = lib.get(self.field.kinds[m]).freezes.unwrap();
-                        self.emit(iron, kg, at + Vec3::Y * 0.05, 1200.0);
+                        // 离开很久再回来时，早就凉透了
+                        let t = self.field.t[i].min(1200.0);
+                        self.emit(iron, kg, at + Vec3::Y * 0.05, t);
                     }
                 }
             }

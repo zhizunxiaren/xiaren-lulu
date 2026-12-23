@@ -34,10 +34,14 @@ pub struct Weather {
     /// 闪电照亮天空的余辉
     pub flash: f32,
     at: usize,
+    /// 下过的雨：开始、结束（世界时间，秒）和平均大小。没加载的地方靠它补算
+    pub(crate) spells: Vec<(f64, f64, f32)>,
 }
+/// 记住最近多少场雨
+const SPELLS: usize = 48;
 impl Weather {
     pub fn new(on: bool) -> Weather {
-        Weather { on, sky: Sky::Clear, next: 240.0, hold: false, cloud: 0.0, bolt: 12.0, flash: 0.0, at: 0 }
+        Weather { on, sky: Sky::Clear, next: 240.0, hold: false, cloud: 0.0, bolt: 12.0, flash: 0.0, at: 0, spells: vec![] }
     }
 }
 
@@ -85,6 +89,17 @@ impl Sim {
         self.field.wind = self.field.wind.lerp(to, k);
         if self.field.rain > 0.05 {
             self.drench(dt);
+            let (now, r) = (self.time, self.field.rain);
+            match self.sky.spells.last_mut().filter(|s| now - s.1 < 1.0) {
+                Some(s) => {
+                    let (a, b) = ((s.1 - s.0) as f32, dt);
+                    (s.1, s.2) = (now, (s.2 * a + r * b) / (a + b));
+                }
+                None => self.sky.spells.push((now, now, r)),
+            }
+            if self.sky.spells.len() > SPELLS {
+                self.sky.spells.remove(0);
+            }
         }
         if self.sky.sky == Sky::Storm {
             self.sky.bolt -= dt;

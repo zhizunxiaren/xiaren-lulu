@@ -35,7 +35,9 @@ impl Game {
     pub fn travel(&mut self, s: &Spot) {
         self.me.held = None;
         self.sim.held = None;
-        self.sim.arrive(vec3(s.at.x, 0.0, s.at.y));
+        // 路上也要花时间，大约每小时六公里；离开的地方在这段时间里继续变化
+        let hours = self.me.pos.distance(vec3(s.at.x, 0.0, s.at.y)) / 6000.0;
+        self.sim.journey(vec3(s.at.x, 0.0, s.at.y), hours * 150.0);
         // 站到最近的空地上
         let f = &self.sim.field;
         let mut near = f.around(s.at, 9.0);
@@ -45,12 +47,10 @@ impl Game {
             let (p, y) = (self.sim.field.pos(c), self.sim.stand(c)?);
             (y < self.sim.field.h[c] + 0.4 && !hot(self, p, y)).then_some(vec3(p.x, y + 0.95, p.y))
         });
-        let far = self.me.pos.distance(vec3(s.at.x, 0.0, s.at.y));
         self.me.pos = spot.unwrap_or(vec3(s.at.x, self.sim.ground(s.at.x, s.at.y) + 1.0, s.at.y));
         self.me.vel = Vec3::ZERO;
         self.sim.focus = self.me.pos;
-        // 路上也要花时间，大约每小时六公里
-        self.sim.hour = (self.sim.hour + far / 6000.0) % 24.0;
+        self.sim.hour = (self.sim.hour + hours) % 24.0;
         self.cam.pivot = self.me.pos.y;
         self.aim_camera();
         self.veil = 1.0;

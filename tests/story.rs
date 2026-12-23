@@ -752,6 +752,8 @@ impl Bot {
         let p = vec3(5.6, self.g.me.pos.y - 0.6, -71.2);
         self.drop_at(p);
         self.stand(4.2, 69.4);
+        // 干草落地会滚开一点，对着它现在的位置喷
+        let p = self.g.sim.pos(i);
         self.spray(2, p, 3.0);
         self.pic();
         let h = &self.g.sim.parts[i];
@@ -949,7 +951,9 @@ fn held_close() {
         b.wait(1.0);
         assert!((far(&b) - close).abs() < 0.15, "{name} 收不回来");
         b.click();
-        b.g.sim.remove(i);
+        for j in b.g.sim.siblings(i).to_vec() {
+            b.g.sim.remove(j);
+        }
         b.g.sim.rebuild();
     }
 }

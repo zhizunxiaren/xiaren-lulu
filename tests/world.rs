@@ -84,8 +84,16 @@ fn far_changes_stay() {
 /// 第二阶段的存档还能接着玩
 #[test]
 fn old_save_opens() {
+    match std::env::var("OLD_SAVE") {
+        Ok(p) => reopen(&p, 100),
+        // 第二阶段的存档停在村里，第三阶段的停在野外，身边的东西少一些
+        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
+    }
+}
+fn reopen(path: &str, least: usize) {
     let mut g = island("old");
-    std::fs::copy(std::env::var("OLD_SAVE").unwrap_or("tests/data/stage2.sav".into()), &g.save_path).unwrap();
+    let _ = std::fs::remove_file(format!("{}.old", g.save_path));
+    std::fs::copy(path, &g.save_path).unwrap();
     g.to_title_unsaved();
     g.resume();
     assert_eq!(g.mode, Mode::Island, "旧存档读不出来");
@@ -93,7 +101,8 @@ fn old_save_opens() {
     let p = g.me.pos;
     tick(&mut g, &Input::default(), 2.0);
     assert!(g.me.pos.distance(p) < 1.5, "读回来以后位置变了 {p:?} -> {:?}", g.me.pos);
-    assert!(g.sim.parts.iter().filter(|p| p.alive).count() > 500);
+    let n = g.sim.parts.iter().filter(|p| p.alive).count();
+    assert!(n > least, "{path} 读出来只有 {n} 个部件，人在 {p:?}");
     put(&mut g, 60.0, 384.0);
     tick(&mut g, &Input::default(), 1.0);
     assert!(g.sim.parts.iter().any(|p| p.alive && g.sim.ents[p.ent].name == "well"), "旧存档里没有新的村子");

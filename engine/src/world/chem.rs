@@ -2,6 +2,7 @@
 //! 原则：质量和热量守恒；化学过程的时间整体加快 `SPEED` 倍，这是唯一的“游戏化”倍率。
 mod air;
 mod flow;
+mod lapse;
 mod tools;
 mod vessel;
 
@@ -16,6 +17,20 @@ fn radiate(t: f32, air: f32) -> f32 {
     // 对流 + 辐射散热 kW/m²
     let k = |t: f32| (t + 273.0).max(0.0).powi(4);
     0.02 * (t - air) + 5.67e-11 * 0.9 * (k(t) - k(air))
+}
+
+/// 露天的湿东西自己变干：每平方米每秒蒸发多少公斤
+const DRY: f32 = 0.001;
+
+/// 火焰够得着多远：四周和上方（米）
+fn reach(area: f32) -> (f32, f32) {
+    (0.25 + 0.3 * area.sqrt().min(1.5), 0.5 + 0.9 * area.sqrt().min(1.5))
+}
+/// 燃着的部件（外接盒 a）分给旁边部件（外接盒 b）的份额：上方最多，侧面次之
+fn warmth(a: (Vec3, Vec3), area: f32, b: (Vec3, Vec3), other: f32) -> f32 {
+    let side = (b.0 - a.1).max(a.0 - b.1).max(Vec3::ZERO);
+    let d = vec3(side.x, 0.0, side.z).length() / reach(area).0;
+    (1.0 - d).max(0.0) * if b.1.y > a.1.y { 1.0 } else { 0.45 } * other.min(area * 1.5)
 }
 
 impl Sim {
@@ -112,6 +127,10 @@ impl Sim {
                 continue;
             }
             self.parts[i].power = (self.parts[i].power - dt).max(0.0);
+            let p = &mut self.parts[i];
+            if p.wet > 0.0 && p.t > 0.0 {
+                p.wet = (p.wet - DRY * p.area * p.scale * p.scale * dt).max(0.0);
+            }
             if self.parts[i].mix.is_some() {
                 self.vessel(i, dt, ct);
             } else {
@@ -336,20 +355,14 @@ impl Sim {
     fn spread(&mut self, i: usize, budget: f32) {
         let (lo, hi) = self.part_aabb(i);
         let area = self.parts[i].area;
-        let r = 0.25 + 0.3 * area.sqrt().min(1.5);
-        let up = 0.5 + 0.9 * area.sqrt().min(1.5);
+        let (r, up) = reach(area);
         let near = self.near(lo - vec3(r, 0.15, r), hi + vec3(r, up, r));
         let mut w = vec![];
         for j in near {
             if j == i || self.parts[j].burning && self.parts[j].t > 700.0 {
                 continue;
             }
-            let (a, b) = self.part_aabb(j);
-            let side = (a - hi).max(lo - b).max(Vec3::ZERO);
-            let d = vec3(side.x, 0.0, side.z).length() / r;
-            let over = b.y > hi.y;
-            let k = (1.0 - d).max(0.0) * if over { 1.0 } else { 0.45 };
-            w.push((j, k * self.parts[j].area.min(area * 1.5)));
+            w.push((j, warmth((lo, hi), area, self.part_aabb(j), self.parts[j].area)));
         }
         let total: f32 = w.iter().map(|x| x.1).sum::<f32>() + area * 0.6;
         for (j, k) in w {

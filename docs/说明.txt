@@ -38,7 +38,7 @@
 
 content 文件夹里是所有材料、反应、物体、人物、任务和地图，都是文本，可以改。
 材料表只能在最后面添新的，改了前面的，旧存档会读不出来。
-第二阶段的存档可以接着玩，第一次读取时会另外留一份 island.sav.old。
+以前各版的存档都可以接着玩，第一次读取时会另外留一份 island.sav.old。
 运行出错时，原因会写在 lulu-error.log 里。
 
 界面字体为 Noto Sans CJK SC 的子集，依照 SIL Open Font License 1.1 使用。
