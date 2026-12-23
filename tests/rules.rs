@@ -762,3 +762,42 @@ fn fumes_and_smoky_rooms_choke() {
     eprintln!("屋里 {t:?}，在烧 {}", s.parts.iter().filter(|p| p.alive && p.burning).count());
     assert!(t.smoke > 0.2);
 }
+/// 房子塌了、被砸、被烧，木头和炭只会断开、掉下来、烧掉，不会一整块凭空没了
+#[test]
+fn wreckage_does_not_vanish() {
+    let hut = || {
+        let mut s = world();
+        s.field.wind = Vec2::ZERO;
+        let v = put(&mut s, "hut", 0.0, 0.0, 0.0);
+        s.run(1.0);
+        (s, v)
+    };
+    let kg = |s: &Sim| s.parts.iter().filter(|p| p.alive).map(|p| p.mass).sum::<f32>();
+    // 柱子全断，自己塌
+    let (mut s, v) = hut();
+    let all = kg(&s);
+    for i in v {
+        if s.parts[i].anchor {
+            let p = s.pos(i);
+            s.damage(i, 1e6, p);
+        }
+    }
+    s.run(10.0);
+    eprintln!("塌之前 {all:.1} 公斤，塌完 {:.1}", kg(&s));
+    assert!((kg(&s) - all).abs() < all * 0.001);
+    // 烧：每一步少掉的分量都不超过一点碎屑
+    let (mut s, _) = hut();
+    let y = s.ground(0.0, 0.0);
+    let (mut worst, mut most) = (0.0f32, 0);
+    for k in 0..240 * 60 {
+        if k < 240 {
+            s.tool_fire(vec3(2.1, y + 0.3 + (k / 60) as f32 * 0.3, 0.0), DT);
+        }
+        let was = kg(&s);
+        s.step();
+        worst = worst.max(was - kg(&s));
+        most = most.max(s.parts.iter().filter(|p| p.alive).count());
+    }
+    eprintln!("烧之前 {all:.1} 公斤，四分钟后 {:.1}；一步里最多少 {worst:.2} 公斤，最多 {most} 件", kg(&s));
+    assert!(kg(&s) < all * 0.4 && worst < 2.0);
+}

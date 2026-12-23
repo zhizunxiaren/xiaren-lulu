@@ -354,7 +354,10 @@ impl Sim {
         p.char = (p.char + x / p.mass0 * 2.5).min(1.0);
         p.t = (p.t + heat * 0.35 / c).min(rx.flame);
         // 固体残渣最后一次性留下
-        let gone = p.mass < p.mass0 * 0.25;
+        let stub = p.mass < p.mass0 * 0.25;
+        // 大块木料烧透了先断开、掉下来，断块接着烧到剩一点；不会整块凭空没了
+        let snap = stub && p.level == 0 && p.vol > 0.008 && !lib.get(p.mat).soft;
+        let gone = p.mass < p.mass0 * if p.level > 0 && !lib.get(p.mat).soft { 0.06 } else { 0.25 };
         self.spread(i, heat * 0.45);
         if gone {
             let (m0, rest) = (self.parts[i].mass0, self.parts[i].mass);
@@ -366,7 +369,11 @@ impl Sim {
             if let Some(cell) = self.field.cell(at.x, at.z) {
                 self.field.soot[cell] = (self.field.soot[cell] + 0.5).min(1.0);
             }
-            self.remove(i);
+            if snap {
+                self.burst(i, at, 3);
+            } else {
+                self.remove(i);
+            }
         } else {
             self.resize(i);
         }

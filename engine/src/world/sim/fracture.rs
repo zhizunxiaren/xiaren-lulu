@@ -125,7 +125,6 @@ impl Sim {
         let pose = self.pose(i);
         let p = &self.parts[i];
         let m = self.pg.lib.get(p.mat).clone();
-        let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
         let vol = p.vol * p.scale.powi(3);
         // 只数还在动的碎块：躺稳了的不费时间，也不该影响后来的东西碎成什么样
         let frag = |p: &&Part| p.alive && p.level > 0;
@@ -136,10 +135,34 @@ impl Sim {
             self.parts[i].hp = self.parts[i].hp0 * 0.5;
             return;
         }
-        self.fx.push(Fx::Break { p: pose.translation, mat, size: vol.cbrt() });
-        if vol < 0.0008 || p.level >= 3 || all > 450 || m.soft || m.phase == Phase::Powder {
+        // 粉末堆砸不没
+        if m.phase == Phase::Powder {
+            self.parts[i].hp = self.parts[i].hp0;
+            return;
+        }
+        // 已经碎到头的，撞不碎也不会凭空没了，只是散开；玩家亲手砸的才接着碎，最后成渣
+        if self.chop.is_none() && !m.soft && (vol < 0.0008 || p.level >= 3) {
+            self.parts[i].hp = self.parts[i].hp0;
+            for (j, _) in self.parts[i].bonds.clone() {
+                if self.parts[j].mix.is_none() {
+                    self.unbond(i, j);
+                }
+            }
+            return;
+        }
+        self.fx.push(Fx::Break { p: pose.translation, mat: p.mat, size: vol.cbrt() });
+        if vol < 0.0008 || m.soft {
             return self.remove(i);
         }
+        self.burst(i, at, if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 });
+    }
+    /// 裂成几块，最多 most 块，分量不变
+    pub(crate) fn burst(&mut self, i: usize, at: Vec3, most: usize) {
+        let pose = self.pose(i);
+        let p = &self.parts[i];
+        let m = self.pg.lib.get(p.mat).clone();
+        let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
+        let vol = p.vol * p.scale.powi(3);
         let hit = pose.inverse_transform_point(at).clamp(-he, he);
         let ax = he.max_position();
         let mid = he.max_element();
@@ -163,7 +186,7 @@ impl Sim {
                 Break::Ductile => 2,
             };
             // 场面上碎块已经很多时，碎得粗一点
-            let n = if live > 120 { n.min(3) } else if live > 60 { n.min(4) } else { n };
+            let n = n.min(most);
             for k in 0..n {
                 let near = if k % 2 == 0 { hit * 0.7 } else { Vec3::ZERO };
                 seeds.push((near + rng.v() * he * 0.9).clamp(-he * 0.95, he * 0.95));
@@ -178,14 +201,12 @@ impl Sim {
         let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
             (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
         let (local, old) = (p.local, p.bonds.clone());
+        // 太小的碎屑不单独成块，分量算到别的块里
+        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && m.0 >= 0.00015).collect();
+        let kept: f32 = cells.iter().map(|c| c.0.0).sum();
         let mut made = vec![];
-        for c in cells {
-            let (h, c) = c.recenter();
-            let (v, _, area) = h.measure();
-            if v < vol * 0.02 || v < 0.00015 {
-                continue;
-            }
-            let k = v / vol;
+        for ((v, _, area), h, c) in cells {
+            let k = v / kept;
             let part = Part {
                 alive: true,
                 ent,
@@ -214,7 +235,7 @@ impl Sim {
                 power: 0.0,
                 color,
                 seed: self.rng.f(),
-                level: level + 1,
+                level: level.saturating_add(1),
                 age: 0.0,
                 float: 0.0,
             };
