@@ -1,7 +1,7 @@
 //! 破坏：部件受伤、断开连接、按材料碎成小块。
 use super::*;
 
-/// 断开的木头和金属块块都在，不会碎成灰
+/// 木头和金属裂开时分量一点不少，石头会掉灰
 fn tough(m: &Material) -> bool {
     matches!(m.brk, Break::Splinter | Break::Ductile)
 }
@@ -144,9 +144,8 @@ impl Sim {
             self.parts[i].hp = self.parts[i].hp0;
             return;
         }
-        // 木头和金属碎到头以后，撞不碎也不会凭空没了，只是散开；玩家亲手砸的才接着碎
-        let tough = tough(&m);
-        if self.chop.is_none() && !m.soft && tough && (vol < 0.0008 || p.level >= 3) {
+        // 铁的碎到头就不再碎，只是散开
+        if self.chop.is_none() && m.brk == Break::Ductile && (vol < 0.0008 || p.level >= 3) {
             self.parts[i].hp = self.parts[i].hp0;
             for (j, _) in self.parts[i].bonds.clone() {
                 if self.parts[j].mix.is_none() {
@@ -155,8 +154,13 @@ impl Sim {
             }
             return;
         }
+        // 木板压在底下会一直碎，碎过三回、比人头还小的才散成木屑，不会整块凭空没了。
         // 石头、砖和玻璃碎过三回再碎就成了灰：留着大块会把洞口和路堵死
-        let dust = if self.chop.is_none() && !tough && p.level >= 3 { f32::MAX } else { 0.0008 };
+        let dust = match m.brk {
+            _ if self.chop.is_some() || p.level < 3 => 0.0008,
+            Break::Splinter => 0.012,
+            _ => f32::MAX,
+        };
         self.fx.push(Fx::Break { p: pose.translation, mat: p.mat, size: vol.cbrt() });
         if vol < dust || m.soft {
             return self.remove(i);

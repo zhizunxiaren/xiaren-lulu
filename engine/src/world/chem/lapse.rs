@@ -141,6 +141,11 @@ impl Sim {
         };
         ids.iter().enumerate().map(make).collect()
     }
+    /// 烧到长度剩几成就没了。断下来的木块烧得更干净，和 chem.rs 里一样
+    fn stub(&self, i: usize) -> f32 {
+        let p = &self.parts[i];
+        if p.level > 0 && !self.lib().get(p.mat).soft { 0.493 } else { STUB }
+    }
     /// 烧起来每秒缩短多少（长度的比例）
     fn eating(&self, i: usize) -> f32 {
         let (p, lib) = (&self.parts[i], self.lib());
@@ -153,7 +158,7 @@ impl Sim {
         let p = &self.parts[f.i];
         let s = (p.mass / p.mass0).cbrt();
         f.lit = t;
-        f.out = t + ((s - STUB) / self.eating(f.i).max(1e-9)).max(0.0) as f64;
+        f.out = t + ((s - self.stub(f.i)) / self.eating(f.i).max(1e-9)).max(0.0) as f64;
         f.gone = true;
         // 雨下一阵才浇得灭。远处的火隔一会儿算一次，早就烧着的要把上一次淋的雨也算上
         for r in self.sky.spells.iter().filter(|r| f.open && r.1 > t) {
@@ -282,9 +287,10 @@ impl Sim {
                 continue;
             }
             let s = (self.parts[i].mass / self.parts[i].mass0).cbrt() - self.eating(i) * (f.out.min(now) - f.lit) as f32;
+            let stub = self.stub(i);
             let p = &mut self.parts[i];
             if f.gone && f.out <= now {
-                let kg = p.mass0 * (1.0 - STUB.powi(3));
+                let kg = p.mass0 * (1.0 - stub.powi(3));
                 for (o, w) in rx.out.iter().filter(|o| lib.get(o.0).phase != Phase::Gas) {
                     match heaps.iter_mut().find(|h| h.0 == *o && vec2(h.1.x - at.x, h.1.z - at.z).length() < 0.45) {
                         Some(h) => (h.1.y, h.2, h.3) = (h.1.y.min(at.y), h.2 + kg * w, h.3.max(f.out)),
@@ -297,7 +303,7 @@ impl Sim {
                 self.remove(i);
                 continue;
             }
-            let m = p.mass0 * s.max(STUB).powi(3);
+            let m = p.mass0 * s.max(stub).powi(3);
             p.char = (p.char + (p.mass - m) / p.mass0 * 2.5).min(1.0);
             p.mass = m;
             p.burning = f.out > now;

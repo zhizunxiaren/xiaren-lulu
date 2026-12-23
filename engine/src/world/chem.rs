@@ -361,7 +361,7 @@ impl Sim {
         // 固体残渣最后一次性留下
         let stub = p.mass < p.mass0 * 0.25;
         // 大块木料烧透了先断开、掉下来，断块接着烧到剩一点；不会整块凭空没了
-        let snap = stub && p.level == 0 && p.vol > 0.008 && !lib.get(p.mat).soft;
+        let snap = stub && p.level == 0 && p.vol > 0.025 && !lib.get(p.mat).soft;
         let gone = p.mass < p.mass0 * if p.level > 0 && !lib.get(p.mat).soft { 0.12 } else { 0.25 };
         self.spread(i, heat * 0.45);
         if gone {

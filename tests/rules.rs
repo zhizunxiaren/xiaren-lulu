@@ -762,7 +762,7 @@ fn fumes_and_smoky_rooms_choke() {
     eprintln!("屋里 {t:?}，在烧 {}", s.parts.iter().filter(|p| p.alive && p.burning).count());
     assert!(t.smoke > 0.2);
 }
-/// 房子塌了、被砸、被烧，木头和炭只会断开、掉下来、烧掉，不会一整块凭空没了
+/// 房子塌了、烧了，木板和炭只会断开、掉下来、碎成木屑、烧掉，不会一整块凭空没了
 #[test]
 fn wreckage_does_not_vanish() {
     let hut = || {
@@ -782,9 +782,15 @@ fn wreckage_does_not_vanish() {
             s.damage(i, 1e6, p);
         }
     }
-    s.run(10.0);
-    eprintln!("塌之前 {all:.1} 公斤，塌完 {:.1}", kg(&s));
-    assert!((kg(&s) - all).abs() < all * 0.001);
+    // 每一步里没了的部件，最重的一块多重（裂成小块的不算没了）
+    let mut chunk = 0.0f32;
+    for _ in 0..600 {
+        let was = kg(&s);
+        s.step();
+        chunk = chunk.max(was - kg(&s));
+    }
+    eprintln!("塌之前 {all:.1} 公斤，塌完 {:.1}，一步里最多成了木屑 {chunk:.1} 公斤", kg(&s));
+    assert!(kg(&s) > all * 0.96 && chunk < 15.0);
     // 烧：每一步少掉的分量都不超过一点碎屑
     let (mut s, _) = hut();
     let y = s.ground(0.0, 0.0);
@@ -799,5 +805,5 @@ fn wreckage_does_not_vanish() {
         most = most.max(s.parts.iter().filter(|p| p.alive).count());
     }
     eprintln!("烧之前 {all:.1} 公斤，四分钟后 {:.1}；一步里最多少 {worst:.2} 公斤，最多 {most} 件", kg(&s));
-    assert!(kg(&s) < all * 0.4 && worst < 2.0);
+    assert!(kg(&s) < all * 0.4 && worst < 3.0);
 }
