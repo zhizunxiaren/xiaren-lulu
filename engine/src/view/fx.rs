@@ -69,6 +69,11 @@ impl Effects {
         let seed = self.rng.f();
         self.add(P { kind: 3.0, p, v, age: 0.0, life: 0.8, s0: s, s1: s * 0.7, c, a: 0.55, grav: 9.8, drag: 0.2, seed, stretch: 0.03, solid: 1.0 });
     }
+    /// 水面荡开的波纹
+    fn ripple(&mut self, p: Vec3, s: f32, a: f32, life: f32) {
+        let seed = self.rng.f();
+        self.add(P { kind: 5.0, p: p + Vec3::Y * 0.02, v: Vec3::ZERO, age: 0.0, life, s0: s * 0.4, s1: s, c: Vec3::ONE, a, grav: 0.0, drag: 0.0, seed, stretch: 0.0, solid: 0.0 });
+    }
     /// 声音和动作里的一点随机
     pub fn roll(&mut self, a: f32, b: f32) -> f32 {
         self.rng.r(a, b)
@@ -79,6 +84,19 @@ impl Effects {
             let j = self.rng.v();
             self.smoke(p + vec3(j.x * 0.12, 0.05, j.z * 0.12), 0.07, vec3(j.x * 0.6, 0.35, j.z * 0.6), vec3(0.52, 0.44, 0.33), 0.20, 0.7);
         }
+    }
+    /// 炸出来的火团：先是炽热的火球，再冷成翻滚的黑烟
+    fn blast(&mut self, p: Vec3, v: Vec3, s: f32, life: f32) {
+        let (seed, g) = (self.rng.f(), self.rng.r(0.07, 0.15));
+        self.add(P { kind: 4.0, p, v, age: 0.0, life, s0: s * 0.55, s1: s * 2.3, c: vec3(g * 1.08, g, g * 0.92), a: 0.92, grav: -1.5, drag: 2.6, seed, stretch: 0.0, solid: 0.0 });
+    }
+    /// 大火上方的烟柱
+    fn plume(&mut self, p: Vec3, k: f32, wind: Vec2) {
+        let (seed, g, j) = (self.rng.f(), self.rng.r(0.10, 0.24), self.rng.v());
+        let s = 0.45 + 0.35 * k;
+        let v = vec3(wind.x * 0.5 + j.x * 0.4, 1.6 + k * 0.5, wind.y * 0.5 + j.z * 0.4);
+        let life = self.rng.r(5.0, 8.5);
+        self.add(P { kind: 1.0, p: p + j * 0.3 * k, v, age: 0.0, life, s0: s, s1: s * 5.5, c: Vec3::splat(g), a: 0.50, grav: -1.0 - 0.35 * k, drag: 0.55, seed, stretch: 0.0, solid: 0.0 });
     }
     /// 工具喷流
     pub fn jet(&mut self, tool: usize, from: Vec3, to: Vec3, dt: f32) {
@@ -181,20 +199,27 @@ impl Effects {
                     }
                     self.flashes.push(Flash { p, age: 0.0, r });
                     let k = r / 5.0;
-                    for _ in 0..70 {
+                    for n in 0..46 {
                         let u = self.rng.v().normalize_or(Vec3::Y);
-                        let u = vec3(u.x, u.y.abs() * 0.9, u.z);
-                        let (s, sp) = (self.rng.r(0.35, 0.8) * k, self.rng.r(2.0, 9.0) * k);
-                        let seed = self.rng.f();
-                        let life = self.rng.r(0.3, 0.75);
-                        self.add(P { kind: -1.0, p: p + u * 0.3, v: u * sp, age: 0.0, life, s0: s, s1: s * 2.2, c: FLAME * 1.5, a: 1.0, grav: -1.0, drag: 3.0, seed, stretch: 0.0, solid: 0.0 });
+                        // 三分之一往上冲，成一根柱子
+                        let u = if n % 3 == 0 { vec3(u.x * 0.3, 1.0 + u.y.abs() * 0.6, u.z * 0.3) } else { vec3(u.x, u.y.abs() * 0.8, u.z) };
+                        let (sp, s, life) = (self.rng.r(3.0, 13.0) * k, self.rng.r(0.6, 1.15) * k, self.rng.r(1.5, 3.4));
+                        self.blast(p + u * 0.35 * k, u * sp, s, life);
                     }
-                    for _ in 0..46 {
-                        let u = self.rng.v().normalize_or(Vec3::Y);
-                        let u = vec3(u.x, u.y.abs(), u.z);
-                        let v = u * self.rng.r(1.0, 5.0) * k;
-                        let (g, life) = (self.rng.r(0.10, 0.26), self.rng.r(2.2, 5.0));
-                        self.smoke(p + u * 0.5, 0.6 * k, v, Vec3::splat(g), 0.6, life);
+                    // 贴着地面推开的一圈尘土
+                    for n in 0..40 {
+                        let a = (n as f32 + self.rng.f()) / 40.0 * std::f32::consts::TAU;
+                        let u = vec3(a.cos(), 0.06, a.sin());
+                        let (sp, life) = (self.rng.r(7.0, 13.0) * k, self.rng.r(1.4, 3.0));
+                        let g = self.rng.r(0.8, 1.1);
+                        let seed = self.rng.f();
+                        self.add(P { kind: 1.0, p: p + u * 0.6 * k, v: u * sp, age: 0.0, life, s0: 0.4 * k, s1: 1.9 * k, c: vec3(0.42, 0.35, 0.26) * g, a: 0.42, grav: -0.12, drag: 2.4, seed, stretch: 0.0, solid: 0.0 });
+                    }
+                    // 飞起来的土块和火星
+                    for _ in 0..34 {
+                        let v = (self.rng.v() + Vec3::Y * 1.1) * 7.0 * k;
+                        let (s, seed) = (self.rng.r(0.02, 0.06), self.rng.f());
+                        self.add(P { kind: 3.0, p, v, age: 0.0, life: 1.8, s0: s, s1: s, c: vec3(0.10, 0.08, 0.06), a: 1.0, grav: 9.8, drag: 0.15, seed, stretch: 0.006, solid: 1.0 });
                     }
                     for _ in 0..90 {
                         let v = (self.rng.v() + Vec3::Y * 0.5) * 13.0 * k;
@@ -245,11 +270,24 @@ impl Effects {
                 Fx::Splash { p, v } => {
                     let k = (v / 14.0).clamp(0.1, 1.6);
                     self.sound(au, eye, right, p, 620.0 / (0.6 + k), 1.0, 0.16 + 0.1 * k, k * 0.5);
-                    for _ in 0..(k * 34.0) as usize {
+                    let (tint, up) = (vec3(0.72, 0.84, 0.92), 1.0 + k * 1.1);
+                    // 一圈水花往外翻，中间再顶起一股
+                    for n in 0..(k * 60.0) as usize {
                         let j = self.rng.v();
-                        let u = vec3(j.x * 1.4, 1.6 + j.y, j.z * 1.4) * (1.0 + k * 1.1);
-                        self.drop(p + vec3(j.x, 0.0, j.z) * 0.25, u, vec3(0.72, 0.84, 0.92), 0.022);
+                        let a = self.rng.r(0.0, std::f32::consts::TAU);
+                        let out = vec3(a.cos(), 0.0, a.sin());
+                        let v = if n % 4 == 0 { vec3(j.x * 0.4, 3.0 + j.y, j.z * 0.4) } else { out * (1.3 + j.x * 0.5) + Vec3::Y * (2.0 + j.y * 0.8) };
+                        let s = self.rng.r(0.012, 0.034);
+                        self.drop(p + out * 0.22 * (n % 4).min(1) as f32, v * up, tint, s);
                     }
+                    for _ in 0..(k * 9.0) as usize {
+                        let j = self.rng.v();
+                        let v = vec3(j.x * 0.9, 1.3 + j.y * 0.5, j.z * 0.9) * up;
+                        let (s, a) = (0.10 + 0.10 * k, 0.12);
+                        let seed = self.rng.f();
+                        self.add(P { kind: 1.0, p: p + j * 0.12, v, age: 0.0, life: 0.9, s0: s, s1: s * 2.6, c: Vec3::splat(0.9), a, grav: 2.5, drag: 1.4, seed, stretch: 0.0, solid: 0.0 });
+                    }
+                    self.ripple(p, 0.7 + 1.5 * k, 0.40, 1.9);
                 }
                 Fx::Bubble { p, color } => {
                     let j = self.rng.v();
@@ -306,7 +344,7 @@ impl Effects {
                 w.y = w.y.max(c.y) + 0.04 + s * 1.2;
                 self.flame(w, s, Vec3::ZERO);
             }
-            if self.rng.f() < 2.2 * k * dt * far {
+            if self.rng.f() < 1.4 * k * dt * far {
                 let j = self.rng.v() * 0.2;
                 let g = self.rng.r(0.08, 0.2);
                 self.smoke(c + Vec3::Y * (0.8 + h.y) + j, 0.22 * (0.6 + k), vec3(0.15, 1.5, 0.05), Vec3::splat(g), 0.34, 3.6);
@@ -332,7 +370,7 @@ impl Effects {
             }
             let d = p.distance(eye);
             loud += 0.35 / (1.0 + d * d * 0.05);
-            fires.push((p + Vec3::Y * 0.3, 0.7, vec3(1.7, 0.72, 0.22)));
+            fires.push((p + Vec3::Y * 0.6, 0.9, vec3(1.7, 0.72, 0.22)));
             if self.rng.f() < 6.5 * dt * if d > 25.0 { 0.4 } else { 1.0 } {
                 let j = self.rng.v();
                 let s = self.rng.r(0.13, 0.24);
@@ -340,6 +378,36 @@ impl Effects {
             }
             if self.rng.f() < 0.5 * dt {
                 self.smoke(p + Vec3::Y * 0.6, 0.25, vec3(0.15, 1.2, 0.0), Vec3::splat(0.22), 0.25, 3.0);
+            }
+        }
+        // 挨着的火合成一股烟柱，火越大烟越粗；火多时每股少冒一点，总量封顶
+        let mut heaps: Vec<(Vec3, f32)> = vec![];
+        for (p, w, _) in fires.iter().filter(|f| f.2.y < f.2.x * 0.5) {
+            match heaps.iter_mut().find(|h| h.0.distance(*p) < 3.5) {
+                Some(h) => (h.0, h.1) = (h.0.lerp(*p, w / (h.1 + w)), h.1 + w),
+                None => heaps.push((*p, *w)),
+            }
+        }
+        let rate = (40.0 / heaps.len().max(1) as f32).min(3.2) * dt;
+        for (p, w) in heaps {
+            if w > 0.6 && self.rng.f() < rate * (w / 2.0).min(1.0) {
+                self.plume(p + Vec3::Y * 0.7, (w / 2.0).sqrt().min(2.2), f.wind);
+            }
+        }
+        // 雨点砸在眼前的地面和水面上
+        let mut drops = f.rain * 70.0 * dt;
+        while drops > self.rng.f() {
+            drops -= 1.0;
+            let (a, d) = (self.rng.r(0.0, std::f32::consts::TAU), 1.0 + 9.0 * self.rng.f());
+            let (x, z) = (eye.x + a.cos() * d, eye.z + a.sin() * d);
+            let q = vec3(x, f.level(x, z).map_or(f.ground(x, z), |l| l.0), z);
+            if !sim.open_sky(q + Vec3::Y * 0.05) {
+                continue;
+            }
+            for _ in 0..3 {
+                let j = self.rng.v();
+                let seed = self.rng.f();
+                self.add(P { kind: 3.0, p: q + Vec3::Y * 0.02, v: vec3(j.x * 0.7, 1.0 + j.y * 0.4, j.z * 0.7), age: 0.0, life: 0.22, s0: 0.007, s1: 0.004, c: vec3(0.66, 0.74, 0.84), a: 0.7, grav: 9.8, drag: 0.2, seed, stretch: 0.02, solid: 0.5 });
             }
         }
         for p in &mut self.ps {
@@ -388,9 +456,9 @@ impl Effects {
             .iter()
             .enumerate()
             .map(|(i, (p, w, c))| {
-                let w = if *w > 20.0 { *w } else { (w * 0.55).min(2.8) };
+                let w = if *w > 20.0 { *w } else { (w * 1.1).min(4.5) };
                 let fl = 0.86 + 0.14 * ((time * 11.0 + i as f32 * 1.7).sin() * (time * 17.3 + i as f32).sin());
-                Light { p: *p, r: (4.0 + w * 1.3).min(18.0), c: *c * w * fl }
+                Light { p: *p, r: (5.5 + w * 1.9).min(20.0), c: *c * w * fl }
             })
             .collect();
         (out, loud.min(2.5) / 2.5)
@@ -406,11 +474,11 @@ impl Effects {
         for p in &self.ps {
             let k = p.age / p.life;
             let s = p.s0 + (p.s1 - p.s0) * k.sqrt();
-            let a = p.a * (k * 9.0).min(1.0) * (1.0 - k).powf(if p.kind == 1.0 { 1.3 } else { 0.7 });
+            let a = p.a * (k * 9.0).min(1.0) * (1.0 - k).powf(if p.kind == 1.0 { 1.3 } else if p.kind >= 4.0 { 1.0 } else { 0.7 });
             let c = if p.kind <= 0.0 { p.c * vec3(1.0, 1.0 - 0.55 * k, 1.0 - 0.8 * k) } else { p.c };
             let rot = (p.seed - 0.5) * (6.0 + p.age * 1.6);
             let third = if p.kind == 3.0 { p.solid } else { p.seed };
-            put(FxInst { ps: [p.p.x, p.p.y, p.p.z, s], c: [c.x, c.y, c.z, a], k: [p.kind, rot, third, p.age], vel: [p.v.x, p.v.y, p.v.z, p.stretch] });
+            put(FxInst { ps: [p.p.x, p.p.y, p.p.z, s], c: [c.x, c.y, c.z, a], k: [p.kind, rot, third, p.age], vel: [p.v.x, p.v.y, p.v.z, if p.kind == 3.0 { p.stretch } else { k }] });
         }
         let lib = sim.lib();
         for (i, c) in sim.clouds.iter().enumerate() {
@@ -441,7 +509,13 @@ impl Effects {
         }
         for b in &self.flashes {
             let a = (1.0 - b.age / 0.25).max(0.0);
+            // 最初一瞬间白得刺眼
+            let w = (1.0 - b.age / 0.09).max(0.0);
+            put(FxInst { ps: [b.p.x, b.p.y + 0.6, b.p.z, b.r * 2.4], c: [14.0, 11.0, 7.0, w], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             put(FxInst { ps: [b.p.x, b.p.y + 0.4, b.p.z, b.r * 1.3], c: [9.0, 5.0, 2.0, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+        }
+        for i in blaze(sim, eye) {
+            put(i);
         }
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()
@@ -455,4 +529,50 @@ impl Effects {
             rain,
         });
     }
+}
+/// 没加载的地方的草火：火舌、火光和烟柱全由时间算出来，不占粒子
+fn blaze(sim: &Sim, eye: Vec3) -> Vec<FxInst> {
+    let mut fires = sim.far_fires();
+    let mut out = vec![];
+    let t = sim.time as f32;
+    let hash = |p: Vec3, k: f32| ((p.x * 12.9898 + p.z * 78.233 + k * 37.719).sin() * 43758.547).rem_euclid(1.0);
+    fires.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));
+    fires.truncate(160);
+    // 每 16 米一股烟
+    let mut smoke: Vec<(i32, i32, Vec3, f32)> = vec![];
+    for (p, k) in &fires {
+        let far = p.distance(eye);
+        let flick = 0.8 + 0.2 * (t * 9.0 + p.x).sin() * (t * 13.0 + p.z).sin();
+        // 走远了也至少占几个像素，夜里看得见一点红光
+        let s = 1.6 + far * 0.012;
+        out.push(FxInst { ps: [p.x, p.y + 0.8, p.z, s * 1.9], c: [2.2, 0.75, 0.14, 0.30 * k * flick], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+        for j in 0..if far < 300.0 { 3 } else { 1 } {
+            let (a, b) = (hash(*p, j as f32), hash(*p, j as f32 + 9.0));
+            let age = (t * 0.9 + a * 7.0).rem_euclid(1.0);
+            let h = (0.55 + 0.6 * b) * (0.5 + 0.5 * k) * (1.0 + far * 0.0022);
+            let q = *p + vec3((a - 0.5) * 3.4, h * 1.5, (b - 0.5) * 3.4);
+            let fade = (age * 6.0).min(1.0) * (1.0 - age).powf(0.5);
+            out.push(FxInst { ps: [q.x, q.y, q.z, h], c: [4.2, 1.45, 0.32, fade], k: [0.0, 0.0, a, t + b * 40.0], vel: [0.0; 4] });
+        }
+        let c = ((p.x / 16.0).floor() as i32, (p.z / 16.0).floor() as i32);
+        match smoke.iter_mut().find(|s| (s.0, s.1) == c) {
+            Some(s) => (s.2, s.3) = (s.2.lerp(*p, k / (s.3 + k)), s.3 + k),
+            None => smoke.push((c.0, c.1, *p, *k)),
+        }
+    }
+    let w = sim.field.wind;
+    for (x, z, p, k) in smoke.into_iter().take(22) {
+        let (id, big) = (vec3(x as f32, 0.0, z as f32), k.sqrt().min(1.8));
+        for i in 0..8 {
+            let r = hash(id, i as f32);
+            let ph = (t / 15.0 + (i as f32 + r * 0.6) / 8.0).rem_euclid(1.0);
+            let q = p + vec3(w.x * ph * 7.0 + (r - 0.5) * 3.0, 1.5 + ph.powf(0.85) * 24.0 * big, w.y * ph * 7.0);
+            let a = 0.55 * (ph * 7.0).min(1.0) * (1.0 - ph).powf(1.2);
+            let g = 0.15 + 0.10 * r;
+            // 刚离开火的烟被照得发红
+            let warm = (1.0 - ph * 5.0).max(0.0);
+            out.push(FxInst { ps: [q.x, q.y, q.z, (1.5 + ph * 7.5) * big], c: [g + warm * 0.5, g + warm * 0.14, g, a], k: [1.0, r * 6.0 + t * 0.03, r, t * 0.5 + r * 20.0], vel: [0.0, 0.0, 0.0, ph * 0.8] });
+        }
+    }
+    out
 }

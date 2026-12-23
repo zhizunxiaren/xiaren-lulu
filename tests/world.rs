@@ -291,3 +291,27 @@ fn travel_lands_on_ground() {
         assert!(g.known(&s.name), "{} 没有记下来", s.title);
     }
 }
+/// 走远以后还在烧的草火看得见：有火舌、火光和烟，烧完就没有了
+#[test]
+fn far_fire_shows() {
+    let mut g = island("glow");
+    put(&mut g, 60.0, 384.0);
+    tick(&mut g, &Input::default(), 0.5);
+    for p in [vec3(66.0, 0.0, -372.0), vec3(74.0, 0.0, -366.0), vec3(52.0, 0.0, -370.0)] {
+        for i in g.sim.field.around(vec2(p.x, p.z), 1.6) {
+            g.sim.field.ignite(i);
+        }
+    }
+    tick(&mut g, &Input::default(), 12.0);
+    assert!(g.sim.far_fires().is_empty(), "还在眼前的火不该算远处的");
+    put(&mut g, 60.0, 200.0);
+    tick(&mut g, &Input::default(), 1.0);
+    let fires = g.sim.far_fires();
+    assert!(!fires.is_empty(), "离开以后火不见了");
+    assert!(fires.iter().all(|f| f.0.distance(vec3(63.0, f.0.y, -370.0)) < 60.0 && f.1 > 0.0 && f.1 <= 1.0), "火的位置不对：{fires:?}");
+    let eye = vec3(60.0, 12.0, -230.0);
+    let fx = g.fx.instances(&g.sim, eye, Vec3::NEG_Z);
+    for (kind, what) in [(0.0, "火舌"), (1.0, "烟"), (2.0, "火光")] {
+        assert!(fx.iter().any(|f| f.k[0] == kind && f.ps[2] < -300.0), "远处没有{what}");
+    }
+}

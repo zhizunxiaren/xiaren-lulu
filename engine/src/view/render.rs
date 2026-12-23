@@ -18,7 +18,7 @@ const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const ATLAS: u32 = 2048;
-const MAX_INST: usize = 12000;
+const MAX_INST: usize = 20000;
 const MAX_FX: usize = 5000;
 const MAX_UI: usize = 30000;
 const HULL_VERTS: usize = 1 << 18;
@@ -47,7 +47,79 @@ struct Globals {
     org: Vec4,
     lp: [Vec4; 16],
     lc: [Vec4; 16],
+    /// 大范围的粗阴影
+    svp2: Mat4,
+    /// 清晨的程度、太阳有多低、低处薄雾、画质档
+    mood: Vec4,
+    /// 天顶颜色、光柱强度
+    zen: Vec4,
+    /// 地平线颜色、饱和度
+    hor: Vec4,
+    /// 调色、曝光
+    grade: Vec4,
 }
+/// 一个时刻的天光。画面的气氛全在这张表里调
+struct Mood {
+    sun: Vec3,
+    amb: Vec3,
+    zen: Vec3,
+    hor: Vec3,
+    tint: Vec3,
+    sat: f32,
+    mist: f32,
+}
+impl Mood {
+    const NOON: Mood = Mood {
+        sun: vec3(1.0, 0.93, 0.80),
+        amb: vec3(0.36, 0.49, 0.72),
+        zen: vec3(0.075, 0.25, 0.66),
+        hor: vec3(0.50, 0.74, 0.92),
+        tint: vec3(1.0, 1.0, 1.0),
+        sat: 1.16,
+        mist: 0.0,
+    };
+    const DAWN: Mood = Mood {
+        sun: vec3(1.0, 0.66, 0.47),
+        amb: vec3(0.37, 0.43, 0.62),
+        zen: vec3(0.20, 0.34, 0.62),
+        hor: vec3(1.0, 0.72, 0.62),
+        tint: vec3(1.01, 0.99, 1.03),
+        sat: 1.08,
+        mist: 1.0,
+    };
+    const DUSK: Mood = Mood {
+        sun: vec3(1.18, 0.52, 0.19),
+        amb: vec3(0.35, 0.30, 0.45),
+        zen: vec3(0.13, 0.16, 0.43),
+        hor: vec3(1.15, 0.50, 0.21),
+        tint: vec3(1.05, 0.98, 0.94),
+        sat: 1.18,
+        mist: 0.18,
+    };
+    const NIGHT: Mood = Mood {
+        sun: vec3(0.17, 0.25, 0.44),
+        amb: vec3(0.060, 0.092, 0.175),
+        zen: vec3(0.006, 0.012, 0.036),
+        hor: vec3(0.030, 0.050, 0.105),
+        tint: vec3(0.95, 1.0, 1.07),
+        sat: 1.02,
+        mist: 0.25,
+    };
+    fn mix(&self, b: &Mood, k: f32) -> Mood {
+        let f = |a: f32, b: f32| a + (b - a) * k;
+        Mood {
+            sun: self.sun.lerp(b.sun, k),
+            amb: self.amb.lerp(b.amb, k),
+            zen: self.zen.lerp(b.zen, k),
+            hor: self.hor.lerp(b.hor, k),
+            tint: self.tint.lerp(b.tint, k),
+            sat: f(self.sat, b.sat),
+            mist: f(self.mist, b.mist),
+        }
+    }
+}
+/// 粗阴影盖住镜头周围多远（米）
+const WIDE: f32 = 115.0;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Vtx {
@@ -223,17 +295,24 @@ struct Target {
     depth: wgpu::TextureView,
     hdr: wgpu::TextureView,
     ao: wgpu::TextureView,
+    shaft: wgpu::TextureView,
     ldr: wgpu::TextureView,
     bloom: Vec<wgpu::TextureView>,
     depth_bg: wgpu::BindGroup,
     hdr_bg: wgpu::BindGroup,
     ao_bg: wgpu::BindGroup,
+    shaft_bg: wgpu::BindGroup,
     ldr_bg: wgpu::BindGroup,
     tone_bg: wgpu::BindGroup,
     bloom_bg: Vec<wgpu::BindGroup>,
 }
 struct Pipes {
     shadow: wgpu::RenderPipeline,
+    wide: wgpu::RenderPipeline,
+    wide_land: wgpu::RenderPipeline,
+    near_land: wgpu::RenderPipeline,
+    shaft: wgpu::RenderPipeline,
+    shaft_add: wgpu::RenderPipeline,
     part: wgpu::RenderPipeline,
     ground: wgpu::RenderPipeline,
     far: wgpu::RenderPipeline,
@@ -267,6 +346,7 @@ pub struct Renderer {
     /// 远处用的粗模型
     low: [std::ops::Range<u32>; 3],
     shadow: wgpu::TextureView,
+    wide: wgpu::TextureView,
     bg: wgpu::BindGroup,
     bg_shadow: wgpu::BindGroup,
     bg_post: wgpu::BindGroup,
@@ -294,6 +374,8 @@ pub struct Renderer {
     pub ui: Ui,
     pub extra: Vec<Extra>,
     pub scale: f32,
+    /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
+    pub tier: Option<u8>,
 }
 
 /// 基本形状：圆柱的边数和段数、球的细分次数
@@ -413,6 +495,7 @@ impl Renderer {
         let vista = Vista::new(&dev, &queue);
         let sh = dev.create_texture(&tex(2048, 2048, DEPTH));
         let shadow = sh.create_view(&Default::default());
+        let wide = dev.create_texture(&tex(2048, 2048, DEPTH)).create_view(&Default::default());
         let sc = dev.create_sampler(&wgpu::SamplerDescriptor {
             compare: Some(wgpu::CompareFunction::LessEqual),
             mag_filter: wgpu::FilterMode::Linear,
@@ -457,6 +540,7 @@ impl Renderer {
             e(4, sb),
             e(5, sb),
             e(6, sb),
+            e(7, dt),
         ]);
         let shadow_l = lay(&[e(0, ub), e(1, sb)]);
         let post_l = lay(&[e(0, ub)]);
@@ -477,6 +561,7 @@ impl Renderer {
                 liquid.as_entire_binding(),
                 zone.as_entire_binding(),
                 vista.far.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&wide),
             ],
         );
         let bg_shadow = bind(&shadow_l, vec![globals.as_entire_binding(), field.as_entire_binding()]);
@@ -610,9 +695,14 @@ impl Renderer {
                 cache: None,
             })
         };
-        let r8 = wgpu::TextureFormat::R8Unorm;
+        let rg8 = wgpu::TextureFormat::Rg8Unorm;
         let p = Pipes {
             shadow: pipe(&scene, &l_shadow, "vs_shadow", None, &geo, Z::Write, false, false),
+            wide: pipe(&scene, &l_shadow, "vs_wide", None, &geo, Z::Write, false, false),
+            wide_land: pipe(&scene, &l_shadow, "vs_wide_land", None, &[], Z::Write, false, false),
+            near_land: pipe(&scene, &l_shadow, "vs_near_land", None, &[], Z::Write, false, false),
+            shaft: pipe(&post, &l_ao, "vs", Some(("shaft", HDR, None)), &[], Z::Off, false, false),
+            shaft_add: pipe(&post, &l_post, "vs", Some(("shaft_add", HDR, Some(add))), &[], Z::Off, false, false),
             part: pipe(&scene, &l_main, "vs_part", Some(("fs_part", HDR, None)), &geo, Z::Write, true, false),
             ground: pipe(&scene, &l_main, "vs_ground", Some(("fs_ground", HDR, None)), &[], Z::Write, false, false),
             far: pipe(&scene, &l_main, "vs_far", Some(("fs_far", HDR, None)), &nodes, Z::Write, false, false),
@@ -621,7 +711,7 @@ impl Renderer {
             water: pipe(&scene, &l_soft, "vs_water", Some(("fs_water", HDR, Some(over))), &[], Z::Read, false, false),
             glass: pipe(&scene, &l_main, "vs_part", Some(("fs_glass", HDR, Some(over))), &geo, Z::Read, true, false),
             fx: pipe(&scene, &l_soft, "vs_fx", Some(("fs_fx", HDR, Some(over))), &quads, Z::Read, false, true),
-            ao: pipe(&post, &l_ao, "vs", Some(("ao", r8, None)), &[], Z::Off, false, false),
+            ao: pipe(&post, &l_ao, "vs", Some(("ao", rg8, None)), &[], Z::Off, false, false),
             ao_apply: pipe(&post, &l_post, "vs", Some(("ao_apply", HDR, Some(mul))), &[], Z::Off, false, false),
             first: pipe(&post, &l_post, "vs", Some(("first", HDR, None)), &[], Z::Off, false, false),
             down: pipe(&post, &l_post, "vs", Some(("down", HDR, None)), &[], Z::Off, false, false),
@@ -671,6 +761,7 @@ impl Renderer {
             vista,
             low,
             shadow,
+            wide,
             bg,
             bg_shadow,
             bg_post,
@@ -693,6 +784,7 @@ impl Renderer {
             target: None,
             ui: Ui { q: vec![], text: Text::new(), size: Vec2::ONE, scale: 1.0 },
             scale: 1.0,
+            tier: None,
             extra: vec![],
             globals,
             globals_ui,
@@ -720,7 +812,8 @@ impl Renderer {
         };
         let depth = t(w, h, DEPTH);
         let hdr = t(w, h, HDR);
-        let ao = t(w / 2, h / 2, wgpu::TextureFormat::R8Unorm);
+        let ao = t(w / 2, h / 2, wgpu::TextureFormat::Rg8Unorm);
+        let shaft = t(w / 4, h / 4, HDR);
         let ldr = t(w, h, LDR);
         let bloom: Vec<_> = (0..BLOOM).map(|i| t(w >> (i + 1), h >> (i + 1), HDR)).collect();
         self.target = Some(Target {
@@ -733,12 +826,14 @@ impl Renderer {
             }),
             hdr_bg: self.bind_tex(&hdr, &hdr),
             ao_bg: self.bind_tex(&ao, &ao),
+            shaft_bg: self.bind_tex(&shaft, &shaft),
             ldr_bg: self.bind_tex(&ldr, &ldr),
             tone_bg: self.bind_tex(&hdr, &bloom[0]),
             bloom_bg: bloom.iter().map(|b| self.bind_tex(b, b)).collect(),
             depth,
             hdr,
             ao,
+            shaft,
             ldr,
             bloom,
         });
@@ -772,6 +867,12 @@ impl Renderer {
         r
     }
 
+    /// 画质档。内部分辨率降下来时，费时的效果也跟着关：
+    /// 2 全开；1 关掉光柱、接触阴影、软阴影和细节起伏；0 再关掉大范围阴影和云的明暗
+    pub fn tier(&self) -> u8 {
+        self.tier.unwrap_or(if self.scale >= 0.85 { 2 } else if self.scale >= 0.6 { 1 } else { 0 })
+    }
+
     pub fn draw(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], out: &wgpu::TextureView, ow: u32, oh: u32) {
         let (w, h) = (((ow as f32 * self.scale) as u32).max(64), ((oh as f32 * self.scale) as u32).max(64));
         if self.target.as_ref().is_none_or(|t| t.w != w || t.h != h) {
@@ -789,21 +890,25 @@ impl Renderer {
         let night = (1.0 - (raw.y + 0.06) / 0.16).clamp(0.0, 1.0);
         let moon = vec3(-0.45, 0.62, 0.40).normalize();
         let sun = if night > 0.5 { moon } else { vec3(raw.x, raw.y.max(0.06), raw.z).normalize() };
-        let low = (1.0 - (raw.y - 0.05) / 0.5).clamp(0.0, 1.0);
-        let sc = if night > 0.5 {
-            vec3(0.45, 0.60, 1.0) * 0.42 * ((night - 0.5) * 2.0)
-        } else {
-            vec3(1.0, 0.96, 0.88).lerp(vec3(1.0, 0.56, 0.27), low * low) * (1.0 - night * 2.0)
-        };
-        let amb = vec3(0.50, 0.60, 0.78).lerp(vec3(0.44, 0.40, 0.50), low).lerp(vec3(0.115, 0.15, 0.24), night);
+        let low = (1.0 - (raw.y - 0.05) / 0.55).clamp(0.0, 1.0);
+        let dawn = if view.hour < 12.0 { 1.0 } else { 0.0 };
+        let day = Mood::NOON.mix(if dawn > 0.5 { &Mood::DAWN } else { &Mood::DUSK }, low * low * (3.0 - 2.0 * low));
+        let mood = day.mix(&Mood::NIGHT, night);
+        // 日月交替时直射光先暗下去再亮起来，影子换方向才不显眼
+        let sc = if night > 0.5 { Mood::NIGHT.sun * ((night - 0.5) * 2.0) } else { day.sun * (1.0 - night * 2.0) };
         // 云遮住太阳，光变散变暗；闪电一瞬间照亮一切
         let (cloud, rain) = (sim.sky.cloud, sim.field.rain);
-        let sc = sc * (1.0 - 0.88 * cloud);
-        let grey = Vec3::splat(amb.dot(vec3(0.3, 0.5, 0.2))) * vec3(0.94, 1.0, 1.07) * (1.0 - 0.38 * rain * (1.0 - night)) * (1.0 + 0.25 * night);
+        let sc = sc * (1.0 - 0.9 * cloud);
+        let amb = mood.amb;
+        let grey = Vec3::splat(amb.dot(vec3(0.3, 0.5, 0.2))) * vec3(0.90, 1.0, 1.12) * (1.0 - 0.18 * rain * (1.0 - night)) * (1.0 + 0.25 * night);
         let amb = amb.lerp(grey, cloud * 0.85) + vec3(0.8, 0.88, 1.0) * sim.sky.flash * 0.9;
+        let tier = self.tier();
+        // 对着太阳看时才有光柱
+        let shaft = if tier > 1 { fwd.dot(sun).max(0.0) * (0.10 + 0.50 * low) * (1.0 - cloud) * (1.0 - night).max(0.25) } else { 0.0 };
         let sea = if sim.sea { 1.0 } else { 0.0 };
         let c = view.eye + vec3(fwd.x, 0.0, fwd.z).normalize_or_zero() * 14.0;
         let c = vec3(c.x, 0.0, c.z);
+        let spot = c;
         let su = if sun.y > 0.98 { Vec3::X } else { Vec3::Y };
         let sv = look_to_mat4(c + sun * 60.0, -sun, su);
         // 按纹素对齐，移动时阴影边缘不闪
@@ -812,7 +917,19 @@ impl Renderer {
         let tx = 2.0 * ext / 2048.0;
         let snap = Mat4::from_translation(vec3((o.x / tx).round() * tx - o.x, (o.y / tx).round() * tx - o.y, 0.0));
         let svp = proj::orthographic(-ext, ext, -ext, ext, 1.0, 130.0) * snap * sv;
+        // 粗阴影：山坡、树林和房子的长影子
+        let c2 = vec3(view.eye.x + fwd.x * 45.0, 0.0, view.eye.z + fwd.z * 45.0);
+        let sv2 = look_to_mat4(c2 + sun * 220.0, -sun, su);
+        let o = sv2.transform_point3(Vec3::ZERO);
+        let tx = 2.0 * WIDE / 2048.0;
+        let snap = Mat4::from_translation(vec3((o.x / tx).round() * tx - o.x, (o.y / tx).round() * tx - o.y, 0.0));
+        let svp2 = proj::orthographic(-WIDE, WIDE, -WIDE, WIDE, 1.0, 440.0) * snap * sv2;
         let mut g = Globals {
+            svp2,
+            mood: vec4(dawn, low, mood.mist * (1.0 - 0.6 * cloud), tier as f32),
+            zen: mood.zen.extend(shaft),
+            hor: mood.hor.extend(mood.sat * (1.0 - 0.16 * cloud)),
+            grade: mood.tint.lerp(vec3(0.97, 1.0, 1.04), cloud).extend(1.0),
             vp,
             ivp: vp.inverse(),
             svp,
@@ -921,15 +1038,22 @@ impl Renderer {
         let planes = [fwd * th + right, fwd * th - right, fwd * tv + cup, fwd * tv - cup].map(|n| n.normalize());
         let eye = view.eye;
         let sees = |p: Vec3, r: f32| planes.iter().all(|n| n.dot(p - eye) > -r) && fwd.dot(p - eye) > -r;
-        let woods = self.vista.prepare(&self.queue, sim, eye, &sees);
+        let (woods, groves) = self.vista.prepare(&self.queue, sim, eye, &sees);
         let mut land: Vec<std::ops::Range<u32>> = vec![];
         let mut pools: Vec<std::ops::Range<u32>> = vec![];
+        // 会往近处投影子的地块
+        let mut close: Vec<std::ops::Range<u32>> = vec![];
         for (b, (lo, hi, wet)) in self.blocks.iter().enumerate() {
             let (x, z) = (b % NB, b / NB);
             // 没有远景的场地，边缘的点会被拉到地平线，所以总是画
             let edge = !sim.sea && (x == 0 || z == 0 || (x + 1) * B >= N - 1 || (z + 1) * B >= N - 1);
             let side = B as f32 * CELL;
             let c = vec3((x as f32 + 0.5) * side + g.org.x, (lo + hi) / 2.0, (z as f32 + 0.5) * side + g.org.y);
+            let (mid, span) = (c, vec3(side / 2.0, (hi - lo) / 2.0, side / 2.0).length());
+            let d = mid - spot;
+            if (d - sun * d.dot(sun)).length() < ext * 1.42 + span && d.dot(sun) > -60.0 {
+                close.push((b * B * B * 6) as u32..((b + 1) * B * B * 6) as u32);
+            }
             if !edge && !sees(c, vec3(side / 2.0, (hi - lo) / 2.0, side / 2.0).length() + 0.5) {
                 continue;
             }
@@ -952,6 +1076,11 @@ impl Renderer {
             let d = p - c;
             (d - sun * d.dot(sun)).length() < ext * 1.42 + r && d.dot(sun) > -60.0
         };
+        let broad = |p: Vec3, r: f32| {
+            let d = p - c2;
+            tier > 0 && r > 0.25 && (d - sun * d.dot(sun)).length() < WIDE * 1.42 + r
+        };
+        let mut dusk: [Vec<Inst>; 3] = Default::default();
         // 太远太小、在画面里不到一个像素的不画
         let shows = |p: Vec3, r: f32| r > p.distance(eye) * 0.0011 && sees(p, r);
         let mut clear: [Vec<Inst>; 3] = Default::default();
@@ -964,7 +1093,8 @@ impl Renderer {
             let pose = sim.pose(i);
             let r = p.size.length() * p.scale + 0.1;
             let (show, cast) = (shows(pose.translation, r), casts(pose.translation, r));
-            if !show && !cast {
+            let wide = broad(pose.translation, r);
+            if !show && !cast && !wide {
                 continue;
             }
             let m = lib.get(p.mat);
@@ -992,7 +1122,7 @@ impl Renderer {
             };
             let glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
             let ins = Inst {
-                pt: [pos.x, pos.y, pos.z, taper],
+                pt: [pos.x, pos.y, pos.z, if kind == 3 { 2.2 } else { taper }],
                 q: pose.rotation.to_array(),
                 sl: [size.x, size.y, size.z, look as f32],
                 ct: [color[0], color[1], color[2], p.t],
@@ -1011,6 +1141,9 @@ impl Renderer {
                     }
                     if cast {
                         dark[kind].push(ins);
+                    }
+                    if wide {
+                        dusk[kind].push(ins);
                     }
                 }
             }
@@ -1044,6 +1177,7 @@ impl Renderer {
         let rc: Vec<_> = clear.iter().map(|l| span(l)).collect();
         let hi: Vec<Inst> = hulls.iter().map(|h| h.1).collect();
         let rh = span(&hi);
+        let rw: Vec<_> = dusk.iter().map(|l| span(l)).collect();
         if !all.is_empty() {
             self.queue.write_buffer(&self.inst, 0, bytemuck::cast_slice(&all));
         }
@@ -1104,6 +1238,30 @@ impl Renderer {
             ps.set_pipeline(&self.p.shadow);
             ps.set_bind_group(0, &self.bg_shadow, &[]);
             draw_parts(&mut ps, &rd, false, false);
+            if tier > 0 {
+                ps.set_vertex_buffer(0, self.mesh.slice(..));
+                self.vista.draw_woods(&mut ps, &self.low, &groves);
+                ps.set_pipeline(&self.p.near_land);
+                ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
+                close.iter().for_each(|r| ps.draw_indexed(r.clone(), 0, 0..1));
+            }
+        }
+        if tier > 0 {
+            let mut ps = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                depth_stencil_attachment: Some(zatt(&self.wide, true)),
+                ..Default::default()
+            });
+            ps.set_bind_group(0, &self.bg_shadow, &[]);
+            ps.set_pipeline(&self.p.wide_land);
+            ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
+            ps.draw_indexed(0..(NB * NB * B * B * 6) as u32, 0, 0..1);
+            ps.set_pipeline(&self.p.wide);
+            ps.set_vertex_buffer(0, self.mesh.slice(..));
+            ps.set_vertex_buffer(1, self.inst.slice(..));
+            for (k, r) in rw.iter().enumerate().filter(|r| !r.1.is_empty()) {
+                ps.draw(self.low[k].clone(), r.clone());
+            }
+            self.vista.draw_woods(&mut ps, &self.low, &groves);
         }
         fn col(v: &wgpu::TextureView, clear: bool) -> Option<wgpu::RenderPassColorAttachment<'_>> {
             Some(wgpu::RenderPassColorAttachment {
@@ -1175,6 +1333,15 @@ impl Renderer {
                 ps.draw(0..4, 0..nfx as u32);
             }
         }
+        if shaft > 0.02 {
+            let mut ps = enc
+                .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[col(&t.shaft, true)], ..Default::default() });
+            ps.set_pipeline(&self.p.shaft);
+            ps.set_bind_group(0, &self.bg_post, &[]);
+            ps.set_bind_group(1, &t.hdr_bg, &[]);
+            ps.set_bind_group(2, &t.depth_bg, &[]);
+            ps.draw(0..3, 0..1);
+        }
         let mut full = |v: &wgpu::TextureView, clear: bool, p: &wgpu::RenderPipeline, b: &wgpu::BindGroup| {
             let mut ps = enc
                 .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[col(v, clear)], ..Default::default() });
@@ -1183,6 +1350,9 @@ impl Renderer {
             ps.set_bind_group(1, b, &[]);
             ps.draw(0..3, 0..1);
         };
+        if shaft > 0.02 {
+            full(&t.hdr, false, &self.p.shaft_add, &t.shaft_bg);
+        }
         full(&t.bloom[0], true, &self.p.first, &t.hdr_bg);
         for i in 1..BLOOM {
             full(&t.bloom[i], true, &self.p.down, &t.bloom_bg[i - 1]);

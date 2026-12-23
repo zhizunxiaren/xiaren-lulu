@@ -4,6 +4,7 @@
 //! 看动作用连拍：`film 文件 每几帧一格 从哪边看（度）[距离]` 开始，`cut` 结束，拼成一张图，从左到右、从上到下。
 //! 例：shot "island; at 0 58; cam 1; face 0 0; film run.png 3 90; do 0.8 w run; wait 0.5; cut"
 //! 角度是绕世界竖轴的方位：人朝 face 0 时，90 是右侧面，0 是背后，180 是正面。
+//! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`eye` 固定机位，`bench 帧数` 量画一帧的耗时。
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
 //! `meet 名字 [距离]`：站到这个人面前
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
@@ -11,6 +12,7 @@ use lulu::game::{Game, Input};
 use lulu::hero;
 use engine::base::math::*;
 use engine::view::render::{all, instance, shot_format, Renderer};
+use engine::world::sim::Fx;
 
 /// 连拍：一格一格攒着，最后拼成一张
 struct Film {
@@ -246,6 +248,39 @@ fn main() {
             }
             "shot" => {
                 g.snap(&mut r, w, h, v[1], &last);
+                let far = g.sim.far_fires();
+                if !far.is_empty() {
+                    println!("远处还有 {} 堆火，最近的在 {:?}", far.len(), far[0].0);
+                }
+            }
+            // 画质档：0 低 1 中 2 高
+            "tier" => r.tier = Some(n(1) as u8),
+            // 内部分辨率，和游戏里的画质一样：高 1，中 0.75，低 0.5。没指定 tier 时画质档跟着走
+            "scale" => r.scale = n(1),
+            // 固定时刻画 n 帧，量平均耗时。软件渲染的数字只能前后对比，不能当成显卡上的耗时
+            "bench" => {
+                let (v, l, fx) = g.render(&mut r);
+                r.shot(&g.sim, &v, &l, &fx, w, h);
+                let t = std::time::Instant::now();
+                for _ in 0..n(1) as usize {
+                    r.shot(&g.sim, &v, &l, &fx, w, h);
+                }
+                println!("画一帧平均 {:.1} 毫秒，粒子 {}", t.elapsed().as_secs_f32() * 1000.0 / n(1), fx.len());
+            }
+            // 只放爆炸的画面，不炸坏东西
+            "boom" => {
+                let p = vec3(n(1), g.sim.ground(n(1), -n(2)) + 0.4, -n(2));
+                g.sim.fx.push(Fx::Boom { p, r: n(3) });
+            }
+            "splash" => {
+                let y = g.sim.field.level(n(1), -n(2)).map_or(0.0, |l| l.0);
+                g.sim.fx.push(Fx::Splash { p: vec3(n(1), y, -n(2)), v: n(3) });
+            }
+            // 固定机位：eye 东 北 离地高 看向东 看向北 看向离地高
+            "eye" => {
+                let at = |g: &Game, k: usize| vec3(n(k), g.sim.ground(n(k), -n(k + 1)).max(0.0) + n(k + 2), -n(k + 1));
+                let (a, b) = (at(&g, 1), at(&g, 4));
+                g.cam.shot = Some((a, (b - a).normalize()));
             }
             "" => {}
             x => panic!("未知命令 {x}"),
