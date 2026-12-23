@@ -207,12 +207,25 @@ pub fn groups(m: u32, f: u32) -> InteractionGroups {
     InteractionGroups::new(Group::from_bits_truncate(m), Group::from_bits_truncate(f), InteractionTestMode::And)
 }
 
+/// 物理并行计算时留一个核给画面、声音和别的程序。
+/// 全占满的话，任何一个线程被抢走，其他线程都得等它，偶尔就会卡一下。线程多少不影响结果
+fn spare_a_core() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+            let n = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1));
+            // 别处已经设过就照别处的
+            let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
+        }
+    });
+}
 impl Sim {
     pub fn empty(pg: Rc<Program>) -> Sim {
         Sim::on(pg, "")
     }
     /// 只有地形、没有物体的世界
     pub fn on(pg: Rc<Program>, land: &str) -> Sim {
+        spare_a_core();
         let shape = pg.lands.iter().find(|l| l.name == land);
         let sea = shape.is_some();
         let terrain = Terrain::of(shape);
@@ -297,7 +310,7 @@ impl Sim {
         let turn = Quat::from_rotation_y(yaw);
         // 海岛上水里的东西以海面为准：船浮着，桥墩插进水底
         let g = |p: Vec2| {
-            let h = self.field.ground(p.x, p.y);
+            let h = self.ground(p.x, p.y);
             if self.sea { h.max(0.0) } else { h }
         };
         let y = g(at) + z;
