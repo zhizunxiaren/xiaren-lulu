@@ -640,3 +640,99 @@ fn nothing_breaks_by_itself() {
     }
     assert!(bad.is_empty(), "{} 处自己断了：\n{}", bad.len(), bad.join("\n"));
 }
+/// 站在各种东西旁边，身上的感觉要对得上常识
+#[test]
+fn standing_near_things_feels_right() {
+    let feel = |s: &Sim, x: f32, y: f32| s.touch(vec3(x, s.ground(x, 0.0) + y, 0.0), 1.7);
+    // 火堆：远处没事，一米外暖和，站上去着火；烟在火的上头，不在旁边
+    let mut s = world();
+    let v = put(&mut s, "fire_ring", 0.0, 0.0, 0.0);
+    s.field.wind = Vec2::ZERO;
+    s.step();
+    assert_eq!(feel(&s, 1.6, 0.0).heat, 0.0);
+    let y = s.ground(0.0, 0.0);
+    (0..60).for_each(|_| s.tool_fire(vec3(0.0, y + 0.2, 0.0), DT));
+    s.run(8.0);
+    let edge = v.iter().filter(|i| s.parts[**i].alive && s.parts[**i].burning).map(|i| s.part_aabb(*i).1.x).fold(0.0, f32::max);
+    let (far, near, on, above) = (feel(&s, edge + 6.0, 0.0), feel(&s, edge + 1.28, 0.0), feel(&s, 0.0, 0.1), feel(&s, 0.0, 1.5));
+    eprintln!("火堆：远 {far:?}\n一米 {near:?}\n火里 {on:?}\n上方 {above:?}");
+    assert!(far.heat < 0.2 && far.smoke == 0.0 && !far.flame);
+    assert!((1.0..6.0).contains(&near.heat) && !near.flame && near.smoke < 0.15);
+    assert!(on.flame && on.heat > 20.0);
+    assert!(above.smoke > 0.3);
+    // 烫的铁：不冒火，挨着烫，走开就好
+    let mut s = world();
+    let b = put(&mut s, "iron_ball", 0.0, 0.0, 0.0)[0];
+    s.run(0.5);
+    s.parts[b].t = 700.0;
+    s.run(0.3);
+    let r = s.part_aabb(b).1.x;
+    let (by, off) = (feel(&s, r + 0.3, 0.0), feel(&s, r + 3.0, 0.0));
+    eprintln!("铁球：挨着 {:.1}，三米 {:.1}", by.heat, off.heat);
+    assert!(by.heat > 15.0 && !by.flame && by.smoke == 0.0 && off.heat < 1.0);
+    // 电池发麻，手里放的电更疼，隔开就没有；水把电带到脚下
+    let mut s = world();
+    let b = put(&mut s, "iron_ball", 0.0, 0.0, 0.0)[0];
+    s.run(0.5);
+    let r = s.part_aabb(b).1.x;
+    assert_eq!(feel(&s, r + 0.25, 0.0).shock, 0.0);
+    s.electrify(&[b], 1.5);
+    assert!(feel(&s, r + 0.25, 0.0).shock > 1.0 && feel(&s, r + 0.8, 0.0).shock == 0.0);
+    s.run(2.0);
+    assert_eq!(feel(&s, r + 0.25, 0.0).shock, 0.0);
+    // 电光打中的人只在一步里挨一下，放电的人自己不挨
+    let y = s.ground(5.0, 0.0) + 1.2;
+    s.tool_zap(vec3(8.5, y, 0.0), vec3(5.2, y, 0.0), None);
+    let hits: Vec<f32> = (0..4).map(|_| { let t = feel(&s, 5.0, 0.0).shock; assert_eq!(feel(&s, 8.0, 0.0).shock, 0.0); s.step(); t }).collect();
+    assert_eq!(hits.iter().filter(|x| **x > 10.0).count(), 1, "{hits:?}");
+}
+/// 池塘带电，站在水里的人都会触电，岸上的没事
+#[test]
+fn live_water_shocks() {
+    let mut s = world();
+    let i = put(&mut s, "iron_ball", -21.0, 1.0, -3.0)[0];
+    s.run(4.0);
+    let p = s.pos(i);
+    let wade = s.field.pos(s.field.around(vec2(p.x, p.z), 4.0).into_iter().filter(|c| s.field.depth(*c) > 0.1).max_by(|a, b| {
+        let d = |c: usize| s.field.pos(c).distance(vec2(p.x, p.z));
+        d(*a).total_cmp(&d(*b))
+    }).unwrap());
+    let at = vec3(wade.x, s.ground(wade.x, wade.y), wade.y);
+    assert_eq!(s.touch(at, 1.7).shock, 0.0);
+    assert!(s.touch(at, 1.7).depth > 0.05);
+    s.electrify(&[i], 1.5);
+    assert!(s.touch(at, 1.7).shock > 1.0, "离铁球 {:.1} 米", p.distance(at));
+    assert_eq!(s.touch(vec3(0.0, s.ground(0.0, 0.0), 0.0), 1.7).shock, 0.0);
+}
+/// 硫磺烧出来的气呛人；着火的屋子里全是烟
+#[test]
+fn fumes_and_smoky_rooms_choke() {
+    let mut s = world();
+    put(&mut s, "sulfur_pile", 0.0, 0.0, 0.0);
+    s.run(0.5);
+    let y = s.ground(0.0, 0.0);
+    let mut worst = 0.0f32;
+    for k in 0..900 {
+        if k < 60 {
+            s.tool_fire(vec3(0.0, y + 0.1, 0.0), DT);
+        }
+        s.step();
+        worst = worst.max(s.touch(vec3(0.8, y, 0.0), 1.7).smoke);
+    }
+    assert!(worst > 0.3, "{worst}");
+    let mut s = world();
+    put(&mut s, "house", 0.0, 0.0, 0.0);
+    s.run(0.5);
+    let y = s.ground(0.0, 0.0);
+    assert_eq!(s.touch(vec3(0.0, y + 0.1, 0.0), 1.7).smoke, 0.0);
+    for k in 0..12 {
+        let a = k as f32 * 0.52;
+        for h in [0.3, 1.0, 1.8] {
+            (0..40).for_each(|_| s.tool_fire(vec3(a.cos() * 2.4, y + h, a.sin() * 2.4), DT));
+        }
+    }
+    s.run(6.0);
+    let t = s.touch(vec3(0.0, y + 0.1, 0.0), 1.7);
+    eprintln!("屋里 {t:?}，在烧 {}", s.parts.iter().filter(|p| p.alive && p.burning).count());
+    assert!(t.smoke > 0.2);
+}
