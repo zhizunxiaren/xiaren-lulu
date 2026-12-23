@@ -6,7 +6,7 @@ use engine::base::math::*;
 /// 前脚掌着地点比脚踝靠前多少
 pub(super) const BALL: f32 = 0.10;
 /// 腿伸到这么远就必须换脚
-const REACH: f32 = 0.56;
+const REACH: f32 = 0.46;
 
 #[derive(Clone, Copy)]
 pub struct Foot {
@@ -101,7 +101,7 @@ impl Gait {
     fn rest(&self, k: usize, m: &Move) -> Vec3 {
         let s = side(k);
         // 用力时左脚在前
-        let x = s * (0.105 + 0.055 * m.brace);
+        let x = s * (0.112 + 0.045 * m.brace);
         let z = -BALL + s * (0.015 + 0.15 * m.brace);
         m.feet + Quat::from_rotation_y(m.yaw) * vec3(x, 0.0, z) * m.size
     }
@@ -145,7 +145,7 @@ impl Gait {
             rate = rate.max(1.7);
         }
         if going {
-            self.duty = (0.76 * m.size * rate / v).clamp(0.26, 0.62);
+            self.duty = (0.62 * m.size * rate / v).clamp(0.26, 0.62);
         }
         if going && !self.going {
             // 起步：先迈落在后面的那只脚
@@ -224,7 +224,7 @@ impl Gait {
         let left = f.left.max(0.0);
         // 落点：身体到时候会在哪，再往前半个支撑距离
         let mut ahead = if going { real * (duty / rate.max(0.1) * 0.5) } else { Vec3::ZERO };
-        ahead = ahead.clamp_length_max(0.40 * m.size) - ahead.normalize_or_zero() * 0.08 * smooth(2.0, 4.5, v) * m.size;
+        ahead = ahead.clamp_length_max(0.35 * m.size) - ahead.normalize_or_zero() * 0.08 * smooth(2.0, 4.5, v) * m.size;
         let to = rest + real * left + ahead;
         // 往后退、往旁边挪时脚擦着地走，不高抬腿
         let fore = if going { (Quat::from_rotation_y(-m.yaw) * m.vel).z / -v } else { 0.0 };

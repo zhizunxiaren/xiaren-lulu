@@ -4,8 +4,11 @@
 //! 看动作用连拍：`film 文件 每几帧一格 从哪边看（度）[距离]` 开始，`cut` 结束，拼成一张图，从左到右、从上到下。
 //! 例：shot "island; at 0 58; cam 1; face 0 0; film run.png 3 90; do 0.8 w run; wait 0.5; cut"
 //! 角度是绕世界竖轴的方位：人朝 face 0 时，90 是右侧面，0 是背后，180 是正面。
+//! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
+//! `meet 名字 [距离]`：站到这个人面前
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Input};
+use lulu::hero;
 use engine::base::math::*;
 use engine::view::render::{all, instance, shot_format, Renderer};
 
@@ -128,6 +131,53 @@ fn main() {
             "film" => {
                 let dist = if v.len() > 4 { n(4) } else { 3.4 };
                 film = Some(Film { path: v[1].into(), every: n(2).max(1.0) as usize, angle: n(3), dist, tick: 0, tiles: vec![] });
+            }
+            "folk" => {
+                // 主角和内容里的每个人物，从同一个角度各拍一格
+                let g = &mut g;
+                let dist = if v.len() > 3 { n(3) } else { 3.4 };
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist, tick: 0, tiles: vec![] };
+                let feet = g.me.pos - Vec3::Y * 0.87;
+                let act = hero::Act {
+                    feet,
+                    vel: Vec3::ZERO,
+                    grounded: true,
+                    swim: false,
+                    look_yaw: g.me.yaw,
+                    pitch: 0.0,
+                    tool: 0,
+                    using: false,
+                    swing: 1.0,
+                    held: None,
+                    grip: None,
+                    load: 0.0,
+                    target: feet,
+                    glide: false,
+                    climb: false,
+                };
+                let pg = g.sim.pg.clone();
+                let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));
+                for look in looks.collect::<Vec<_>>() {
+                    let mut h = hero::Hero::new();
+                    h.look = look;
+                    h.yaw = g.me.yaw;
+                    for _ in 0..90 {
+                        h.update(&act, 1.0 / 60.0);
+                    }
+                    let y = feet.y;
+                    g.me.body = h.build(&act, |_, _| y, false);
+                    f.frame(g, &mut r);
+                }
+                f.save();
+            }
+            // 站到某个人面前看着他：meet 名字 [离多远]
+            "meet" => {
+                let who = g.people.npcs.iter().find(|p| p.name == v[1]).expect("没有这个人");
+                let (at, yaw) = (who.pos, who.yaw);
+                let far = if v.len() > 2 { n(2) } else { 1.6 };
+                g.me.pos = at + vec3(-yaw.sin(), 0.15, -yaw.cos()) * far;
+                g.me.vel = Vec3::ZERO;
+                g.me.yaw = yaw + std::f32::consts::PI;
             }
             "cut" => film.take().unwrap().save(),
             "back" => go(&mut g, &Input { fwd: -1.0, ..idle.clone() }, n(1)),

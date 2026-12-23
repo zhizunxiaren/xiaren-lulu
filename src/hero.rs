@@ -2,7 +2,9 @@
 use engine::base::math::*;
 use engine::view::render::Extra;
 
+pub mod brick;
 pub mod gait;
+use brick::{CHEST, HIP, LEG, PLASTIC, SHOULDER};
 use gait::{Gait, Move};
 
 const TAU: f32 = std::f32::consts::TAU;
@@ -14,13 +16,16 @@ pub struct Look {
     pub trouser: [f32; 3],
     pub scarf: Option<[f32; 3]>,
     pub pack: bool,
-    /// none straw cap band
+    /// none straw cap band fur
     pub hat: String,
+    pub skin: [f32; 3],
+    /// 发型、胡子和衣服的样子，用空格隔开，见 brick.rs
+    pub wear: String,
     pub size: f32,
 }
 impl Look {
     pub fn hero() -> Look {
-        Look { hair: HAIR, coat: COAT, trouser: TROUSER, scarf: Some(SCARF), pack: true, hat: "none".into(), size: 1.0 }
+        Look { hair: HAIR, coat: COAT, trouser: TROUSER, scarf: Some(SCARF), pack: true, hat: "none".into(), skin: SKIN, wear: "swept jacket".into(), size: 1.0 }
     }
     /// 从内容里的人物定义读取
     pub fn of(d: &engine::content::lang::Def) -> Look {
@@ -33,8 +38,13 @@ impl Look {
             scarf: None,
             pack: false,
             hat: d.str("hat").into(),
+            skin: if d.str("wear").contains("tan") { [0.66, 0.44, 0.30] } else { SKIN },
+            wear: d.str("wear").into(),
             size: d.num("size", 1.0),
         }
+    }
+    pub fn has(&self, what: &str) -> bool {
+        self.wear.split_whitespace().any(|w| w == what)
     }
 }
 const SKIN: [f32; 3] = [0.80, 0.60, 0.46];
@@ -194,8 +204,12 @@ impl Body {
         self.limb(w(-2.0, 7.4, -0.6), w(2.0, 7.4, -0.6), 0.06, 0.06, hull, 0);
         self.put(0, w(0.0, 5.2, -0.75), q * Quat::from_rotation_x(0.10), vec3(1.8, 2.1, 0.05), sail, 0, 1.0);
         // 船头的人
-        self.limb(w(0.0, 1.5, -3.6), w(0.0, 2.4, -3.6), 0.17, 0.15, [0.20, 0.34, 0.42], 0);
-        self.ball(w(0.0, 2.72, -3.6), 0.15, [0.80, 0.60, 0.46], 0);
+        for s in [-1.0f32, 1.0] {
+            self.block(w(s * 0.09, 1.65, -3.6), q, vec3(0.08, 0.20, 0.09), TROUSER);
+        }
+        self.block(w(0.0, 2.08, -3.6), q, vec3(0.19, 0.22, 0.11), [0.20, 0.34, 0.42]);
+        self.drum(w(0.0, 2.45, -3.6), q, 0.15, 0.14, SKIN, 1.0);
+        self.drum(w(0.0, 2.62, -3.6), q, 0.17, 0.05, [0.72, 0.24, 0.18], 1.0);
     }
     fn ball(&mut self, p: Vec3, r: f32, c: [f32; 3], look: u32) {
         self.put(2, p, Quat::IDENTITY, Vec3::splat(r), c, look, 3.0);
@@ -402,7 +416,7 @@ impl Hero {
     pub fn build(&mut self, a: &Act, ground: impl Fn(f32, f32) -> f32, first: bool) -> Vec<Extra> {
         let mut b = Body { out: vec![] };
         let me = self.look.clone();
-        let (hair, coat, trouser) = (me.hair, me.coat, me.trouser);
+        let (coat, trouser) = (me.coat, me.trouser);
         let base = Quat::from_rotation_y(self.yaw);
         // 第一人称时身体略后移，低头能看见自己
         let feet = a.feet + if first { base * vec3(0.0, 0.0, 0.13) } else { Vec3::ZERO };
@@ -419,14 +433,13 @@ impl Hero {
         // 站着时重心慢慢在两脚之间换
         let shift = (self.time * 0.55).sin() * 0.016 * still * (1.0 - self.aim);
         let sway = shift + ((g.phase - duty * 0.5) * TAU).cos() * 0.026 * go * (1.0 - 0.4 * run);
-        let mut hip_y = 0.900 - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.002 - 0.02 * self.air;
+        let mut hip_y = HIP - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.002 - 0.02 * self.air;
         let w = |l: Vec3| feet + base * l;
         let swung = if self.blow < 1.6 && a.tool == 1 { body(self.blow) } else { (0.0, 0.0, 0.0) };
         let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold);
         let pelvis = base * Quat::from_rotation_y(self.hips * 0.75);
 
         // ── 腿 ──
-        const LEG: f32 = 0.41;
         // 身体站在地形上，还是站在什么东西上面
         let land = (a.feet.y - ground(a.feet.x, a.feet.z)).abs() < 0.16;
         let soles = self.gait.feet.map(|f| {
@@ -442,7 +455,7 @@ impl Hero {
             // 脚跟先着地时整只脚绕脚跟抬起
             (soles[k] + q * vec3(0.0, 0.075, gait::BALL) + Vec3::Y * pitch.max(0.0).sin() * 0.18, q)
         };
-        let top = |k: usize, y: f32| w(vec3(hx, y, hz)) + pelvis * vec3((k as f32 * 2.0 - 1.0) * 0.095, -0.02, 0.0);
+        let top = |k: usize, y: f32| w(vec3(hx, y, hz)) + pelvis * vec3((k as f32 * 2.0 - 1.0) * 0.092, -0.01, 0.0);
         // 腿不够长：后脚先踮起来，再不够就把胯放低
         let mut heel = [0.0f32; 2];
         let mut need = 0.0f32;
@@ -471,9 +484,9 @@ impl Hero {
             let (mut foot, q) = ankle(k, heel[k]);
             let top = top(k, hip_y);
             let knee = joint(top, &mut foot, LEG, LEG, Quat::from_rotation_y(self.yaw + wrap(f.yaw - self.yaw) * 0.6) * vec3(s * 0.10, 0.0, -1.0));
-            b.limb(top, knee, 0.085, 0.066, trouser, 6);
-            b.limb(knee, foot, 0.070, 0.056, LEATHER, 6);
-            b.put(0, foot + q * vec3(0.0, -0.035, -0.045), q, vec3(0.052, 0.040, 0.125), LEATHER, 0, 2.0);
+            let side = Quat::from_rotation_y(self.yaw + wrap(f.yaw - self.yaw) * 0.6) * Vec3::X;
+            let thigh = if me.has("robe") { coat } else { trouser };
+            b.leg(top, knee, foot, side, q, thigh, if me.pack { LEATHER } else { trouser });
         }
 
         // ── 躯干 ──
@@ -482,7 +495,6 @@ impl Hero {
             * Quat::from_rotation_y(self.hips * 0.25)
             * Quat::from_rotation_z(self.roll.x - shift * 0.8)
             * Quat::from_rotation_x(lean - self.swim * 0.5 - 0.02 + breath * 0.004);
-        let up = |l: Vec3| hip + spine * l;
         // 肩与胯反向扭转；转身时肩膀先过去
         let two = (2..=4).contains(&a.tool) as u32 as f32;
         let wind = -g.sweep(1) * (0.10 + 0.13 * run) * go + self.turn * 0.035 - self.hips * 0.25
@@ -490,77 +502,56 @@ impl Hero {
             + swung.0
             + self.kick.x * 0.6;
         let twist = Quat::from_rotation_y(wind);
-        let chest = |l: Vec3| hip + spine * (vec3(0.0, 0.30, 0.0) + twist * l);
+        let chest = |l: Vec3| hip + spine * (vec3(0.0, CHEST, 0.0) + twist * l);
         let chest_q = spine * twist;
         let hem = pelvis * Quat::from_rotation_z(self.roll.x * 0.4) * Quat::from_rotation_x(lean * 0.35);
-        b.put(1, hip, hem, vec3(0.165, 0.09, 0.115), trouser, 6, 1.0);
-        b.put(1, hip + hem * vec3(0.0, -0.08, 0.0), hem * Quat::from_rotation_x(std::f32::consts::PI), vec3(0.165, 0.13, 0.125), coat, 6, 1.25);
-        b.put(1, up(vec3(0.0, 0.075, 0.0)), spine, vec3(0.172, 0.028, 0.128), LEATHER, 0, 1.0);
-        if !first {
-            b.put(1, chest(vec3(0.0, -0.04, 0.0)), chest_q, vec3(0.160, 0.20, 0.115), coat, 6, 1.18);
-            b.put(2, chest(vec3(0.0, 0.13, 0.0)), chest_q, vec3(0.205 + breath * 0.002, 0.11, 0.135 + breath * 0.003), coat, 6, 3.0);
-            // 背包和背带
+        if first {
+            b.block(hip + hem * vec3(0.0, 0.020, 0.0), hem, vec3(0.176, 0.062, 0.100), trouser);
+        } else {
+            b.trunk(hip, hem, chest(Vec3::ZERO), chest_q, &me);
             if me.pack {
-            b.put(0, chest(vec3(0.0, 0.0, 0.19)), chest_q, vec3(0.13, 0.17, 0.075), [0.45, 0.32, 0.18], 6, 2.0);
-            b.put(0, chest(vec3(0.0, 0.15, 0.20)), chest_q, vec3(0.14, 0.045, 0.085), LEATHER, 0, 2.0);
-            b.put(1, chest(vec3(0.0, 0.215, 0.19)), chest_q * Quat::from_rotation_z(TAU / 4.0), vec3(0.055, 0.17, 0.055), [0.55, 0.50, 0.40], 6, 1.0);
-            for s in [-1.0f32, 1.0] {
-                b.put(0, chest(vec3(s * 0.105, 0.03, -0.118)), chest_q * Quat::from_rotation_x(0.06), vec3(0.018, 0.15, 0.012), LEATHER, 0, 2.0);
-            }
+                // 背包、铺盖卷和背带
+                let gold = [0.80, 0.62, 0.26];
+                b.block(chest(vec3(0.0, 0.020, 0.186)), chest_q, vec3(0.135, 0.150, 0.070), [0.62, 0.42, 0.20]);
+                b.block(chest(vec3(0.0, 0.130, 0.194)), chest_q, vec3(0.142, 0.045, 0.078), LEATHER);
+                b.block(chest(vec3(0.0, 0.070, 0.268)), chest_q, vec3(0.022, 0.036, 0.008), gold);
+                b.pin(chest(vec3(0.0, -0.182, 0.176)), chest_q, 0.052, 0.165, [0.80, 0.74, 0.58]);
+                for s in [-1.0f32, 1.0] {
+                    b.block(chest(vec3(s * 0.090, -0.182, 0.176)), chest_q, vec3(0.012, 0.055, 0.055), LEATHER);
+                    b.block(chest(vec3(s * 0.135, 0.030, -0.114)), chest_q, vec3(0.016, 0.168, 0.008), LEATHER);
+                    b.block(chest(vec3(s * 0.135, 0.203, 0.0)), chest_q, vec3(0.016, 0.008, 0.118), LEATHER);
+                }
             }
             if let Some(scarf) = me.scarf {
-            // 围巾，尾巴随速度飘起
-            b.put(2, chest(vec3(0.0, 0.225, -0.005)), chest_q, vec3(0.105, 0.055, 0.105), scarf, 6, 3.0);
-            let mut p = chest(vec3(-0.07, 0.215, 0.09));
-            for k in 0..4 {
-                let k = k as f32;
-                let fly = (sp * 0.16 + self.air * 0.5).min(1.0);
-                let wave = (self.time * (4.0 + sp) - k * 1.1).sin() * (0.05 + 0.16 * fly);
-                let d = base * vec3(wave - 0.15, -1.0 + 0.9 * fly + wave * 0.5, 0.45 + fly).normalize();
-                let q = p + d * 0.11;
-                b.put(0, (p + q) / 2.0, base * Quat::from_rotation_arc(Vec3::NEG_Y, base.inverse() * d), vec3(0.042, 0.062, 0.010), scarf, 6, 2.0);
-                p = q;
-            }
+                // 围巾，尾巴随速度飘起
+                b.put(1, chest(vec3(0.0, 0.214, 0.0)), chest_q, vec3(0.142, 0.026, 0.126), scarf, PLASTIC, 0.92);
+                let mut p = chest(vec3(-0.158, 0.205, 0.085));
+                for k in 0..3 {
+                    let fly = (sp * 0.16 + self.air * 0.5).min(1.0);
+                    let wave = (self.time * (4.0 + sp) - k as f32 * 1.1).sin() * (0.05 + 0.16 * fly);
+                    let d = base * vec3(wave - 0.10, -1.0 + 0.9 * fly + wave * 0.5, 0.30 + fly).normalize();
+                    let q = p + d * 0.125;
+                    b.block((p + q) / 2.0, base * Quat::from_rotation_arc(Vec3::NEG_Y, base.inverse() * d), vec3(0.042, 0.066, 0.013), scarf);
+                    p = q;
+                }
             }
             // 头：转向视线方向
             let gaze = wrap(a.look_yaw - self.yaw).clamp(-1.0, 1.0) * 0.75;
-            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_x((a.pitch * 0.6).clamp(-0.5, 0.6) - self.drop.x.max(0.0) * 0.5);
-            let neck = chest(vec3(0.0, 0.25, 0.0));
-            b.limb(chest(vec3(0.0, 0.18, 0.0)), neck, 0.055, 0.050, SKIN, 0);
-            let head = neck + hq * vec3(0.0, 0.135, -0.012);
-            let h = |l: Vec3| head + hq * l;
-            b.put(2, head, hq, vec3(0.122, 0.142, 0.130), SKIN, 0, 3.0);
-            b.put(2, h(vec3(0.0, 0.040, 0.026)), hq, vec3(0.138, 0.130, 0.134), hair, 0, 3.0);
-            b.put(2, h(vec3(0.0, -0.035, 0.050)), hq, vec3(0.126, 0.110, 0.100), hair, 0, 3.0);
-            b.put(0, h(vec3(0.03, 0.075, -0.108)), hq * Quat::from_rotation_z(0.25), vec3(0.075, 0.026, 0.022), hair, 0, 2.0);
-            b.put(2, h(vec3(0.0, -0.015, -0.132)), hq, vec3(0.017, 0.024, 0.020), SKIN, 0, 3.0);
-            match me.hat.as_str() {
-                "straw" => {
-                    let c = [0.80, 0.66, 0.36];
-                    b.put(1, h(vec3(0.0, 0.085, 0.01)), hq, vec3(0.27, 0.012, 0.27), c, 6, 0.96);
-                    b.put(1, h(vec3(0.0, 0.140, 0.01)), hq, vec3(0.142, 0.055, 0.142), c, 6, 0.72);
-                    b.put(1, h(vec3(0.0, 0.108, 0.01)), hq, vec3(0.146, 0.014, 0.146), [0.42, 0.20, 0.14], 6, 1.0);
-                }
-                "cap" => {
-                    b.put(1, h(vec3(0.0, 0.120, 0.01)), hq, vec3(0.146, 0.045, 0.146), [0.13, 0.18, 0.28], 6, 1.12);
-                    b.put(0, h(vec3(0.0, 0.082, -0.15)), hq, vec3(0.085, 0.008, 0.055), [0.09, 0.10, 0.13], 0, 2.0);
-                }
-                "band" => b.put(1, h(vec3(0.0, 0.062, 0.012)), hq, vec3(0.146, 0.020, 0.146), [0.66, 0.22, 0.16], 6, 1.0),
-                _ => {}
-            }
+            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_x((a.pitch * 0.6).clamp(-0.4, 0.5) - self.drop.x.max(0.0) * 0.5);
             let blink = if (self.time * 0.31).fract() < 0.03 { 0.15 } else { 1.0 };
-            for s in [-1.0f32, 1.0] {
-                b.put(2, h(vec3(s * 0.047, 0.010, -0.118)), hq, vec3(0.013, 0.020 * blink, 0.010), [0.08, 0.06, 0.06], 0, 3.0);
-                b.put(2, h(vec3(s * 0.122, -0.010, 0.0)), hq, vec3(0.018, 0.030, 0.024), SKIN, 0, 3.0);
-            }
+            // 抡锤、瞄准、搬重物时压低眉毛
+            let effort = if self.blow < 0.7 && a.tool == 1 { 1.0 } else { (self.aim * 0.7).max((self.load / 60.0).min(1.0) * self.carry) };
+            b.head(chest(vec3(0.0, 0.215, 0.0)) + hq * vec3(0.0, 0.152, -0.004), hq, &me, blink, effort);
         }
 
         // ── 手臂 ──
-        let shoulder = |s: f32| chest(vec3(s * 0.205, 0.165, 0.0));
+        let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y, SHOULDER.z));
         let look = base * Quat::from_rotation_y(wrap(a.look_yaw - self.yaw)) * Quat::from_rotation_x(a.pitch);
         let tooled = (1..=5).contains(&a.tool) && a.held.is_none() && !a.glide && !a.climb;
         // 两肩中间，不跟着拧腰晃，抡锤和举法杖都从这里量
-        let neck = hip + spine * vec3(0.0, 0.465, 0.0);
+        // 第一人称时抬高一点，工具才留在视野里
+        let raise = Vec3::Y * 0.07 * first as u32 as f32;
+        let neck = hip + spine * vec3(0.0, CHEST + SHOULDER.y, 0.0) + raise;
         let blow = tooled && a.tool == 1 && self.blow < 1.6;
         let mut hands = [Vec3::ZERO; 2];
         // 工具的朝向：握法先定，左手才知道扶哪里
@@ -573,25 +564,25 @@ impl Hero {
             let bend = 0.22 + 0.02 * breath + go * 0.18 + 1.15 * run * go + (sw * 0.45 * run).max(-0.2) + self.drop.x.max(0.0) * 1.2;
             let out = s * (0.13 + self.drop.x.max(0.0) * 0.8);
             let part = |t: f32| vec3(0.0, -t.cos(), -t.sin());
-            let hang = part(swing) * 0.27 + part(swing + bend) * 0.25 + vec3(out * 0.62 - s * 0.10 * run * go * (0.5 + 0.5 * sw), 0.0, 0.0);
+            let hang = part(swing) * 0.27 + part(swing + bend) * 0.25 + vec3(out * 0.62 - s * 0.05 * run * go * (0.5 + 0.5 * sw), 0.0, 0.0);
             let mut hand = shoulder(s) + base * hang;
             // 腾空：起跳时往上带，下落时张开找平衡
             let up_k = ((a.vel.y + 3.0) / 6.0).clamp(0.0, 1.0);
             let fly = vec3(s * 0.32, 0.02, 0.02).lerp(vec3(s * 0.17, -0.12, -0.34), up_k) + Vec3::Y * (0.06 * s * (1.0 - up_k));
             hand = hand.lerp(shoulder(s) + base * fly, self.air * 0.9);
             let ph = self.gait.phase * TAU;
-            let stroke = vec3(s * (0.34 + 0.14 * ph.sin()), 1.05, -0.34 + 0.16 * ph.cos());
+            let stroke = vec3(s * (0.34 + 0.14 * ph.sin()), 1.00, -0.34 + 0.16 * ph.cos());
             hand = hand.lerp(w(stroke), self.swim);
             if a.glide {
-                hand = w(vec3(s * 0.42, 1.86, -0.08));
+                hand = w(vec3(s * 0.40, 1.65, -0.08));
             } else if a.climb {
-                hand = w(vec3(s * 0.24, 1.44 - 0.22 * (ph + if s > 0.0 { 0.0 } else { TAU / 2.0 }).sin(), -0.36));
+                hand = w(vec3(s * 0.25, 1.35 - 0.22 * (ph + if s > 0.0 { 0.0 } else { TAU / 2.0 }).sin(), -0.36));
             }
             if tooled && s > 0.0 {
                 // 工具竖在身侧，跑动时跟着手晃
                 let ready = shoulder(1.0) + base * vec3(0.06, -0.36 + bounce, -0.25 - sw * 0.10 - swing.max(0.0) * 0.10);
                 // 第一人称时举到视野里
-                let ready = if first { shoulder(1.0) + look * vec3(0.06, -0.10 + bounce, -0.42) } else { ready };
+                let ready = if first { shoulder(1.0) + raise + look * vec3(0.06, -0.10 + bounce, -0.42) } else { ready };
                 hand = hand.lerp(ready, 0.94);
                 if a.tool == 1 {
                     if blow {
@@ -638,11 +629,15 @@ impl Hero {
             }
             let sh = shoulder(s);
             let elbow = joint(sh, &mut hand, 0.27, 0.25, base * vec3(s * 0.55, -0.7, 0.55));
-            b.limb(sh, elbow, 0.062, 0.052, coat, 6);
-            b.limb(elbow, hand, 0.052, 0.040, coat, 6);
-            b.put(1, elbow.lerp(hand, 0.86), Quat::from_rotation_arc(Vec3::Y, (hand - elbow).normalize_or(Vec3::Y)), vec3(0.047, 0.024, 0.047), LEATHER, 0, 1.0);
-            b.ball(hand + (hand - elbow).normalize_or(Vec3::Y) * 0.025, 0.048, SKIN, 0);
-            hands[k] = hand + (hand - elbow).normalize_or(Vec3::Y) * 0.03;
+            // 有柄就夹住柄，没有就让夹口朝前
+            let hold = if tooled && (s > 0.0 || hand.distance(hands[1] - d * 0.15) < 0.10) {
+                d
+            } else if a.glide {
+                base * Vec3::X
+            } else {
+                base * vec3(0.0, 0.25, -1.0)
+            };
+            hands[k] = b.arm(sh, elbow, hand, chest_q, hold, coat, if me.pack { LEATHER } else { trouser }, me.skin);
         }
         self.grip = (look.inverse() * (hands[1] - neck), look.inverse() * d);
 
@@ -652,11 +647,11 @@ impl Hero {
             for s in [-1.0f32, 1.0] {
                 for (k, x) in [0.42f32, 1.18].into_iter().enumerate() {
                     let q = base * Quat::from_rotation_z(-s * (0.10 + 0.22 * k as f32 + flap)) * Quat::from_rotation_x(0.10);
-                    b.put(0, w(vec3(s * x, 2.10 - 0.13 * k as f32, 0.0)), q, vec3(0.42, 0.012, 0.52 - 0.14 * k as f32), if k == 0 { SCARF } else { [0.88, 0.80, 0.62] }, 6, 1.0);
+                    b.put(0, w(vec3(s * x, 1.96 - 0.13 * k as f32, 0.0)), q, vec3(0.42, 0.012, 0.52 - 0.14 * k as f32), if k == 0 { SCARF } else { [0.88, 0.80, 0.62] }, 6, 1.0);
                 }
-                b.limb(w(vec3(s * 0.42, 1.86, -0.08)), w(vec3(s * 0.42, 2.08, -0.08)), 0.016, 0.016, LEATHER, 0);
+                b.limb(w(vec3(s * 0.40, 1.65, -0.08)), w(vec3(s * 0.40, 1.94, -0.08)), 0.016, 0.016, LEATHER, 0);
+                b.limb(w(vec3(s * 0.32, 1.66, -0.08)), w(vec3(s * 0.48, 1.66, -0.08)), 0.018, 0.018, LEATHER, 0);
             }
-            b.limb(w(vec3(-0.5, 1.88, -0.08)), w(vec3(0.5, 1.88, -0.08)), 0.018, 0.018, LEATHER, 0);
         }
 
         // ── 右手里的工具 ──
@@ -842,11 +837,11 @@ fn beat(s: f32) -> (usize, f32) {
 }
 /// 右手的位置和锤柄朝向（视线坐标，相对两肩中间）
 fn arc(s: f32) -> (Vec3, Vec3) {
-    const REST: (Vec3, Vec3) = (vec3(0.21, -0.34, -0.27), vec3(0.10, 0.93, -0.35));
+    const REST: (Vec3, Vec3) = (vec3(0.27, -0.34, -0.27), vec3(0.10, 0.93, -0.35));
     const KEYS: [(Vec3, Vec3); 7] = [
         REST,
-        (vec3(0.17, 0.27, 0.02), vec3(0.10, 0.70, 0.72)),
-        (vec3(0.16, 0.31, 0.06), vec3(0.12, 0.28, 0.95)),
+        (vec3(0.12, 0.40, -0.08), vec3(0.06, 0.74, 0.67)),
+        (vec3(0.08, 0.46, -0.06), vec3(0.04, 0.40, 0.92)),
         (vec3(0.06, -0.05, -0.45), vec3(-0.06, 0.06, -1.0)),
         (vec3(0.03, -0.24, -0.41), vec3(-0.10, -0.36, -0.93)),
         (vec3(0.05, -0.29, -0.36), vec3(-0.08, -0.38, -0.92)),

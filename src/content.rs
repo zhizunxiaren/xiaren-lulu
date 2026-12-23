@@ -4,7 +4,7 @@ use engine::content::lang::{Error, Program, Schema};
 pub const SCHEMA: Schema = Schema {
     kinds: &[
         ("place", &["at", "r", "way"]),
-        ("npc", &["home", "work", "eve", "coat", "hair", "hat", "size", "beast", "lines", "sad"]),
+        ("npc", &["home", "work", "eve", "coat", "hair", "hat", "wear", "size", "beast", "lines", "sad"]),
         ("quest", &["who", "after", "hint", "when", "say", "done", "gift", "begin", "finish", "side", "at", "wait", "stock", "open", "guide"]),
         (
             "animal",

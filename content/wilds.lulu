@@ -130,15 +130,15 @@ place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
 place reef "礁屿" { at = [-430, -420]; r = 10; way = 1; }
 
 // ───────── 岛外的人 ─────────
-npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; coat = [0.42, 0.44, 0.26]; hair = [0.62, 0.60, 0.56]; hat = "straw";
+npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; coat = [0.42, 0.44, 0.26]; hair = [0.62, 0.60, 0.56]; hat = "straw"; wear = "beard vest";
   lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"]; }
-npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none";
+npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none"; wear = "braid apron robe blush";
   lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"]; }
-npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band";
+npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band"; wear = "long poncho robe tan";
   lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"]; }
-npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "cap";
+npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "fur"; wear = "beard fur";
   lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按住空格，风会托着你。"]; }
-npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw";
+npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw"; wear = "bun shawl robe";
   lines = ["沼泽看着浅，脚下全是空的。", "芦苇一点就着，雾天也一样。"]; }
 
 // ───────── 岛外的支线 ─────────
