@@ -25,6 +25,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use engine::base::math::*;
+use engine::base::meter::time;
 use engine::content::lang::{Error, Program};
 use engine::view::audio::Audio;
 use engine::view::fx::Effects;
@@ -116,6 +117,7 @@ pub struct Game {
     jog: bool,
     since: f32,
     pub save_path: String,
+    desk: save::Desk,
     // ── 给人看和听的 ──
     pub audio: Audio,
     pub fx: Effects,
@@ -198,6 +200,7 @@ impl Game {
             jog: false,
             since: 0.0,
             save_path: "save/island.sav".into(),
+            desk: Default::default(),
             audio: Audio::new(sound),
             fx: Effects::new(),
             guide: Default::default(),
@@ -293,6 +296,7 @@ impl Game {
         std::path::Path::new(&self.save_path).is_file()
     }
     pub fn resume(&mut self) {
+        let _ = self.desk.finish();
         let d = std::fs::read(&self.save_path);
         // 旧存档读进来以后会存成新格式，先留一份原样的
         if d.as_ref().is_ok_and(|d| save::is_old(d)) {
@@ -315,15 +319,25 @@ impl Game {
             Err(e) => self.say(format!("存档读不出来：{e}")),
         }
     }
-    /// 立即存档；只有剧情模式需要存
+    /// 立即存档，写完才回来；只有剧情模式需要存
     pub fn save_now(&mut self) {
+        self.save_soon();
+        self.saved(true);
+    }
+    /// 玩到一半自动存的：内容这时定下，写文件放在后台
+    fn save_soon(&mut self) {
         if self.mode != Mode::Island {
             return;
         }
         self.since = 0.0;
         let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool };
         let d = save::pack(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
-        if let Err(e) = save::write(&self.save_path, &d) {
+        if let Err(e) = self.desk.send(&self.save_path, d) {
+            self.say(format!("存档没写成：{e}"));
+        }
+    }
+    fn saved(&mut self, wait: bool) {
+        if let Err(e) = if wait { self.desk.finish() } else { self.desk.check() } {
             self.say(format!("存档没写成：{e}"));
         }
     }
@@ -484,8 +498,8 @@ impl Game {
         }
         self.cam.trail(&mut self.me, &self.sim, i, dt);
         self.advise(i, dt);
-        self.walk(i, dt);
-        self.use_tool(i);
+        time("·走", || self.walk(i, dt));
+        time("·用工具", || self.use_tool(i));
         let jet = (i.lmb && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
             let reach = [7.0, 9.0, 8.0][k];
@@ -496,7 +510,8 @@ impl Game {
         let sprint = i.run && self.me.grounded && vec2(self.me.vel.x, self.me.vel.z).length() > 4.5;
         let fov = if sprint { 66.0 } else { 60.0 };
         self.cam.fov += (fov - self.cam.fov) * (1.0 - (-6.0 * dt).exp());
-        self.acc += dt * if self.slow { 0.2 } else { 1.0 };
+        let fdt = dt * if self.slow { 0.2 } else { 1.0 };
+        self.acc += fdt;
         let mut n = 0;
         while self.acc >= DT {
             self.acc -= DT;
@@ -522,14 +537,14 @@ impl Game {
             self.step_world();
             self.check_held();
         }
+        self.between(fdt);
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
-        self.bodies(dt);
+        time("·人偶", || self.bodies(dt));
         let (eye, right) = (self.me.eye(), self.me.right());
         self.fx.consume(&mut self.sim, &self.audio, eye, right);
-        let fdt = dt * if self.slow { 0.2 } else { 1.0 };
-        let (l, loud) = self.fx.update(&self.sim, fdt, self.time, eye);
+        let (l, loud) = time("·粒子", || self.fx.update(&self.sim, fdt, self.time, eye));
         self.scene.lights = l;
         // 火把本身也照明
         if self.me.tool == 2 && !self.menu {
@@ -537,12 +552,12 @@ impl Game {
             self.scene.lights.truncate(16);
         }
         self.shelter();
-        self.listen(eye, right, loud, jet);
+        time("·听", || self.listen(eye, right, loud, jet));
         for s in std::mem::take(&mut self.sim.log) {
             self.say(s);
         }
         if !lab {
-            self.tell(dt);
+            time("·剧情", || self.tell(dt));
         }
         let pg = self.sim.pg.clone();
         for e in pg.defs("experiment").filter(|_| lab) {
@@ -558,21 +573,25 @@ impl Game {
         self.cheer.take_if(|c| c.1 > 4.0);
     }
 
+    /// 画面走到两步之间的哪里。一帧就走满一步的时候直接画最新的，不多等
+    fn between(&mut self, dt: f32) {
+        self.sim.blend = if dt > DT * 0.97 { 1.0 } else { (self.acc / DT).clamp(0.0, 1.0) };
+    }
     /// 世界走一步，然后人走一步
     fn step_world(&mut self) {
         self.sim.step();
-        self.people.step(&mut self.sim);
+        time("·村民", || self.people.step(&mut self.sim));
         if self.mode != Mode::Island {
             return;
         }
         if self.sim.ticks % 30 == 7 {
             let keep: Vec<Vec2> = self.people.spots.iter().filter(|s| s.way).map(|s| s.at).chain([Vec2::ZERO]).collect();
-            self.wild.populate(&mut self.sim, &keep);
+            time("·动物", || self.wild.populate(&mut self.sim, &keep));
             self.explore();
         }
         let torch = self.me.tool == 2 && self.me.held.is_none();
         let still = vec2(self.me.vel.x, self.me.vel.z).length() < 2.0;
-        self.wild.step(&mut self.sim, torch, still);
+        time("·动物", || self.wild.step(&mut self.sim, torch, still));
         if let Some(d) = self.wild.bite.take() {
             self.fx.push += d * 5.0 + Vec3::Y * 2.2;
             self.fx.shake = self.fx.shake.max(0.5);
@@ -641,7 +660,8 @@ impl Game {
             self.cue(Cue::Done);
         }
         if self.story.done.len() != done || self.since > 90.0 && self.story.talk.is_none() {
-            self.save_now();
+            time("·存档", || self.save_soon());
         }
+        self.saved(false);
     }
 }

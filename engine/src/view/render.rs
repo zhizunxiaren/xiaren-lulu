@@ -136,6 +136,13 @@ pub struct Renderer {
     corner: (i32, i32),
     /// 每个地形区块的高度范围和有没有液体
     blocks: Vec<(f32, f32, bool)>,
+    /// 哪些区块变了还没传
+    late: Vec<bool>,
+    /// 显存里现在的内容，按显存里的位置放：每个区块先是地表，再是液体
+    sent: Vec<Vec4>,
+    /// 轮到哪个区块，上次画的时候世界走到第几步
+    cursor: usize,
+    ticks: u64,
     inst: wgpu::Buffer,
     fx: wgpu::Buffer,
     uib: wgpu::Buffer,
@@ -156,6 +163,8 @@ pub struct Renderer {
     /// 每几帧量一次显卡，0 不量
     pub every: u32,
     turn: u32,
+    /// 只做处理器这边的活，不让显卡画。量帧间隔时用
+    pub dry: bool,
 }
 
 impl Renderer {
@@ -181,7 +190,7 @@ impl Renderer {
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);
         self.queue.write_buffer(&self.globals_ui, 0, bytemuck::bytes_of(&g));
-        time("·传地表", || self.upload_land(sim));
+        time("·传地表", || self.upload_land(sim, f.eye));
         let (woods, groves) = time("·挑远景", || self.vista.prepare(&self.queue, sim, f.eye, &|p, r| f.sees(p, r)));
         let land = self.pick_land(sim, &f);
         let parts = time("·挑部件", || self.pick_parts(sim, &f));

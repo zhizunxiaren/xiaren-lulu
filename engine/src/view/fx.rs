@@ -334,7 +334,7 @@ impl Effects {
             if !burning && !lamp && p.t < 850.0 {
                 continue;
             }
-            let c = sim.pos(i);
+            let c = sim.seen(i).translation;
             let d = c.distance(eye);
             if lamp {
                 let col = p.color.unwrap_or(lib.get(p.mat).color);
@@ -352,7 +352,7 @@ impl Effects {
             fires.push((c + Vec3::Y * 0.4, k * 1.5, vec3(1.7, 0.72, 0.22)));
             let far = if d > 25.0 { 0.35 } else { 1.0 };
             let mut n = 10.0 * k * dt * far;
-            let pose = sim.pose(i);
+            let pose = sim.seen(i);
             let h = p.size * p.scale;
             while n > self.rng.f() {
                 n -= 1.0;

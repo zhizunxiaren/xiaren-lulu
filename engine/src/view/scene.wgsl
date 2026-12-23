@@ -31,7 +31,11 @@ const N = 416;
 const CELL = 0.5;
 const SIZE = 207.5;
 // 窗口里第 x 列第 z 行的数据放在哪
-fn at(x: i32, z: i32) -> i32 { return ((z + i32(G.org.w)) % N) * N + (x + i32(G.org.z)) % N; }
+// 按 16×16 的区块存放，一个区块的数据连在一起
+fn at(x: i32, z: i32) -> i32 {
+  let u = (x + i32(G.org.z)) % N; let v = (z + i32(G.org.w)) % N;
+  return ((v / 16) * (N / 16) + u / 16) * 256 + (v % 16) * 16 + u % 16;
+}
 
 fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32); return fract((q.x + q.y) * q.z); }
 fn noise(p: vec3f) -> f32 {

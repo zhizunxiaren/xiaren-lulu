@@ -189,6 +189,10 @@ pub struct Sim {
     /// 玩家手里的刚体：小心拿着，不会磕坏，碰到别的东西也轻
     pub held: Option<RigidBodyHandle>,
     bodies: Map<RigidBodyHandle, Body>,
+    /// 这一步开始时，正在动的刚体各在哪；只给画面用，不进存档
+    was: Map<RigidBodyHandle, Pose>,
+    /// 画面走到这一步的几成了：0 还在上一步，1 就是现在
+    pub blend: f32,
     dirty: Set<RigidBodyHandle>,
     pub(crate) joints: Vec<Joint>,
     pub ticks: u64,
@@ -216,7 +220,7 @@ fn spare_a_core() {
         if std::env::var_os("RAYON_NUM_THREADS").is_none() {
             let n = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1));
             // 别处已经设过就照别处的
-            let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
+            let _ = rayon::ThreadPoolBuilder::new().num_threads(n).start_handler(|_| crate::base::os::first()).build_global();
         }
     });
 }
@@ -262,6 +266,8 @@ impl Sim {
             time: 0.0,
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
+            was: Map::default(),
+            blend: 1.0,
             bodies: Map::default(),
             dirty: Set::default(),
             joints: vec![],
@@ -541,6 +547,20 @@ impl Sim {
         let p = &self.parts[i];
         self.phys.bodies.get(p.body).map_or(p.local, |b| *b.position() * p.local)
     }
+    /// 画在哪：上一步和这一步之间，按 `blend` 取。算东西要用 `pose`
+    pub fn seen(&self, i: usize) -> Pose {
+        let p = &self.parts[i];
+        let Some(b) = self.phys.bodies.get(p.body) else { return p.local };
+        let (to, was) = (b.position(), self.was.get(&p.body).filter(|_| self.blend < 1.0));
+        match was {
+            // 一步挪了一米多的是被搬过去的，不从半路划过去
+            Some(w) if w.translation.distance(to.translation) < 1.2 => {
+                let mid = Pose::from_parts(w.translation.lerp(to.translation, self.blend), w.rotation.slerp(to.rotation, self.blend));
+                mid * p.local
+            }
+            _ => *to * p.local,
+        }
+    }
     pub fn pos(&self, i: usize) -> Vec3 {
         self.pose(i).translation
     }
@@ -625,19 +645,21 @@ impl Sim {
     pub fn step(&mut self) {
         self.time += DT as f64;
         self.ticks += 1;
-        self.follow();
+        self.was.clear();
+        self.was.extend(self.phys.active_bodies().map(|(h, b)| (h, *b.position())));
+        time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
         time("·物理", || self.phys.step());
-        self.calm();
-        self.tear();
+        time("·静下来", || self.calm());
+        time("·断裂", || self.tear());
         // 刚摆好的世界先让物体落稳，不算撞击
         if self.ticks > 40 {
             self.impacts();
         }
         if self.ticks % 4 == 0 {
             time("·化学", || self.chemistry(DT * 4.0));
-            self.sync_ice();
+            time("·冰", || self.sync_ice());
             self.weather(DT * 4.0);
         }
         self.explode_pending();
