@@ -10,6 +10,9 @@
 //! `meet 名字 [距离]`：站到这个人面前
 //! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|night|danger|ending|quiet` 换音乐，`stop` 存盘
 //! `reel 文件夹 每几帧一张` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
+//! `soft 东 北 秒` 摆出一排样品绳子和布：干的、湿的、冻的、烧焦的、烧出洞的
+//! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
+//! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -18,6 +21,7 @@ use engine::base::meter::{self, Meter};
 use engine::view::audio::{Tape, Tune, Volume};
 use engine::view::render::{all, instance, shot_format, Renderer};
 use engine::world::sim::Fx;
+use engine::world::soft::{Sheet, Strand};
 
 /// 连拍：一格一格攒着，最后拼成一张
 struct Film {
@@ -61,6 +65,69 @@ impl Film {
         Renderer::png(&self.path, &out, TILE.0 * cols as u32, TILE.1 * rows as u32);
         println!("{} 共 {} 格", self.path, self.tiles.len());
     }
+}
+
+/// 样品：五根从横杆垂到横杆的绳子，五块挂着的布
+fn samples(at: Vec3, time: f32, mat: engine::content::matter::MatId) -> (Vec<Strand>, Vec<Sheet>) {
+    // 温度、湿度、烧焦
+    let kinds = [(20.0, 0.0, 0.0), (20.0, 1.0, 0.0), (-40.0, 0.0, 0.0), (60.0, 0.0, 1.0), (700.0, 0.0, 1.0)];
+    let mut out = (vec![], vec![]);
+    for (n, (t, wet, char)) in kinds.into_iter().enumerate() {
+        let o = at + vec3(n as f32 * 1.35, 0.0, 0.0);
+        // 后两种只坏了一头
+        let part = |k: f32| if n < 3 { 1.0 } else { smooth(0.35, 0.65, k) };
+        let k = 12;
+        let f = |i: usize| i as f32 / (k - 1) as f32;
+        out.0.push(Strand {
+            id: n,
+            pts: (0..k).map(|i| o + vec3(f(i) * 1.1, 2.75 - 1.5 * f(i) * (1.0 - f(i)), 0.25)).collect(),
+            r: 0.022,
+            mat,
+            color: [0.70, 0.56, 0.34],
+            t: (0..k).map(|i| 20.0 + (t - 20.0) * part(f(i))).collect(),
+            wet: vec![wet; k],
+            char: (0..k).map(|i| char * part(f(i))).collect(),
+        });
+        let (w, h) = (6, 9);
+        let g = |i: usize| ((i % w) as f32 / (w - 1) as f32, (i / w) as f32 / (h - 1) as f32);
+        let blow = if wet > 0.0 || t < 0.0 { 0.03 } else { 0.10 };
+        out.1.push(Sheet {
+            id: n,
+            w,
+            pts: (0..w * h).map(|i| {
+                let (x, y) = g(i);
+                o + vec3(x * 1.05, 2.2 - y * 1.55, ((x * 5.0 + y * 3.0 - time * 4.0).sin() * blow + 0.08) * y)
+            }).collect(),
+            mat,
+            color: [0.70, 0.24, 0.18],
+            t: (0..w * h).map(|i| 20.0 + (t - 20.0) * part(g(i).1)).collect(),
+            wet: vec![wet; w * h],
+            char: (0..w * h).map(|i| char * part(g(i).1)).collect(),
+            gone: (0..(w - 1) * (h - 1)).map(|i| n == 4 && (i / (w - 1) > 5 && (i * 7) % 5 < 3 || i == 22 || i == 23)).collect(),
+        });
+    }
+    out
+}
+/// 「状况 数 状况 数」，一个也没写就是不管
+fn plight(v: &[&str]) -> Option<hero::Plight> {
+    let mut p = hero::Plight::default();
+    for w in v.chunks(2) {
+        let x = w.get(1).and_then(|x| x.parse().ok()).unwrap_or(1.0);
+        match w[0] {
+            "burn" => p.burn = x,
+            "wet" => p.wet = x,
+            "cold" => p.cold = x,
+            "hot" => p.hot = x,
+            "shock" => p.shock = x,
+            "choke" => p.choke = x,
+            o => panic!("没有这种状况：{o}"),
+        }
+    }
+    (!v.is_empty()).then_some(p)
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
 }
 
 /// 存成 16 位立体声 wav
@@ -244,7 +311,7 @@ fn main() {
                     glide: false,
                     climb: false,
                     brake: None,
-                    plight: hero::Plight::default(),
+                    plight: g.me.hero.ail.force.unwrap_or_default(),
                 };
                 let pg = g.sim.pg.clone();
                 let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));
@@ -395,6 +462,26 @@ fn main() {
             "size" => (w, h) = (n(1) as u32, n(2) as u32),
             "spawn" => {
                 g.sim.spawn_asset(v[1], vec3(n(2), g.sim.field.ground(n(2), -n(3)) + n(4), -n(3)), 0.0).unwrap();
+            }
+            "ail" => {
+                let p = plight(&v[1..]);
+                g.me.hero.ail.force = p;
+            }
+            "ails" => assert!(g.afflict(v[1], plight(&v[2..])), "没有叫 {} 的村民", v[1]),
+            "soft" => {
+                let at = vec3(n(1), g.sim.ground(n(1), -n(2)), -n(2));
+                (r.strands, r.sheets) = samples(at, n(3), g.sim.lib().find("cloth").unwrap());
+            }
+            "dose" => {
+                let first = g.sim.parts.len();
+                let e = g.sim.spawn_asset(v[1], vec3(n(2), g.sim.ground(n(2), -n(3)) + 0.02, -n(3)), 0.3).unwrap();
+                println!("{} 从第 {first} 件起", v[1]);
+                for p in g.sim.parts.iter_mut().filter(|p| p.alive && p.ent == e) {
+                    (p.t, p.char) = (n(4), n(6));
+                    p.wet = n(5) * (p.area * 0.5).max(0.05);
+                    p.mass *= 1.0 - n(7) * 0.38;
+                    p.power = if n(8) > 0.0 { 3.0 } else { 0.0 };
+                }
             }
             "shot" => {
                 g.snap(&mut r, w, h, v[1], &last);

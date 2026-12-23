@@ -31,6 +31,9 @@ pub struct Ambient {
     /// 法杖的水流和寒气
     pub jet: f32,
     pub hiss: f32,
+    /// 带电的东西嗡嗡响；热东西沾水、酸冒泡滋滋响
+    pub buzz: Src,
+    pub fizz: Src,
     /// 白天的鸟、海鸥、夜里的虫、猫头鹰、沼泽的蛙
     pub birds: f32,
     pub gulls: f32,
@@ -39,11 +42,11 @@ pub struct Ambient {
     pub frogs: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 21] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, birds, gulls, crickets, owls, frogs } = self;
+    fn list(&mut self) -> [&mut f32; 25] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, birds, gulls, crickets, owls, frogs } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
-            crickets, owls, frogs,
+            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan,
         ]
     }
     /// 朝目标走一小步
@@ -176,6 +179,9 @@ pub(super) struct Nature {
     /// 火苗的抖动，和两群虫各自的音高、振翅、停歇。各记各的相位，放多久都不会走音
     flick: f32,
     bugs: [[f32; 3]; 2],
+    /// 电的嗡嗡声：相位和闷声滤波；滋滋声的滤波和起伏
+    volt: (f32, Soft),
+    fry: (Soft, f32),
 }
 impl Nature {
     pub fn new() -> Nature {
@@ -199,6 +205,8 @@ impl Nature {
             jet: Soft::default(),
             flick: 0.0,
             bugs: [[0.0, 0.0, 0.0], [0.0, 0.5, 0.3]],
+            volt: (0.0, Soft::default()),
+            fry: (Soft::default(), 0.0),
         }
     }
     /// 每 256 个采样调用一次：跟上周围的变化，决定谁该叫了
@@ -206,7 +214,7 @@ impl Nature {
         self.now.follow(to, (secs / 0.7).min(1.0));
         // 火和法杖要跟得快
         let k = (secs / 0.09).min(1.0);
-        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss)] {
+        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain)] {
             *a += (b - *a) * k;
         }
         for i in 0..3 {
@@ -337,6 +345,25 @@ impl Nature {
         let l = self.jet.go(n[0], 1500.0, dt);
         let s = a.jet * l * 0.42 + a.hiss * (n[0] - l) * 0.075;
         (o[0], o[1]) = (o[0] + s, o[1] + s);
+        // ── 电：一百赫兹的嗡嗡声，削尖了带一点毛刺 ──
+        if a.buzz.gain > 1e-3 {
+            self.volt.0 = (self.volt.0 + 100.0 * dt).fract();
+            let w = TAU * self.volt.0;
+            let x = (w.sin() + 0.5 * (2.0 * w).sin() + 0.35 * (3.0 * w).sin() + 0.25 * (6.0 * w).sin()) * 2.2;
+            let x = x.clamp(-1.0, 1.0) * (0.85 + 0.15 * n[0]);
+            let s = self.volt.1.go(x, 1700.0, dt) * a.buzz.gain * 0.10;
+            let p = spread(a.buzz.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+        }
+        // ── 滋滋：高频噪声，忽大忽小 ──
+        if a.fizz.gain > 1e-3 {
+            if rng.f() < 90.0 * dt {
+                self.fry.1 = rng.r(0.25, 1.0);
+            }
+            let s = (n[1] - self.fry.0.go(n[1], 3400.0, dt)) * self.fry.1 * a.fizz.gain * 0.10;
+            let p = spread(a.fizz.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+        }
         // ── 虫：左右两群，快慢略微不同 ──
         if a.crickets > 1e-3 && a.rain < 0.3 {
             for (i, (f, r, slow)) in [(4350.0, 15.2, 0.37), (4720.0, 13.4, 0.29)].into_iter().enumerate() {

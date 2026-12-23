@@ -2,7 +2,8 @@
 use crate::view::audio::{Audio, Crunch, Knock, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light};
-use crate::world::sim::{Fx, Sim};
+use crate::world::sim::{Fx, Part, Sim};
+use std::collections::HashSet;
 
 struct P {
     kind: f32,
@@ -24,6 +25,18 @@ struct P {
 struct Bolt {
     pts: Vec<Vec3>,
     age: f32,
+    /// 粗细。小电弧又细又短，不照亮周围
+    big: f32,
+}
+/// 材料变了样，要出一声
+#[derive(Clone, Copy, PartialEq)]
+enum Cry {
+    /// 冻硬了
+    Froze,
+    /// 铁烧热、放凉时叮的一声
+    Tick,
+    /// 电弧噼啪
+    Zap,
 }
 struct Flash {
     p: Vec3,
@@ -40,12 +53,22 @@ pub struct Effects {
     pub push: Vec3,
     /// 听得见的火平均在哪里
     pub blaze: Vec3,
+    /// 画质档，0 时材料和身上的粒子减到三分之一
+    pub tier: u8,
+    /// 带电的东西嗡嗡响、烫的东西和酸滋滋响：多响，在哪里
+    pub hum: (f32, Vec3),
+    pub fizz: (f32, Vec3),
+    /// 冒泡和蒸汽刚刚带来的滋滋声，慢慢落下去
+    froth: (f32, Vec3),
+    cries: Vec<(Vec3, Cry)>,
+    /// 已经冻住的部件，冻上的那一刻才响
+    icy: HashSet<usize>,
 }
 const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -85,6 +108,104 @@ impl Effects {
         for _ in 0..n {
             let j = self.rng.v();
             self.smoke(p + vec3(j.x * 0.12, 0.05, j.z * 0.12), 0.07, vec3(j.x * 0.6, 0.35, j.z * 0.6), vec3(0.52, 0.44, 0.33), 0.20, 0.7);
+        }
+    }
+    // ── 身上和材料表面的小效果 ──
+    /// 贴着身体的一小朵火
+    pub fn lick(&mut self, p: Vec3, s: f32, v: Vec3) {
+        self.flame(p, s, v);
+    }
+    /// 一缕烟或者白汽：g 是深浅，0 黑 1 白
+    pub fn wisp(&mut self, p: Vec3, s: f32, v: Vec3, g: f32, a: f32, life: f32) {
+        self.smoke(p, s, v, Vec3::splat(g), a, life);
+    }
+    /// 滴下来的水
+    pub fn drip(&mut self, p: Vec3, v: Vec3) {
+        let s = self.rng.r(0.006, 0.011);
+        self.drop(p, v, vec3(0.62, 0.78, 0.9), s);
+    }
+    /// 往上飘的火星
+    pub fn ember(&mut self, p: Vec3) {
+        let v = self.rng.v() * 0.7 + Vec3::Y * 1.8;
+        let seed = self.rng.f();
+        self.add(P { kind: 3.0, p, v, age: 0.0, life: 1.1, s0: 0.008, s1: 0.003, c: vec3(9.0, 3.5, 0.7), a: 1.0, grav: -0.6, drag: 0.6, seed, stretch: 0.012, solid: 0.0 });
+    }
+    /// 一道小电弧
+    pub fn arc(&mut self, a: Vec3, b: Vec3) {
+        if self.bolts.len() > 40 {
+            return;
+        }
+        let mut pts = vec![a];
+        let l = a.distance(b);
+        for i in 1..5 {
+            let j = self.rng.v() * l * 0.16;
+            pts.push(a.lerp(b, i as f32 / 5.0) + j);
+        }
+        pts.push(b);
+        self.bolts.push(Bolt { pts, age: 0.12, big: 0.35 });
+    }
+    /// 材料此刻的样子带出来的小东西：带电的跳电弧，快着火的冒青烟，湿东西烤着冒汽，冻透的往下淌白气
+    fn mood(&mut self, sim: &Sim, i: usize, p: &Part, dt: f32, eye: Vec3, left: &mut usize) {
+        let c = sim.seen(i).translation;
+        let d = c.distance(eye);
+        if d > 24.0 {
+            return;
+        }
+        let near = 1.0 / (1.0 + d * d * 0.03);
+        let k = p.area.sqrt().clamp(0.15, 1.4);
+        let few = if self.tier == 0 { 0.33 } else { 1.0 };
+        let (pose, half) = (sim.seen(i), p.size * p.scale);
+        // 表面上随便一点
+        let skin = |rng: &mut Rng| {
+            let mut l = rng.v().clamp(-Vec3::ONE, Vec3::ONE);
+            let a = (rng.f() * 2.999) as usize;
+            l[a] = if l[a] < 0.0 { -1.0 } else { 1.0 };
+            pose.transform_point(l * half)
+        };
+        let mut roll = |rng: &mut Rng, rate: f32| *left > 0 && rng.f() < rate * few * dt && { *left -= 1; true };
+        let to = |h: &mut (f32, Vec3), g: f32| *h = (h.0 + g, h.1 + (c - eye) * g);
+        if p.power > 0.0 && !p.lamp {
+            to(&mut self.hum, near * k);
+            if roll(&mut self.rng, 7.0 * k) {
+                let (a, b) = (skin(&mut self.rng), skin(&mut self.rng));
+                let l = (0.35 / a.distance(b).max(0.01)).min(1.0);
+                self.arc(a, a.lerp(b, l) + (a - c) * 0.12);
+                if self.rng.f() < 0.4 {
+                    self.cries.push((a, Cry::Zap));
+                }
+            }
+        }
+        if p.t > 85.0 && p.wet > 0.02 {
+            to(&mut self.fizz, near * k * 0.8);
+            if roll(&mut self.rng, 5.0 * k) {
+                let at = skin(&mut self.rng);
+                self.smoke(at, 0.09, vec3(0.0, 0.7, 0.0), Vec3::splat(0.95), 0.20, 1.3);
+            }
+        } else if p.t > 120.0 && !p.burning {
+            let lib = sim.lib();
+            let rx = lib.solo.get(&p.mat).map(|r| &lib.reactions[*r]).filter(|r| r.air > 0.0);
+            if let Some(near) = rx.map(|r| smooth(r.at * 0.45, r.at, p.t)) {
+                // 越接近着火，青烟越浓
+                if roll(&mut self.rng, 7.0 * k * near) {
+                    let at = skin(&mut self.rng);
+                    self.smoke(at, 0.07, vec3(0.05, 0.9, 0.0), Vec3::splat(0.50), 0.10 + 0.16 * near, 2.0);
+                }
+            } else if lib.get(p.mat).look == 3 && roll(&mut self.rng, 0.7 * k) {
+                self.cries.push((c, Cry::Tick));
+            }
+        }
+        if p.t < -8.0 {
+            let cold = ((sim.air(c) - 12.0 - p.t) / 30.0).clamp(0.0, 1.0);
+            if cold > 0.0 {
+                if self.icy.insert(i) && p.age > 0.5 {
+                    self.cries.push((c, Cry::Froze));
+                }
+                if roll(&mut self.rng, 3.0 * k * cold) {
+                    let at = skin(&mut self.rng);
+                    let seed = self.rng.f();
+                    self.add(P { kind: 1.0, p: at, v: vec3(0.0, -0.12, 0.0), age: 0.0, life: 1.5, s0: 0.08, s1: 0.30, c: vec3(0.90, 0.96, 1.0), a: 0.13, grav: 0.35, drag: 0.8, seed, stretch: 0.0, solid: 0.0 });
+                }
+            }
         }
     }
     /// 炸出来的火团：先是炽热的火球，再冷成翻滚的黑烟
@@ -146,6 +267,24 @@ impl Effects {
     /// 吃掉模拟产生的一次性事件
     pub fn consume(&mut self, sim: &mut Sim, au: &Audio, eye: Vec3, right: Vec3) {
         let pg = sim.pg.clone();
+        let mut room = 5;
+        for (p, c) in std::mem::take(&mut self.cries) {
+            let (near, pan, far, wait) = Self::ear(eye, right, p);
+            if near < 0.03 || room == 0 {
+                continue;
+            }
+            room -= 1;
+            let knock = |stuff, size, hard, gain: f32| au.knock(Knock { stuff, size, hard, gain: gain * near, pan, far, wait });
+            match c {
+                // 冰霜爬上来，咔啦啦一阵
+                Cry::Froze => {
+                    knock(Stuff::Ice, self.rng.r(0.15, 0.4), 0.6, 0.22);
+                    au.crunch(Crunch { freq: 4600.0, grains: 160.0, time: 0.45, gain: 0.20 * near, pan, far, wait });
+                }
+                Cry::Tick => knock(Stuff::Metal, self.rng.r(0.05, 0.12), 0.25, 0.05),
+                Cry::Zap => au.crunch(Crunch { freq: self.rng.r(3200.0, 6000.0), grains: 420.0, time: 0.05, gain: 0.22 * near, pan, far, wait }),
+            }
+        }
         for f in std::mem::take(&mut sim.fx) {
             match f {
                 Fx::Hit { p, mat, e } => {
@@ -250,7 +389,7 @@ impl Effects {
                         let v = vec3(0.0, 0.9, 0.0) + self.rng.v() * 0.3;
                         let o = self.rng.v() * 0.2;
                         self.smoke(p + o, 0.16, v, Vec3::splat(0.95), 0.22, 1.6);
-                        self.sound(au, eye, right, p, 4200.0, 1.0, 0.12, 0.05);
+                        self.froth(p, 0.35, eye);
                     }
                 }
                 Fx::Spark { a, b } => {
@@ -262,7 +401,7 @@ impl Effects {
                         pts.push(a.lerp(b, i as f32 / n as f32) + j);
                     }
                     pts.push(b);
-                    self.bolts.push(Bolt { pts, age: 0.0 });
+                    self.bolts.push(Bolt { pts, age: 0.0, big: 1.0 });
                     self.sound(au, eye, right, b, 2600.0, 0.9, 0.045, 0.6);
                     for _ in 0..8 {
                         let v = self.rng.v() * 3.0;
@@ -276,7 +415,7 @@ impl Effects {
                         pts.push(a.lerp(b, i as f32 / 26.0) + j);
                     }
                     pts.push(b);
-                    self.bolts.push(Bolt { pts, age: 0.0 });
+                    self.bolts.push(Bolt { pts, age: 0.0, big: 1.0 });
                     // 先看见闪电，过一会儿才听见雷；越远越闷，拖得越长
                     let (_, pan, far, _) = Self::ear(eye, right, b);
                     let gain = (2.2 / (1.0 + far * 0.012)).min(2.0);
@@ -313,21 +452,39 @@ impl Effects {
                     let o = vec3(j.x * 0.2, 0.05, j.z * 0.2);
                     let up = vec3(0.0, 0.5, 0.0);
                     self.smoke(p + o, 0.10, up, Vec3::from_array(color) * 0.7 + 0.25, 0.3, 1.0);
-                    self.sound(au, eye, right, p, 900.0, 0.7, 0.03, 0.07);
+                    self.sound(au, eye, right, p, 900.0, 0.7, 0.03, 0.05);
+                    self.froth(p, 0.45, eye);
                 }
             }
+        }
+    }
+    fn froth(&mut self, p: Vec3, k: f32, eye: Vec3) {
+        let g = k / (1.0 + p.distance_squared(eye) * 0.03);
+        if g > self.froth.0 * 0.5 {
+            self.froth = ((self.froth.0 + g).min(1.0), p);
         }
     }
     /// 推进粒子，并按燃烧状态补充火焰；返回本帧的光源
     pub fn update(&mut self, sim: &Sim, dt: f32, time: f32, eye: Vec3) -> (Vec<Light>, f32) {
         let mut fires: Vec<(Vec3, f32, Vec3)> = vec![];
+        // 粒子已经很多时，材料的小效果先让一让
+        let fast = self.ps.len() > 2600;
         let mut loud = 0.0f32;
         let mut from = Vec3::ZERO;
         let lib = sim.lib();
+        (self.hum, self.fizz) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
+        self.froth.0 *= (1.0 - 3.0 * dt).max(0.0);
+        // 一帧里最多添这么多，大火时不会越积越多
+        let mut left = if fast { 0 } else { 14 };
         for i in 0..sim.parts.len() {
             let p = &sim.parts[i];
             if !p.alive {
                 continue;
+            }
+            if p.power > 0.0 || p.t > 85.0 || p.t < -8.0 {
+                self.mood(sim, i, p, dt, eye, &mut left);
+            } else if p.t > -3.0 && !self.icy.is_empty() {
+                self.icy.remove(&i);
             }
             let burning = p.burning;
             let lamp = p.lamp && p.power > 0.0;
@@ -470,7 +627,7 @@ impl Effects {
         for b in &self.flashes {
             ls.push((b.p + Vec3::Y, 60.0 * (1.0 - b.age / 0.6).powi(2) * b.r / 5.0, vec3(1.8, 1.0, 0.45)));
         }
-        for b in &self.bolts {
+        for b in self.bolts.iter().filter(|b| b.big == 1.0) {
             ls.push((*b.pts.last().unwrap(), 5.0 * (1.0 - b.age / 0.22), vec3(0.6, 0.9, 1.8)));
         }
         let rank = |l: &(Vec3, f32, Vec3)| l.1 / (6.0 + l.0.distance(eye));
@@ -486,6 +643,12 @@ impl Effects {
             })
             .collect();
         self.blaze = eye + from / loud.max(1e-3);
+        for h in [&mut self.hum, &mut self.fizz] {
+            *h = ((h.0 * 0.6).min(1.0), eye + h.1 / h.0.max(1e-3));
+        }
+        if self.froth.0 > self.fizz.0 {
+            self.fizz = self.froth;
+        }
         (out, loud.min(2.5) / 2.5)
     }
     pub fn instances(&self, sim: &Sim, eye: Vec3, dir: Vec3) -> Vec<FxInst> {
@@ -526,7 +689,7 @@ impl Effects {
             let a = 1.0 - b.age / 0.22;
             for w in b.pts.windows(2) {
                 let (m, d) = ((w[0] + w[1]) / 2.0, w[1] - w[0]);
-                let far = 1.0 + m.distance(eye) / 22.0;
+                let far = b.big * (1.0 + m.distance(eye) / 22.0);
                 for (s, k) in [(0.018 * far, 1.0), (0.10 * far, 0.10)] {
                     put(FxInst { ps: [m.x, m.y, m.z, s], c: [5.0 * k, 9.0 * k, 20.0 * k, a], k: [3.0, 0.0, 0.0, 0.0], vel: [d.x, d.y, d.z, 0.62] });
                 }
@@ -545,6 +708,10 @@ impl Effects {
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()
     }
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
 }
 /// 没加载的地方的草火：火舌、火光和烟柱全由时间算出来，不占粒子
 fn blaze(sim: &Sim, eye: Vec3) -> Vec<FxInst> {

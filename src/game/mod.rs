@@ -511,6 +511,8 @@ impl Game {
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
         time("·人偶", || self.bodies(dt));
+        let eye = (!self.cam.third).then(|| self.me.eye());
+        scene::aura(&mut self.fx, &self.me.body, &self.me.hero, self.me.vel, dt, eye, &mut self.scene.torches);
         let (eye, right) = (self.me.eye(), self.me.right());
         self.fx.consume(&mut self.sim, &self.audio, eye, right);
         let (l, loud) = time("·粒子", || self.fx.update(&self.sim, fdt, self.time, eye));
@@ -520,6 +522,7 @@ impl Game {
             self.scene.lights.insert(0, Light { p: self.muzzle(), r: 9.0, c: vec3(1.7, 0.85, 0.32) * 1.5 });
             self.scene.lights.truncate(16);
         }
+        self.torchlight();
         self.shelter();
         time("·听", || self.listen(eye, right, loud, jet));
         for s in std::mem::take(&mut self.sim.log) {

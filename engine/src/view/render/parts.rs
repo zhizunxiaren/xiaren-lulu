@@ -67,7 +67,7 @@ impl Renderer {
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { 2.2 } else { taper }],
                 q: pose.rotation.to_array(),
-                sl: [size.x, size.y, size.z, look as f32],
+                sl: [size.x, size.y, size.z, mark(look, soft::etch(p, m), p.power > 0.0 && !p.lamp) as f32],
                 ct: [color[0], color[1], color[2], p.t],
                 st: [(p.wet / (p.area * 0.5).max(0.05)).min(1.0), p.char, p.seed, glow],
             };
@@ -100,7 +100,7 @@ impl Renderer {
                 q: e.rot.to_array(),
                 sl: [e.size.x, e.size.y, e.size.z, e.look as f32],
                 ct: [e.color[0], e.color[1], e.color[2], e.t],
-                st: [0.0, 0.0, 0.5, e.glow],
+                st: [e.wet, e.char, 0.5, e.glow],
             };
             if show {
                 lists[e.kind].push(ins);
@@ -109,6 +109,7 @@ impl Renderer {
                 dark[e.kind].push(ins);
             }
         }
+        self.pick_soft(sim, f, &mut lists, &mut dark, &mut hulls);
         // 从近到远画，被挡住的就不用上色。按 2 米一档，同档保持原来的次序，紧贴的面不会随镜头闪
         for l in &mut lists {
             l.sort_by_cached_key(|i| (vec3(i.pt[0], i.pt[1], i.pt[2]).distance(f.eye) * 0.5) as u32);
