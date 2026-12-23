@@ -637,6 +637,9 @@ impl Sim {
         }
         if self.ticks % 4 == 0 {
             time("·化学", || self.chemistry(DT * 4.0));
+        }
+        if self.ticks % 4 == 2 {
+            time("·地表", || self.surface(DT * 4.0));
             time("·冰", || self.sync_ice());
             self.weather(DT * 4.0);
         }

@@ -141,11 +141,6 @@ impl Sim {
             }
         }
         self.gases(dt);
-        let pg = self.pg.clone();
-        let mut rng = self.rng.clone();
-        self.field.step(&pg.lib, dt, &mut rng);
-        self.rng = rng;
-        self.field_reacts(ct);
         if self.ticks % 16 == 0 {
             let src: Vec<usize> =
                 (0..self.parts.len()).filter(|i| self.parts[*i].alive && self.parts[*i].battery).collect();
@@ -153,6 +148,14 @@ impl Sim {
                 self.electrify(&src, 0.6);
             }
         }
+    }
+    /// 地表上的水、火、草和热。和上面部件的反应隔两步轮流算，免得挤在同一帧
+    pub(crate) fn surface(&mut self, dt: f32) {
+        let pg = self.pg.clone();
+        let mut rng = self.rng.clone();
+        self.field.step(&pg.lib, dt, &mut rng);
+        self.rng = rng;
+        self.field_reacts(dt * SPEED);
     }
     /// 部件之间的接触：导热、粉末反应、投料进锅
     fn contacts(&mut self, ct: f32) {
