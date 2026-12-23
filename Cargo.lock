@@ -990,6 +990,7 @@ dependencies = [
  "png",
  "pollster",
  "rapier3d",
+ "rayon",
  "wgpu",
 ]
 
