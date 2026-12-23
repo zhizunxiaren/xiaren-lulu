@@ -83,6 +83,23 @@ pub struct Act {
     pub climb: bool,
     /// 高速掉头正在刹步：0 是刚蹬住，1 是刹停。这时 vel 仍沿原方向，刹停后才朝新方向加速
     pub brake: Option<f32>,
+    /// 身上怎么样了：着火、湿透、发冷、触电
+    pub plight: Plight,
+}
+/// 身上的状况，都是 0..1，0 是没事
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Plight {
+    /// 身上着了多大的火
+    pub burn: f32,
+    pub wet: f32,
+    /// 冷得发抖
+    pub cold: f32,
+    /// 热得难受、被烤着
+    pub hot: f32,
+    /// 被电得僵住
+    pub shock: f32,
+    /// 被烟呛着
+    pub choke: f32,
 }
 /// 动作里值得出声、扬尘的瞬间
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -244,6 +244,7 @@ fn main() {
                     glide: false,
                     climb: false,
                     brake: None,
+                    plight: hero::Plight::default(),
                 };
                 let pg = g.sim.pg.clone();
                 let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));

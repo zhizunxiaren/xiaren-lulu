@@ -8,7 +8,7 @@ use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::{Pose, QueryFilter};
 
 use super::Input;
-use crate::hero::{Act, Hero};
+use crate::hero::{Act, Hero, Plight};
 use crate::people::People;
 use crate::story::GLIDE;
 
@@ -373,6 +373,7 @@ impl Player {
             glide: self.glide,
             climb: self.climb,
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
+            plight: Plight::default(),
         }
     }
 }

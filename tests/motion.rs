@@ -3,7 +3,7 @@ use engine::base::math::*;
 use engine::view::render::Extra;
 use lulu::game::{Game, Input};
 use lulu::hero::brick::{BOOT, HATS, PALM, SOLE, WEAR};
-use lulu::hero::{Act, Beat, Hero, Look};
+use lulu::hero::{Act, Beat, Hero, Look, Plight};
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -143,6 +143,7 @@ fn act(feet: Vec3, vel: Vec3) -> Act {
         glide: false,
         climb: false,
         brake: None,
+        plight: Plight::default(),
     }
 }
 #[test]
