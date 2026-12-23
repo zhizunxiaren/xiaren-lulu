@@ -357,7 +357,7 @@ impl Hero {
         // 站着转视线：头和上身先过去，转得太多脚才跟上。只有主角这样，别人朝哪站由玩法定
         let gap = wrap(a.look_yaw - self.yaw);
         self.calm = if v < 0.3 && a.grounded && !aiming && !holds { self.calm + dt } else { 0.0 };
-        self.follow = self.look.pack && self.calm > 0.15 && gap.abs() > if self.follow { 0.12 } else { 1.05 };
+        self.follow = self.look.pack && self.calm > 0.15 && gap.abs() > if self.follow { 0.12 } else { 1.5 };
         if wrap(a.look_yaw - self.seen).abs() > 0.002 || self.calm == 0.0 {
             self.seen = a.look_yaw;
             self.calm = self.calm.min(0.5);
