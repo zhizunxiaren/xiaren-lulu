@@ -11,7 +11,7 @@
 //! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|night|danger|ending|quiet` 换音乐，`stop` 存盘
 //! `reel 文件夹 每几帧一张` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
-use lulu::game::{Game, Input};
+use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
 use engine::base::math::*;
 use engine::base::meter::{self, Meter};
@@ -83,6 +83,52 @@ fn wav(path: &str, v: &[[f32; 2]]) {
     std::fs::write(path, b).expect("写不了 wav");
 }
 
+/// 按每秒 144 帧玩 frames 帧，只算处理器，不交给显卡。input 给出第几帧按什么
+fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input: &mut dyn FnMut(&mut Game, usize) -> Input) {
+    let t = r.dev.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: shot_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    }).create_view(&Default::default());
+    (r.dry, r.every) = (true, 0);
+    let mut all = vec![];
+    let mut cpu = Meter::default();
+    meter::take();
+    for k in 0..frames {
+        let t0 = std::time::Instant::now();
+        let i = input(g, k);
+        meter::time("更新", || g.update(&i, 1.0 / 144.0));
+        let (view, l, fx) = meter::time("布景", || g.render(r));
+        let mut u = std::mem::replace(&mut r.ui, engine::view::render::Ui::empty());
+        meter::time("界面", || g.ui(&mut u, &i));
+        r.ui = u;
+        meter::time("画", || r.draw(&g.sim, &view, &l, &fx, &t, w, h));
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let s = meter::take();
+        cpu.frame(&s);
+        all.push((ms, s, k));
+        let _ = r.dev.poll(wgpu::PollType::Poll);
+    }
+    (r.dry, r.every) = (false, 8);
+    let mut ms: Vec<f32> = all.iter().map(|x| x.0).collect();
+    ms.sort_by(f32::total_cmp);
+    let at = |k: f32| ms[((ms.len() as f32 * k) as usize).min(ms.len() - 1)];
+    let over = |k: f32| ms.iter().filter(|x| **x > k).count();
+    println!("每帧处理器：中位 {:.2}　90% {:.2}　99% {:.2}　最长 {:.1}　超过 3.5 毫秒 {}　超过 6.9 毫秒 {}　共 {} 帧，走到 {:?}", at(0.5), at(0.9), at(0.99), at(1.0), over(3.5), over(6.9), ms.len(), g.me.pos);
+    println!("{}", cpu.report());
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (ms, s, t) in all.iter().take(9) {
+        let mut s = s.clone();
+        s.sort_by(|a, b| b.1.total_cmp(&a.1));
+        println!("  最慢 {ms:.1} 第 {t} 帧：{}", s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
+    }
+}
 fn main() {
     let script = std::env::args().nth(1).expect("缺少脚本");
     let mut g = if script.contains("island") || script.contains("title") { Game::new(false) } else { Game::lab(false) };
@@ -392,48 +438,25 @@ fn main() {
                 let k = |s: &str| v[2..].contains(&s);
                 let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
                 let i = Input { fwd: ax("w", "s"), side: ax("d", "a"), run: k("run"), jump: k("jump"), lmb: k("lmb"), look: vec2(k("look") as i32 as f32 * 0.01, 0.0), ..idle.clone() };
-                let t = r.dev.create_texture(&wgpu::TextureDescriptor {
-                    label: None,
-                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: shot_format(),
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                }).create_view(&Default::default());
-                (r.dry, r.every) = (true, 0);
-                let mut all = vec![];
-                let mut cpu = Meter::default();
-                meter::take();
-                for _ in 0..(n(1) * 144.0) as usize {
-                    let t0 = std::time::Instant::now();
-                    meter::time("更新", || g.update(&i, 1.0 / 144.0));
-                    let (view, l, fx) = meter::time("布景", || g.render(&mut r));
-                    let mut u = std::mem::replace(&mut r.ui, engine::view::render::Ui::empty());
-                    meter::time("界面", || g.ui(&mut u, &i));
-                    r.ui = u;
-                    meter::time("画", || r.draw(&g.sim, &view, &l, &fx, &t, w, h));
-                    let ms = t0.elapsed().as_secs_f32() * 1000.0;
-                    let s = meter::take();
-                    cpu.frame(&s);
-                    all.push((ms, s, g.sim.ticks));
-                    let _ = r.dev.poll(wgpu::PollType::Poll);
-                }
-                (r.dry, r.every) = (false, 8);
-                let mut ms: Vec<f32> = all.iter().map(|x| x.0).collect();
-                ms.sort_by(f32::total_cmp);
-                let at = |k: f32| ms[((ms.len() as f32 * k) as usize).min(ms.len() - 1)];
-                let over = |k: f32| ms.iter().filter(|x| **x > k).count();
-                println!("每帧处理器：中位 {:.2}　90% {:.2}　99% {:.2}　最长 {:.1}　超过 3.5 毫秒 {}　超过 6.9 毫秒 {}　共 {} 帧，走到 {:?}", at(0.5), at(0.9), at(0.99), at(1.0), over(3.5), over(6.9), ms.len(), g.me.pos);
-                println!("{}", cpu.report());
-                all.sort_by(|a, b| b.0.total_cmp(&a.0));
-                for (ms, s, t) in all.iter().take(6) {
-                    let mut s = s.clone();
-                    s.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    println!("  最慢 {ms:.1} 第 {t} 步：{}", s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
-                }
+                pace(&mut g, &mut r, (w, h), (n(1) * 144.0) as usize, &mut |_, _| i.clone());
+            }
+            // 像真的开机一样：主菜单停 1 秒，点进游戏再玩 n 秒，看每一帧。open new|lab|go 秒 [run]
+            "open" => {
+                let path = std::mem::take(&mut g.save_path);
+                g = Game::new(false);
+                g.save_path = path;
+                r = Renderer::new(None, &instance(None, all()), Some(shot_format())).unwrap();
+                let run = Input { fwd: 1.0, run: true, ..idle.clone() };
+                pace(&mut g, &mut r, (w, h), 144 + (n(2) * 144.0) as usize, &mut |g, k| {
+                    if k == 144 {
+                        g.begin(match v[1] {
+                            "lab" => Goal::Lab,
+                            "go" => Goal::Resume,
+                            _ => Goal::New,
+                        });
+                    }
+                    if g.mode != Mode::Title && v.contains(&"run") { run.clone() } else { idle.clone() }
+                });
             }
             // 只放爆炸的画面，不炸坏东西
             "boom" => {

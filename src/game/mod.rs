@@ -15,6 +15,7 @@ mod cues;
 mod guide;
 mod hands;
 mod hud;
+mod load;
 mod map;
 mod mood;
 pub mod player;
@@ -22,7 +23,7 @@ mod scene;
 pub mod settings;
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use engine::base::math::*;
 use engine::base::meter::time;
@@ -37,6 +38,7 @@ use crate::people::People;
 use crate::hero::Act;
 use crate::save;
 use crate::story::Story;
+pub use load::Goal;
 use crate::wild::Wild;
 use camera::{Aim, Camera};
 use cues::Cue;
@@ -118,6 +120,8 @@ pub struct Game {
     since: f32,
     pub save_path: String,
     desk: save::Desk,
+    /// 正在后台建、还没进去的世界
+    coming: Option<load::Coming>,
     // ── 给人看和听的 ──
     pub audio: Audio,
     pub fx: Effects,
@@ -150,23 +154,18 @@ pub struct Game {
     reset_ask: f32,
 }
 
-fn load() -> (Rc<Program>, Vec<String>) {
+fn load() -> (Arc<Program>, Vec<String>) {
     let show = |v: Vec<Error>| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
     match content::compile(&content::sources()) {
         Ok(p) => match p.scene("lab").and_then(|_| p.scene("island")) {
-            Ok(_) => (Rc::new(p), vec![]),
-            Err(e) => (Rc::new(builtin()), show(vec![e])),
+            Ok(_) => (Arc::new(p), vec![]),
+            Err(e) => (Arc::new(builtin()), show(vec![e])),
         },
-        Err(e) => (Rc::new(builtin()), show(e)),
+        Err(e) => (Arc::new(builtin()), show(e)),
     }
 }
 fn builtin() -> Program {
     content::compile(&content::builtin()).unwrap_or_else(|_| panic!("内置内容无法编译"))
-}
-
-/// 住进一个世界的人：实验场里没有人
-fn settle(sim: &mut Sim) -> People {
-    if sim.land == "lab" { People::default() } else { People::new(sim) }
 }
 
 impl Game {
@@ -186,7 +185,7 @@ impl Game {
         let mut sim = Sim::world(pg, land);
         let mut g = Game {
             mode: Mode::Title,
-            people: settle(&mut sim),
+            people: load::people_of(&mut sim),
             wild: Wild::new(&sim),
             sim,
             story: Story::new(false),
@@ -201,6 +200,7 @@ impl Game {
             since: 0.0,
             save_path: "save/island.sav".into(),
             desk: Default::default(),
+            coming: None,
             audio: Audio::new(sound),
             fx: Effects::new(),
             guide: Default::default(),
@@ -233,8 +233,7 @@ impl Game {
         let pg = &self.sim.pg;
         self.placeable = pg.order.iter().map(|n| (n.clone(), pg.assets[n].title.clone())).collect();
         self.place = self.placeable.iter().position(|a| a.0 == "crate").unwrap_or(0);
-        let (x, z) = if self.sim.land == "lab" { (0.0, 1.5) } else { (-1.0, 65.5) };
-        self.me = Player::new(vec3(x, self.sim.ground(x, z) + 0.95, z));
+        self.me = Player::new(load::door(&self.sim));
         self.sim.focus = self.me.pos;
         self.fx = Effects::new();
         self.guide = Default::default();
@@ -254,31 +253,16 @@ impl Game {
     }
     // ───────────── 模式切换 ─────────────
     /// 换成一个新建的世界，和住在里面的人
-    fn load_world(&mut self, pg: Rc<Program>, land: &str) {
+    fn load_world(&mut self, pg: Arc<Program>, land: &str) {
         self.sim = Sim::world(pg, land);
-        self.people = settle(&mut self.sim);
+        self.people = load::people_of(&mut self.sim);
         self.wild = Wild::new(&self.sim);
     }
     pub fn start_new(&mut self) {
-        self.load_world(self.sim.pg.clone(), "island");
-        self.sim.hour = 8.5;
-        self.story = Story::new(false);
-        self.mode = Mode::Island;
-        self.enter();
-        self.sim.arrive(self.me.pos);
-        // 先绕着主角看一圈，再落到背后；同时有人招呼
-        self.cam.open(true);
-        self.aim_camera();
-        let pg = self.sim.pg.clone();
-        for q in pg.defs("quest") {
-            self.story.run(&mut self.sim, &mut self.people, q.str("open"));
-        }
+        self.go(Goal::New);
     }
     pub fn start_lab(&mut self) {
-        self.load_world(self.sim.pg.clone(), "lab");
-        self.story = Story::new(true);
-        self.mode = Mode::Lab;
-        self.enter();
+        self.go(Goal::Lab);
     }
     pub fn to_title(&mut self) {
         self.save_now();
@@ -287,7 +271,7 @@ impl Game {
     /// 不存档，直接回主菜单
     pub fn to_title_unsaved(&mut self) {
         if self.sim.land != "island" {
-            self.load_world(self.sim.pg.clone(), "island");
+            return self.go(Goal::Title);
         }
         self.enter();
         self.mode = Mode::Title;
@@ -296,28 +280,7 @@ impl Game {
         std::path::Path::new(&self.save_path).is_file()
     }
     pub fn resume(&mut self) {
-        let _ = self.desk.finish();
-        let d = std::fs::read(&self.save_path);
-        // 旧存档读进来以后会存成新格式，先留一份原样的
-        if d.as_ref().is_ok_and(|d| save::is_old(d)) {
-            let _ = std::fs::copy(&self.save_path, format!("{}.old", self.save_path));
-        }
-        let r = d.map_err(|e| e.to_string()).and_then(|d| save::unpack(self.sim.pg.clone(), d));
-        match r {
-            Ok((sim, people, wild, story, p)) => {
-                (self.sim, self.people, self.wild, self.story) = (sim, people, wild, story);
-                self.enter();
-                self.mode = Mode::Island;
-                (self.me.pos, self.me.yaw, self.me.pitch) = (p.pos, p.yaw, p.pitch);
-                self.me.tool = if self.story.tools.get(p.tool) == Some(&true) { p.tool } else { 0 };
-                self.sim.focus = self.me.pos;
-                self.cam.pivot = self.me.pos.y;
-                self.me.hero.yaw = self.me.yaw;
-                self.aim_camera();
-                self.say("已读取存档");
-            }
-            Err(e) => self.say(format!("存档读不出来：{e}")),
-        }
+        self.go(Goal::Resume);
     }
     /// 立即存档，写完才回来；只有剧情模式需要存
     pub fn save_now(&mut self) {
@@ -359,6 +322,10 @@ impl Game {
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
+    /// 屏幕上正显示着这句话
+    pub fn said(&self, s: &str) -> bool {
+        self.toasts.iter().any(|t| t.text.contains(s))
+    }
     pub fn say(&mut self, s: impl Into<String>) {
         let s = s.into();
         if let Some(t) = self.toasts.iter_mut().find(|t| t.text == s && t.age < 5.0) {
@@ -373,6 +340,7 @@ impl Game {
     }
     pub fn update(&mut self, i: &Input, dt: f32) {
         let dt = dt.min(0.1);
+        time("·换世界", || self.arrive(dt));
         self.time += dt;
         self.me.swing += dt * 2.6;
         self.me.zap -= dt;
@@ -397,6 +365,7 @@ impl Game {
             } else if self.help {
                 self.help = false;
             } else {
+                self.stay();
                 self.paused = !self.paused;
                 self.save_now();
             }

@@ -1,11 +1,11 @@
 //! 压力场景：大规模破坏时每一步要算多久，塌得像不像样。
 //! 看数字：cargo test --release --test stress -- --nocapture --test-threads 1
 use engine::{base::math::*, world::sim::*};
-use std::rc::Rc;
+use std::sync::Arc;
 
 fn world(land: &str, at: Vec3) -> Sim {
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
-    let mut s = Sim::vacant(Rc::new(pg), land);
+    let mut s = Sim::vacant(Arc::new(pg), land);
     s.arrive(at);
     s.sky.hold = true;
     s

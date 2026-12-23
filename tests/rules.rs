@@ -1,10 +1,10 @@
 //! 规则测试：不开画面，直接验证“结果符合常识”。
 use engine::{base::math::*, content::matter::*, world::field::ICE_HOLD, world::sim::*};
-use std::rc::Rc;
+use std::sync::Arc;
 
 fn world() -> Sim {
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
-    let mut s = Sim::empty(Rc::new(pg));
+    let mut s = Sim::empty(Arc::new(pg));
     s.field.grass.iter_mut().for_each(|g| *g = 0.0);
     s
 }
@@ -46,7 +46,7 @@ fn compile_and_errors() {
 #[test]
 fn lab_is_stable() {
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
-    let mut s = Sim::world(Rc::new(pg), "lab");
+    let mut s = Sim::world(Arc::new(pg), "lab");
     let n = s.parts.iter().filter(|p| p.alive).count();
     let t = std::time::Instant::now();
     s.run(6.0);
@@ -310,7 +310,7 @@ const AWAY: Vec3 = vec3(-300.0, 0.0, -400.0);
 
 fn island(at: Vec3) -> Sim {
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
-    let mut s = Sim::vacant(Rc::new(pg), "island");
+    let mut s = Sim::vacant(Arc::new(pg), "island");
     s.arrive(at);
     s.sky.hold = true;
     s
@@ -617,7 +617,7 @@ fn coming_back_is_smooth() {
 /// 走到每个村子、每个地点，放着不动几秒：没人碰过的东西不该自己断
 #[test]
 fn nothing_breaks_by_itself() {
-    let pg = Rc::new(lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0])));
+    let pg = Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0])));
     let mut bad = vec![];
     let mut spots: Vec<(String, f32, f32)> = pg.defs("place").filter_map(|d| d.nums("at").map(|a| (d.name.clone(), a.x, a.y))).collect();
     spots.dedup_by(|a, b| vec2(a.1, a.2).distance(vec2(b.1, b.2)) < 12.0);
