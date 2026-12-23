@@ -2,7 +2,8 @@
 use engine::base::math::*;
 use engine::view::render::Extra;
 use lulu::game::{Game, Input};
-use lulu::hero::{Act, Beat, Hero};
+use lulu::hero::brick::{BOOT, HATS, PALM, SOLE, WEAR};
+use lulu::hero::{Act, Beat, Hero, Look};
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -17,8 +18,8 @@ fn lab() -> Game {
 }
 /// 画出来的两只靴子的前脚掌
 fn soles(body: &[Extra]) -> Vec<Vec3> {
-    let boots = body.iter().filter(|e| e.kind == 0 && (e.size - vec3(0.052, 0.040, 0.125)).length() < 1e-4);
-    boots.map(|e| e.pos + e.rot * vec3(0.0, -0.040, -0.055)).collect()
+    let boots = body.iter().filter(|e| e.kind == 0 && (e.size - BOOT).length() < 1e-4);
+    boots.map(|e| e.pos + e.rot * SOLE).collect()
 }
 fn go(fwd: f32, side: f32, run: bool) -> Input {
     Input { fwd, side, run, ..Default::default() }
@@ -89,6 +90,7 @@ fn boots_rest_on_things() {
     }
     let top = g.sim.ray(at + Vec3::Y * (floor + 1.8), Vec3::NEG_Y, 3.0).unwrap().1.y;
     let check = |g: &Game, want: f32, why: &str| {
+        assert_eq!(soles(&g.me.body).len(), 2);
         for p in soles(&g.me.body) {
             println!("{why}：靴底 {:.3}，台面 {want:.3}", p.y);
             assert!((p.y - want).abs() < 0.04, "{why}：靴底离台面 {:.3} 米", p.y - want);
@@ -201,11 +203,35 @@ fn palms_touch_what_they_can_reach() {
             h.update(&a, DT);
             body = h.build(&a, flat, false);
         }
-        let palms = body.iter().filter(|e| e.kind == 2 && (e.size.x - 0.048).abs() < 1e-5);
+        let palms = body.iter().filter(|e| e.kind == 0 && (e.size - PALM).length() < 1e-5);
         palms.map(|e| ((e.pos - mid).abs() - half).max(Vec3::ZERO).length()).collect::<Vec<_>>()
     };
     let (near, far) = (hands(-0.70), hands(-1.6));
     println!("手到箱子的距离：近处 {near:?}，远处 {far:?}");
     assert!(near.len() == 2 && near.iter().all(|d| *d < 0.08), "够得着却没贴住");
     assert!(far.iter().all(|d| *d > 0.3), "远处的箱子不可能摸到");
+}
+/// 内容里每个人的长相都认得出来：词没写错，彼此不重样，零件不多到拖慢画面
+#[test]
+fn everyone_has_a_face() {
+    let g = lab();
+    let mut seen = vec![];
+    let mut most = 0;
+    for d in g.sim.pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0) {
+        let (hat, wear) = (d.str("hat"), d.str("wear"));
+        assert!(HATS.contains(&hat), "{}：没有这种帽子 {hat}", d.title);
+        assert!(!wear.is_empty(), "{}：没有写 wear", d.title);
+        for w in wear.split_whitespace() {
+            assert!(WEAR.contains(&w), "{}：没有这种打扮 {w}", d.title);
+        }
+        assert!(!seen.contains(&(hat, wear)), "{} 和别人长得一样", d.title);
+        seen.push((hat, wear));
+        let mut h = Hero::new();
+        h.look = Look::of(d);
+        let a = act(Vec3::ZERO, Vec3::ZERO);
+        h.update(&a, DT);
+        most = most.max(h.build(&a, |_, _| 0.0, false).len());
+    }
+    println!("{} 个人，零件最多 {most} 个", seen.len());
+    assert!(seen.len() >= 12 && most < 140);
 }

@@ -203,6 +203,7 @@ fn surface(o: VO) -> Surf {
     case 8u: { c *= 0.7 + 0.5 * h31(floor(l * 130.0)) ; s.rough = 0.9; }
     case 9u: { let g = fbm(l * 2.5); c = mix(c * 0.75, vec3f(0.95, 0.98, 1.0), smoothstep(0.5, 0.75, g)); s.rough = 0.16; s.trans = 0.6; }
     case 10u: { s.rough = 0.08; }
+    case 11u: { c = pow(o.ct.xyz, vec3f(1.7)) * 1.08; s.rough = 0.30; } // 光面塑料：颜色干净，没有纹理
     default: { c *= 0.85 + 0.25 * fbm(l * 8.0); }
   }
   let burnt = noise(l * 9.0);
