@@ -15,6 +15,7 @@ use crate::world::terrain::Terrain;
 use crate::content::geom::{self, Hull, Shape as Geo};
 use crate::content::lang::{Built, Fill, JointKind, Program};
 use crate::base::math::*;
+use crate::base::meter::time;
 use crate::base::table::*;
 use crate::content::matter::*;
 
@@ -614,7 +615,7 @@ impl Sim {
         self.follow();
         self.crack_on();
         self.buoyancy();
-        self.phys.step();
+        time("·物理", || self.phys.step());
         self.calm();
         self.tear();
         // 刚摆好的世界先让物体落稳，不算撞击
@@ -622,7 +623,7 @@ impl Sim {
             self.impacts();
         }
         if self.ticks % 4 == 0 {
-            self.chemistry(DT * 4.0);
+            time("·化学", || self.chemistry(DT * 4.0));
             self.sync_ice();
             self.weather(DT * 4.0);
         }

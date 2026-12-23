@@ -56,11 +56,16 @@ impl Renderer {
             c.formats.iter().copied().find(|f| *f == f.remove_srgb_suffix()).or(c.formats.first().copied())
         });
         let fmt = fmt.ok_or("显示器不支持所需的颜色格式")?;
-        let (dev, queue) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
-            required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }
-                .using_resolution(ad.limits()),
-            ..Default::default()
-        }))
+        let open = |f: wgpu::Features| {
+            pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
+                required_features: f,
+                required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }
+                    .using_resolution(ad.limits()),
+                ..Default::default()
+            }))
+        };
+        // 计时只是锦上添花，开不了就不要
+        let (dev, queue) = open(Clock::wants(&ad)).or_else(|_| open(wgpu::Features::empty()))
         .map_err(|e| format!("显卡初始化失败：{e}"))?;
         let buf = |n: usize, u: wgpu::BufferUsages| {
             dev.create_buffer(&wgpu::BufferDescriptor {
@@ -352,6 +357,10 @@ impl Renderer {
             ui: Ui { q: vec![], text: Text::new(), size: Vec2::ONE, scale: 1.0 },
             scale: 1.0,
             tier: None,
+            clock: Clock::new(&dev, &queue),
+            gpu: Meter::default(),
+            every: 8,
+            turn: 0,
             extra: vec![],
             globals,
             globals_ui,

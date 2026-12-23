@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use lulu::game::{Game, Input, Mode, TOOLS};
 use engine::base::math::*;
-use engine::view::render::{instance, Renderer, Ui};
+use engine::base::meter::time;
+use engine::view::render::{instance, Panel, Renderer, Ui};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -36,6 +37,7 @@ struct App {
     quality: usize,
     auto: f32,
     age: f32,
+    panel: Panel,
 }
 const SENSE: &str = "save/mouse.txt";
 impl App {
@@ -76,7 +78,7 @@ impl App {
         }
         self.input.mouse = i.mouse;
         let t = Instant::now();
-        self.game.update(&i, dt);
+        time("更新", || self.game.update(&i, dt));
         self.sim += (t.elapsed().as_secs_f32() * 1000.0 - self.sim) * 0.05;
         if dt < 0.5 {
             self.frame += (dt * 1000.0 - self.frame) * 0.05;
@@ -107,7 +109,7 @@ impl App {
             return;
         }
         use wgpu::CurrentSurfaceTexture as C;
-        let tex = match s.get_current_texture() {
+        let tex = match time("等画布", || s.get_current_texture()) {
             C::Success(t) | C::Suboptimal(t) => t,
             C::Outdated | C::Lost => {
                 s.configure(&r.dev, cfg);
@@ -118,13 +120,18 @@ impl App {
         let v = tex.texture.create_view(&Default::default());
         r.ui.size = vec2(cfg.width as f32, cfg.height as f32);
         r.ui.scale = (cfg.height as f32 / 900.0).max(0.6);
-        let (view, l, fx) = self.game.render(r);
+        let (view, l, fx) = time("布景", || self.game.render(r));
         let mut u = std::mem::replace(&mut r.ui, Ui::empty());
-        self.game.ui(&mut u, &i);
+        time("界面", || self.game.ui(&mut u, &i));
+        self.panel.draw(&mut u, &r.gpu, r.timed());
         r.ui = u;
-        r.draw(&self.game.sim, &view, &l, &fx, &v, cfg.width, cfg.height);
+        time("画", || r.draw(&self.game.sim, &view, &l, &fx, &v, cfg.width, cfg.height));
         win.pre_present_notify();
-        r.queue.present(tex);
+        time("送显", || r.queue.present(tex));
+        let (at, scale) = (view.eye, r.scale);
+        self.panel.frame(r, dt, &|| {
+            format!("{}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
+        });
         // 菜单出现时放开鼠标，关掉后收回
         if self.grabbed == self.game.free() && self.focused {
             self.grab(!self.game.free());
@@ -165,6 +172,7 @@ impl ApplicationHandler for App {
         } else {
             wgpu::PresentMode::AutoVsync
         };
+        self.panel.say(&format!("{}，{}", r.adapter, if r.timed() { "支持计时" } else { "不支持计时" }));
         s.configure(&r.dev, &cfg);
         self.surface = Some(s);
         self.cfg = Some(cfg);
@@ -254,6 +262,7 @@ impl ApplicationHandler for App {
                         self.quality = (self.quality + 1) % QUALITY.len();
                         self.auto = 1.0;
                     }
+                    KeyCode::F4 => self.panel.on = !self.panel.on,
                     KeyCode::F11 => {
                         if let Some(w) = &self.win {
                             let f = w.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
@@ -332,6 +341,7 @@ fn main() {
         quality: 0,
         auto: 1.0,
         age: 0.0,
+        panel: Panel::new("lulu-speed.log", concat!("灰湾岛 ", env!("CARGO_PKG_VERSION"), " 耗时记录")),
     };
     el.run_app(&mut app).expect("窗口异常退出");
 }

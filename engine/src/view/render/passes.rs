@@ -13,177 +13,233 @@ pub(super) struct Scene<'a> {
     pub nfx: usize,
     pub nui: usize,
 }
-impl Renderer {
-    pub(super) fn record(&self, s: &Scene, out: &wgpu::TextureView) {
-        let Scene { f, land, parts, woods, groves, nfx, nui } = s;
-        let (nfx, nui) = (*nfx, *nui);
-        let t = self.target.as_ref().unwrap();
-        let mut enc = self.dev.create_command_encoder(&Default::default());
-        let draw_parts = |ps: &mut wgpu::RenderPass, rs: &[Range<u32>], glass: bool, seen: bool| {
-            ps.set_vertex_buffer(1, self.inst.slice(..));
-            ps.set_vertex_buffer(0, self.mesh.slice(..));
-            for (k, r) in rs.iter().enumerate() {
-                if !r.is_empty() {
-                    ps.draw(self.ranges[k].clone(), r.clone());
-                }
-            }
-            ps.set_vertex_buffer(0, self.hulls.slice(..));
-            for (n, h) in parts.hulls.iter().enumerate() {
-                let i = parts.first.start + n as u32;
-                if h.glass == glass && i < parts.first.end && (h.seen || !seen) {
-                    ps.draw(h.mesh.clone(), i..i + 1);
-                }
-            }
-        };
-        let zatt = |v, clear: bool| wgpu::RenderPassDepthStencilAttachment {
-            view: v,
-            depth_ops: Some(wgpu::Operations {
-                load: if clear { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
-                store: wgpu::StoreOp::Store,
+type Pass<'a> = wgpu::RenderPass<'a>;
+/// 画布的用法：画什么颜色、深度，要不要先清空
+#[derive(Clone, Copy)]
+struct Onto<'a> {
+    color: Option<&'a wgpu::TextureView>,
+    depth: Option<&'a wgpu::TextureView>,
+    clear: bool,
+    /// 深度只读，这样同时能当纹理采样
+    read: bool,
+}
+/// 开通道，顺便计时
+struct Rec<'a> {
+    enc: wgpu::CommandEncoder,
+    clock: Option<&'a Clock>,
+    names: Vec<&'static str>,
+}
+impl Rec<'_> {
+    fn pass(&mut self, name: &'static str, o: Onto) -> Pass<'_> {
+        let stamp = self.clock.and_then(|c| c.stamp(self.names.len()));
+        self.names.push(name);
+        fn ops<T>(clear: Option<T>) -> wgpu::Operations<T> {
+            wgpu::Operations { load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear), store: wgpu::StoreOp::Store }
+        }
+        let color = o.color.map(|view| wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: ops(o.clear.then_some(wgpu::Color::BLACK)),
+        });
+        self.enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(name),
+            color_attachments: if color.is_some() { std::slice::from_ref(&color) } else { &[] },
+            depth_stencil_attachment: o.depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: (!o.read).then(|| ops(o.clear.then_some(1.0))),
+                stencil_ops: None,
             }),
-            stencil_ops: None,
-        };
-        {
-            let mut ps = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                depth_stencil_attachment: Some(zatt(&self.shadow, true)),
-                ..Default::default()
-            });
+            timestamp_writes: stamp,
+            ..Default::default()
+        })
+    }
+    /// 画在同一块画布上的几组东西。平时是一个通道；计时的那一帧每组单独一个通道，画面一样
+    fn group(&mut self, o: Onto, l: &[(&'static str, &dyn Fn(&mut Pass))]) {
+        if self.clock.is_some() {
+            for (k, (name, draw)) in l.iter().enumerate() {
+                draw(&mut self.pass(name, Onto { clear: o.clear && k == 0, ..o }));
+            }
+        } else {
+            let mut ps = self.pass(l[0].0, o);
+            l.iter().for_each(|(_, draw)| draw(&mut ps));
+        }
+    }
+}
+impl Renderer {
+    /// 录制并提交一帧。timed 时给每个通道计时
+    pub(super) fn record(&mut self, s: &Scene, out: &wgpu::TextureView, timed: bool) {
+        let clock = self.clock.as_ref().filter(|c| timed && c.ready());
+        let mut r = Rec { enc: self.dev.create_command_encoder(&Default::default()), clock, names: vec![] };
+        self.shadows(&mut r, s);
+        self.solid(&mut r, s);
+        self.clear(&mut r, s);
+        self.finish(&mut r, s, out);
+        let Rec { mut enc, clock, names } = r;
+        let timed = clock.is_some();
+        if let Some(c) = clock {
+            c.copy(&mut enc, names.len());
+        }
+        self.queue.submit([enc.finish()]);
+        if let Some(c) = self.clock.as_mut().filter(|_| timed) {
+            c.sent(names);
+        }
+    }
+    fn draw_parts(&self, ps: &mut Pass, parts: &Parts, rs: &[Range<u32>], glass: bool, seen: bool) {
+        ps.set_vertex_buffer(1, self.inst.slice(..));
+        ps.set_vertex_buffer(0, self.mesh.slice(..));
+        for (k, r) in rs.iter().enumerate() {
+            if !r.is_empty() {
+                ps.draw(self.ranges[k].clone(), r.clone());
+            }
+        }
+        ps.set_vertex_buffer(0, self.hulls.slice(..));
+        for (n, h) in parts.hulls.iter().enumerate() {
+            let i = parts.first.start + n as u32;
+            if h.glass == glass && i < parts.first.end && (h.seen || !seen) {
+                ps.draw(h.mesh.clone(), i..i + 1);
+            }
+        }
+    }
+    fn draw_cells(&self, ps: &mut Pass, rs: &[Range<u32>]) {
+        ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
+        rs.iter().for_each(|r| ps.draw_indexed(r.clone(), 0, 0..1));
+    }
+    fn shadows(&self, r: &mut Rec, s: &Scene) {
+        let onto = |v| Onto { color: None, depth: Some(v), clear: true, read: false };
+        let parts = |ps: &mut Pass| {
             ps.set_pipeline(&self.p.shadow);
             ps.set_bind_group(0, &self.bg_shadow, &[]);
-            draw_parts(&mut ps, &parts.dark, false, false);
-            if f.tier > 0 {
-                ps.set_vertex_buffer(0, self.mesh.slice(..));
-                self.vista.draw_woods(&mut ps, &self.low, groves);
-                ps.set_pipeline(&self.p.near_land);
-                ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
-                land.close.iter().for_each(|r| ps.draw_indexed(r.clone(), 0, 0..1));
-            }
-        }
-        if f.tier > 0 {
-            let mut ps = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                depth_stencil_attachment: Some(zatt(&self.wide, true)),
-                ..Default::default()
-            });
-            ps.set_bind_group(0, &self.bg_shadow, &[]);
-            ps.set_pipeline(&self.p.wide_land);
-            ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
-            ps.draw_indexed(0..(NB * NB * B * B * 6) as u32, 0, 0..1);
-            ps.set_pipeline(&self.p.wide);
-            ps.set_vertex_buffer(0, self.mesh.slice(..));
-            ps.set_vertex_buffer(1, self.inst.slice(..));
-            for (k, r) in parts.wide.iter().enumerate().filter(|r| !r.1.is_empty()) {
-                ps.draw(self.low[k].clone(), r.clone());
-            }
-            self.vista.draw_woods(&mut ps, &self.low, groves);
-        }
-        fn col(v: &wgpu::TextureView, clear: bool) -> Option<wgpu::RenderPassColorAttachment<'_>> {
-            Some(wgpu::RenderPassColorAttachment {
-                view: v,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load },
-                    store: wgpu::StoreOp::Store,
-                },
-            })
-        }
-        {
-            let mut ps = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[col(&t.hdr, true)],
-                depth_stencil_attachment: Some(zatt(&t.depth, true)),
-                ..Default::default()
-            });
-            ps.set_bind_group(0, &self.bg, &[]);
-            ps.set_pipeline(&self.p.part);
-            draw_parts(&mut ps, &parts.seen, false, true);
-            ps.set_pipeline(&self.p.ground);
-            ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
-            land.land.iter().for_each(|r| ps.draw_indexed(r.clone(), 0, 0..1));
-            ps.set_pipeline(&self.p.part);
-            ps.set_vertex_buffer(0, self.mesh.slice(..));
-            self.vista.draw_woods(&mut ps, &self.low, woods);
-            ps.set_pipeline(&self.p.far);
-            self.vista.draw_ground(&mut ps);
-            ps.set_pipeline(&self.p.grass);
-            ps.draw(0..9, 0..150 * 150);
-            ps.set_pipeline(&self.p.sky);
-            ps.draw(0..3, 0..1);
-        }
-        let mut full = |v: &wgpu::TextureView, clear: bool, p: &wgpu::RenderPipeline, b: &wgpu::BindGroup, d: Option<&wgpu::BindGroup>| {
-            let mut ps = enc
-                .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[col(v, clear)], ..Default::default() });
-            ps.set_pipeline(p);
-            ps.set_bind_group(0, &self.bg_post, &[]);
-            ps.set_bind_group(1, b, &[]);
-            if let Some(d) = d {
-                ps.set_bind_group(2, d, &[]);
-            }
-            ps.draw(0..3, 0..1);
+            self.draw_parts(ps, &s.parts, &s.parts.dark, false, false);
         };
-        full(&t.ao, true, &self.p.ao, &self.atlas_bg, Some(&t.depth_bg));
-        full(&t.hdr, false, &self.p.ao_apply, &t.ao_bg, None);
-        {
-            // 透明层：深度只读，同时作为纹理采样
-            let mut ps = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[col(&t.hdr, false)],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth,
-                    depth_ops: None,
-                    stencil_ops: None,
+        let land = |ps: &mut Pass| {
+            ps.set_pipeline(&self.p.shadow);
+            ps.set_bind_group(0, &self.bg_shadow, &[]);
+            ps.set_vertex_buffer(0, self.mesh.slice(..));
+            self.vista.draw_woods(ps, &self.low, &s.groves);
+            ps.set_pipeline(&self.p.near_land);
+            self.draw_cells(ps, &s.land.close);
+        };
+        if s.f.tier == 0 {
+            return r.group(onto(&self.shadow), &[("近影部件", &parts)]);
+        }
+        r.group(onto(&self.shadow), &[("近影部件", &parts), ("近影地形", &land)]);
+        let mut ps = r.pass("远影", onto(&self.wide));
+        ps.set_bind_group(0, &self.bg_shadow, &[]);
+        ps.set_pipeline(&self.p.wide_land);
+        self.draw_cells(&mut ps, &[0..(NB * NB * B * B * 6) as u32]);
+        ps.set_pipeline(&self.p.wide);
+        ps.set_vertex_buffer(0, self.mesh.slice(..));
+        ps.set_vertex_buffer(1, self.inst.slice(..));
+        for (k, r) in s.parts.wide.iter().enumerate().filter(|r| !r.1.is_empty()) {
+            ps.draw(self.low[k].clone(), r.clone());
+        }
+        self.vista.draw_woods(&mut ps, &self.low, &s.groves);
+    }
+    /// 不透明的东西
+    fn solid(&self, r: &mut Rec, s: &Scene) {
+        let t = self.target.as_ref().unwrap();
+        let on = |ps: &mut Pass, p: &wgpu::RenderPipeline| {
+            ps.set_bind_group(0, &self.bg, &[]);
+            ps.set_pipeline(p);
+        };
+        r.group(
+            Onto { color: Some(&t.hdr), depth: Some(&t.depth), clear: true, read: false },
+            &[
+                ("部件", &|ps| {
+                    on(ps, &self.p.part);
+                    self.draw_parts(ps, &s.parts, &s.parts.seen, false, true);
                 }),
-                ..Default::default()
-            });
+                ("地面", &|ps| {
+                    on(ps, &self.p.ground);
+                    self.draw_cells(ps, &s.land.land);
+                }),
+                ("树林", &|ps| {
+                    on(ps, &self.p.part);
+                    ps.set_vertex_buffer(0, self.mesh.slice(..));
+                    self.vista.draw_woods(ps, &self.low, &s.woods);
+                }),
+                ("远景", &|ps| {
+                    on(ps, &self.p.far);
+                    self.vista.draw_ground(ps);
+                }),
+                ("草", &|ps| {
+                    on(ps, &self.p.grass);
+                    ps.draw(0..9, 0..150 * 150);
+                }),
+                ("天空", &|ps| {
+                    on(ps, &self.p.sky);
+                    ps.draw(0..3, 0..1);
+                }),
+            ],
+        );
+        self.full(r, "遮蔽", &t.ao, true, &self.p.ao, &self.atlas_bg, Some(&t.depth_bg));
+        self.full(r, "遮蔽", &t.hdr, false, &self.p.ao_apply, &t.ao_bg, None);
+    }
+    /// 透明的东西
+    fn clear(&self, r: &mut Rec, s: &Scene) {
+        let t = self.target.as_ref().unwrap();
+        let on = |ps: &mut Pass, p: &wgpu::RenderPipeline| {
             ps.set_bind_group(0, &self.bg, &[]);
             ps.set_bind_group(1, &t.depth_bg, &[]);
-            ps.set_pipeline(&self.p.water);
-            ps.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint32);
-            land.pools.iter().for_each(|r| ps.draw_indexed(r.clone(), 0, 0..1));
-            ps.set_pipeline(&self.p.glass);
-            draw_parts(&mut ps, &parts.glass, true, true);
-            if nfx > 0 {
-                ps.set_pipeline(&self.p.fx);
-                ps.set_vertex_buffer(0, self.fx.slice(..));
-                ps.draw(0..4, 0..nfx as u32);
-            }
-        }
-        if f.shaft > 0.02 {
-            let mut ps = enc
-                .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[col(&t.shaft, true)], ..Default::default() });
-            ps.set_pipeline(&self.p.shaft);
-            ps.set_bind_group(0, &self.bg_post, &[]);
-            ps.set_bind_group(1, &t.hdr_bg, &[]);
-            ps.set_bind_group(2, &t.depth_bg, &[]);
-            ps.draw(0..3, 0..1);
-        }
-        let mut full = |v: &wgpu::TextureView, clear: bool, p: &wgpu::RenderPipeline, b: &wgpu::BindGroup| {
-            let mut ps = enc
-                .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[col(v, clear)], ..Default::default() });
             ps.set_pipeline(p);
-            ps.set_bind_group(0, &self.bg_post, &[]);
-            ps.set_bind_group(1, b, &[]);
-            ps.draw(0..3, 0..1);
         };
-        if f.shaft > 0.02 {
-            full(&t.hdr, false, &self.p.shaft_add, &t.shaft_bg);
+        r.group(
+            Onto { color: Some(&t.hdr), depth: Some(&t.depth), clear: false, read: true },
+            &[
+                ("水", &|ps| {
+                    on(ps, &self.p.water);
+                    self.draw_cells(ps, &s.land.pools);
+                }),
+                ("玻璃", &|ps| {
+                    on(ps, &self.p.glass);
+                    self.draw_parts(ps, &s.parts, &s.parts.glass, true, true);
+                }),
+                ("粒子", &|ps| {
+                    if s.nfx > 0 {
+                        on(ps, &self.p.fx);
+                        ps.set_vertex_buffer(0, self.fx.slice(..));
+                        ps.draw(0..4, 0..s.nfx as u32);
+                    }
+                }),
+            ],
+        );
+    }
+    /// 整个画面的后期处理和界面
+    fn finish(&self, r: &mut Rec, s: &Scene, out: &wgpu::TextureView) {
+        let t = self.target.as_ref().unwrap();
+        if s.f.shaft > 0.02 {
+            self.full(r, "光柱", &t.shaft, true, &self.p.shaft, &t.hdr_bg, Some(&t.depth_bg));
+            self.full(r, "光柱", &t.hdr, false, &self.p.shaft_add, &t.shaft_bg, None);
         }
-        full(&t.bloom[0], true, &self.p.first, &t.hdr_bg);
+        self.full(r, "泛光", &t.bloom[0], true, &self.p.first, &t.hdr_bg, None);
         for i in 1..BLOOM {
-            full(&t.bloom[i], true, &self.p.down, &t.bloom_bg[i - 1]);
+            self.full(r, "泛光", &t.bloom[i], true, &self.p.down, &t.bloom_bg[i - 1], None);
         }
         for i in (1..BLOOM).rev() {
-            full(&t.bloom[i - 1], false, &self.p.up, &t.bloom_bg[i]);
+            self.full(r, "泛光", &t.bloom[i - 1], false, &self.p.up, &t.bloom_bg[i], None);
         }
-        full(&t.ldr, true, &self.p.tone, &t.tone_bg);
-        full(out, true, &self.p.fxaa, &t.ldr_bg);
-        if nui > 0 {
-            let mut ps = enc
-                .begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[col(out, false)], ..Default::default() });
+        self.full(r, "调色", &t.ldr, true, &self.p.tone, &t.tone_bg, None);
+        self.full(r, "抗锯齿", out, true, &self.p.fxaa, &t.ldr_bg, None);
+        if s.nui > 0 {
+            let mut ps = r.pass("界面", Onto { color: Some(out), depth: None, clear: false, read: false });
             ps.set_pipeline(&self.p.ui);
             ps.set_bind_group(0, &self.bg_ui, &[]);
             ps.set_bind_group(1, &self.atlas_bg, &[]);
             ps.set_vertex_buffer(0, self.uib.slice(..));
-            ps.draw(0..4, 0..nui as u32);
+            ps.draw(0..4, 0..s.nui as u32);
         }
-        self.queue.submit([enc.finish()]);
+    }
+    /// 铺满整个画布的一步
+    #[allow(clippy::too_many_arguments)]
+    fn full(&self, r: &mut Rec, name: &'static str, onto: &wgpu::TextureView, clear: bool, p: &wgpu::RenderPipeline, from: &wgpu::BindGroup, depth: Option<&wgpu::BindGroup>) {
+        let mut ps = r.pass(name, Onto { color: Some(onto), depth: None, clear, read: false });
+        ps.set_pipeline(p);
+        ps.set_bind_group(0, &self.bg_post, &[]);
+        ps.set_bind_group(1, from, &[]);
+        if let Some(d) = depth {
+            ps.set_bind_group(2, d, &[]);
+        }
+        ps.draw(0..3, 0..1);
     }
 }

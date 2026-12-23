@@ -3,7 +3,7 @@
 //!
 //! 这里是对外的类型和一帧的主线，每一步在各自的文件里：
 //! `setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`mesh` 网格，
-//! `passes` 各个画面通道，`ui` 界面和文字，`shot` 截图。
+//! `passes` 各个画面通道，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -16,10 +16,13 @@ use crate::view::vista::{Seen, Vista};
 use crate::world::field::{B, CELL, N, NB};
 use crate::content::geom::{Hull, Shape};
 use crate::base::math::*;
+use crate::base::meter::{time, Meter};
 use crate::content::matter::Phase;
 use crate::world::sim::Sim;
+mod clock;
 mod land;
 mod mesh;
+mod panel;
 mod parts;
 mod passes;
 mod setup;
@@ -27,8 +30,10 @@ mod shot;
 mod sky;
 mod ui;
 
+use clock::Clock;
 use land::Land;
 use mesh::{grid, meshes};
+pub use panel::Panel;
 use parts::Parts;
 use passes::Scene;
 use setup::{tex, Pipes, Target};
@@ -138,6 +143,12 @@ pub struct Renderer {
     pub scale: f32,
     /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
     pub tier: Option<u8>,
+    clock: Option<Clock>,
+    /// 显卡每一段的耗时。显卡不支持计时就一直是空的
+    pub gpu: Meter,
+    /// 每几帧量一次显卡，0 不量
+    pub every: u32,
+    turn: u32,
 }
 
 impl Renderer {
@@ -147,19 +158,26 @@ impl Renderer {
         self.tier.unwrap_or(if self.scale >= 0.85 { 2 } else if self.scale >= 0.6 { 1 } else { 0 })
     }
 
+    /// 显卡支不支持计时
+    pub fn timed(&self) -> bool {
+        self.clock.is_some()
+    }
     pub fn draw(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], out: &wgpu::TextureView, ow: u32, oh: u32) {
         let (w, h) = (((ow as f32 * self.scale) as u32).max(64), ((oh as f32 * self.scale) as u32).max(64));
         if self.target.as_ref().is_none_or(|t| t.w != w || t.h != h) {
             self.make_target(w, h);
         }
+        if let Some(c) = &mut self.clock {
+            c.collect().iter().for_each(|l| self.gpu.frame(l));
+        }
         let (f, mut g) = frame(sim, view, lights, self.tier(), w, h);
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);
         self.queue.write_buffer(&self.globals_ui, 0, bytemuck::bytes_of(&g));
-        self.upload_land(sim);
-        let (woods, groves) = self.vista.prepare(&self.queue, sim, f.eye, &|p, r| f.sees(p, r));
+        time("·传地表", || self.upload_land(sim));
+        let (woods, groves) = time("·挑远景", || self.vista.prepare(&self.queue, sim, f.eye, &|p, r| f.sees(p, r)));
         let land = self.pick_land(sim, &f);
-        let parts = self.pick_parts(sim, &f);
+        let parts = time("·挑部件", || self.pick_parts(sim, &f));
         let nfx = fx.len().min(MAX_FX);
         if nfx > 0 {
             self.queue.write_buffer(&self.fx, 0, bytemuck::cast_slice(&fx[..nfx]));
@@ -181,7 +199,9 @@ impl Renderer {
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
         }
-        self.record(&Scene { f: &f, land, parts, woods, groves, nfx, nui }, out);
+        self.turn += 1;
+        let timed = self.every > 0 && self.turn % self.every == 0;
+        time("·录制", || self.record(&Scene { f: &f, land, parts, woods, groves, nfx, nui }, out, timed));
     }
 }
 fn vec3_of(c: [f32; 3]) -> Vec3 {
