@@ -251,13 +251,14 @@ fn dent(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f, hx: f32, hy: f32) -> vec3f {
   return normalize(abs(det) * n - sign(det) * (hx * a + hy * b));
 }
 struct Skin { s: Surf, h: f32 };
-fn surface(o: VO) -> Skin {
+// foot：一个像素盖住多宽的表面（米）。比它还细的纹理画出来只会闪，要收掉
+fn surface(o: VO, foot: f32) -> Skin {
   var s: Surf; var h = 0.0;
   let look = o.look; let wet = o.st.x; let ch = o.st.y; let seed = o.st.z;
   var c = pow(mix(vec3f(dot(o.ct.xyz, vec3f(0.3, 0.55, 0.15))), o.ct.xyz, 1.02), vec3f(1.75)) * (0.88 + 0.24 * seed);
   let q0 = o.l - seed * 17.0;            // 以物体中心为原点
-  let far = distance(o.p, G.cam.xyz);
-  let near = smoothstep(26.0, 8.0, far); // 细纹理走远就收掉，免得闪
+  let near = smoothstep(0.022, 0.005, foot);
+  let mid = smoothstep(0.060, 0.012, foot);
   // 每件东西取噪声里不同的一块，朝向也不同，纹路就不重复
   let l = q0 + fract(seed * vec3f(7.13, 13.71, 29.17)) * 41.0;
   let ln = abs(o.ln);
@@ -287,14 +288,14 @@ fn surface(o: VO) -> Skin {
       let line = smoothstep(0.62, 0.82, noise(vec3f(g.x * 0.8, g.y * 17.0 + warp * 4.0, g.z * 17.0 + warp * 4.0)));
       let side = (0.86 + 0.26 * grain) * (1.0 - 0.30 * line) * (0.86 + 0.28 * h31(vec3f(id, seed * 91.0, 3.0)));
       c *= mix(side, 0.92 + 0.10 * ring, smoothstep(0.6, 0.8, nl.x)) * vec3f(1.0, 0.98, 0.98); c = mix(vec3f(dot(c, vec3f(0.35, 0.5, 0.15))), c, 0.86);
-      let gap = smoothstep(0.004, 0.014, seam); c *= mix(0.30, 1.0, gap);
-      h = (grain * 0.0016 - line * 0.0022) * near - (1.0 - gap) * 0.006;
+      let gap = mix(0.90, smoothstep(0.004, 0.014, seam), near); c *= mix(0.30, 1.0, gap);
+      h = (grain * 0.0016 - line * 0.0022 - (1.0 - gap) * 0.006) * near;
       if (cyl && o.sz.y > o.sz.x * 4.5 && o.sz.x > 0.07 && nl.x < 0.7) {
         // 细长的圆木是树干：一道道竖着裂开的树皮
         let an = atan2(q0.z, q0.x) * o.sz.x;
         let v = noise(vec3f(an * 13.0 + (noise(l * 2.2) - 0.5) * 2.2, q0.y * 2.1 + seed * 31.0, seed * 17.0)) * 0.7 + 0.3 * noise(l * vec3f(21.0, 6.0, 21.0));
         let rib = smoothstep(0.32, 0.58, v);
-        c = c * mix(0.40, 0.66, rib) * vec3f(0.86, 0.92, 0.98); h = rib * 0.014;
+        c = c * mix(0.40, 0.66, rib) * vec3f(0.86, 0.92, 0.98); h = rib * 0.014 * mid;
       }
       c *= 1.0 + 0.30 * smoothstep(0.035, 0.0, edge) * (0.4 + noise(l * 9.0));
       s.rough = 0.70;
@@ -316,11 +317,11 @@ fn surface(o: VO) -> Skin {
         if (cyl) { let cnt = max(round(o.sz.x * 6.283 / 0.72), 3.0); u = atan2(q0.z, q0.x) / 6.283 * cnt; span = 1.0; }
         let t = u / span + fract(row * 0.5) + 0.2 * h31(vec3f(row, 5.0, seed * 31.0)); let col = floor(t);
         let d = min(min(fract(y), 1.0 - fract(y)) * hh, min(fract(t), 1.0 - fract(t)) * 0.72);
-        course = smoothstep(0.006, 0.030, d + (b - 0.5) * 0.012);
+        course = mix(0.88, smoothstep(0.006, 0.030, d + (b - 0.5) * 0.012), mid);
         c *= 0.80 + 0.40 * h31(vec3f(row, col, seed * 57.0));
         c *= mix(0.48, 1.0, course);
       }
-      h = (a * 0.030 + b * 0.007 + f * 0.0016 * near) - crack * 0.008 - (1.0 - course) * 0.012;
+      h = (a * 0.030 + b * 0.007 + f * 0.0016 * near - crack * 0.008 - (1.0 - course) * 0.012) * mid;
       c *= 1.0 + 0.38 * smoothstep(0.045, 0.0, edge) * (0.3 + b);
       let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y);
       c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * smoothstep(0.16, 0.34, max(o.sz.x, o.sz.z)));
@@ -335,14 +336,14 @@ fn surface(o: VO) -> Skin {
       s.metal = 0.92; s.rough = mix(0.26 + 0.34 * b, 0.20, wear); h = (b * 0.004 + t * 0.0004) * near;
     }
     case 4u: { s.rough = 0.06; }
-    case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03; }
+    case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03 * mid; }
     case 6u: { let w = step(0.5, fract(l.x * 60.0)); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near; }
     case 7u: { // 砖
       let rows = max(round(o.sz.y / 0.045), 1.0); let y = (q0.y + o.sz.y) / (2.0 * o.sz.y) * rows; let row = floor(y);
       let t = select(q0.x, q0.z, ln.x > ln.z) / 0.24 + fract(row * 0.5); let col = floor(t); var j = 1.0;
       if (o.sz.y > 0.07 && ln.y < 0.6) { j = smoothstep(0.003, 0.010, min(min(fract(y), 1.0 - fract(y)) * 0.09, min(fract(t), 1.0 - fract(t)) * 0.24)); }
       let f = fbm(l * 6.0);
-      c = mix(vec3f(0.26, 0.24, 0.21), c * (0.62 + 0.45 * f) * (0.8 + 0.4 * h31(vec3f(row, col, seed * 19.0))), j); h = f * 0.004 + j * 0.006; s.rough = 0.93;
+      c = mix(vec3f(0.26, 0.24, 0.21), c * (0.62 + 0.45 * f) * (0.8 + 0.4 * h31(vec3f(row, col, seed * 19.0))), j); h = (f * 0.004 + j * 0.006) * near; s.rough = 0.93;
     }
     case 8u: { let g = h31(floor(l * 130.0)); c *= 0.7 + 0.5 * g; h = g * 0.002 * near; s.rough = 0.9; }
     case 9u: { let g = fbm(l * 2.5); c = mix(c * 0.75, vec3f(0.95, 0.98, 1.0), smoothstep(0.5, 0.75, g)); s.rough = 0.16; s.trans = 0.6; h = g * 0.02; }
@@ -365,7 +366,12 @@ fn surface(o: VO) -> Skin {
   return Skin(s, h);
 }
 @fragment fn fs_part(o: VO) -> @location(0) vec4f {
-  let k = surface(o); let dx = dpdx(o.p); let dy = dpdy(o.p); let hx = dpdx(k.h); let hy = dpdy(k.h);
+  let dx = dpdx(o.p); let dy = dpdy(o.p); let foot = max(length(dx), length(dy));
+  let ax = dpdx(o.n); let ay = dpdy(o.n);
+  var k = surface(o, foot);
+  // 不到一个像素宽的倒角，法线在像素里转了大半圈，亮成一粒白点；转得越急就当得越粗糙
+  k.s.rough = min(sqrt(k.s.rough * k.s.rough + min(0.6 * (dot(ax, ax) + dot(ay, ay)), 0.9)), 1.0);
+  let hx = dpdx(k.h); let hy = dpdy(k.h);
   var n = normalize(o.n);
   if (G.mood.w > 1.5 && distance(o.p, G.cam.xyz) < 45.0) { n = dent(o.p, n, dx, dy, hx, hy); }
   return vec4f(fog(light(o.p, n, k.s), o.p), 1.0);
