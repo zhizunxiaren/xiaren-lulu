@@ -1,5 +1,5 @@
 //! 存档：世界部分交给引擎，这里接着写玩家、人物和剧情，并负责校验和落盘。
-use std::rc::Rc;
+use std::sync::Arc;
 
 use engine::base::math::*;
 use engine::content::lang::Program;
@@ -132,7 +132,7 @@ fn digest(names: &[String], d: &[u8]) -> u64 {
     let names = names.iter().flat_map(|m| m.bytes().chain([0]));
     names.chain(d.iter().copied()).fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
-pub fn unpack(pg: Rc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Story, Player), String> {
+pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Story, Player), String> {
     let n = d.len().saturating_sub(8);
     let end = d.split_off(n);
     if end != digest(&table(&d), &d).to_le_bytes() {

@@ -44,6 +44,10 @@ pub(super) struct Pipes {
 }
 impl Renderer {
     pub fn new(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>) -> Result<Renderer, String> {
+        Renderer::open(surface, inst, out, None)
+    }
+    /// store 是放显卡程序存盘的文件夹。出了画面以后要调用 `keep`，才会存下来
+    pub fn open(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>, store: Option<&std::path::Path>) -> Result<Renderer, String> {
         let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: surface,
@@ -64,8 +68,8 @@ impl Renderer {
                 ..Default::default()
             }))
         };
-        // 计时只是锦上添花，开不了就不要
-        let (dev, queue) = open(Clock::wants(&ad)).or_else(|_| open(wgpu::Features::empty()))
+        // 计时和存盘只是锦上添花，开不了就不要
+        let (dev, queue) = open(Clock::wants(&ad) | Cache::wants(&ad)).or_else(|_| open(wgpu::Features::empty()))
         .map_err(|e| format!("显卡初始化失败：{e}"))?;
         let buf = |n: usize, u: wgpu::BufferUsages| {
             dev.create_buffer(&wgpu::BufferDescriptor {
@@ -176,7 +180,9 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(s.to_string().into()),
             })
         };
-        let (scene, post) = (module(include_str!("../scene.wgsl")), module(include_str!("../post.wgsl")));
+        let code = [include_str!("../scene.wgsl"), include_str!("../post.wgsl")];
+        let cache = store.and_then(|d| Cache::open(&dev, &info, &code, d));
+        let (scene, post) = (module(code[0]), module(code[1]));
         let pl = |l: &[Option<&wgpu::BindGroupLayout>]| {
             dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -280,7 +286,7 @@ impl Renderer {
                     targets: targets.as_ref().unwrap(),
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: cache.as_ref().map(|c| &c.live),
             })
         };
         let rg8 = wgpu::TextureFormat::Rg8Unorm;
@@ -376,6 +382,8 @@ impl Renderer {
             scale: 1.0,
             tier: None,
             clock: Clock::new(&dev, &queue),
+            kept: cache.as_ref().is_some_and(|c| c.hit()),
+            cache,
             gpu: Meter::default(),
             every: 8,
             turn: 0,
@@ -390,6 +398,15 @@ impl Renderer {
             queue,
         };
         Ok(r)
+    }
+    /// 画面出来以后调用：在后台把编好的显卡程序存盘。没有可存的就是 None
+    pub fn keep(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        let c = self.cache.take()?;
+        let job = move || {
+            crate::base::os::later();
+            c.keep();
+        };
+        std::thread::Builder::new().name("keep".into()).spawn(job).ok()
     }
     fn bind_tex(&self, a: &wgpu::TextureView, b: &wgpu::TextureView) -> wgpu::BindGroup {
         self.dev.create_bind_group(&wgpu::BindGroupDescriptor {

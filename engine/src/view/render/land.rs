@@ -1,5 +1,8 @@
 //! 活动窗口的地表：把变过的格子传给显卡，挑出要画的区块。
+use rayon::prelude::*;
+
 use super::*;
+use crate::world::field::Field;
 
 /// 一个区块多少格
 const CELLS: usize = B * B;
@@ -57,20 +60,19 @@ impl Renderer {
         if moved {
             // 留下的区块，高度范围和没传完的记号跟着挪
             let was = std::mem::take(&mut self.blocks);
-            let late = std::mem::replace(&mut self.late, vec![true; NB * NB]);
-            self.blocks = (0..NB * NB)
+            let late = std::mem::take(&mut self.late);
+            let (late_now, blocks): (Vec<bool>, Vec<_>) = (0..NB * NB)
+                .into_par_iter()
                 .map(|b| {
                     let (x, z) = ((b % NB) as i32 + old.0, (b / NB) as i32 + old.1);
                     let had = |v: i32| (0..NB as i32).contains(&v);
                     // 原来在边上的区块少看了一格，也重算
                     let inner = |v: i32| (1..NB as i32 - 1).contains(&v);
                     let k = (z * NB as i32 + x) as usize;
-                    if !all && had(x) && had(z) {
-                        self.late[b] = late[k];
-                    }
-                    if !all && inner(x) && inner(z) { was[k] } else { span_of(b) }
+                    (all || !had(x) || !had(z) || late[k], if !all && inner(x) && inner(z) { was[k] } else { span_of(b) })
                 })
-                .collect();
+                .unzip();
+            (self.late, self.blocks) = (late_now, blocks);
         }
         // 离上次画隔了好几步（读档、截图），一次传完
         let jump = all || sim.ticks.saturating_sub(self.ticks) > 12;
@@ -91,12 +93,7 @@ impl Renderer {
         // 换了世界或走得太远，留不下多少，整片一次写完最快
         let whole = all || moved && (0..NB * NB).filter(|b| fresh(*b)).count() > NB * NB / 2;
         if whole {
-            self.late.fill(true);
-        }
-        let jump = jump || whole;
-        let mut bulk = (vec![], vec![], vec![]);
-        if whole {
-            bulk = (vec![Vec4::ZERO; N * N * 2], vec![Vec4::ZERO; N * N], vec![0u32; N * N]);
+            return self.upload_all(f, &cell, &slot);
         }
         let (mut line, mut zone) = ([Vec4::ZERO; CELLS * 3], [0u32; CELLS]);
         let mut left = self.late.iter().filter(|l| **l).count().div_ceil(6).max(8);
@@ -129,12 +126,6 @@ impl Renderer {
                     self.blocks[b] = span_of(b);
                 }
             }
-            if whole {
-                bulk.0[to * CELLS * 2..][..CELLS * 2].copy_from_slice(&line[..CELLS * 2]);
-                bulk.1[to * CELLS..][..CELLS].copy_from_slice(&line[CELLS * 2..]);
-                bulk.2[to * CELLS..][..CELLS].copy_from_slice(&zone);
-                continue;
-            }
             let at = (to * CELLS) as u64;
             if a {
                 self.queue.write_buffer(&self.field, at * 32, bytemuck::cast_slice(&line[..CELLS * 2]));
@@ -146,11 +137,26 @@ impl Renderer {
                 self.queue.write_buffer(&self.zone, at * 4, bytemuck::cast_slice(&zone));
             }
         }
-        if whole {
-            self.queue.write_buffer(&self.field, 0, bytemuck::cast_slice(&bulk.0));
-            self.queue.write_buffer(&self.liquid, 0, bytemuck::cast_slice(&bulk.1));
-            self.queue.write_buffer(&self.zone, 0, bytemuck::cast_slice(&bulk.2));
-        }
+    }
+    /// 整片地表一次传完：各区块互不相干，几个核一起算
+    fn upload_all(&mut self, f: &Field, cell: &(dyn Fn(usize) -> ([Vec4; 2], Vec4) + Sync), slot: &dyn Fn(usize) -> usize) {
+        self.late.fill(false);
+        let mut from = vec![0; NB * NB];
+        (0..NB * NB).for_each(|b| from[slot(b)] = b);
+        let (mut land, mut pool, mut zone) = (vec![Vec4::ZERO; N * N * 2], vec![Vec4::ZERO; N * N], vec![0u32; N * N]);
+        let out = land.par_chunks_mut(CELLS * 2).zip(pool.par_chunks_mut(CELLS)).zip(zone.par_chunks_mut(CELLS));
+        out.zip(self.sent.par_chunks_mut(CELLS * 3)).zip(&from).for_each(|((((land, pool), zone), sent), b)| {
+            for k in 0..CELLS {
+                let i = (b / NB * B + k / B) * N + b % NB * B + k % B;
+                let (q, l) = cell(i);
+                (land[k * 2], land[k * 2 + 1], pool[k], zone[k]) = (q[0], q[1], l, f.zone[i]);
+            }
+            sent[..CELLS * 2].copy_from_slice(land);
+            sent[CELLS * 2..].copy_from_slice(pool);
+        });
+        self.queue.write_buffer(&self.field, 0, bytemuck::cast_slice(&land));
+        self.queue.write_buffer(&self.liquid, 0, bytemuck::cast_slice(&pool));
+        self.queue.write_buffer(&self.zone, 0, bytemuck::cast_slice(&zone));
     }
     pub(super) fn pick_land(&self, sim: &Sim, f: &Frame) -> Land {
         let mut o = Land::default();

@@ -17,7 +17,14 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 /// 各档画质的内部分辨率，名字在 settings.rs
 const QUALITY: [f32; 4] = [1.0, 1.0, 0.75, 0.5];
 
+/// 编好的显卡程序放在这里，删掉也没关系。别放进存档的文件夹
+const STORE: &str = "cache";
+
 struct App {
+    /// 开机时各步花的毫秒数；出了画面就收走
+    boot: Option<Vec<(&'static str, f32)>>,
+    /// 上一步什么时候做完的
+    mark: Instant,
     win: Option<Arc<Window>>,
     surface: Option<wgpu::Surface<'static>>,
     cfg: Option<wgpu::SurfaceConfiguration>,
@@ -54,6 +61,13 @@ fn canvas(s: &wgpu::Surface, r: &Renderer, cfg: &wgpu::SurfaceConfiguration) -> 
     }
 }
 impl App {
+    /// 记下从上一步到现在花了多久
+    fn step(&mut self, name: &'static str) {
+        if let Some(b) = &mut self.boot {
+            b.push((name, self.mark.elapsed().as_secs_f32() * 1000.0));
+            self.mark = Instant::now();
+        }
+    }
     fn grab(&mut self, on: bool) {
         let Some(w) = &self.win else { return };
         if on {
@@ -68,7 +82,9 @@ impl App {
         self.lmb = false;
     }
     fn frame(&mut self, el: &ActiveEventLoop) {
-        let raw = self.last.elapsed().as_secs_f32();
+        // 第一帧之前的等待算启动，不算一帧
+        let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
+        self.step("窗口准备好");
         let dt = self.pace.step(raw);
         self.last = Instant::now();
         self.age += dt;
@@ -131,6 +147,21 @@ impl App {
         win.pre_present_notify();
         time("送显", || r.queue.present(tex));
         let (at, scale) = (view.eye, r.scale);
+        self.panel.sprint();
+        if self.boot.is_some() {
+            let mut b = self.boot.take().unwrap_or_default();
+            b.push(("第一帧", self.mark.elapsed().as_secs_f32() * 1000.0));
+            let all: f32 = b.iter().map(|x| x.1).sum();
+            let list = b.iter().map(|x| format!("{} {:.0}", x.0, x.1)).collect::<Vec<_>>().join("  ");
+            self.panel.started(&format!("启动到出画面 {all:.0} 毫秒：{list}　显卡程序{}", if r.kept { "用上次存的" } else { "重新生成" }));
+            self.next = canvas(s, r, cfg);
+            self.last = Instant::now();
+            return;
+        }
+        // 出画面几秒以后再存显卡程序，不和开头抢
+        if self.age > 4.0 {
+            r.keep();
+        }
         // 等屏幕放在一帧的最后：等完马上读按键、算、画，屏幕上看到的就是刚按下的
         self.next = canvas(s, r, cfg);
         self.panel.frame(r, raw, &|| {
@@ -154,6 +185,7 @@ impl ApplicationHandler for App {
             .with_title("灰湾岛")
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
+        self.step("建窗口");
         // 优先 Vulkan，不行再用 DirectX 12
         let mut why = String::new();
         let found = [wgpu::Backends::VULKAN, wgpu::Backends::DX12, wgpu::Backends::GL].into_iter().find_map(|b| {
@@ -161,7 +193,7 @@ impl ApplicationHandler for App {
             let r = inst
                 .create_surface(win.clone())
                 .map_err(|e| e.to_string())
-                .and_then(|s| Renderer::new(Some(&s), &inst, None).map(|r| (s, r)));
+                .and_then(|s| Renderer::open(Some(&s), &inst, None, Some(STORE.as_ref())).map(|r| (s, r)));
             r.map_err(|e| why += &format!("{b:?}：{e}\n")).ok()
         });
         let Some((s, r)) = found else { panic!("显卡无法运行这个程序，请先更新显卡驱动。\n{why}") };
@@ -178,6 +210,7 @@ impl ApplicationHandler for App {
         };
         self.panel.say(&format!("{}，{}", r.adapter, if r.timed() { "支持计时" } else { "不支持计时" }));
         s.configure(&r.dev, &cfg);
+        self.step("显卡");
         self.surface = Some(s);
         self.cfg = Some(cfg);
         self.r = Some(r);
@@ -315,6 +348,7 @@ fn report(msg: &str) {
 }
 
 fn main() {
+    let mark = Instant::now();
     // 双击启动时工作目录不一定是程序所在目录
     if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
         if d.join("content").is_dir() {
@@ -329,6 +363,8 @@ fn main() {
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
     let mut app = App {
+        boot: Some(vec![]),
+        mark,
         win: None,
         surface: None,
         cfg: None,
@@ -350,6 +386,7 @@ fn main() {
         age: 0.0,
         panel: Panel::new("lulu-speed.log", concat!("灰湾岛 ", env!("CARGO_PKG_VERSION"), " 耗时记录")),
     };
+    app.step("读内容和建岛");
     app.game.load_settings("save/settings.txt");
     el.run_app(&mut app).expect("窗口异常退出");
 }

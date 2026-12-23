@@ -2,7 +2,7 @@
 //! 其中只有形状、材料和组合方式；质量、连接、行为都由模拟核心推导。
 //! 坐标沿用 OpenSCAD 习惯（z 向上），在 `emit` 处统一换成引擎坐标（y 向上）。
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::base::math::*;
 use crate::content::matter::*;
@@ -402,8 +402,8 @@ impl Parser<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
     Num(f64),
-    Str(Rc<str>),
-    List(Rc<Vec<Val>>),
+    Str(Arc<str>),
+    List(Arc<Vec<Val>>),
 }
 impl Val {
     pub fn num(&self) -> Option<f64> {
@@ -591,7 +591,7 @@ pub struct Program {
     pub defs: Vec<Def>,
     pub lands: Vec<Land>,
     pub lib: Matter,
-    pub assets: HashMap<String, Rc<Asset>>,
+    pub assets: HashMap<String, Arc<Asset>>,
     pub order: Vec<String>,
     funcs: HashMap<String, (Vec<(String, Option<Expr>)>, Expr)>,
     /// (场景名, 文件, 内容)
@@ -624,7 +624,7 @@ impl Eval<'_> {
         Ok(match e {
             Expr::Num(n) => Val::Num(*n),
             Expr::Str(s) => Val::Str(s.as_str().into()),
-            Expr::List(l) => Val::List(Rc::new(l.iter().map(|x| self.ev(x, env)).collect::<Res<_>>()?)),
+            Expr::List(l) => Val::List(Arc::new(l.iter().map(|x| self.ev(x, env)).collect::<Res<_>>()?)),
             Expr::Range(a, s, z) => {
                 let get = |v: Val| v.num().unwrap_or(0.0);
                 let (a, z) = (get(self.ev(a, env)?), get(self.ev(z, env)?));
@@ -636,7 +636,7 @@ impl Eval<'_> {
                     return self.err(0, "循环范围无效或太大");
                 }
                 let n = ((z - a) / s + 1e-6).floor() as i64;
-                Val::List(Rc::new((0..=n).map(|i| Val::Num(a + s * i as f64)).collect()))
+                Val::List(Arc::new((0..=n).map(|i| Val::Num(a + s * i as f64)).collect()))
             }
             Expr::Var(n, line) => {
                 if let Some(v) = env.get(n).or_else(|| self.pg.globals.get(n)) {
@@ -654,7 +654,7 @@ impl Eval<'_> {
             Expr::Un(op, a) => match (self.ev(a, env)?, *op) {
                 (Val::Num(n), "-") => Val::Num(-n),
                 (Val::List(l), "-") => {
-                    Val::List(Rc::new(l.iter().map(|v| Val::Num(-v.num().unwrap_or(0.0))).collect()))
+                    Val::List(Arc::new(l.iter().map(|v| Val::Num(-v.num().unwrap_or(0.0))).collect()))
                 }
                 (v, _) => b(!truthy(&v)),
             },
@@ -682,7 +682,7 @@ impl Eval<'_> {
                         "<=" => b(p <= q),
                         _ => b(p >= q),
                     },
-                    ("+" | "-", Val::List(p), Val::List(q)) => Val::List(Rc::new(
+                    ("+" | "-", Val::List(p), Val::List(q)) => Val::List(Arc::new(
                         p.iter()
                             .zip(q.iter())
                             .map(|(a, b)| {
@@ -692,7 +692,7 @@ impl Eval<'_> {
                             .collect(),
                     )),
                     ("*", Val::List(l), Val::Num(k)) | ("*", Val::Num(k), Val::List(l)) => {
-                        Val::List(Rc::new(l.iter().map(|v| Val::Num(v.num().unwrap_or(0.0) * k)).collect()))
+                        Val::List(Arc::new(l.iter().map(|v| Val::Num(v.num().unwrap_or(0.0) * k)).collect()))
                     }
                     _ => return self.err(0, format!("`{op}` 不能用在这两个值上")),
                 }
@@ -1271,7 +1271,7 @@ impl Program {
                                     pg.order.push(name.clone());
                                 }
                                 let a = Asset { name: name.clone(), title, params, body, file: file.clone() };
-                                if pg.assets.insert(name.clone(), Rc::new(a)).is_some() {
+                                if pg.assets.insert(name.clone(), Arc::new(a)).is_some() {
                                     return p.err(format!("资产 `{name}` 重复定义"));
                                 }
                             }

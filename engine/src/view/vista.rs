@@ -2,6 +2,7 @@
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
+use rayon::prelude::*;
 use wgpu::BufferUsages as U;
 
 use crate::base::math::*;
@@ -54,6 +55,39 @@ pub(super) struct Grove {
     pub r: f32,
 }
 pub(super) type Seen = Vec<Grove>;
+
+/// 一块树林里要画的东西：按形状排好，每种形状到哪为止，最低最高在哪
+struct Lot {
+    inst: Vec<Inst>,
+    ends: [u32; 3],
+    lo: f32,
+    hi: f32,
+}
+type Key = (i32, i32, bool, u32);
+fn grow(sim: &Sim, key: Key) -> Lot {
+    let mut g: Vec<Ghost> = vec![];
+    for k in 0..16 {
+        sim.ghosts((key.0 * 4 + k % 4, key.1 * 4 + k / 4), key.2, &mut g);
+    }
+    g.truncate(CAP);
+    g.sort_by_key(|g| g.kind);
+    let ends = [0, 1, 2].map(|k| g.iter().filter(|g| g.kind <= k).count() as u32);
+    let (lo, hi) = g.iter().fold((f32::MAX, f32::MIN), |q, g| (q.0.min(g.pos.y), q.1.max(g.pos.y)));
+    let inst: Vec<Inst> = g
+        .iter()
+        .map(|g| {
+            let seed = (g.pos.x * 0.37 + g.pos.z * 0.71).rem_euclid(1.0);
+            Inst {
+                pt: [g.pos.x, g.pos.y, g.pos.z, [2.0, g.taper, 3.0][g.kind as usize]],
+                q: g.rot.to_array(),
+                sl: [g.size.x, g.size.y, g.size.z, g.look as f32],
+                ct: [g.color[0], g.color[1], g.color[2], 18.0],
+                st: [0.0, g.char, seed, 0.0],
+            }
+        })
+        .collect();
+    Lot { inst, ends, lo, hi }
+}
 
 impl Vista {
     pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue) -> Vista {
@@ -131,21 +165,28 @@ impl Vista {
         let mut order: Vec<(i32, i32)> =
             (0..SIDE * SIDE).map(|k| (c.0 + k % SIDE - SIDE / 2, c.1 + k / SIDE - SIDE / 2)).collect();
         order.sort_by_key(|b| (b.0 - c.0).pow(2) + (b.1 - c.1).pow(2));
-        let mut budget = if fresh { usize::MAX } else { 5 };
+        let mut budget = 5;
         let (mut out, mut near) = (vec![], vec![]);
-        for b in order {
-            let slot = (b.1.rem_euclid(SIDE) * SIDE + b.0.rem_euclid(SIDE)) as usize;
-            let mid = vec2(b.0 as f32 + 0.5, b.1 as f32 + 0.5) * BLOCK;
-            let far = mid.distance(vec2(eye.x, eye.z)) > 170.0;
+        let slot_of = |b: (i32, i32)| (b.1.rem_euclid(SIDE) * SIDE + b.0.rem_euclid(SIDE)) as usize;
+        let mid_of = |b: (i32, i32)| vec2(b.0 as f32 + 0.5, b.1 as f32 + 0.5) * BLOCK;
+        let key_of = |b: (i32, i32)| {
+            let far = mid_of(b).distance(vec2(eye.x, eye.z)) > 170.0;
             let rev = (0..16).map(|k| sim.stream.rev.get(&(b.0 * 4 + k % 4, b.1 * 4 + k / 4)).copied().unwrap_or(0)).sum();
-            let key = (b.0, b.1, far, rev);
+            (b.0, b.1, far, rev)
+        };
+        // 刚换世界时全都要重排，几个核一起
+        let ready: Vec<_> = if fresh { order.par_iter().map(|b| grow(sim, key_of(*b))).collect() } else { vec![] };
+        ready.into_iter().zip(&order).for_each(|(g, b)| self.fill(queue, slot_of(*b), key_of(*b), g));
+        for b in order {
+            let (slot, mid, key) = (slot_of(b), mid_of(b), key_of(b));
+            let rev = key.3;
             let old = self.woods[slot].key;
             if old != Some(key) {
                 // 真假交接的那一帧必须立刻换，其余的慢慢来
                 let swap = old.is_some_and(|o| (o.0, o.1) == (b.0, b.1) && o.3 != rev);
                 if swap || budget > 0 {
                     budget -= (!swap) as usize;
-                    self.fill(queue, sim, slot, key);
+                    self.fill(queue, slot, key, grow(sim, key));
                 } else if old.is_some_and(|o| (o.0, o.1) != (b.0, b.1)) {
                     continue;
                 }
@@ -180,33 +221,13 @@ impl Vista {
         }
         top
     }
-    fn fill(&mut self, queue: &wgpu::Queue, sim: &Sim, slot: usize, key: (i32, i32, bool, u32)) {
-        let mut g: Vec<Ghost> = vec![];
-        for k in 0..16 {
-            sim.ghosts((key.0 * 4 + k % 4, key.1 * 4 + k / 4), key.2, &mut g);
-        }
-        g.truncate(CAP);
-        g.sort_by_key(|g| g.kind);
+    fn fill(&mut self, queue: &wgpu::Queue, slot: usize, key: Key, g: Lot) {
         let a = (slot * CAP) as u32;
-        let ends = [0, 1, 2].map(|k| a + g.iter().filter(|g| g.kind <= k).count() as u32);
-        let (lo, hi) = g.iter().fold((f32::MAX, f32::MIN), |q, g| (q.0.min(g.pos.y), q.1.max(g.pos.y)));
-        let inst: Vec<Inst> = g
-            .iter()
-            .map(|g| {
-                let seed = (g.pos.x * 0.37 + g.pos.z * 0.71).rem_euclid(1.0);
-                Inst {
-                    pt: [g.pos.x, g.pos.y, g.pos.z, [2.0, g.taper, 3.0][g.kind as usize]],
-                    q: g.rot.to_array(),
-                    sl: [g.size.x, g.size.y, g.size.z, g.look as f32],
-                    ct: [g.color[0], g.color[1], g.color[2], 18.0],
-                    st: [0.0, g.char, seed, 0.0],
-                }
-            })
-            .collect();
-        if !inst.is_empty() {
-            queue.write_buffer(&self.grove, a as u64 * 80, bytemuck::cast_slice(&inst));
+        let ends = g.ends.map(|e| a + e);
+        if !g.inst.is_empty() {
+            queue.write_buffer(&self.grove, a as u64 * 80, bytemuck::cast_slice(&g.inst));
         }
-        self.woods[slot] = Wood { key: Some(key), ranges: [a..ends[0], ends[0]..ends[1], ends[1]..ends[2]], lo, hi };
+        self.woods[slot] = Wood { key: Some(key), ranges: [a..ends[0], ends[0]..ends[1], ends[1]..ends[2]], lo: g.lo, hi: g.hi };
     }
     /// 离开时变过的地方，远景也跟着变
     fn repaint(&mut self, queue: &wgpu::Queue, sim: &Sim) {

@@ -5,7 +5,6 @@ mod forces;
 mod fracture;
 
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use rapier3d::prelude::*;
@@ -162,7 +161,7 @@ pub struct Sim {
     pub land: String,
     /// 四周是海；没有地形定义的场地是一块平地
     pub sea: bool,
-    pub pg: Rc<Program>,
+    pub pg: Arc<Program>,
     pub phys: PhysicsWorld,
     pub parts: Vec<Part>,
     pub ents: Vec<Ent>,
@@ -225,11 +224,11 @@ fn spare_a_core() {
     });
 }
 impl Sim {
-    pub fn empty(pg: Rc<Program>) -> Sim {
+    pub fn empty(pg: Arc<Program>) -> Sim {
         Sim::on(pg, "")
     }
     /// 只有地形、没有物体的世界
-    pub fn on(pg: Rc<Program>, land: &str) -> Sim {
+    pub fn on(pg: Arc<Program>, land: &str) -> Sim {
         spare_a_core();
         let shape = pg.lands.iter().find(|l| l.name == land);
         let sea = shape.is_some();
@@ -291,13 +290,13 @@ impl Sim {
         }
         s
     }
-    pub fn world(pg: Rc<Program>, name: &str) -> Sim {
+    pub fn world(pg: Arc<Program>, name: &str) -> Sim {
         let mut s = Sim::vacant(pg, name);
         s.arrive(s.focus);
         s
     }
     /// 物体都排好了，但一件还没放出来；接着用 arrive 指定从哪里开始
-    pub fn vacant(pg: Rc<Program>, name: &str) -> Sim {
+    pub fn vacant(pg: Arc<Program>, name: &str) -> Sim {
         let mut s = Sim::on(pg, name);
         s.furnish(name);
         s.stream_reset();
@@ -791,3 +790,9 @@ impl Joint {
 fn a_alive(p: &[Part], j: &Joint) -> bool {
     p[j.a].alive && p[j.b].alive
 }
+// 世界可以在后台建好再交给画面，编译器在这里检查它能不能跨线程
+const _: () = {
+    const fn movable<T: Send>() {}
+    movable::<Sim>();
+    movable::<Arc<Program>>();
+};

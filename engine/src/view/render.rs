@@ -19,6 +19,7 @@ use crate::base::math::*;
 use crate::base::meter::{time, Meter};
 use crate::content::matter::Phase;
 use crate::world::sim::Sim;
+mod cache;
 mod clock;
 mod land;
 mod mesh;
@@ -30,6 +31,7 @@ mod shot;
 mod sky;
 mod ui;
 
+use cache::Cache;
 use clock::Clock;
 use land::Land;
 use mesh::{cells, meshes, share};
@@ -160,6 +162,9 @@ pub struct Renderer {
     /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
     pub tier: Option<u8>,
     clock: Option<Clock>,
+    cache: Option<Cache>,
+    /// 显卡程序用的是上次存盘的
+    pub kept: bool,
     /// 显卡每一段的耗时。显卡不支持计时就一直是空的
     pub gpu: Meter,
     /// 每几帧量一次显卡，0 不量

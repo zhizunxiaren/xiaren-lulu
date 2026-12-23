@@ -1,8 +1,11 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
-use super::{Game, Input, Mode, TOOLS};
+use super::{Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
 use crate::story::Stage;
+
+/// 后台建世界时按钮上的字
+const LOADING: &str = "正在载入…";
 
 impl Game {
     pub fn ui(&mut self, u: &mut Ui, input: &Input) {
@@ -225,14 +228,27 @@ impl Game {
         list.push(("lab", "物性实验场".into()));
         list.push(("set", "设置".into()));
         list.push(("quit", "退出".into()));
-        let names: Vec<String> = list.iter().map(|l| l.1.clone()).collect();
+        // 正在载入的那一项换个字，别的照样能点
+        let going = match self.going() {
+            Some(Goal::New) => "new",
+            Some(Goal::Lab) => "lab",
+            Some(Goal::Resume) => "go",
+            _ => "",
+        };
+        let names: Vec<String> = list.iter().map(|l| if l.0 == going { LOADING.into() } else { l.1.clone() }).collect();
         if let Some(i) = self.buttons(u, input, x, h * 0.17 + 156.0, &names) {
             match list[i].0 {
-                "go" => self.resume(),
-                "new" if self.has_save() && self.new_ask <= 0.0 => self.new_ask = 4.0,
-                "new" => self.start_new(),
-                "lab" => self.start_lab(),
-                "set" => self.page.open = true,
+                "go" => self.begin(Goal::Resume),
+                "new" if going != "new" && self.has_save() && self.new_ask <= 0.0 => {
+                    self.stay();
+                    self.new_ask = 4.0;
+                }
+                "new" => self.begin(Goal::New),
+                "lab" => self.begin(Goal::Lab),
+                "set" => {
+                    self.stay();
+                    self.page.open = true;
+                }
                 _ => self.quit = true,
             }
         }
@@ -249,12 +265,24 @@ impl Game {
         u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.45]);
         let x = w / 2.0 - 150.0;
         u.label(x, h * 0.24, 40.0, [0.99, 0.95, 0.86, 1.0], "暂停");
-        let names = ["继续", "设置", "操作说明", "回主菜单", "退出游戏"].map(String::from);
+        let back = if self.going() == Some(Goal::Title) { LOADING } else { "回主菜单" };
+        let names = ["继续", "设置", "操作说明", back, "退出游戏"].map(String::from);
         let island = self.mode == Mode::Island;
         match self.buttons(u, input, x, h * 0.24 + 76.0, &names) {
-            Some(0) => self.paused = false,
-            Some(1) => self.page.open = true,
-            Some(2) => (self.paused, self.help) = (false, true),
+            Some(0) => {
+                self.stay();
+                self.paused = false;
+            }
+            Some(1) => {
+                self.stay();
+                self.page.open = true;
+            }
+            Some(2) => {
+                self.stay();
+                (self.paused, self.help) = (false, true);
+            }
+            // 从实验场回去要重新建岛，放到后台
+            Some(3) if self.sim.land != "island" => self.begin(Goal::Title),
             Some(3) => self.to_title(),
             Some(4) => {
                 self.save_now();
