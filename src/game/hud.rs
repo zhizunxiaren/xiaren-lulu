@@ -65,6 +65,9 @@ impl Game {
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
         }
+        if let (Some(s), true) = (self.rope_tip(), self.rope.holding()) {
+            tip = s;
+        }
         self.shadow_text(u, y0 - 28.0, 16.0, ink, &tip);
         // 体力：用掉一些才显示
         if self.me.breath < 0.995 {
@@ -92,10 +95,9 @@ impl Game {
         }
         // 身上怎么样了
         self.plight(u, y0 - 74.0);
-        // 绳子
         let rope = if self.menu || self.paused { None } else { self.rope_tip() };
-        if let Some(s) = &rope {
-            self.shadow_text(u, h * 0.66, 17.0, gold, s);
+        if let (Some(s), false) = (&rope, self.rope.holding()) {
+            self.shadow_text(u, h * 0.62, 17.0, gold, s);
         }
         // 眼前物体
         if !self.menu && self.me.held.is_none() {
@@ -106,7 +108,7 @@ impl Game {
                 };
                 // 够得着又搬得动的东西，说明怎么拿
                 let hand = |p: usize| self.me.tool == 0 && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
-                if let (Some(_), Some(n), None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing()) {
+                if let (Some(_), Some(n), None, None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing(), &rope) {
                     self.shadow_text(u, h * 0.62, 17.0, ink, &format!("左键　拿起{}", n.split('　').next().unwrap_or(n)));
                 }
                 let mut lines = vec![];
