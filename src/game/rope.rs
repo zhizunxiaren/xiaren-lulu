@@ -1,5 +1,5 @@
 //! 绑绳子：先在一处按 G 系上一头，走到另一处再按 G 系上另一头；对着系好的绳子按 G 解开。
-//! 一头在手里时按住左键就是拽着走，搬不动的东西也能拖。
+//! 一头在手里时按住左键就是拽着走，隔着火和水也能把东西拖过来。
 //! 绳子怎么绷、怎么荡、怎么烧断都由世界决定，这里只管手上的操作。
 use engine::base::math::*;
 use engine::view::render::Extra;
@@ -240,6 +240,7 @@ impl Game {
     }
     /// 世界每走一步，拽着的绳头跟着手走；另一头沉，人就走不快
     pub(super) fn tug(&mut self) {
+        self.me.leash = None;
         let hand = self.rope_hand();
         let Some(len) = self.rope.pulling() else { return };
         if !self.rope.tug(&mut self.sim, hand) {
@@ -248,15 +249,7 @@ impl Game {
         if self.rope.dragged(&self.sim) > 1.0 {
             self.sim.event("haul");
         }
-        let Some(from) = self.rope.end(&self.sim) else { return };
-        let out = hand - from;
-        let over = out.length() - len;
-        if over > 0.0 {
-            // 绷紧以后往外走的速度越来越小
-            let u = vec3(out.x, 0.0, out.z).normalize_or_zero();
-            let v = self.me.vel.dot(u).max(0.0);
-            self.me.vel -= u * v * (over / (len * 0.25)).min(1.0);
-        }
+        self.me.leash = self.rope.end(&self.sim).map(|p| (p, len));
     }
     /// 锤子砸在绳子或布上：砸断、撕开。比部件离得近才算
     pub(super) fn sever(&mut self, far: f32) -> bool {

@@ -117,7 +117,7 @@ asset bridge "吊桥" (l = 6.6) {
   for (x = [-l/2, l/2]) for (y = [-0.8, 0.7]) translate([x - 0.1, y, -0.7]) wood() anchor() cube([0.2, 0.12, 2.0]);
   for (i = [0:10]) translate([-l/2 + 0.12 + i * (l - 0.2)/11, -0.78, 0.12]) wood() cube([l/11 - 0.05, 1.6, 0.06]);
   rope() for (y = [-0.74, 0.76]) {
-    cord(from = [-l/2, y, 0.20], to = [l/2, y, 0.20], r = 0.028, len = l * 1.02, hold = 1);
+    cord(from = [-l/2, y, 0.20], to = [l/2, y, 0.20], r = 0.028, len = l * 1.01, hold = 1);
     cord(from = [-l/2, y, 1.15], to = [l/2, y, 1.15], r = 0.022, len = l * 1.02);
   }
 }

@@ -470,9 +470,10 @@ impl Sim {
                     at.y = up;
                 }
                 if let Some(i) = self.grip(at, Some(&parts)) {
-                    // 一样东西沿着绳子只系一处
-                    if !end && w == 1 && s.pins.last().is_some_and(|q: &Pin| q.part == Some(i)) {
-                        continue;
+                    // 一样东西沿着绳子系头尾两处，宽桥板才不会翻
+                    let same = s.pins.iter().rev().take_while(|q: &&Pin| q.part == Some(i)).count();
+                    if !end && w == 1 && same > 1 {
+                        s.pins.pop();
                     }
                     s.pts[k] = at;
                     s.pins.push(Pin { k, part: Some(i), at: self.pose(i).inverse_transform_point(at), hand: None });

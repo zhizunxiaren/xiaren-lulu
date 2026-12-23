@@ -115,3 +115,106 @@ fn in_the_game() {
     step(&mut g, Input { rmb_down: true, ..Default::default() });
     assert!(!g.rope.holding() && !g.me.dig);
 }
+fn frame(g: &mut Game, i: &Input, s: f32) {
+    (0..(s * 60.0) as usize).for_each(|_| g.update(i, 1.0 / 60.0));
+}
+/// 站到 at 旁边，看着 at
+fn face(g: &mut Game, from: Vec3, at: Vec3) {
+    g.me.pos = from.with_y(g.sim.ground(from.x, from.z) + 0.95);
+    g.me.vel = Vec3::ZERO;
+    for _ in 0..40 {
+        // 镜头在肩膀后面，照准星的位置反复修正
+        let d = at - g.cam.origin(&g.me);
+        g.me.yaw = (-d.x).atan2(-d.z);
+        g.me.pitch = (d.y / d.length()).asin();
+        g.update(&Input::default(), 1.0 / 60.0);
+    }
+}
+fn press() -> Input {
+    Input { tie: true, ..Default::default() }
+}
+fn find(g: &Game, name: &str) -> Vec<usize> {
+    (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == name).collect()
+}
+/// 实验场的吊桥：板子是平的，人能从这头走到那头
+#[test]
+fn walk_over_the_bridge() {
+    let mut g = Game::lab(false);
+    frame(&mut g, &Input::default(), 4.0);
+    let v = find(&g, "bridge");
+    let planks: Vec<usize> = v.into_iter().filter(|i| !g.sim.parts[*i].anchor).collect();
+    let tilt = planks.iter().map(|i| (g.sim.pose(*i).rotation * Vec3::Y).y).fold(1.0, f32::min);
+    let (a, b) = (g.sim.pos(planks[0]), g.sim.pos(*planks.last().unwrap()));
+    println!("{} 块板，最斜的朝上 {tilt:.2}，{a:?} 到 {b:?}", planks.len());
+    assert!(planks.len() == 11 && tilt > 0.85, "桥板翻了");
+    let d = (b - a).with_y(0.0).normalize();
+    g.me.pos = a + Vec3::Y * 1.1;
+    g.me.vel = Vec3::ZERO;
+    g.me.yaw = (-d.x).atan2(-d.z);
+    let mut low = f32::MAX;
+    for _ in 0..60 * 6 {
+        g.update(&Input { fwd: 1.0, ..Default::default() }, 1.0 / 60.0);
+        let l = (g.me.pos - a).dot(d);
+        if l > 0.5 && l < (b - a).dot(d) {
+            low = low.min(g.me.pos.y - 0.87);
+        }
+        if l > (b - a).dot(d) {
+            break;
+        }
+    }
+    println!("走过去最低 {low:.2}，水面 {:?}，停在 {:?}", g.sim.field.level(a.x + d.x * 3.0, a.z + d.z * 3.0), g.me.pos);
+    assert!((g.me.pos - a).dot(d) > (b - a).dot(d) && low > a.y - 0.9, "从桥上掉下去了");
+}
+/// 从头到尾按键：把木箱拴在吊架上，再用锤子砸断
+#[test]
+fn tie_a_crate_then_cut_it() {
+    let mut g = Game::lab(false);
+    frame(&mut g, &Input::default(), 2.0);
+    let beam = find(&g, "gallows").into_iter().find(|i| !g.sim.parts[*i].anchor).unwrap();
+    let hung = find(&g, "crate").into_iter().min_by(|a, b| g.sim.pos(*a).distance(g.sim.pos(beam)).total_cmp(&g.sim.pos(*b).distance(g.sim.pos(beam)))).unwrap();
+    let c = g.sim.pos(hung);
+    face(&mut g, c + vec3(0.0, 0.0, 1.8), c);
+    g.update(&press(), 1.0 / 60.0);
+    assert!(g.rope.holding(), "对着木箱按 G 没反应");
+    let b = g.sim.pos(beam);
+    face(&mut g, b + vec3(0.0, 0.0, 2.2), b);
+    g.update(&press(), 1.0 / 60.0);
+    let v = g.sim.strands();
+    assert!(!g.rope.holding() && g.sim.happened.contains("tie"), "没系到横梁上：准星 {:?}", g.target());
+    let s = v.last().unwrap();
+    let mid = s.pts[s.pts.len() / 2];
+    let n = v.len();
+    g.me.tool = 1;
+    face(&mut g, mid + vec3(1.0, 0.0, 1.0), mid);
+    println!("绳子中间 {mid:?} 准星 {:?} 绳子 {:?}", g.target(), g.sim.strand_at(g.cam.origin(&g.me), g.me.dir(), 5.0));
+    g.update(&Input { lmb_down: true, lmb: true, ..Default::default() }, 1.0 / 60.0);
+    frame(&mut g, &Input::default(), 1.0);
+    assert!(g.sim.happened.contains("cut_rope"), "锤子没砸断，绳子还有 {} 根（原来 {n}）", g.sim.strands().len());
+}
+/// 木箱系上绳子，拽着走它就跟来；松手以后不留下临时的绳子
+#[test]
+fn drag_a_crate() {
+    let mut g = Game::lab(false);
+    frame(&mut g, &Input::default(), 2.0);
+    let ball = *find(&g, "crate").last().unwrap();
+    let c = g.sim.pos(ball);
+    let n = g.sim.strands().len();
+    println!("木箱 {:.0} 公斤", g.sim.body_mass(ball));
+    face(&mut g, c + vec3(-1.2, 0.0, 1.2), c);
+    g.update(&press(), 1.0 / 60.0);
+    assert!(g.rope.holding());
+    let away = g.me.pos - c;
+    g.me.yaw = (-away.x).atan2(-away.z);
+    g.update(&Input { lmb: true, lmb_down: true, ..Default::default() }, 1.0 / 60.0);
+    assert!(g.rope.pulling().is_some() && g.sim.strands().len() == n + 1);
+    for k in 0..60 * 8 {
+        g.update(&Input { lmb: true, fwd: 1.0, ..Default::default() }, 1.0 / 60.0);
+        if k % 60 == 0 {
+            println!("{} 秒 它走了 {:.2} 人走了 {:.2} 拽着 {:?}", k / 60, g.sim.pos(ball).distance(c), g.me.pos.distance(c + away), g.rope.pulling());
+        }
+    }
+    let far = g.sim.pos(ball).distance(c);
+    frame(&mut g, &Input::default(), 0.1);
+    assert!(far > 1.0 && g.sim.happened.contains("haul"), "只拖动了 {far:.2} 米");
+    assert!(g.sim.strands().len() == n && g.sim.pos(ball).is_finite());
+}

@@ -80,6 +80,8 @@ pub struct Player {
     /// 放电的冷却
     pub zap: f32,
     pub(crate) held: Option<Held>,
+    /// 手里攥着绳子：另一头在哪，绳子多长。绷紧以后往外走不动
+    pub(crate) leash: Option<(Vec3, f32)>,
     pub hero: Hero,
     /// 这一帧画出来的身体
     pub body: Vec<Extra>,
@@ -114,6 +116,7 @@ impl Player {
             dig: false,
             zap: 0.0,
             held: None,
+            leash: None,
             hero: Hero::new(),
             body: vec![],
         }
@@ -231,6 +234,13 @@ impl Player {
         // 这一帧实际走过的路按速度变化的过程算，不按最后的速度算，所以每秒多少帧走出来都一样
         let mut slip = slid + want * sp * rest + (slow - want * sp) * (k / rate) - go * dt;
         slip.y = 0.0;
+        if let Some((from, len)) = self.leash {
+            let out = self.pos - from;
+            let u = vec3(out.x, 0.0, out.z).normalize_or_zero();
+            let tight = ((out.length() - len) / (len * 0.12)).clamp(0.0, 1.0);
+            self.vel -= u * self.vel.dot(u).max(0.0) * tight;
+            slip -= u * slip.dot(u).max(0.0) * tight;
+        }
         if swim {
             let up = if i.jump { 2.0 } else { (deep - 1.15) * 2.5 };
             self.vel.y += (up - self.vel.y) * (1.0 - (-dt * 5.0).exp());
