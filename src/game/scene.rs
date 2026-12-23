@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use engine::base::math::*;
+use engine::base::pace::Glide;
 use engine::view::audio::{Ambient, Crunch, Knock, Puff, Src, Stuff};
 use engine::view::render::{Extra, FxInst, Light, Renderer, Ui, View};
 use engine::world::sim::DT;
@@ -19,6 +20,8 @@ pub(super) struct Scene {
     folk: Vec<Hero>,
     /// 村民和羊的身体
     crowd: Vec<Extra>,
+    /// 村民和动物在两步之间走到哪了；动物的编号加上人数
+    glide: HashMap<usize, Glide>,
     /// 每一小块地面上方遮挡物的高度，雨滴到这里为止
     roofs: HashMap<(i32, i32), f32>,
     pub lights: Vec<Light>,
@@ -63,6 +66,7 @@ impl Game {
             self.acc -= DT;
             self.step_world();
         }
+        self.between(dt);
         self.sim.log.clear();
         self.bodies(dt);
         let v = self.view();
@@ -78,6 +82,9 @@ impl Game {
         let ship = self.ship();
         let f = &self.sim.field;
         self.scene.crowd.clear();
+        let (tick, blend, folk) = (self.sim.ticks, self.sim.blend, self.people.npcs.len());
+        let glide = &mut self.scene.glide;
+        let mut seen = |k: usize, p: Vec3, yaw: f32| glide.entry(k).or_insert(Glide::new(p, yaw)).see(tick, blend, p, yaw);
         if let Some((p, yaw)) = ship {
             self.scene.crowd.extend(hero::ship(p, yaw, self.time));
         }
@@ -86,6 +93,7 @@ impl Game {
             if far > 190.0 || self.mode == Mode::Title {
                 continue;
             }
+            let (pos, yaw) = seen(folk + b.id, b.pos, b.yaw);
             let k = &self.wild.kinds[b.kind];
             let shape = hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
             let v = b.vel.length();
@@ -96,20 +104,21 @@ impl Game {
                 _ if v > 3.0 => 0.7,
                 _ => 1.0,
             };
-            let d = vec2(-b.yaw.sin(), -b.yaw.cos()) * 0.5;
-            let tilt = if far < 60.0 { f.ground(b.pos.x + d.x, b.pos.z + d.y) - f.ground(b.pos.x - d.x, b.pos.z - d.y) } else { 0.0 };
-            hero::beast(&shape, b.pos, b.yaw, b.phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
+            let d = vec2(-yaw.sin(), -yaw.cos()) * 0.5;
+            let tilt = if far < 60.0 { f.ground(pos.x + d.x, pos.z + d.y) - f.ground(pos.x - d.x, pos.z - d.y) } else { 0.0 };
+            hero::beast(&shape, pos, yaw, b.phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
         }
-        for (n, h) in self.people.npcs.iter().zip(&mut self.scene.folk) {
+        for (k, (n, h)) in self.people.npcs.iter().zip(&mut self.scene.folk).enumerate() {
             if n.pos.distance(eye) > 110.0 {
                 continue;
             }
-            let feet = n.pos - Vec3::Y * 0.87;
+            let (pos, yaw) = seen(k, n.pos, n.yaw);
+            let feet = pos - Vec3::Y * 0.87;
             let still = n.vel.length() < 0.08;
             let vel = if still { Vec3::ZERO } else { vec3(n.vel.x, 0.0, n.vel.z) };
             if n.beast {
                 h.pace(vel, dt);
-                self.scene.crowd.extend(h.sheep(feet, n.yaw, n.shy > 0.0));
+                self.scene.crowd.extend(h.sheep(feet, yaw, n.shy > 0.0));
                 continue;
             }
             let Some(d) = pg.def("npc", &n.name) else { continue };
@@ -122,7 +131,7 @@ impl Game {
                 vel,
                 grounded: true,
                 swim: n.mood == Mood::Swim,
-                look_yaw: if near { (-to.x).atan2(-to.z) } else { n.yaw },
+                look_yaw: if near { (-to.x).atan2(-to.z) } else { yaw },
                 pitch: 0.0,
                 tool: 0,
                 using: false,
@@ -137,7 +146,7 @@ impl Game {
             h.update(&act, dt);
             h.beats.clear();
             if still {
-                h.yaw = n.yaw;
+                h.yaw = yaw;
             }
             self.scene.crowd.extend(h.build(&act, |x, z| f.ground(x, z), false));
         }

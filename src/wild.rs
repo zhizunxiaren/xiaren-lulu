@@ -107,7 +107,7 @@ pub struct Beast {
     hunger: f32,
     /// 刚吃过亏，先躲一会儿
     wary: f32,
-    id: usize,
+    pub id: usize,
     col: Option<ColliderHandle>,
 }
 #[derive(Default)]

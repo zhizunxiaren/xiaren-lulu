@@ -6,6 +6,7 @@ use std::time::Instant;
 use lulu::game::{settings, Game, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::base::meter::time;
+use engine::base::pace::Pace;
 use engine::view::render::{instance, Panel, Renderer, Ui};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -21,6 +22,8 @@ struct App {
     surface: Option<wgpu::Surface<'static>>,
     cfg: Option<wgpu::SurfaceConfiguration>,
     r: Option<Renderer>,
+    /// 下一帧要画的画布。画完一帧就先等好，等的时候不占着按键
+    next: Option<wgpu::SurfaceTexture>,
     game: Game,
     input: Input,
     keys: std::collections::HashSet<KeyCode>,
@@ -29,6 +32,7 @@ struct App {
     focused: bool,
     mouse: engine::host::look::Mouse,
     last: Instant,
+    pace: Pace,
     /// 平均帧时间与模拟时间（毫秒）
     frame: f32,
     sim: f32,
@@ -36,6 +40,18 @@ struct App {
     auto: f32,
     age: f32,
     panel: Panel,
+}
+/// 等一张能画的画布。窗口刚变过就重新设置，这一帧先不画
+fn canvas(s: &wgpu::Surface, r: &Renderer, cfg: &wgpu::SurfaceConfiguration) -> Option<wgpu::SurfaceTexture> {
+    use wgpu::CurrentSurfaceTexture as C;
+    match time("等画布", || s.get_current_texture()) {
+        C::Success(t) | C::Suboptimal(t) => Some(t),
+        C::Outdated | C::Lost => {
+            s.configure(&r.dev, cfg);
+            None
+        }
+        _ => None,
+    }
 }
 impl App {
     fn grab(&mut self, on: bool) {
@@ -52,7 +68,8 @@ impl App {
         self.lmb = false;
     }
     fn frame(&mut self, el: &ActiveEventLoop) {
-        let dt = self.last.elapsed().as_secs_f32();
+        let raw = self.last.elapsed().as_secs_f32();
+        let dt = self.pace.step(raw);
         self.last = Instant::now();
         self.age += dt;
         let k = |c: KeyCode| self.keys.contains(&c);
@@ -72,8 +89,8 @@ impl App {
         let t = Instant::now();
         time("更新", || self.game.update(&i, dt));
         self.sim += (t.elapsed().as_secs_f32() * 1000.0 - self.sim) * 0.05;
-        if dt < 0.5 {
-            self.frame += (dt * 1000.0 - self.frame) * 0.05;
+        if raw < 0.5 {
+            self.frame += (raw * 1000.0 - self.frame) * 0.05;
         }
         let Some(r) = &mut self.r else { return };
         let quality = self.game.settings.quality;
@@ -101,15 +118,7 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        use wgpu::CurrentSurfaceTexture as C;
-        let tex = match time("等画布", || s.get_current_texture()) {
-            C::Success(t) | C::Suboptimal(t) => t,
-            C::Outdated | C::Lost => {
-                s.configure(&r.dev, cfg);
-                return;
-            }
-            _ => return,
-        };
+        let Some(tex) = self.next.take().or_else(|| canvas(s, r, cfg)) else { return };
         let v = tex.texture.create_view(&Default::default());
         r.ui.size = vec2(cfg.width as f32, cfg.height as f32);
         r.ui.scale = (cfg.height as f32 / 900.0).max(0.6);
@@ -122,7 +131,9 @@ impl App {
         win.pre_present_notify();
         time("送显", || r.queue.present(tex));
         let (at, scale) = (view.eye, r.scale);
-        self.panel.frame(r, dt, &|| {
+        // 等屏幕放在一帧的最后：等完马上读按键、算、画，屏幕上看到的就是刚按下的
+        self.next = canvas(s, r, cfg);
+        self.panel.frame(r, raw, &|| {
             format!("{}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
         });
         // 菜单出现时放开鼠标，关掉后收回
@@ -182,6 +193,8 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(s) => {
                 if let (Some(cfg), Some(sf), Some(r)) = (&mut self.cfg, &self.surface, &self.r) {
                     if s.width > 0 && s.height > 0 {
+                        // 换大小之前要先放开旧的画布
+                        self.next = None;
                         cfg.width = s.width.min(8192);
                         cfg.height = s.height.min(8192);
                         sf.configure(&r.dev, cfg);
@@ -312,6 +325,7 @@ fn main() {
         report(&i.to_string());
         std::process::exit(1);
     }));
+    engine::base::os::first();
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
     let mut app = App {
@@ -319,6 +333,7 @@ fn main() {
         surface: None,
         cfg: None,
         r: None,
+        next: None,
         game: Game::new(true),
         input: Input::default(),
         keys: Default::default(),
@@ -327,6 +342,7 @@ fn main() {
         focused: true,
         mouse: Default::default(),
         last: Instant::now(),
+        pace: Pace::default(),
         frame: 16.0,
         sim: 1.0,
         slow_for: 0.0,

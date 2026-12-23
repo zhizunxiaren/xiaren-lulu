@@ -31,7 +31,7 @@ impl Renderer {
             if !p.alive {
                 continue;
             }
-            let pose = sim.pose(i);
+            let pose = sim.seen(i);
             let r = p.size.length() * p.scale + 0.1;
             let (show, cast) = (f.shows(pose.translation, r), f.casts(pose.translation, r));
             let wide = f.broad(pose.translation, r);

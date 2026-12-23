@@ -168,3 +168,49 @@ pub fn write(path: &str, d: &[u8]) -> std::io::Result<()> {
     std::fs::write(&tmp, d)?;
     std::fs::rename(&tmp, path)
 }
+
+/// 在后台写存档的人。硬盘忙、杀毒软件要先查一遍的时候，画面不跟着停
+#[derive(Default)]
+pub struct Desk(Option<std::thread::JoinHandle<std::io::Result<()>>>);
+impl Desk {
+    /// 交出去就回来。上一份还没写完就先等它，两份不会写乱
+    pub fn send(&mut self, path: &str, d: Vec<u8>) -> std::io::Result<()> {
+        self.finish()?;
+        let path = path.to_string();
+        self.0 = Some(std::thread::Builder::new().name("save".into()).spawn(move || {
+            engine::base::os::later();
+            write(&path, &d)
+        })?);
+        Ok(())
+    }
+    /// 写完了没有；没写成时说明原因，只说一次
+    pub fn check(&mut self) -> std::io::Result<()> {
+        if self.0.as_ref().is_some_and(|h| h.is_finished()) { self.finish() } else { Ok(()) }
+    }
+    /// 等手上这份写完
+    pub fn finish(&mut self) -> std::io::Result<()> {
+        self.0.take().map_or(Ok(()), |h| h.join().unwrap_or_else(|_| Err(std::io::Error::other("写到一半出错"))))
+    }
+}
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn last_one_wins_and_errors_are_told() {
+        let dir = std::env::temp_dir().join(format!("lulu-desk-{}", std::process::id()));
+        let path = dir.join("a.sav").to_string_lossy().to_string();
+        let mut w = Desk::default();
+        (0..20u8).for_each(|k| w.send(&path, vec![k; 5000]).unwrap());
+        w.finish().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), vec![19; 5000]);
+        // 拿文件当文件夹用，一定写不成
+        w.send(&format!("{path}/b.sav"), vec![1]).unwrap();
+        assert!(w.finish().is_err() && w.finish().is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

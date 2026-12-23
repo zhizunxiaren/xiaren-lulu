@@ -120,6 +120,7 @@ impl Terrain {
         for k in 0..2 {
             let (w, rx) = (Arc::downgrade(&t), rx.clone());
             let job = move || {
+                crate::base::os::later();
                 if let (0, Some(t)) = (k, w.upgrade()) {
                     t.wide();
                 }

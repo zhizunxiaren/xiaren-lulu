@@ -274,7 +274,7 @@ impl Player {
     }
     /// 交给身体动画的姿态。pivot 是镜头平滑过的高度，target 是准星指着的点
     pub fn act(&self, sim: &Sim, pivot: f32, target: Vec3) -> Act {
-        let held = self.held.as_ref().map(|h| sim.pose(h.part).transform_point(h.local));
+        let held = self.held.as_ref().map(|h| sim.seen(h.part).transform_point(h.local));
         // 顶着墙时腿只小步挪，身体仍然转向要去的方向
         let v = vec2(self.vel.x, self.vel.z).length();
         let slip = if v > 0.7 && self.pace < v * 0.75 { (self.pace / v).max(0.7 / v) } else { 1.0 };
@@ -290,7 +290,7 @@ impl Player {
             swing: self.swing.min(1.0),
             held,
             grip: self.held.as_ref().map(|h| {
-                let (p, q) = (sim.pose(h.part), &sim.parts[h.part]);
+                let (p, q) = (sim.seen(h.part), &sim.parts[h.part]);
                 (p.translation, p.rotation, engine::content::geom::half_extents(&q.geo, q.size * q.scale))
             }),
             load: self.held.as_ref().map_or(0.0, |h| sim.body_mass(h.part)),
