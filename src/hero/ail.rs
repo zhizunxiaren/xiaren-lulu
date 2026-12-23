@@ -2,6 +2,7 @@
 //! 只改画出来的身体和声音，不改位置和速度。手上有活时让着手上的活：瞄准、抡锤、搬东西都照旧准。
 use super::{ease, mix, smooth, Beat, Body, Plight, PLASTIC, TAU};
 use engine::base::math::*;
+use engine::view::render::{Extra, LIVE};
 
 /// 看得见的变化从多大的数开始
 const LEAST: f32 = 0.08;
@@ -117,7 +118,7 @@ impl Ail {
             self.wait[3] = self.roll(0.07, 0.16);
             beats.push(Beat::Zap { hard: p.shock });
         }
-        if p.hot > 0.45 && p.choke < 0.2 && self.wait[4] < 0.0 {
+        if p.hot > 0.45 && p.choke < 0.2 && p.burn < 0.2 && self.wait[4] < 0.0 {
             self.wait[4] = mix(1.9, 1.25, p.hot);
             beats.push(Beat::Pant { hot: p.hot });
         }
@@ -210,7 +211,7 @@ impl Ail {
             // 霜只结薄薄一层，看得出原来的颜色
             e.t = 20.0 - 36.0 * frost;
             if live {
-                e.look |= engine::view::render::LIVE;
+                e.look |= LIVE;
             }
             if p.hot > 0.3 && e.color == skin {
                 // 脸和手热得发红
@@ -225,28 +226,51 @@ impl Ail {
                 b.put(1, *at - Vec3::Y * l, flat, vec3(0.011, l, 0.011), [0.74, 0.90, 0.98], PLASTIC, 0.15);
             }
         }
-        let burn = smooth(0.05, 1.0, p.burn);
-        if burn < 0.03 {
-            return;
+        flames(&mut b.out, spots, p.burn, self.time, vel);
+    }
+}
+/// 积木火苗：两层上头收尖的圆块，外面橙红，里面黄，跟着跑动往后飘
+fn flames(out: &mut Vec<Extra>, spots: &[(Vec3, Vec3, f32)], burn: f32, time: f32, vel: Vec3) {
+    let burn = smooth(0.05, 1.0, burn);
+    if burn < 0.03 {
+        return;
+    }
+    let drag = -vel * 0.045;
+    for (n, (at, side, size)) in spots.iter().enumerate() {
+        // 火小的时候只有几处着着
+        let k = (burn * 1.5 - n as f32 / spots.len() as f32 * 0.8).clamp(0.0, 1.0);
+        if k < 0.05 {
+            continue;
         }
-        let drag = -vel * 0.045;
-        for (n, (at, out, size)) in spots.iter().enumerate() {
-            // 火小的时候只有几处着着
-            let k = (burn * 1.5 - n as f32 / spots.len() as f32 * 0.8).clamp(0.0, 1.0);
-            if k < 0.05 {
-                continue;
-            }
-            let t = self.time * (9.0 + n as f32 * 0.7) + n as f32 * 2.4;
-            let lick = 0.80 + 0.22 * t.sin() + 0.12 * (t * 2.3).sin();
-            let up = (Vec3::Y + *out * 0.35 + drag + vec3((t * 0.7).sin(), 0.0, (t * 0.9).cos()) * 0.14).normalize_or(Vec3::Y);
-            let q = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(n as f32);
-            let s = size * k;
-            // 两层：外面橙红，里面黄，都是上头收尖的积木块
-            for (r, h, c, glow) in [(0.42, 1.0 * lick, [1.0, 0.27, 0.03], 0.16), (0.27, 0.62 * lick, [1.0, 0.70, 0.14], 0.30)] {
-                let half = s * h;
-                b.put(1, *at + up * (half - s * 0.12) + *out * (0.27 - r) * s * 0.6, q, vec3(s * r, half, s * r), c, PLASTIC, 0.16);
-                b.out.last_mut().unwrap().glow = glow;
-            }
+        let t = time * (9.0 + n as f32 * 0.7) + n as f32 * 2.4;
+        let lick = 0.80 + 0.22 * t.sin() + 0.12 * (t * 2.3).sin();
+        let up = (Vec3::Y + *side * 0.35 + drag + vec3((t * 0.7).sin(), 0.0, (t * 0.9).cos()) * 0.14).normalize_or(Vec3::Y);
+        let q = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(n as f32);
+        let s = size * k;
+        for (r, h, color, glow) in [(0.42, lick, [1.0, 0.27, 0.03], 0.16), (0.27, 0.62 * lick, [1.0, 0.70, 0.14], 0.30)] {
+            let half = s * h;
+            let pos = *at + up * (half - s * 0.12) + *side * (0.27 - r) * s * 0.6;
+            out.push(Extra { kind: 1, pos, rot: q, size: vec3(s * r, half, s * r), color, look: PLASTIC, glow, t: 20.0, wet: 0.0, char: 0.0, taper: 0.16 });
         }
     }
+}
+/// 羊和野生动物：从第 from 件起是它的身体，照状况改样子，火苗长在最大的几块上面。返回熏黑了几成
+pub fn coat(out: &mut Vec<Extra>, from: usize, p: &Plight, time: f32) -> f32 {
+    let (frost, soot) = (smooth(0.45, 1.0, p.cold) * (1.0 - p.burn), 0.40 * smooth(0.1, 0.9, p.burn));
+    for e in &mut out[from..] {
+        (e.wet, e.char, e.t) = (p.wet, soot, 20.0 - 36.0 * frost);
+        if p.shock > 0.2 {
+            e.look |= LIVE;
+        }
+    }
+    if p.burn > 0.05 {
+        let mut big: Vec<(f32, Vec3, Vec3)> = out[from..].iter().map(|e| (e.size.element_product(), e.pos, (e.rot * e.size).abs())).collect();
+        big.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let spots: Vec<_> = big.iter().take(4).enumerate().map(|(n, (_, at, half))| {
+            let s = [0.5, -0.5, 0.1, -0.2][n];
+            (*at + vec3(half.x * s, half.y * 0.85, half.z * s), Vec3::ZERO, 0.20)
+        }).collect();
+        flames(out, &spots, p.burn, time, Vec3::ZERO);
+    }
+    soot
 }

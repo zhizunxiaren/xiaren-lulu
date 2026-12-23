@@ -528,7 +528,7 @@ impl Game {
         self.draw_rope();
         time("·人偶", || self.bodies(dt));
         let eye = (!self.cam.third).then(|| self.me.eye());
-        scene::aura(&mut self.fx, &self.me.body, &self.me.hero, self.me.vel, dt, eye, &mut self.scene.torches);
+        scene::aura(&mut self.fx, &self.me.body, (self.me.hero.ail.now, self.me.hero.ail.soot, self.me.hero.mouth.0), self.me.vel, dt, eye, &mut self.scene.torches);
         let (eye, right) = (self.me.eye(), self.me.right());
         self.fx.consume(&mut self.sim, &self.audio, eye, right);
         let (l, loud) = time("·粒子", || self.fx.update(&self.sim, fdt, self.time, eye));

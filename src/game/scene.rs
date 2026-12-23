@@ -7,10 +7,11 @@ use engine::view::audio::{Ambient, Crunch, Knock, Puff, Src, Stuff};
 use engine::view::fx::Effects;
 use engine::view::render::{Extra, FxInst, Light, Renderer, Ui, View};
 use engine::world::sim::DT;
+use engine::world::soft::Strand;
 
 use super::cues::{ailment, Ear, Voicing};
 use super::{Game, Input, Mode};
-use crate::hero::{self, smooth, Act, Beat, Hero};
+use crate::hero::{self, smooth, Act, Beat, Hero, Plight};
 use crate::people::{Mood, People};
 use crate::wild;
 
@@ -32,6 +33,8 @@ pub(super) struct Scene {
     ears: Ears,
     /// 身上着着火的人：在哪、多大
     pub torches: Vec<(Vec3, f32)>,
+    /// 手里正牵着、还没系好的绳子
+    pub cord: Option<Strand>,
 }
 /// 朝几个方向听
 const WAYS: usize = 12;
@@ -61,9 +64,8 @@ impl Scene {
     }
 }
 /// 身上冒出来的东西：火舌、烟、火星、水滴、哈气、电弧。first 是第一人称时眼睛的位置，太近的不画
-pub(super) fn aura(fx: &mut Effects, body: &[Extra], h: &Hero, vel: Vec3, dt: f32, first: Option<Vec3>, torches: &mut Vec<(Vec3, f32)>) {
-    let p = h.ail.now;
-    if body.is_empty() || !h.ail.any() {
+pub(super) fn aura(fx: &mut Effects, body: &[Extra], (p, soot, mouth): (Plight, f32, Vec3), vel: Vec3, dt: f32, first: Option<Vec3>, torches: &mut Vec<(Vec3, f32)>) {
+    if body.is_empty() || p == Plight::default() && soot == 0.0 {
         return;
     }
     let few = if fx.tier == 0 { 0.4 } else { 1.0 };
@@ -76,7 +78,7 @@ pub(super) fn aura(fx: &mut Effects, body: &[Extra], h: &Hero, vel: Vec3, dt: f3
     let clear = |q: Vec3| first.is_none_or(|e| q.distance(e) > 0.6);
     if p.burn > 0.08 {
         let feet = body.iter().map(|e| e.pos.y).fold(f32::MAX, f32::min);
-        torches.push((vec3(h.mouth.0.x, feet + 1.1, h.mouth.0.z), p.burn));
+        torches.push((vec3(mouth.x, feet + 1.1, mouth.z), p.burn));
         for _ in 0..2 {
             if hit(fx, 11.0 * p.burn) {
                 let q = spot(fx);
@@ -96,7 +98,7 @@ pub(super) fn aura(fx: &mut Effects, body: &[Extra], h: &Hero, vel: Vec3, dt: f3
             let q = spot(fx);
             fx.ember(q);
         }
-    } else if h.ail.soot > 0.25 && p.wet < 0.5 && hit(fx, 2.0 * h.ail.soot) {
+    } else if soot > 0.25 && p.wet < 0.5 && hit(fx, 2.0 * soot) {
         // 刚灭的火还冒着青烟
         let q = spot(fx);
         if clear(q) {
@@ -112,8 +114,8 @@ pub(super) fn aura(fx: &mut Effects, body: &[Extra], h: &Hero, vel: Vec3, dt: f3
     // 热得冒汗：汗珠从头上甩下来
     if p.hot > 0.35 && hit(fx, 2.6 * p.hot) {
         let j = vec3(fx.roll(-0.14, 0.14), 0.12, fx.roll(-0.14, 0.14));
-        if clear(h.mouth.0) {
-            fx.drip(h.mouth.0 + j, vel * 0.8 + j * 3.0 + Vec3::Y * 0.6);
+        if clear(mouth) {
+            fx.drip(mouth + j, vel * 0.8 + j * 3.0 + Vec3::Y * 0.6);
         }
     }
     if p.shock > 0.2 {
@@ -194,7 +196,13 @@ impl Game {
             };
             let d = vec2(-yaw.sin(), -yaw.cos()) * 0.5;
             let tilt = if far < 60.0 { f.ground(pos.x + d.x, pos.z + d.y) - f.ground(pos.x - d.x, pos.z - d.y) } else { 0.0 };
+            let from = self.scene.crowd.len();
             hero::beast(&shape, pos, yaw, b.phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
+            let p = super::player::plight(&b.body);
+            if far < 40.0 && p != Plight::default() {
+                let soot = hero::ail::coat(&mut self.scene.crowd, from, &p, self.time);
+                aura(&mut self.fx, &self.scene.crowd[from..], (p, soot, pos + Vec3::Y * 0.4), vec3(b.vel.x, 0.0, b.vel.y), dt, None, &mut self.scene.torches);
+            }
         }
         for (k, (n, h)) in self.people.npcs.iter().zip(&mut self.scene.folk).enumerate() {
             if n.pos.distance(eye) > 110.0 {
@@ -206,7 +214,13 @@ impl Game {
             let vel = if still { Vec3::ZERO } else { vec3(n.vel.x, 0.0, n.vel.z) };
             if n.beast {
                 h.pace(vel, dt);
+                let from = self.scene.crowd.len();
                 self.scene.crowd.extend(h.sheep(feet, yaw, n.shy > 0.0));
+                let p = super::player::plight(&n.body);
+                if p != Plight::default() && n.pos.distance(eye) < 40.0 {
+                    let soot = hero::ail::coat(&mut self.scene.crowd, from, &p, self.time);
+                    aura(&mut self.fx, &self.scene.crowd[from..], (p, soot, pos), vel, dt, None, &mut self.scene.torches);
+                }
                 continue;
             }
             let Some(d) = pg.def("npc", &n.name) else { continue };
@@ -243,7 +257,7 @@ impl Game {
             if h.ail.any() && n.pos.distance(eye) < 30.0 {
                 let who = Voicing { ear: Ear::of(h.mouth.0, eye, right), pitch: 0.85 + 0.35 * (k as f32 * 0.618).fract() };
                 beats.into_iter().for_each(|b| ailment(&mut self.fx, &self.audio, b, h.mouth, who));
-                aura(&mut self.fx, &body, h, vel, dt, None, &mut self.scene.torches);
+                aura(&mut self.fx, &body, (h.ail.now, h.ail.soot, h.mouth.0), vel, dt, None, &mut self.scene.torches);
             }
             self.scene.crowd.extend(body);
         }
@@ -638,6 +652,8 @@ impl Game {
         r.extra = if self.cine().is_some() || self.cam.third && self.cam.boom > 0.75 || !self.cam.third { self.me.body.clone() } else { vec![] };
         r.extra.extend_from_slice(&self.scene.crowd);
         self.fx.tier = r.tier();
+        r.strands.retain(|s| s.id != usize::MAX);
+        r.strands.extend(self.scene.cord.clone());
         r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);
