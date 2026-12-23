@@ -5,6 +5,15 @@
 pub fn first() {
     rank(1);
 }
+/// 请系统别为了省电把这个程序放慢；只管这个程序自己，不改电脑的设置
+pub fn full_speed() {
+    #[cfg(windows)]
+    unsafe {
+        // PROCESS_POWER_THROTTLING_STATE：版本 1，要管的是“限速”这一项，值为不限
+        let state = [1u32, 1, 0];
+        SetProcessInformation(GetCurrentProcess(), 4, state.as_ptr(), 12);
+    }
+}
 /// 不急的活（算远处的地形、写文件）：让着画面
 pub fn later() {
     rank(-1);
@@ -17,6 +26,8 @@ extern "system" {
     fn QueryThreadCycleTime(t: isize, n: *mut u64) -> i32;
     fn GetCurrentProcessorNumber() -> u32;
     fn SetThreadAffinityMask(t: isize, m: usize) -> usize;
+    fn GetCurrentProcess() -> isize;
+    fn SetProcessInformation(p: isize, class: i32, info: *const u32, size: u32) -> i32;
 }
 #[cfg(windows)]
 fn rank(p: i32) {

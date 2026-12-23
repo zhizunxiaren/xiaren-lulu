@@ -359,6 +359,7 @@ fn main() {
         report(&i.to_string());
         std::process::exit(1);
     }));
+    engine::base::os::full_speed();
     engine::base::os::first();
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);

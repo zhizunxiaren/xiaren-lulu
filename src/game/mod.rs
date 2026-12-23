@@ -322,6 +322,10 @@ impl Game {
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
+    /// 屏幕上正显示着这句话
+    pub fn said(&self, s: &str) -> bool {
+        self.toasts.iter().any(|t| t.text.contains(s))
+    }
     pub fn say(&mut self, s: impl Into<String>) {
         let s = s.into();
         if let Some(t) = self.toasts.iter_mut().find(|t| t.text == s && t.age < 5.0) {

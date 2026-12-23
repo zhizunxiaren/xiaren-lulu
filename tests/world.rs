@@ -1,6 +1,6 @@
 //! 开放世界：远处的改变能留下，走动时没有长停顿，野生动物按世界的规则活动，新的身手管用。
 use engine::base::math::*;
-use lulu::game::{Game, Input, Mode};
+use lulu::game::{Game, Goal, Input, Mode};
 use engine::view::audio::Tune;
 use engine::view::render::{Text, Ui};
 use lulu::game::settings::{Ease, Settings};
@@ -444,4 +444,101 @@ fn music_follows_the_mood() {
     g.story.ending = Some(3.0);
     tick(&mut g, &idle, 0.1);
     assert_eq!(g.tune(), Tune::Ending);
+}
+/// 等后台建完
+fn land(g: &mut Game) -> usize {
+    for k in 0..4000 {
+        if g.going().is_none() {
+            return k;
+        }
+        // 时间停着，换进来以后还是刚建好的样子
+        g.update(&Input::default(), 0.0);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("一直没有载入完");
+}
+/// 这一局的全部内容：存档，加上存档里不写的每件东西的位置和温度
+fn all_of(g: &mut Game) -> (Vec<u8>, String) {
+    let mut p = lulu::save::Player { pos: g.me.pos, yaw: g.me.yaw, pitch: g.me.pitch, tool: g.me.tool };
+    let d = lulu::save::pack(&mut g.sim, &mut g.people, &mut g.wild, &mut g.story, &mut p);
+    let s = &g.sim;
+    let parts = (0..s.parts.len()).map(|i| format!("{:?} {:?} {} {} {}\n", s.pose(i), s.parts[i].mat, s.parts[i].mass, s.parts[i].t, s.parts[i].alive)).collect();
+    (d, parts)
+}
+/// 后台建的世界和当场建的逐项相同，接着玩也一直相同
+#[test]
+fn background_world_is_the_same() {
+    let (mut a, mut b) = (Game::new(false), Game::new(false));
+    let path = std::env::temp_dir().join(format!("lulu-later-{}.sav", std::process::id())).to_string_lossy().to_string();
+    (a.save_path, b.save_path) = (path.clone(), path.clone());
+    for goal in [Goal::New, Goal::Resume, Goal::Lab, Goal::Title] {
+        match goal {
+            Goal::New => a.start_new(),
+            Goal::Resume => a.resume(),
+            Goal::Lab => a.start_lab(),
+            Goal::Title => a.to_title_unsaved(),
+        }
+        if goal == Goal::Resume {
+            b.to_title_unsaved();
+        }
+        b.begin(goal);
+        assert!(b.going() == Some(goal) && land(&mut b) > 0);
+        assert!(a.mode == b.mode && a.me.pos == b.me.pos && a.sim.land == b.sim.land, "{goal:?}");
+        assert_eq!(a.sim.ticks, b.sim.ticks, "{goal:?}");
+        assert!(all_of(&mut a) == all_of(&mut b), "{goal:?}：刚建好就不一样");
+        // 主菜单会把视野挪到海上，从同一处接着走
+        b.sim.focus = a.sim.focus;
+        for g in [&mut a, &mut b] {
+            g.sim.run(3.0);
+        }
+        assert!(all_of(&mut a) == all_of(&mut b), "{goal:?}：走了 3 秒以后不一样");
+        if goal == Goal::New {
+            a.save_now();
+        }
+    }
+    let _ = std::fs::remove_file(path);
+}
+/// 等的时候改主意：以最后点的为准，旧的不会晚到；读档失败留在主菜单，文件原样
+#[test]
+fn changing_your_mind_while_loading() {
+    let mut g = Game::new(false);
+    g.save_path = std::env::temp_dir().join(format!("lulu-mind-{}.sav", std::process::id())).to_string_lossy().into();
+    // 重复点不会从头再来
+    g.begin(Goal::New);
+    g.begin(Goal::New);
+    // 改点别的
+    g.begin(Goal::Lab);
+    land(&mut g);
+    assert!(g.mode == Mode::Lab && g.sim.land == "lab");
+    let wait = |g: &mut Game| {
+        for _ in 0..400 {
+            g.update(&Input::default(), 1.0 / 144.0);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    wait(&mut g);
+    assert!(g.mode == Mode::Lab && g.sim.land == "lab", "旧的结果晚到了");
+    // 不去了
+    g.to_title_unsaved();
+    g.begin(Goal::New);
+    g.stay();
+    wait(&mut g);
+    assert!(g.mode == Mode::Title);
+    // 当场进另一个，也要盖过正在载入的
+    g.begin(Goal::Lab);
+    g.start_new();
+    wait(&mut g);
+    assert!(g.mode == Mode::Island);
+    g.to_title_unsaved();
+    for bad in [&b"broken"[..], b""] {
+        std::fs::write(&g.save_path, bad).unwrap();
+        g.begin(Goal::Resume);
+        land(&mut g);
+        assert!(g.mode == Mode::Title && std::fs::read(&g.save_path).unwrap() == bad);
+        assert!(g.said("存档读不出来"));
+    }
+    let _ = std::fs::remove_file(&g.save_path);
+    // 正在载入时关掉游戏
+    g.begin(Goal::New);
+    drop(g);
 }
