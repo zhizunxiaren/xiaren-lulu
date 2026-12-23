@@ -6,6 +6,7 @@ description = "Lulu 引擎：内容语言、物理化学世界、渲染、声音
 [dependencies]
 wgpu = "31"
 rapier3d = { version = "0.36", features = ["enhanced-determinism", "parallel"] }
+rayon = "1"
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.33", features = ["bytemuck"] }
 pollster = "1"

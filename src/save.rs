@@ -10,7 +10,9 @@ use crate::people::People;
 use crate::story::Story;
 use crate::wild::Wild;
 
-const MAGIC: u32 = 0x4c55_4c34;
+const MAGIC: u32 = 0x4c55_4c35;
+/// 0.4 和 0.5 的格式：没有记房子塌到了哪一步
+const UNFALLEN: u32 = 0x4c55_4c34;
 /// 第三阶段的格式：没有记下每个地方是什么时候离开的
 const UNTIMED: u32 = 0x4c55_4c33;
 /// 第二阶段只有一座岛时的格式，仍然能读
@@ -18,7 +20,7 @@ const OLD: u32 = 0x4c55_4c32;
 
 /// 是不是以前的版本留下的、现在仍能读的存档
 pub fn is_old(d: &[u8]) -> bool {
-    [OLD, UNTIMED].iter().any(|m| d.starts_with(&m.to_le_bytes()))
+    [OLD, UNTIMED, UNFALLEN].iter().any(|m| d.starts_with(&m.to_le_bytes()))
 }
 
 pub struct Player {
@@ -41,7 +43,8 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
     } else {
         // 存档之后材料表只能在后面添新的
         b.bad |= !map.same();
-        store::world(b, s, magic == MAGIC);
+        b.unfallen = magic != MAGIC;
+        store::world(b, s, magic != UNTIMED);
     }
     if !b.write && !b.bad {
         s.arrive(pl.pos);
@@ -139,7 +142,7 @@ pub fn unpack(pg: Rc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Sto
     let mut m = 0;
     b.u(&mut m);
     let magic = m;
-    if ![MAGIC, UNTIMED, OLD].contains(&magic) {
+    if ![MAGIC, UNFALLEN, UNTIMED, OLD].contains(&magic) {
         return Err("存档是旧版本或已损坏".into());
     }
     let mut s = Sim::vacant(pg, "island");

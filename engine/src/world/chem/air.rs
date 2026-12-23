@@ -49,7 +49,7 @@ impl Sim {
                 }
             }
             if self.field.fire[i] > 0.3 && flame == 0.0 {
-                flame = 45.0 * AREA * ct;
+                flame = GRASS_FIRE * AREA * ct;
             }
             if let Some(m) = molten {
                 let d = self.field.liq[m][i];
@@ -70,7 +70,7 @@ impl Sim {
                 for j in self.near(at - vec3(0.25, 0.3, 0.25), at + vec3(0.25, 0.9, 0.25)) {
                     let k = (self.parts[j].area * 1.5).min(1.0);
                     self.heat_part(j, flame * k);
-                    self.ignite_part(j);
+                    self.ignite_near(j, GRASS_FLAME);
                 }
             }
         }

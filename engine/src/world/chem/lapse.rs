@@ -3,6 +3,7 @@
 //! 用的速率和 chem.rs 里每步的计算相同。
 use super::*;
 use crate::content::geom::{self, Shape as Geo};
+use crate::world::stream::scorch::Flame;
 
 /// 部件烧到剩这么高的比例（长度）就没了，对应质量剩四分之一
 const STUB: f32 = 0.63;
@@ -36,21 +37,46 @@ struct Fate {
 impl Fate {
     /// 把吸的热算到这一刻
     fn soak_heat(&mut self, now: f64) {
-        self.got = (self.got + (self.gain - self.lose) * (now - self.seen).max(0.0) as f32).max(0.0);
+        let mut dt = (now - self.seen).max(0.0) as f32;
+        // 越热散得越快：到燃点以前按温度成比例散热，到了以后散得一样快
+        if self.need.is_finite() && self.got < self.need {
+            let first = self.reach_need().min(dt);
+            let (rate, goal) = self.warming();
+            self.got = goal + (self.got - goal) * (-rate * first).exp();
+            dt -= first;
+            if dt > 0.0 {
+                self.got = self.need;
+            }
+        }
+        self.got = (self.got + (self.gain - self.lose) * dt).max(0.0);
         self.most = self.most.max(self.got);
         self.seen = self.seen.max(now);
+    }
+    /// 每秒向稳定状态靠近多少，稳定时存着多少热
+    fn warming(&self) -> (f32, f32) {
+        let rate = self.lose.max(1e-6) / self.need;
+        (rate, self.gain / rate)
+    }
+    /// 照现在这样烤，还要几秒到燃点
+    fn reach_need(&self) -> f32 {
+        let (rate, goal) = self.warming();
+        if goal <= self.need {
+            return f32::INFINITY;
+        }
+        ((goal - self.got) / (goal - self.need)).ln().max(0.0) / rate
     }
     fn next(&self) -> f64 {
         if self.lit < NEVER || self.need.is_infinite() || self.gain <= self.lose || self.most >= self.need {
             return NEVER;
         }
-        self.seen + ((self.need - self.got) / (self.gain - self.lose)) as f64
+        self.seen + self.reach_need() as f64
     }
 }
 
 impl Sim {
     /// ids：部件和它收起来的时刻
-    pub(crate) fn lapse(&mut self, ids: Vec<(usize, f64)>) {
+    /// flames：这期间烧到它们跟前的草火
+    pub(crate) fn lapse(&mut self, ids: Vec<(usize, f64)>, flames: &[Flame]) {
         let now = self.time;
         let ids: Vec<_> = ids.into_iter().filter(|x| now - x.1 > 1.0).collect();
         if ids.is_empty() {
@@ -58,8 +84,9 @@ impl Sim {
         }
         let (fx, log) = (self.fx.len(), self.log.len());
         let mut all = self.fates(&ids);
-        if all.iter().any(|f| f.lit < NEVER) {
-            self.play(&mut all, now);
+        let lick = self.licks(&all, flames);
+        if !lick.is_empty() || all.iter().any(|f| f.lit < NEVER) {
+            self.play(&mut all, lick, now);
         }
         self.leave_ash(&all, now);
         for f in &all {
@@ -139,7 +166,8 @@ impl Sim {
         }
     }
     /// 火在这组部件之间怎么传：每次跳到下一个“着火”或“熄灭”的时刻
-    fn play(&self, all: &mut [Fate], now: f64) {
+    fn play(&self, all: &mut [Fate], lick: Vec<(f64, usize, f32)>, now: f64) {
+        let mut lick = lick.into_iter().peekable();
         for k in 0..all.len() {
             if all[k].lit < NEVER {
                 self.surround(all, k);
@@ -149,6 +177,12 @@ impl Sim {
         loop {
             let when = |f: &Fate| f.next().min(if f.spent { NEVER } else { f.out });
             let next = (0..all.len()).map(|k| (k, when(&all[k]))).min_by(|a, b| a.1.total_cmp(&b.1));
+            // 草火烧到跟前和烧完，也是这样的时刻
+            if let Some((t, k, kw)) = lick.next_if(|l| l.0 < now && next.is_none_or(|n| l.0 <= n.1)) {
+                all[k].soak_heat(t);
+                all[k].gain = (all[k].gain + kw).max(0.0);
+                continue;
+            }
             let Some((k, t)) = next.filter(|x| x.1 < now) else { break };
             if all[k].lit < NEVER {
                 // 熄了，不再给旁边热
@@ -173,6 +207,19 @@ impl Sim {
             }
         }
         all.iter_mut().filter(|f| f.gain > 0.0 || f.got > 0.0).for_each(|f| f.soak_heat(now));
+    }
+    /// 每一格草火什么时候开始、什么时候停止烤哪个部件，各多少 kW；按时间排好
+    fn licks(&self, all: &[Fate], flames: &[Flame]) -> Vec<(f64, usize, f32)> {
+        let mut out = vec![];
+        for (k, f) in all.iter().enumerate().filter(|(_, f)| f.need.is_finite() && f.lit == NEVER) {
+            let kw = GRASS_FIRE * AREA * SPEED * (self.parts[f.i].area * 1.5).min(1.0);
+            for g in flames.iter().filter(|g| g.end() > f.from && g.touches(f.span.0, f.span.1)) {
+                out.push((g.from.max(f.from), k, kw));
+                out.push((g.end(), k, -kw));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        out
     }
     /// 着火的部件够得着谁，份额和 spread 一样
     fn surround(&self, all: &mut [Fate], k: usize) {

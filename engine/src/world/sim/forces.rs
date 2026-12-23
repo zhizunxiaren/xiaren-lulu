@@ -224,7 +224,8 @@ impl Sim {
     pub(super) fn tear(&mut self) {
         let now = self.ticks;
         for (ids, from) in std::mem::take(&mut self.falling) {
-            let age = now - from;
+            // 读档以后步数从头数，起点可能在“零步以前”
+            let age = now.wrapping_sub(from);
             if age >= 24 && age % 8 == 0 {
                 for i in &ids {
                     for (j, _) in self.parts[*i].bonds.clone() {
@@ -238,6 +239,15 @@ impl Sim {
                 self.falling.push((ids, from));
             }
         }
+    }
+    /// 这些部件是不是正在塌，塌了多少步
+    pub(crate) fn fallen(&self, ids: &[usize]) -> Option<u32> {
+        let f = self.falling.iter().find(|f| f.0.iter().any(|i| ids.contains(i)))?;
+        Some(self.ticks.wrapping_sub(f.1) as u32)
+    }
+    /// 收起来或存档时塌到一半的，接着塌
+    pub(crate) fn fall_on(&mut self, ids: Vec<usize>, age: u32) {
+        self.falling.push((ids, self.ticks.wrapping_sub(age as u64)));
     }
     /// 上一步没来得及碎的接着碎
     pub(super) fn crack_on(&mut self) {

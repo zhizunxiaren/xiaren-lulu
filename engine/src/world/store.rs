@@ -23,13 +23,15 @@ pub struct Bin {
     at: usize,
     /// 读到了不合理的内容
     pub bad: bool,
+    /// 读的是 0.5 以前的存档：没有记房子塌到了哪一步
+    pub unfallen: bool,
 }
 impl Bin {
     pub fn writer() -> Bin {
-        Bin { write: true, d: vec![], at: 0, bad: false }
+        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false }
     }
     pub fn reader(d: Vec<u8>) -> Bin {
-        Bin { write: false, d, at: 0, bad: false }
+        Bin { write: false, d, at: 0, bad: false, unfallen: false }
     }
     pub fn raw(&mut self, b: &mut [u8]) {
         if self.write {
@@ -425,11 +427,14 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
     }
     let n = b.len(naps.len());
     naps.resize_with(n, || ((0, 0), Nap::default()));
-    for (t, Nap { blob, ghosts, at, hot }) in &mut naps {
+    for (t, Nap { blob, ghosts, at, hot, fall }) in &mut naps {
         tid(b, t);
         if clock {
             b.d(at);
             b.b(hot);
+        }
+        if !b.unfallen {
+            b.u(fall);
         }
         let n = b.len(blob.len());
         blob.resize(n, 0);

@@ -437,6 +437,99 @@ fn grass_fire_creeps_out_of_sight() {
     eprintln!("焦土 {before} 格 -> {} 格，原地还在烧 {fire} 格", soot(&s));
     assert!(soot(&s) > before + 100 && fire == 0);
 }
+/// 走开以后草火才烧到跟前：放过来的木箱、从没碰过的房子都会着，和守着看差不多
+#[test]
+fn far_grass_fire_burns_what_it_reaches() {
+    let at = vec3(-120.0, 0.0, -470.0);
+    let wood = |s: &Sim, name: &str| s.parts.iter().filter(|p| p.alive && s.ents[p.ent].name == name).map(|p| p.mass).sum::<f32>();
+    let burn = |s: &mut Sim, p: Vec3, far: bool| {
+        for k in 0..12 {
+            let q = p + Quat::from_rotation_y(k as f32 * 0.52) * Vec3::X * 6.0;
+            s.field.around(vec2(q.x, q.z), 0.8).into_iter().for_each(|i| s.field.ignite(i));
+        }
+        if far {
+            s.arrive(-AWAY);
+            s.journey(-AWAY, 150.0);
+            s.arrive(at);
+        } else {
+            s.run(150.0);
+        }
+    };
+    for (name, whole) in [("crate", 109.0), ("house", 3729.0)] {
+        let go = |far: bool| {
+            let mut s = island(at);
+            put(&mut s, name, at.x, 0.0, at.z);
+            s.run(1.0);
+            burn(&mut s, at, far);
+            wood(&s, name)
+        };
+        let (stay, gone) = (go(false), go(true));
+        eprintln!("{name} 原有 {whole}：守着剩 {stay:.0}，走开剩 {gone:.0}");
+        assert!(stay < whole * 0.7 && gone < whole * 0.7, "{name}：守着剩 {stay}，走开剩 {gone}");
+    }
+    // 村里的房子，玩家从没动过，远远地也会着；再走开，烧剩的样子留得住
+    let village = vec3(-13.0, 0.0, 7.0);
+    let mut s = island(village);
+    let whole = wood(&s, "house");
+    for k in 0..16 {
+        let p = village + Quat::from_rotation_y(k as f32 * 0.39) * Vec3::X * 4.5;
+        s.field.around(vec2(p.x, p.z), 0.6).into_iter().for_each(|i| s.field.ignite(i));
+    }
+    s.arrive(AWAY);
+    s.run(100.0);
+    s.arrive(village);
+    let left = wood(&s, "house");
+    eprintln!("村里的房子 {whole:.0} -> {left:.0}");
+    assert!(left < whole - 500.0, "村里的房子没着：{whole} -> {left}");
+}
+/// 塌到一半存档：读档后接着塌，不会定在半空，也不会变回好的
+#[test]
+fn half_fallen_house_keeps_falling_after_loading() {
+    let mut g = game("fall");
+    g.start_new();
+    let at = vec3(-120.0, 0.0, -470.0);
+    stand(&mut g, at + Vec3::X * 12.0);
+    let v = put(&mut g.sim, "house", at.x, 0.0, at.z);
+    g.sim.run(1.0);
+    for i in v {
+        if g.sim.parts[i].anchor {
+            g.sim.remove(i);
+        }
+    }
+    g.sim.run(0.5);
+    let bonds = |g: &lulu::game::Game| {
+        let s = &g.sim;
+        s.parts.iter().filter(|p| p.alive && s.ents[p.ent].name == "house" && p.level == 0).map(|p| p.bonds.len()).sum::<usize>()
+    };
+    let near = |g: &lulu::game::Game| {
+        let s = &g.sim;
+        (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "house" && s.pos(*i).distance(at.with_y(s.ground(at.x, at.z))) < 12.0).map(|i| s.part_aabb(i).1.y - s.ground(at.x, at.z)).fold(0.0, f32::max)
+    };
+    let (tall, tied) = (near(&g), bonds(&g));
+    g.save_now();
+    g.to_title_unsaved();
+    g.resume();
+    assert_eq!(g.mode, lulu::game::Mode::Island);
+    let same = bonds(&g);
+    g.sim.run(6.0);
+    let (end, loose) = (near(&g), bonds(&g));
+    eprintln!("存档时高 {tall:.2} 米、连着 {tied} 处，读出来 {same} 处，六秒后高 {end:.2} 米、{loose} 处");
+    assert!(same == tied, "存档改了房子的连接：{tied} -> {same}");
+    assert!(tall > 2.0 && end < tall * 0.7 && loose * 2 < tied, "读档后房子没接着塌");
+}
+/// 0.4 和 0.5 的存档照样能读，读进来再存、再读也没事
+#[test]
+fn round_two_save_opens() {
+    let mut g = game("round2");
+    std::fs::copy("tests/data/stage4.sav", &g.save_path).unwrap();
+    for _ in 0..2 {
+        g.resume();
+        assert_eq!(g.mode, lulu::game::Mode::Island, "0.5 的存档读不出来");
+        stand(&mut g, HERE);
+        assert!(left(&g.sim, "wood", HERE, 8.0).0 > 100.0, "木箱没读出来");
+        g.save_now();
+    }
+}
 fn game(name: &str) -> lulu::game::Game {
     let mut g = lulu::game::Game::new(false);
     g.save_path = std::env::temp_dir().join(format!("lulu-rules-{}-{name}.sav", std::process::id())).to_string_lossy().into();
