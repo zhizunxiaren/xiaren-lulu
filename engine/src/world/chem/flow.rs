@@ -191,6 +191,12 @@ impl Sim {
                 }
             }
             // 换热：热量从部件转到水里
+            if self.field.t[cell] < 100.0 {
+                self.quench(i);
+                if !self.parts[i].alive {
+                    continue;
+                }
+            }
             let (tp, tl) = (self.parts[i].t, self.field.t[cell]);
             if (tp - tl).abs() > 1.0 {
                 let a = self.parts[i].area * deep;

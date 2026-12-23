@@ -347,7 +347,7 @@ impl Field {
             let d = self.depth(i);
             if d > 0.0 && d < 0.006 {
                 for k in 0..self.kinds.len() {
-                    if lib.get(self.kinds[k]).boil < 1000.0 {
+                    if lib.get(self.kinds[k]).boil < 105.0 {
                         self.liq[k][i] = (self.liq[k][i] - 0.0001 * secs).max(0.0);
                     }
                 }
@@ -495,7 +495,7 @@ impl Field {
             if d > 0.0 && d < 0.006 {
                 self.wake(i);
                 for k in 0..nk {
-                    if self.liq[k][i] > 0.0 && lib.get(self.kinds[k]).boil < 1000.0 {
+                    if self.liq[k][i] > 0.0 && lib.get(self.kinds[k]).boil < 105.0 {
                         self.liq[k][i] = (self.liq[k][i] - 0.0001 * dt).max(0.0);
                     }
                 }

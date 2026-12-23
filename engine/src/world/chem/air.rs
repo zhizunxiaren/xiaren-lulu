@@ -14,7 +14,8 @@ impl Sim {
         let pg = self.pg.clone();
         let lib = &pg.lib;
         let oil = lib.find("oil").and_then(|m| self.field.slot(m));
-        let molten = lib.find("molten_iron").and_then(|m| self.field.slot(m));
+        // 铁水、玻璃液：到了凝固点以上都是红热的
+        let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| lib.get(self.field.kinds[*k]).freeze > 400.0).collect();
         for i in self.field.live() {
             let p = self.field.pos(i);
             let at = vec3(p.x, self.field.h[i] + self.field.depth(i), p.y);
@@ -51,18 +52,19 @@ impl Sim {
             if self.field.fire[i] > 0.3 && flame == 0.0 {
                 flame = GRASS_FIRE * AREA * ct;
             }
-            if let Some(m) = molten {
+            for &m in &molten {
+                let l = lib.get(self.field.kinds[m]);
                 let d = self.field.liq[m][i];
                 if d > 0.0 {
                     flame += 60.0 * AREA * ct;
                     // 冷却凝固
-                    if self.field.t[i] < 1500.0 {
+                    if self.field.t[i] < l.freeze {
                         self.field.liq[m][i] = 0.0;
-                        let kg = d * AREA * 7000.0;
-                        let iron = lib.get(self.field.kinds[m]).freezes.unwrap();
+                        let kg = d * AREA * l.density;
+                        let solid = l.freezes.unwrap();
                         // 离开很久再回来时，早就凉透了
                         let t = self.field.t[i].min(1200.0);
-                        self.emit(iron, kg, at + Vec3::Y * 0.05, t);
+                        self.emit(solid, kg, at + Vec3::Y * 0.05, t);
                     }
                 }
             }
@@ -189,7 +191,7 @@ impl Sim {
         }
         self.note_live(q, cells.into_iter().collect(), secs, battery);
     }
-    fn wet_cell(&self, c: usize) -> bool {
+    pub(crate) fn wet_cell(&self, c: usize) -> bool {
         self.field.ice[c] < ICE_HOLD
             && self.field.kinds.iter().zip(&self.field.liq).any(|(m, l)| l[c] > 0.003 && self.lib().get(*m).conducts)
     }

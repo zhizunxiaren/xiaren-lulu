@@ -10,7 +10,7 @@ use crate::base::math::*;
 use crate::base::table::*;
 use crate::content::geom::{Hull, Shape as Geo};
 use crate::content::lang::{JointKind, Program};
-use crate::content::matter::MatId;
+use crate::content::matter::{MatId, Phase};
 use crate::world::field::*;
 use crate::world::sim::*;
 use crate::world::soft::{Pin, Soft};
@@ -26,13 +26,15 @@ pub struct Bin {
     pub bad: bool,
     /// 读的是 0.5 以前的存档：没有记房子塌到了哪一步
     pub unfallen: bool,
+    /// 文件里的每种液体，对应现在的第几种。后来添的液体，旧存档里没有
+    pools: Vec<usize>,
 }
 impl Bin {
     pub fn writer() -> Bin {
-        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false }
+        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false, pools: vec![] }
     }
     pub fn reader(d: Vec<u8>) -> Bin {
-        Bin { write: false, d, at: 0, bad: false, unfallen: false }
+        Bin { write: false, d, at: 0, bad: false, unfallen: false, pools: vec![] }
     }
     pub fn raw(&mut self, b: &mut [u8]) {
         if self.write {
@@ -120,7 +122,10 @@ pub struct Names(Vec<MatId>);
 pub fn names(b: &mut Bin, pg: &Program) -> Names {
     let mut names: Vec<String> = pg.lib.mats.iter().map(|m| m.name.clone()).collect();
     b.strs(&mut names);
-    Names(names.iter().map(|n| pg.lib.find(n).unwrap_or(MatId(0))).collect())
+    let map: Vec<MatId> = names.iter().map(|n| pg.lib.find(n).unwrap_or(MatId(0))).collect();
+    let wet: Vec<MatId> = (0..pg.lib.mats.len() as u16).map(MatId).filter(|m| pg.lib.get(*m).phase == Phase::Liquid).collect();
+    b.pools = map.iter().filter_map(|m| wet.iter().position(|w| w == m)).collect();
+    Names(map)
 }
 impl Names {
     /// 编号和现在的材料表一致（可以在后面添新材料）
@@ -513,6 +518,9 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
         ghosts.iter_mut().for_each(|g| ghost(b, g));
     }
     let wide = 7 + s.field.liq.len();
+    if b.pools.is_empty() {
+        b.pools = (0..s.field.liq.len()).collect();
+    }
     let n = b.len(patches.len());
     patches.resize_with(n, || ((0, 0), 0.0, vec![]));
     for (t, at, p) in &mut patches {
@@ -527,7 +535,11 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
             b.raw(&mut c);
             *k = u16::from_le_bytes(c);
             b.bad |= *k as usize >= T * T;
-            v.iter_mut().for_each(|x| b.f(x));
+            v[..7].iter_mut().for_each(|x| b.f(x));
+            for n in 0..b.pools.len() {
+                let l = b.pools[n];
+                b.f(&mut v[7 + l]);
+            }
         }
     }
     if !b.write && !b.bad {
@@ -554,7 +566,10 @@ pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
         b.n(&mut i);
         let (x, z) = ((i % 401) as i32 - 200, (i / 401) as i32 - 200);
         let mut liq = vec![0.0; s.field.liq.len()];
-        liq.iter_mut().for_each(|x| b.f(x));
+        for n in 0..b.pools.len() {
+            let l = b.pools[n];
+            b.f(&mut liq[l]);
+        }
         // 旧顺序：温度、冰、草、湿、火、焦
         let mut v = vec![0.0; 7];
         v[1..].iter_mut().for_each(|x| b.f(x));

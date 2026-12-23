@@ -33,3 +33,6 @@ reaction sodium_water "钠遇水"  { sodium*0.561 + water*0.439 -> lye*0.9756 + 
 // ── 做饭 ──
 reaction cook "烤熟" { meat*1 -> roast*0.85 + steam*0.15; at = 72; heat = -300; rate = 0.25; }
 reaction burn_roast "烤焦了" { roast*1 + air*0.9 -> charcoal*0.25 + co2*1.10 + steam*0.55; at = 330; heat = 12000; rate = 0.006; flame = 800; }
+
+// ── 后来添的 ──
+reaction burn_sodium "钠燃烧" { sodium*1 + air*0.35 -> salt*1.35; at = 250; heat = 9000; rate = 0.012; flame = 880; }

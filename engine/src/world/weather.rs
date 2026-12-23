@@ -169,6 +169,7 @@ impl Sim {
         self.fx.push(Fx::Thunder { a: from, b: p });
         self.jolt(from, p, 500.0);
         if real {
+            self.zap_water(p);
             let hit = self.near(p - Vec3::splat(0.7), p + Vec3::splat(0.7));
             for i in hit {
                 let a = self.parts[i].area.min(1.5);

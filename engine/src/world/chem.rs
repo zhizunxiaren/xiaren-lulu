@@ -97,6 +97,21 @@ impl Sim {
         let p = &self.parts[i];
         if p.level > 0 && p.char > 0.95 && !self.lib().get(p.mat).soft { 4.0 } else { 1.0 }
     }
+    /// 一堆火药整个炸开
+    fn blow(&mut self, i: usize, r: usize) {
+        let (at, kg) = (self.pos(i), self.parts[i].mass);
+        self.react_event(r, at);
+        self.pending.push((at, kg * self.pg.lib.reactions[r].heat));
+        self.remove(i);
+    }
+    /// 烧得滚烫的玻璃突然受冷会炸裂。平时淋雨、泼水碰不到这么大的温差
+    fn quench(&mut self, i: usize) {
+        let p = &self.parts[i];
+        if p.t > 250.0 && p.level == 0 && p.mix.is_none() && self.lib().get(p.mat).brk == Break::Shatter {
+            let at = self.pos(i);
+            self.fracture(i, at);
+        }
+    }
     fn shrunk(&mut self, i: usize) {
         if self.parts[i].alive {
             if self.parts[i].mass < self.parts[i].mass0 * 0.06 {
@@ -316,10 +331,7 @@ impl Sim {
         let at = self.pos(i);
         if rx.blast {
             if self.parts[i].t >= rx.at && rx.air == 0.0 {
-                let kg = self.parts[i].mass;
-                self.react_event(r, at);
-                self.pending.push((at, kg * rx.heat));
-                self.remove(i);
+                self.blow(i, r);
             }
             return;
         }
