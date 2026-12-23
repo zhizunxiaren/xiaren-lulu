@@ -142,6 +142,7 @@ fn act(feet: Vec3, vel: Vec3) -> Act {
         target: vec3(0.0, 1.4, -3.0),
         glide: false,
         climb: false,
+        brake: None,
     }
 }
 #[test]

@@ -142,6 +142,7 @@ impl Game {
                 target: Vec3::ZERO,
                 glide: false,
                 climb: false,
+                brake: None,
             };
             h.update(&act, dt);
             h.beats.clear();

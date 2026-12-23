@@ -47,6 +47,8 @@ pub(super) struct Move {
     pub load: f32,
     /// 起跳多久了
     pub leap: f32,
+    /// 正在刹住，还要滑这么远才停
+    pub halt: Option<f32>,
 }
 pub struct Gait {
     pub feet: [Foot; 2],
@@ -141,7 +143,9 @@ impl Gait {
             self.touch(m);
         }
         let v = vec2(m.vel.x, m.vel.z).length();
-        let going = v > 0.35;
+        let halt = m.halt.filter(|_| v > 0.6);
+        // 刹住时不再按节拍迈步
+        let going = v > 0.35 && halt.is_none();
         // 跑得越快步子越大，搬重物时步子小；横着走时也小一些
         let head = Quat::from_rotation_y(-m.yaw) * vec3(m.vel.x, 0.0, m.vel.z);
         let cross = if going { (head.x / v).abs() } else { 0.0 };
@@ -178,7 +182,12 @@ impl Gait {
             let rest = self.rest(k, m);
             let off = self.feet[k].at - rest;
             let off = vec3(off.x, 0.0, off.z);
-            if self.feet[k].down {
+            if let (Some(_), true) = (halt, self.feet[k].down) {
+                // 踩住了就不换脚，让身子从上面滑过去；实在够不着才跟上来
+                if off.length() > REACH * m.size && off.dot(m.vel) < 0.0 && self.feet[1 - k].down {
+                    self.lift(k, 0.16);
+                }
+            } else if self.feet[k].down {
                 let other = self.feet[1 - k].down;
                 if going {
                     let d = vec3(m.vel.x, 0.0, m.vel.z) / v;
@@ -222,7 +231,7 @@ impl Gait {
         let (duty, real, going, p) = (self.duty, self.real, self.going, self.at(k));
         let f = &mut self.feet[k];
         // 走动时按节拍落地，左右脚才错得开；停下来就把这一步赶紧落下
-        let left = if going { if p >= duty - 0.02 { (1.0 - p) / rate } else { 0.0 } } else { f.left.min(0.2) };
+        let left = if going { if p >= duty - 0.02 { (1.0 - p) / rate } else { 0.0 } } else { f.left.min(if m.halt.is_some() { 0.07 } else { 0.2 }) };
         // 再急也要迈完，不能一帧跳过去
         let most = dt / 0.10;
         f.u = if left <= dt { (f.u + most).min(1.0) } else { f.u + ((1.0 - f.u) * dt / left).min(most) };
@@ -231,7 +240,14 @@ impl Gait {
         // 落点：身体到时候会在哪，再往前半个支撑距离
         let mut ahead = if going { real * (duty / rate.max(0.1) * 0.5) } else { Vec3::ZERO };
         ahead = ahead.clamp_length_max(0.35 * m.size) - ahead.normalize_or_zero() * 0.08 * smooth(2.0, 4.5, v) * m.size;
-        let to = rest + real * left + ahead;
+        let mut to = rest + real * left + ahead;
+        if let Some(d) = m.halt.filter(|_| v > 0.6) {
+            // 刹步：脚伸到身子前面去，停下时正好还顶在前头
+            let dir = vec3(m.vel.x, 0.0, m.vel.z) / v;
+            let front = self.feet[1 - k].at.dot(dir) < m.feet.dot(dir) + 0.1;
+            to = rest + dir * if front { (d + 0.20).min(d + 0.34 * m.size) } else { d - 0.10 };
+        }
+        let f = &mut self.feet[k];
         // 往后退、往旁边挪时脚擦着地走，不高抬腿
         let fore = if going { (Quat::from_rotation_y(-m.yaw) * m.vel).z / -v } else { 0.0 };
         let run = smooth(2.2, 5.0, v) * smooth(-0.2, 0.8, fore);

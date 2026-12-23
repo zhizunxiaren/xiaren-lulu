@@ -81,6 +81,8 @@ pub struct Act {
     /// 张着滑翔布、贴着石壁攀爬
     pub glide: bool,
     pub climb: bool,
+    /// 高速掉头前正在刹步：0 刚蹬住，1 刹停。这时 vel 仍沿原来的方向，刹完才朝新方向加速
+    pub brake: Option<f32>,
 }
 /// 动作里值得出声、扬尘的瞬间
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,6 +118,46 @@ impl Spring {
             self.x += self.v * h;
         }
     }
+}
+/// 第一层，腿：步子带着胯怎么动。只看走得多快、迈到哪了，不管手上在做什么
+struct Lower {
+    /// 在走动的程度，在跑的程度，站着的程度
+    go: f32,
+    run: f32,
+    still: f32,
+    /// 右腿往前摆的程度，-1..1
+    stride: f32,
+    /// 胯往哪边斜、左右摆、上下颠
+    tip: f32,
+    sway: f32,
+    bounce: f32,
+    /// 站着时重心在哪只脚
+    shift: f32,
+}
+/// 第二层，上身：手上的活要身子怎么配合。不管腿在做什么
+struct Upper {
+    /// 手上多忙：越忙，上身越不跟着步子扭，手越稳
+    work: f32,
+    /// 拧腰、前后仰
+    twist: f32,
+    lean: f32,
+    /// 双手握着
+    two: f32,
+    tooled: bool,
+    /// 正在抡锤
+    blow: bool,
+}
+/// 第三层，附加：速度变化、出手和落地带来的倾斜，叠在前两层上面
+struct Over {
+    lean: f32,
+    roll: f32,
+    twist: f32,
+    /// 腾空时往上、往下的程度
+    rise: f32,
+    drop: f32,
+    /// 起跳前沉下去多少
+    coil: f32,
+    breath: f32,
 }
 pub struct Hero {
     pub look: Look,
@@ -172,6 +214,10 @@ pub struct Hero {
     pivot: f32,
     /// 急停的架势还剩多少
     stop: f32,
+    /// 上一帧在刹步
+    braked: bool,
+    /// 手上多忙，见 Upper
+    work: f32,
     /// 站着不动多久了
     calm: f32,
     /// 上一帧看哪，眼睛离开那里多久了
@@ -282,6 +328,8 @@ impl Hero {
             leap: 9.0,
             pivot: 9.0,
             stop: 0.0,
+            braked: false,
+            work: 0.0,
             calm: 0.0,
             seen: 0.0,
             follow: false,
@@ -369,6 +417,11 @@ impl Hero {
                 self.pivot = 0.0;
             }
         }
+        // 玩法说了在刹步的，刹完就转，不再另外停一下
+        if self.braked && a.brake.is_none() {
+            self.pivot = 0.08;
+        }
+        self.braked = a.brake.is_some();
         let plant = self.pivot < 0.08 && a.grounded && !aiming;
         let n = (dt * 240.0).ceil().max(1.0);
         for _ in 0..n as usize {
@@ -397,25 +450,28 @@ impl Hero {
         let going = inv * flat;
         let fast = ((v - 3.0) / 3.0).clamp(0.0, 1.0);
         let lean = loc.z * 0.0085 + going.z * (0.022 + 0.036 * fast) - self.kick.x * 0.5 + heavy * 0.10;
-        self.pitch.go(lean.clamp(-0.46, 0.34), 13.0, 0.55, dt);
+        // 刹步很短，身子要立刻往后坐
+        let (lean, quick) = if a.brake.is_some() { (0.30, 24.0) } else { (lean, 13.0) };
+        self.pitch.go(lean.clamp(-0.46, 0.34), quick, 0.55, dt);
         let bank = self.spin.clamp(-7.0, 7.0) * self.speed * 0.013 - loc.x * 0.0085 - going.x * 0.012;
         self.roll.go(bank.clamp(-0.36, 0.36), 12.0, 0.6, dt);
         // 胶囊体说停就停，身子还要往前冲一点再回来
         for (s, k) in self.drift.iter_mut().zip([loc.x, loc.z]) {
-            s.go((-k * 0.0026).clamp(-0.085, 0.085) * a.grounded as u32 as f32, 13.0, 0.6, dt);
+            s.go((-k * 0.0026).clamp(-0.085, 0.085) * (1.0 - 0.7 * self.stop) * a.grounded as u32 as f32, 13.0, 0.6, dt);
         }
         let brake = if v > 0.1 { (-self.accel.dot(flat) / v).max(0.0) } else { self.accel.length() };
         // 急停和掉头：身子坐下去，两脚叉开顶住
-        let halt = plant || a.grounded && brake > 17.0 && self.speed > 3.2;
+        let halt = plant || a.grounded && (a.brake.is_some() || brake > 17.0 && self.speed > 3.2);
         ease(&mut self.stop, halt as u32 as f32, if halt { 30.0 } else { 16.0 }, dt);
-        let mut low = (brake * 0.0032).min(0.09) + self.stop * 0.07 + heavy * 0.05 + 0.035 * self.aim;
+        let mut low = (brake * 0.0032).min(0.09) + self.stop * 0.10 + heavy * 0.05 + 0.035 * self.aim;
         if let Some(h) = a.held {
             // 东西在低处就弯下去够
             let bend = (a.feet.y + 0.75 - h.y).clamp(0.0, 0.5) * (1.0 - (self.heave - 0.25).clamp(0.0, 0.5) * 1.4);
             low += bend * 0.55;
         }
         if (0.0..1.3).contains(&self.blow) {
-            low += body(self.blow).2;
+            // 跑着抡锤时腿顾着迈步，不蹲下去
+            low += body(self.blow).2 * (1.0 - 0.8 * (v / 3.0).min(1.0));
         }
         self.drop.go(low * a.grounded as u32 as f32, 15.0, 0.62, dt);
         self.skid -= dt;
@@ -446,6 +502,18 @@ impl Hero {
         let brace = (self.aim > 0.3 && a.tool > 0 && !holds) as u32 as f32 * (1.0 - v / 1.2).max(0.0);
         ease(&mut self.brace, brace, 14.0, dt);
         self.glance(a, gap, dt);
+        let work = if holds {
+            0.9
+        } else if self.blow < 1.2 && a.tool == 1 {
+            0.85
+        } else if aiming {
+            1.0
+        } else {
+            0.4 * (1..=5).contains(&a.tool) as u32 as f32
+        };
+        ease(&mut self.work, work, 14.0, dt);
+        // 还要滑多远才停：刹步是匀减速，松手是越来越慢
+        let slide = if a.brake.is_some() { Some(v * v / 90.0) } else { (halt && !plant && brake > 17.0).then_some(v / 16.0) };
 
         let m = Move {
             feet: a.feet,
@@ -459,6 +527,7 @@ impl Hero {
             brace: self.brace.max(self.stop * 0.8),
             load: heavy,
             leap: self.leap,
+            halt: slide,
         };
         self.gait.update(&m, dt, &mut self.beats);
     }
@@ -480,6 +549,55 @@ impl Hero {
             ease(p, t * a.grounded.max(!self.look.pack) as u32 as f32, k, dt);
         }
     }
+    fn lower(&self) -> Lower {
+        let (g, duty, sp) = (&self.gait, self.gait.duty, self.speed);
+        let go = (sp / 1.2).min(1.0) * (1.0 - self.air) * (1.0 - self.swim);
+        let run = ((sp - 2.4) / 3.0).clamp(0.0, 1.0);
+        let still = (1.0 - go) * (1.0 - self.swim);
+        // 走路时踩实那一刻胯最低，跑起来是腿撑到一半时最低
+        let mid = (g.phase - duty * 0.5) * TAU;
+        // 站着时重心慢慢在两脚之间换
+        let shift = ((self.time * 0.55).sin() * 1.8).clamp(-1.0, 1.0) * 0.042 * still * (1.0 - self.aim);
+        Lower {
+            go,
+            run,
+            still,
+            stride: g.sweep(1) * go,
+            tip: mid.cos() * go * mix(0.045, 0.11, run) - shift * 2.2,
+            sway: shift + mid.cos() * 0.026 * go * (1.0 - 0.4 * run),
+            bounce: (mid * 2.0).cos() * mix(0.018, -0.058, run) * go,
+            shift,
+        }
+    }
+    fn upper(&self, a: &Act) -> Upper {
+        let tooled = (1..=5).contains(&a.tool) && a.held.is_none() && !a.glide && !a.climb;
+        let blow = tooled && a.tool == 1 && self.blow < 1.6;
+        let two = (2..=4).contains(&a.tool) as u32 as f32;
+        let swung = if blow { body(self.blow) } else { (0.0, 0.0, 0.0) };
+        // 侧着身子举杖；跑着抡锤时身子本来就往前倾，少弯一点腰
+        let side = self.aim * (1.0 - self.carry) * if a.tool == 1 { 0.0 } else { 0.24 - 0.14 * two };
+        Upper { work: self.work, twist: side + swung.0, lean: swung.1 * (1.0 - 0.5 * (self.speed / 4.0).min(1.0)), two, tooled, blow }
+    }
+    fn over(&self, a: &Act, first: bool) -> Over {
+        let hold = 1.0 - 0.7 * first as u32 as f32;
+        // 腾空：蹬出去时挺胸，落下来时俯身找地
+        let rise = smooth(0.5, 4.5, a.vel.y) * self.air;
+        let drop = smooth(0.5, -4.5, a.vel.y) * self.air;
+        let fast = (self.speed / 6.0).min(1.0);
+        // 起跳的头几帧胯还沉着，脚蹬在地上，然后一下子挺直
+        let coil = smooth(0.0, 0.018, self.leap) * (1.0 - smooth(0.040, 0.12, self.leap)) * 0.24 * hold;
+        let arch = 0.10 * rise - 0.17 * drop - 0.12 * fast * self.air - coil * 1.6;
+        Over {
+            lean: (self.pitch.x + arch + self.stop * 0.20) * hold - self.drop.x.max(0.0) * 1.25 - self.swim * 0.5 - 0.02,
+            roll: self.roll.x,
+            // 转身时肩膀先过去；后坐力把肩膀往后带
+            twist: self.turn * 0.035 + self.peek[0] * hold - self.hips * 0.25 + self.kick.x * 0.6,
+            rise,
+            drop,
+            coil,
+            breath: (self.time * 1.9).sin(),
+        }
+    }
     /// 拼出身体。first 为第一人称：不画头和躯干上半部
     pub fn build(&mut self, a: &Act, ground: impl Fn(f32, f32) -> f32, first: bool) -> Vec<Extra> {
         let mut b = Body { out: vec![] };
@@ -489,27 +607,15 @@ impl Hero {
         // 第一人称时身体略后移，低头能看见自己
         let feet = a.feet + if first { base * vec3(0.0, 0.0, 0.13) } else { Vec3::ZERO };
         let sp = self.speed;
-        let go = (sp / 1.2).min(1.0) * (1.0 - self.air) * (1.0 - self.swim);
-        let run = ((sp - 2.4) / 3.0).clamp(0.0, 1.0);
-        let still = (1.0 - go) * (1.0 - self.swim);
-        let breath = (self.time * 1.9).sin();
-        let (g, duty) = (&self.gait, self.gait.duty);
-        // 走路时踩实那一刻胯最低，跑起来是腿撑到一半时最低
-        let mid = (g.phase - duty * 0.5) * 2.0 * TAU;
-        let bounce = mid.cos() * mix(0.018, -0.058, run) * go;
+        // 三层各算各的，在这里合到一起
+        let (low, up, over) = (self.lower(), self.upper(a), self.over(a, first));
+        let Lower { go, run, still, stride, tip, sway, bounce, shift } = low;
+        let Over { rise, drop, coil, breath, .. } = over;
         let hold = 1.0 - 0.7 * first as u32 as f32;
-        // 站着时重心慢慢在两脚之间换
-        let shift = ((self.time * 0.55).sin() * 1.8).clamp(-1.0, 1.0) * 0.042 * still * (1.0 - self.aim);
-        let sway = shift + ((g.phase - duty * 0.5) * TAU).cos() * 0.026 * go * (1.0 - 0.4 * run);
-        // 起跳的头几帧胯还沉着，脚蹬在地上，然后一下子挺直
-        let coil = smooth(0.0, 0.018, self.leap) * (1.0 - smooth(0.040, 0.12, self.leap)) * 0.24 * hold;
         let mut hip_y = HIP - coil - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.003 * still;
         let w = |l: Vec3| feet + base * l;
-        let swung = if self.blow < 1.6 && a.tool == 1 { body(self.blow) } else { (0.0, 0.0, 0.0) };
         let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold);
         // 迈哪条腿，哪边的胯就往前送；悬空的那边往下掉
-        let stride = g.sweep(1) * go;
-        let tip = ((g.phase - duty * 0.5) * TAU).cos() * go * mix(0.045, 0.11, run) - shift * 2.2;
         let pelvis = base * Quat::from_rotation_y(self.hips * 0.75 + stride * mix(0.10, 0.17, run)) * Quat::from_rotation_z(tip);
 
         // ── 腿 ──
@@ -563,22 +669,13 @@ impl Hero {
         }
 
         // ── 躯干 ──
-        // 腾空：蹬出去时挺胸，落下来时俯身找地
-        let rise = smooth(0.5, 4.5, a.vel.y) * self.air;
-        let drop = smooth(0.5, -4.5, a.vel.y) * self.air;
-        let fast = (sp / 6.0).min(1.0);
-        let arch = (0.10 * rise - 0.17 * drop - 0.12 * fast * self.air - coil * 1.6) * hold;
-        let lean = self.pitch.x * hold + swung.1 + arch + self.stop * 0.26 * hold - self.drop.x.max(0.0) * 1.25;
+        let lean = up.lean + over.lean;
         let spine = base
             * Quat::from_rotation_y(self.hips * 0.25)
-            * Quat::from_rotation_z(self.roll.x + shift * 1.3 - tip * 0.75 * go)
-            * Quat::from_rotation_x(lean - self.swim * 0.5 - 0.02 + breath * 0.014 * still);
-        // 肩与胯反向扭转；转身时肩膀先过去
-        let two = (2..=4).contains(&a.tool) as u32 as f32;
-        let wind = -stride * mix(0.16, 0.56, run) + self.turn * 0.035 + self.peek[0] * hold - self.hips * 0.25
-            + self.aim * (1.0 - self.carry) * if a.tool == 1 { 0.0 } else { 0.24 - 0.14 * two }
-            + swung.0
-            + self.kick.x * 0.6;
+            * Quat::from_rotation_z(over.roll + shift * 1.3 - tip * mix(0.75, 1.0, up.work) * go)
+            * Quat::from_rotation_x(lean + breath * 0.014 * still);
+        // 肩与胯反向扭转；手上有活时上身稳住，只有胯在扭
+        let wind = -stride * mix(0.16, 0.56, run) * (1.0 - 0.8 * up.work) + up.twist + over.twist;
         let twist = Quat::from_rotation_y(wind);
         let chest = |l: Vec3| hip + spine * (vec3(0.0, CHEST, 0.0) + twist * l);
         let chest_q = spine * twist;
@@ -625,15 +722,17 @@ impl Hero {
         // ── 手臂 ──
         let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y + breath * 0.005 * still, SHOULDER.z));
         let look = base * Quat::from_rotation_y(wrap(a.look_yaw - self.yaw)) * Quat::from_rotation_x(a.pitch);
-        let tooled = (1..=5).contains(&a.tool) && a.held.is_none() && !a.glide && !a.climb;
+        let Upper { work, two, tooled, blow, .. } = up;
+        let fast = (sp / 6.0).min(1.0);
         // 两肩中间，不跟着拧腰晃，抡锤和举法杖都从这里量
         // 第一人称时抬高一点，工具才留在视野里
         let raise = Vec3::Y * 0.07 * first as u32 as f32;
-        let neck = hip + spine * vec3(0.0, CHEST + SHOULDER.y, 0.0) + raise;
-        let blow = tooled && a.tool == 1 && self.blow < 1.6;
+        // 身子一颠一颠，胳膊把它吸收掉，手里的东西走得平
+        let neck = hip + spine * vec3(0.0, CHEST + SHOULDER.y, 0.0) + raise - Vec3::Y * bounce * 0.7 * work * hold;
         let mut hands = [Vec3::ZERO; 2];
         // 工具的朝向：握法先定，左手才知道扶哪里
-        let easy = if first { look * vec3(-0.05, 0.75, -0.6).normalize() } else { base * Quat::from_rotation_x(self.pitch.x * 0.8 - self.drift[1].x * 2.5) * vec3(0.10, 0.93, -0.35).normalize() };
+        let beat = -self.gait.sweep(1) * go;
+        let easy = if first { look * vec3(-0.05, 0.75, -0.6).normalize() } else { base * Quat::from_rotation_x(self.pitch.x * 0.8 - self.drift[1].x * 2.5 - beat * 0.22 * run) * vec3(0.10, 0.93, -0.35).normalize() };
         let mut d = easy;
         for (k, s) in [(1usize, 1.0f32), (0, -1.0)] {
             // 手臂垂着，和同侧的腿反着摆；跑得越快肘弯得越紧
@@ -666,7 +765,7 @@ impl Hero {
             }
             if tooled && s > 0.0 {
                 // 工具竖在身侧，跑动时跟着手晃
-                let ready = shoulder(1.0) + base * vec3(0.06, -0.36 + bounce, -0.25 - sw * mix(0.10, 0.17, run) - swing.max(0.0) * 0.10) + base * vec3(0.05, 0.10 * rise, 0.06) * self.air;
+                let ready = shoulder(1.0) + base * vec3(mix(0.06, 0.09, run), mix(-0.36, -0.31, run) + bounce + 0.05 * sw * run, mix(-0.25, -0.17, run) - sw * mix(0.10, 0.15, run)) + base * vec3(0.05, 0.10 * rise, 0.06) * self.air;
                 // 第一人称时举到视野里
                 let ready = if first { shoulder(1.0) + raise + look * vec3(0.06, -0.10 + bounce, -0.42) } else { ready };
                 hand = hand.lerp(ready, 0.94);

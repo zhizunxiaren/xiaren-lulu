@@ -325,6 +325,7 @@ impl Player {
             target,
             glide: self.glide,
             climb: self.climb,
+            brake: None,
         }
     }
 }
