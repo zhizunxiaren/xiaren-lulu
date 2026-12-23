@@ -19,7 +19,7 @@ pub enum Break {
     Crumble,
     Ductile,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     pub name: String,
     pub title: String,

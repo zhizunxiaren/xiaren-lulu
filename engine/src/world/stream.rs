@@ -5,6 +5,7 @@
 //! - 地表：13×13 个区块（208 米见方）实时计算
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
 mod blaze;
+pub mod renew;
 pub(crate) mod scorch;
 
 use std::collections::BTreeMap;
@@ -218,10 +219,10 @@ impl Sim {
         self.stream.live.contains(&tile_of(p.x, p.y))
     }
     /// 把内容里的场景排进各个区块，并准备好会自然生长的植物
-    pub(crate) fn furnish(&mut self, name: &str) {
+    pub(crate) fn furnish(&mut self, all: Vec<Placement>) {
         let pg = self.pg.clone();
         let mut used = Set::default();
-        for p in pg.scene(name).unwrap_or_default() {
+        for p in all {
             let c = tile_of(p.pos[0], p.pos[1]);
             let root = Pose::from_parts(vec3(p.pos[0], 0.0, p.pos[1]), Quat::from_rotation_y(p.yaw));
             for g in self.ghosts_of(&p.built, root) {

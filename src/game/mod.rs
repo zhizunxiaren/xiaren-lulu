@@ -9,6 +9,7 @@
 //! - guide.rs  开头的引导：下一步该做什么
 //! - hud.rs    界面
 //! - settings.rs 设置页，和难度改了什么
+//! - renew.rs  内容文件改了，世界原地更新
 //! - mood.rs   什么时候放什么音乐
 pub mod camera;
 mod cues;
@@ -18,6 +19,7 @@ mod hud;
 mod load;
 mod map;
 mod mood;
+mod renew;
 pub mod player;
 mod scene;
 pub mod settings;
@@ -27,7 +29,7 @@ use std::sync::Arc;
 
 use engine::base::math::*;
 use engine::base::meter::time;
-use engine::content::lang::{Error, Program};
+use engine::content::lang::Program;
 use engine::view::audio::Audio;
 use engine::view::fx::Effects;
 use engine::view::render::Light;
@@ -39,6 +41,7 @@ use crate::hero::Act;
 use crate::save;
 use crate::story::Story;
 pub use load::Goal;
+pub use renew::QUIET;
 use crate::wild::Wild;
 use camera::{Aim, Camera};
 use cues::Cue;
@@ -122,6 +125,8 @@ pub struct Game {
     desk: save::Desk,
     /// 正在后台建、还没进去的世界
     coming: Option<load::Coming>,
+    /// 盯着内容文件的人，和他送来的新内容
+    news: renew::News,
     // ── 给人看和听的 ──
     pub audio: Audio,
     pub fx: Effects,
@@ -155,7 +160,7 @@ pub struct Game {
 }
 
 fn load() -> (Arc<Program>, Vec<String>) {
-    let show = |v: Vec<Error>| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
+    let show = renew::show;
     match content::compile(&content::sources()) {
         Ok(p) => match p.scene("lab").and_then(|_| p.scene("island")) {
             Ok(_) => (Arc::new(p), vec![]),
@@ -201,6 +206,7 @@ impl Game {
             save_path: "save/island.sav".into(),
             desk: Default::default(),
             coming: None,
+            news: Default::default(),
             audio: Audio::new(sound),
             fx: Effects::new(),
             guide: Default::default(),
@@ -230,9 +236,8 @@ impl Game {
         g
     }
     fn enter(&mut self) {
-        let pg = &self.sim.pg;
-        self.placeable = pg.order.iter().map(|n| (n.clone(), pg.assets[n].title.clone())).collect();
-        self.place = self.placeable.iter().position(|a| a.0 == "crate").unwrap_or(0);
+        self.place = usize::MAX;
+        self.stock();
         self.me = Player::new(load::door(&self.sim));
         self.sim.focus = self.me.pos;
         self.fx = Effects::new();
@@ -250,6 +255,13 @@ impl Game {
         self.time = 0.0;
         self.cam.pivot = self.me.pos.y;
         self.aim_camera();
+    }
+    /// 放置工具能放的东西；选着的那样还在就接着选着
+    fn stock(&mut self) {
+        let pg = &self.sim.pg;
+        let now = self.placeable.get(self.place).map_or("crate".into(), |a| a.0.clone());
+        self.placeable = pg.order.iter().map(|n| (n.clone(), pg.assets[n].title.clone())).collect();
+        self.place = self.placeable.iter().position(|a| a.0 == now).unwrap_or(0);
     }
     // ───────────── 模式切换 ─────────────
     /// 换成一个新建的世界，和住在里面的人
@@ -322,6 +334,10 @@ impl Game {
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
+    /// 内容文件里现在有哪些错
+    pub fn errors(&self) -> &[String] {
+        &self.errors
+    }
     /// 屏幕上正显示着这句话
     pub fn said(&self, s: &str) -> bool {
         self.toasts.iter().any(|t| t.text.contains(s))
@@ -341,6 +357,7 @@ impl Game {
     pub fn update(&mut self, i: &Input, dt: f32) {
         let dt = dt.min(0.1);
         time("·换世界", || self.arrive(dt));
+        time("·换内容", || self.renew());
         self.time += dt;
         self.me.swing += dt * 2.6;
         self.me.zap -= dt;

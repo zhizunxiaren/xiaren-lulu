@@ -168,6 +168,8 @@ pub struct Sim {
     pub ents: Vec<Ent>,
     pub field: Field,
     pub stream: crate::world::stream::Stream,
+    /// 四周的隐形墙
+    walls: Vec<ColliderHandle>,
     /// 这一带的气温和平常不一样
     pub(crate) cold_snap: bool,
     /// 玩家冻住过多少格水面
@@ -242,6 +244,7 @@ impl Sim {
             ents: vec![],
             stream: crate::world::stream::Stream::new(terrain),
             field,
+            walls: vec![],
             cold_snap: false,
             frost: 0,
             dead: Default::default(),
@@ -269,16 +272,22 @@ impl Sim {
             falling: vec![],
         };
         s.recentre((0, 0));
-        // 四周的隐形墙
-        let bound = s.field.bound;
+        s.fence();
+        s
+    }
+    /// 按场地的大小立起四周的隐形墙
+    pub(crate) fn fence(&mut self) {
+        for h in std::mem::take(&mut self.walls) {
+            self.phys.remove_collider(h);
+        }
+        let bound = self.field.bound;
         for (x, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0f32)] {
             let c = ColliderBuilder::cuboid(0.5 + z.abs() * bound, 60.0, 0.5 + x.abs() * bound)
                 .translation(vec3(x, 0.0, z) * (bound - 0.5))
                 .collision_groups(groups(G_TERRAIN, u32::MAX))
                 .user_data(u128::MAX);
-            s.phys.insert_collider(c, None);
+            self.walls.push(self.phys.insert_collider(c, None));
         }
-        s
     }
     pub fn world(pg: Arc<Program>, name: &str) -> Sim {
         let mut s = Sim::vacant(pg, name);
@@ -288,7 +297,8 @@ impl Sim {
     /// 物体都排好了，但一件还没放出来；接着用 arrive 指定从哪里开始
     pub fn vacant(pg: Arc<Program>, name: &str) -> Sim {
         let mut s = Sim::on(pg, name);
-        s.furnish(name);
+        let all = s.pg.scene(name).unwrap_or_default();
+        s.furnish(all);
         s.stream_reset();
         s
     }

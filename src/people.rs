@@ -4,6 +4,7 @@ use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::*;
 
 use engine::base::math::*;
+use engine::content::lang::Def;
 use engine::world::nav::{Route, Search};
 use engine::world::sim::*;
 
@@ -31,6 +32,8 @@ pub struct Npc {
     pub work: String,
     pub eve: String,
     pub home: String,
+    /// 内容里写的白天、傍晚的去处；剧情会让人搬家
+    plan: (String, String),
     /// 头顶冒出的话，和剩余秒数
     pub say: Option<(String, f32)>,
     /// 正在和玩家说话，站住别动
@@ -88,48 +91,84 @@ impl People {
             })
             .collect();
         for (k, d) in pg.defs("npc").enumerate() {
-            let or = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
-            let home = d.str("home").to_string();
-            // 开局时人在白天的去处
-            let start = or(d.str("work"), &home);
-            let s = self.spot(&start).cloned().unwrap();
-            let a = k as f32 * 2.4;
-            let p = s.at + vec2(a.cos(), a.sin()) * (s.r * 0.35).min(1.5);
-            let y = w.ground(p.x, p.y) + FEET + 0.05;
-            let col = ColliderBuilder::capsule_y(0.5, 0.28)
-                .translation(vec3(p.x, y, p.y))
-                .collision_groups(groups(G_PLAYER, G_SOLID | G_PLAYER))
-                .user_data(AGENT + k as u128);
-            let col = w.phys.insert_collider(col, None);
-            self.npcs.push(Npc {
-                name: d.name.clone(),
-                title: d.title.clone(),
-                pos: vec3(p.x, y, p.y),
-                vel: Vec3::ZERO,
-                yaw: a,
-                mood: Mood::Calm,
-                beast: d.num("beast", 0.0) > 0.0,
-                size: d.num("size", 1.0),
-                work: or(d.str("work"), &home),
-                eve: or(d.str("eve"), &or(d.str("work"), &home)),
-                home,
-                say: None,
-                busy: 0.0,
-                col: Some(col),
-                grounded: true,
-                shy: 0.0,
-                route: vec![],
-                search: None,
-                goal: None,
-                think: k as f32 * 0.13,
-                rest: 2.0 + k as f32,
-                stuck: 0.0,
-                fall: 0.0,
-                lost: 0,
-                cool: 0.0,
-                away: false,
-            });
+            let n = self.born(w, k, d);
+            self.npcs.push(n);
         }
+    }
+    /// 第 k 个人，站在白天的去处
+    fn born(&self, w: &mut Sim, k: usize, d: &Def) -> Npc {
+        let or = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
+        let home = d.str("home").to_string();
+        // 开局时人在白天的去处
+        let start = or(d.str("work"), &home);
+        let s = self.spot(&start).cloned().unwrap();
+        let a = k as f32 * 2.4;
+        let p = s.at + vec2(a.cos(), a.sin()) * (s.r * 0.35).min(1.5);
+        let y = w.ground(p.x, p.y) + FEET + 0.05;
+        let col = ColliderBuilder::capsule_y(0.5, 0.28)
+            .translation(vec3(p.x, y, p.y))
+            .collision_groups(groups(G_PLAYER, G_SOLID | G_PLAYER))
+            .user_data(AGENT + k as u128);
+        let col = w.phys.insert_collider(col, None);
+        let work = or(d.str("work"), &home);
+        let eve = or(d.str("eve"), &work);
+        Npc {
+            name: d.name.clone(),
+            title: d.title.clone(),
+            pos: vec3(p.x, y, p.y),
+            vel: Vec3::ZERO,
+            yaw: a,
+            mood: Mood::Calm,
+            beast: d.num("beast", 0.0) > 0.0,
+            size: d.num("size", 1.0),
+            plan: (work.clone(), eve.clone()),
+            work,
+            eve,
+            home,
+            say: None,
+            busy: 0.0,
+            col: Some(col),
+            grounded: true,
+            shy: 0.0,
+            route: vec![],
+            search: None,
+            goal: None,
+            think: k as f32 * 0.13,
+            rest: 2.0 + k as f32,
+            stuck: 0.0,
+            fall: 0.0,
+            lost: 0,
+            cool: 0.0,
+            away: false,
+        }
+    }
+    /// 内容更新了：还在的人留在原地接着做事，只换掉名字、去处这些写在内容里的；新来的人进来，去掉的人离开
+    pub fn renew(&mut self, w: &mut Sim) {
+        let mut old = std::mem::take(self);
+        self.populate(w);
+        for new in self.npcs.iter_mut() {
+            let Some(i) = old.npcs.iter().position(|n| n.name == new.name) else { continue };
+            let was = old.npcs.swap_remove(i);
+            // 剧情让人搬去的地方还算数，只要那里还在
+            let (moved, late) = (was.work != was.plan.0, was.eve != was.plan.1);
+            let here = |s: &str| self.spots.iter().any(|p| p.name == s);
+            let work = if moved && here(&was.work) { was.work } else { new.work.clone() };
+            let eve = if late && here(&was.eve) { was.eve } else { new.eve.clone() };
+            if let Some(c) = new.col.and_then(|c| w.phys.colliders.get_mut(c)) {
+                c.set_translation(was.pos);
+                c.set_enabled(!was.away);
+            }
+            if let Some(c) = was.col {
+                w.phys.remove_collider(c);
+            }
+            let next = Npc { title: new.title.clone(), beast: new.beast, size: new.size, home: new.home.clone(), plan: new.plan.clone(), col: new.col, work, eve, route: vec![], search: None, goal: None, ..was };
+            *new = next;
+        }
+        for c in old.npcs.into_iter().filter_map(|n| n.col) {
+            w.phys.remove_collider(c);
+        }
+        // 两地走不走得通，问过的接着问，先按上次的答案
+        self.links = old.links.into_iter().map(|l| Link { search: None, next: 0.0, ..l }).collect();
     }
     pub fn spot(&self, n: &str) -> Option<&Spot> {
         self.spots.iter().find(|s| s.name == n)

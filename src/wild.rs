@@ -141,6 +141,17 @@ impl Wild {
     pub fn new(w: &Sim) -> Wild {
         Wild { kinds: w.pg.defs("animal").map(Kind::of).collect(), meat: w.lib().find("meat"), roast: w.lib().find("roast"), reach: 17.0, dread: 13.0, ..Default::default() }
     }
+    /// 内容更新了：样子和脾气换上新的。种类有增减时编号全变，重新放出来
+    pub fn renew(&mut self, w: &mut Sim) {
+        let new = Wild::new(w);
+        if new.kinds.iter().map(|k| &k.name).ne(self.kinds.iter().map(|k| &k.name)) {
+            self.cells.clear();
+            for c in self.beasts.drain(..).filter_map(|b| b.col) {
+                w.phys.remove_collider(c);
+            }
+        }
+        self.kinds = new.kinds;
+    }
     /// 玩家附近该有哪些种群。keep 是村子之类不该有野兽的地方
     pub fn populate(&mut self, w: &mut Sim, keep: &[Vec2]) {
         let me = flat(w.focus);

@@ -69,12 +69,12 @@ fn slide<V: Copy>(v: &mut [V], n: usize, dx: i32, dz: i32) {
     }
 }
 /// 冷的地方，水面本来就冻着
-fn frozen(air: f32, water: f32) -> f32 {
+pub(crate) fn frozen(air: f32, water: f32) -> f32 {
     if air < -2.0 { water.min(0.3) } else { 0.0 }
 }
 
 /// 冰下的水停在冰点附近，不会跟着空气一直冷下去
-fn settled(air: f32, water: f32) -> f32 {
+pub(crate) fn settled(air: f32, water: f32) -> f32 {
     if water > 0.005 { air.max(-0.6) } else { air }
 }
 
@@ -122,6 +122,15 @@ impl Field {
         };
         f.water = lib.find("water").and_then(|w| f.slot(w));
         f
+    }
+    /// 换了材料表：液体可能多了几种。返回新的每一种原来排第几
+    pub(crate) fn refit(&mut self, lib: &Matter) -> Vec<Option<usize>> {
+        let kinds: Vec<MatId> = (0..lib.mats.len() as u16).map(MatId).filter(|m| lib.get(*m).phase == Phase::Liquid).collect();
+        let from: Vec<Option<usize>> = kinds.iter().map(|m| self.slot(*m)).collect();
+        self.liq = from.iter().map(|k| k.map_or(vec![0.0; N * N], |k| std::mem::take(&mut self.liq[k]))).collect();
+        self.kinds = kinds;
+        self.water = lib.find("water").and_then(|w| self.slot(w));
+        from
     }
     /// 窗口里的区块
     pub fn tiles(&self) -> impl Iterator<Item = Tid> {

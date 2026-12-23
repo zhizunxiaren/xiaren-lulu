@@ -2,7 +2,7 @@
 pub use rapier3d::glamx::glam::{vec2, vec3, vec4, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 /// 固定种子的随机数：同样的输入得到同样的世界
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Rng(u32);
 impl Rng {
     pub fn new(s: u32) -> Self {
