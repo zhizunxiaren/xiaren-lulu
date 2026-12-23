@@ -686,6 +686,32 @@ fn standing_near_things_feels_right() {
     let hits: Vec<f32> = (0..4).map(|_| { let t = feel(&s, 5.0, 0.0).shock; assert_eq!(feel(&s, 8.0, 0.0).shock, 0.0); s.step(); t }).collect();
     assert_eq!(hits.iter().filter(|x| **x > 10.0).count(), 1, "{hits:?}");
 }
+/// 躲到砖墙后面就不烤了，从墙头探出来又烤；墙塌了、站到旁边都挡不住
+#[test]
+fn walls_keep_the_heat_off() {
+    let mut s = world();
+    s.field.wind = Vec2::ZERO;
+    put(&mut s, "fire_ring", 0.0, 0.0, 0.0);
+    let wall = put(&mut s, "brick_wall", 0.0, 0.0, 1.3);
+    let (lo, hi) = wall.iter().map(|i| s.part_aabb(*i)).fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    s.step();
+    let y = s.ground(0.0, 0.0);
+    (0..60).for_each(|_| s.tool_fire(vec3(0.0, y + 0.2, 0.0), DT));
+    s.run(8.0);
+    let x = (lo.x + hi.x) / 2.0;
+    let feel = |s: &Sim, up: f32, z: f32| s.touch(vec3(0.0, y + up, z), 1.7).heat;
+    let d = hi.z + 0.6;
+    let (front, behind, over) = (feel(&s, 0.0, -d), feel(&s, 0.0, d), feel(&s, hi.y - y - 0.2, d));
+    eprintln!("墙 x {x:.2}，高 {:.2}，{:.2}..{:.2}；没遮 {front:.2}，墙后 {behind:.2}，墙头 {over:.2}", hi.y - y, lo.z, hi.z);
+    assert!(front > 0.8 && behind < front * 0.15);
+    for i in wall {
+        s.remove(i);
+    }
+    s.step();
+    let (open, high) = (feel(&s, 0.0, d), feel(&s, hi.y - y - 0.2, d));
+    eprintln!("墙没了：{open:.2}，原来墙头的位置 {high:.2}");
+    assert!(open > front * 0.6 && over > high * 0.45);
+}
 /// 池塘带电，站在水里的人都会触电，岸上的没事
 #[test]
 fn live_water_shocks() {

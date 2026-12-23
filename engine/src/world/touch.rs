@@ -1,4 +1,6 @@
 //! 一个人站在世界里，身上会受到什么：冷热、火、水、电、烟。引擎只如实说，人怎么反应由游戏决定。
+use rapier3d::prelude::{Collider, ColliderHandle, QueryFilter, Ray};
+
 use crate::base::math::*;
 use crate::content::geom;
 use crate::content::matter::MatId;
@@ -153,6 +155,9 @@ impl Sim {
         // 四周一步远的草火、油火和铁水
         for (x, z) in [(1.0, 0.0), (0.7, 0.7), (0.0, 1.0), (-0.7, 0.7), (-1.0, 0.0), (-0.7, -0.7), (0.0, -1.0), (0.7, -0.7)] {
             let Some(c) = f.cell(feet.x + x * 0.9, feet.z + z * 0.9).filter(|c| low(*c)) else { continue };
+            if (f.fire[c] > 0.05 || f.t[c] > 200.0) && !self.shines(vec3(feet.x + x * 0.9, f.h[c] + f.depth(c) + 0.3, feet.z + z * 0.9), usize::MAX, feet + Vec3::Y * tall * 0.45) {
+                continue;
+            }
             if f.fire[c] > 0.05 {
                 t.heat += 1.5 * f.fire[c].min(1.0);
                 t.smoke += 0.03 * f.fire[c].min(1.0);
@@ -172,6 +177,8 @@ impl Sim {
         let (x, z) = tile(feet);
         // 近旁烧着多大一片，屋里会积多少烟
         let mut burning = 0.0;
+        // 传到身上的热，一件一件记：多少，从哪来，是哪个部件
+        let mut rays: Vec<(f32, Vec3, usize)> = vec![];
         for x in x - 1..=x + 1 {
             let v = &self.aura.warm;
             let row = &v[v.partition_point(|w| w.tile < (x, z - 1))..v.partition_point(|w| w.tile < (x, z + 2))];
@@ -183,7 +190,12 @@ impl Sim {
                 }
                 // 越远，看见的火越小；只有朝着人的那一面算数
                 let face = w.area * 0.33;
-                t.heat += w.flux * face / (12.6 * d * d + face.max(0.1));
+                let heat = w.flux * face / (12.6 * d * d + face.max(0.1));
+                if d < 0.05 {
+                    t.heat += heat;
+                } else {
+                    rays.push((heat, vec3((w.lo.x + w.hi.x) / 2.0, w.hi.y - (w.hi.y - w.lo.y).min(0.4) / 2.0, (w.lo.z + w.hi.z) / 2.0), w.part));
+                }
                 if !w.fire {
                     continue;
                 }
@@ -204,6 +216,7 @@ impl Sim {
                 }
             }
         }
+        t.heat += self.unshaded(feet, tall, rays);
         // 头上有顶，烟散不出去
         if burning > 0.2 && !self.open_sky(head + Vec3::Y * 0.1) {
             t.smoke += (burning * 0.15).min(0.6);
@@ -221,6 +234,37 @@ impl Sim {
                 t.smoke += c.kg / (4.2 * c.r.powi(3)) / full * (1.5 * (1.0 - d / c.r)).min(1.0);
             }
         }
+    }
+    /// 去掉被墙、石头和土坡挡住的热。只看最烫的几件，其余的照同样的比例算
+    fn unshaded(&self, feet: Vec3, tall: f32, mut rays: Vec<(f32, Vec3, usize)>) -> f32 {
+        let all: f32 = rays.iter().map(|r| r.0).sum();
+        // 本来就不觉得热，不用去看
+        if all < 0.3 {
+            return all;
+        }
+        rays.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
+        rays.truncate(5);
+        let (mut asked, mut seen) = (0.0, 0.0);
+        for (heat, at, part) in rays {
+            asked += heat;
+            for k in [0.45, 0.9] {
+                if self.shines(at, part, feet + Vec3::Y * tall * k) {
+                    seen += heat / 2.0;
+                }
+            }
+        }
+        all * seen / asked
+    }
+    /// 从 at 发出的热照不照得到 to。烧着的东西自己也在放热，不算挡
+    fn shines(&self, at: Vec3, part: usize, to: Vec3) -> bool {
+        let far = at.distance(to);
+        let dim = |_: ColliderHandle, c: &Collider| {
+            let u = c.user_data;
+            // 地面、土坡，或者一个没在烧的部件；人和动物挡不住多少
+            u == u128::MAX || u < NOT_PART && u as usize != part && !self.parts[u as usize].burning && self.parts[u as usize].mix.is_none()
+        };
+        let q = QueryFilter::default().groups(groups(u32::MAX, !G_PLAYER)).predicate(&dim);
+        far < 0.01 || self.phys.cast_ray(&Ray::new(to, (at - to) / far), far - 0.05, true, q).is_none()
     }
     fn shock_at(&self, feet: Vec3, tall: f32, t: &mut Touch) {
         for (a, b, joules, _) in self.aura.jolts.iter().filter(|j| j.3 == self.ticks) {
