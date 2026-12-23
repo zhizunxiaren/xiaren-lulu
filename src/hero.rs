@@ -81,6 +81,8 @@ pub struct Act {
     /// 张着滑翔布、贴着石壁攀爬
     pub glide: bool,
     pub climb: bool,
+    /// 高速掉头正在刹步：0 是刚蹬住，1 是刹停。这时 vel 仍沿原方向，刹停后才朝新方向加速
+    pub brake: Option<f32>,
 }
 /// 动作里值得出声、扬尘的瞬间
 #[derive(Clone, Copy, Debug, PartialEq)]

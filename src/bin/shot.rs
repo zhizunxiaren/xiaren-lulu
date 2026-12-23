@@ -243,6 +243,7 @@ fn main() {
                     target: feet,
                     glide: false,
                     climb: false,
+                    brake: None,
                 };
                 let pg = g.sim.pg.clone();
                 let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));

@@ -258,3 +258,120 @@ fn switches() {
     let two = g.me.pitch - was;
     assert!(one.abs() > 0.05 && (one + two).abs() < 0.02, "反转上下没起作用：{one} {two}");
 }
+
+/// 高速掉头：先沿原方向滑一小步刹停，再加速往回跑。不同帧率下滑多远、用多久一致，镜头不抖
+#[test]
+fn turns_back_with_a_skid() {
+    let mut seen = vec![];
+    for hz in [30.0, 60.0, 144.0] {
+        let mut g = island(&format!("skid{hz}"));
+        put(&mut g, 0.0, -62.0, 90.0, -11.0);
+        run(&mut g, 1.0, &go(1.0, 0.0, true), 1.0 / hz, |_| {});
+        let (from, dir) = (g.me.pos, g.me.dir().with_y(0.0).normalize());
+        let (mut far, mut stop, mut back, mut t) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let (mut eye, mut pos, mut slip, mut shake) = (g.cam.at, g.me.pos, None::<Vec3>, 0.0f32);
+        run(&mut g, 1.0, &go(-1.0, 0.0, true), 1.0 / hz, |g| {
+            t += 1.0 / hz;
+            let v = g.me.vel.dot(dir);
+            far = far.max((g.me.pos - from).dot(dir));
+            if v > 0.0 { stop = t }
+            if v > -6.0 { back = t }
+            // 镜头相对人的移动应当一点点变，不能一帧往前一帧往后
+            let s = (g.cam.at - eye) - (g.me.pos - pos);
+            shake = shake.max(slip.map_or(0.0, |l| (s - l).length()));
+            (eye, pos, slip) = (g.cam.at, g.me.pos, Some(s));
+        });
+        println!("{hz} 赫兹：滑 {far:.3} 米，{stop:.3} 秒刹停，{back:.3} 秒跑回 6 米每秒，镜头一帧变 {shake:.3}");
+        assert!((0.35..0.85).contains(&far), "滑了 {far} 米");
+        assert!(stop > 0.1 && back < 0.5, "刹得太急或掉头太慢");
+        if hz >= 60.0 {
+            assert!(shake < 0.08, "刹步时镜头抖了 {shake}");
+        }
+        seen.push((far, stop, back, (g.me.pos - from).dot(dir), 1.0 / hz));
+    }
+    let b = seen[1];
+    for a in &seen {
+        assert!((a.0 - b.0).abs() < 0.03 && (a.3 - b.3).abs() < 0.12, "滑的距离随帧率变：{seen:?}");
+        assert!((a.1 - b.1).abs() < a.4 + b.4 && (a.2 - b.2).abs() < a.4 + b.4, "用的时间随帧率变：{seen:?}");
+    }
+}
+/// 走路往回、跑着拐直角弯、停下都不刹步；刹到一半能跳，也能改主意
+#[test]
+fn skids_only_when_it_should() {
+    let mut g = island("noskid");
+    let mut braked = |a: Input, b: Input, gap: f32| {
+        put(&mut g, 0.0, -62.0, 90.0, -11.0);
+        run(&mut g, 1.0, &a, HZ, |_| {});
+        if gap > 0.0 {
+            run(&mut g, gap, &go(0.0, 0.0, false), HZ, |_| {});
+        }
+        let mut n = 0;
+        run(&mut g, 0.6, &b, HZ, |g| n += g.me.act(&g.sim, Vec3::ZERO).brake.is_some() as i32);
+        n
+    };
+    assert_eq!(braked(go(1.0, 0.0, false), go(-1.0, 0.0, false), 0.0), 0, "慢走往回也刹步");
+    assert_eq!(braked(go(1.0, 0.0, true), go(0.0, 1.0, true), 0.0), 0, "拐直角弯也刹步");
+    assert_eq!(braked(go(1.0, 0.0, true), go(0.0, 0.0, false), 0.0), 0, "停下也算掉头");
+    assert!(braked(go(1.0, 0.0, true), go(-1.0, 0.0, true), 0.0) > 5);
+    assert!(braked(go(1.0, 0.0, true), go(-1.0, 1.0, true), 0.0) > 5, "斜着往回没刹步");
+    assert!(braked(go(1.0, 0.0, true), go(-1.0, 0.0, true), 0.034) > 1, "换键时松开两帧就不刹步了");
+    // 刹到一半
+    for (i, what) in [(Input { jump: true, ..go(-1.0, 0.0, true) }, "跳"), (go(1.0, 0.0, true), "继续往前跑")] {
+        put(&mut g, 0.0, -62.0, 90.0, -11.0);
+        run(&mut g, 1.0, &go(1.0, 0.0, true), HZ, |_| {});
+        run(&mut g, 0.06, &go(-1.0, 0.0, true), HZ, |_| {});
+        assert!(g.me.act(&g.sim, Vec3::ZERO).brake.is_some_and(|p| p > 0.2 && p < 0.8));
+        run(&mut g, HZ, &i, HZ, |_| {});
+        assert!(g.me.act(&g.sim, Vec3::ZERO).brake.is_none(), "刹步时想{what}，没有马上听");
+        assert!(what != "跳" || g.me.vel.y > 3.0, "刹步时跳不起来");
+    }
+}
+
+/// 崖边、板头、水边：滑出去没有地面就不滑，立刻反向，和没有刹步时一样近
+#[test]
+fn no_skid_over_an_edge() {
+    // 没有刹步时，从速度 v 反向加速到 u，沿原方向最多冲出多远
+    let least = |v: f32, u: f32| {
+        let t = (1.0 + v / u).ln() / 11.0;
+        (v + u) * (1.0 - (-11.0 * t).exp()) / 11.0 - u * t
+    };
+    let mut g = island("edge");
+    // 起点、跑的方向、到边有多远。栈桥和断桥都由木板拼成，中间有缝
+    let turn = 78f32.to_radians();
+    let (px, pz) = (turn.cos(), -turn.sin());
+    let pier = if g.sim.ground(-26.0 + px * 7.0, 25.5 + pz * 7.0) < g.sim.ground(-26.0 - px * 7.0, 25.5 - pz * 7.0) { 1.0 } else { -1.0 };
+    let spots = [
+        ("断桥头", vec3(0.0, 0.0, 44.8), vec3(0.0, 0.0, -1.0), 44.8 - 39.2),
+        ("栈桥头", vec3(-26.0 - px * pier * 1.2, 0.0, 25.5 - pz * pier * 1.2), vec3(px, 0.0, pz) * pier, if pier > 0.0 { 6.12 } else { 6.0 }),
+        ("石崖边", vec3(-35.0, 0.0, -21.8), vec3(0.0, 0.0, 1.0), 6.3),
+    ];
+    for (name, at, d, long) in spots {
+        for (left, slides) in [(1.4, true), (0.6, false), (0.4, false)] {
+            put(&mut g, at.x, -at.z, 0.0, -11.0);
+            g.me.yaw = (-d.x).atan2(-d.z);
+            // 从高处落到桥面上
+            let deck = g.sim.ray(at.with_y(g.sim.ground(at.x, at.z) + 6.0), Vec3::NEG_Y, 9.0).unwrap().1.y;
+            g.me.pos = at.with_y(deck + 0.95);
+            run(&mut g, 0.4, &go(0.0, 0.0, false), HZ, |_| {});
+            let gone = |g: &Game| (g.me.pos - at).dot(d);
+            for _ in 0..180 {
+                if gone(&g) > long - left - 0.12 {
+                    break;
+                }
+                run(&mut g, HZ, &go(1.0, 0.0, true), HZ, |_| {});
+            }
+            let (from, v, floor) = (gone(&g), flat(g.me.vel), g.me.pos.y);
+            assert!(v > 6.5 && g.me.grounded, "{name}：没跑起来 {v}，走了 {from}");
+            let (mut far, mut braked, mut low) = (0.0f32, false, floor);
+            run(&mut g, 0.4, &go(-1.0, 0.0, true), HZ, |g| {
+                far = far.max(gone(g) - from);
+                low = low.min(g.me.pos.y);
+                braked |= g.me.act(&g.sim, Vec3::ZERO).brake.is_some();
+            });
+            println!("{name} 离边 {:.2} 米，速度 {v:.1}：冲出 {far:.2}，不刹步时 {:.2}，低了 {:.2}", long - from, least(v, 7.0), floor - low);
+            assert_eq!(braked, slides, "{name}：离边 {left} 米");
+            assert!(slides || far < least(v, 8.4) + 0.05 && far < 0.35, "{name}：掉头多滑了 {far}");
+            assert!(floor - low < 0.6, "{name}：掉下去了");
+        }
+    }
+}
