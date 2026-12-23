@@ -2,12 +2,13 @@
 use std::collections::HashMap;
 
 use engine::base::math::*;
+use engine::view::audio::{Puff, Voice};
 use engine::view::fx::Effects;
 use engine::view::render::{Extra, FxInst, Light, Renderer, Ui, View};
 use engine::world::sim::DT;
 
 use super::{Game, Input, Mode};
-use crate::hero::{self, Act, Hero};
+use crate::hero::{self, Act, Beat, Hero};
 use crate::people::{Mood, People};
 use crate::wild;
 
@@ -22,6 +23,8 @@ pub(super) struct Scene {
     /// 每一小块地面上方遮挡物的高度，雨滴到这里为止
     roofs: HashMap<(i32, i32), f32>,
     pub lights: Vec<Light>,
+    /// 到这个时刻之前不再哼声
+    hush: f32,
 }
 impl Scene {
     pub fn new(p: &People) -> Scene {
@@ -103,15 +106,139 @@ impl Game {
                 using: false,
                 swing: 1.0,
                 held: None,
+                grip: None,
+                load: 0.0,
                 target: Vec3::ZERO,
                 glide: false,
                 climb: false,
             };
             h.update(&act, dt);
+            h.beats.clear();
             if still {
                 h.yaw = n.yaw;
             }
             self.scene.crowd.extend(h.build(&act, |x, z| f.ground(x, z), false));
+        }
+    }
+    /// 踩在什么上面：每一层是（频率，噪声占比，衰减，音量），最后是会不会扬尘
+    fn floor(&self, part: Option<usize>, at: Vec3) -> (&'static [(f32, f32, f32, f32)], bool) {
+        let f = &self.sim.field;
+        if f.level(at.x, at.z).is_some_and(|l| l.0 - at.y > 0.02) {
+            return (&[(620.0, 1.0, 0.10, 1.0), (1700.0, 1.0, 0.05, 0.45)], false);
+        }
+        if let Some(p) = part {
+            return match self.sim.lib().get(self.sim.parts[p].mat).look {
+                1 => (&[(150.0, 0.45, 0.045, 1.1), (900.0, 1.0, 0.012, 0.5)], false),
+                3 => (&[(430.0, 0.35, 0.09, 0.6), (1900.0, 1.0, 0.012, 0.4)], false),
+                4 | 9 => (&[(1700.0, 0.5, 0.03, 0.5), (220.0, 0.9, 0.03, 0.6)], false),
+                5 | 6 | 8 => (&[(480.0, 1.0, 0.05, 0.7)], false),
+                _ => (&[(180.0, 0.9, 0.03, 0.8), (1500.0, 1.0, 0.014, 0.6)], false),
+            };
+        }
+        let cell = f.cell(at.x, at.z);
+        if cell.is_some_and(|c| f.ice[c] > 0.08) {
+            return (&[(1700.0, 0.5, 0.03, 0.5), (220.0, 0.9, 0.03, 0.6)], false);
+        }
+        let s = self.sim.wild_spot(vec2(at.x, at.z));
+        if s.zone[0] > 0.5 {
+            // 雪嘎吱响
+            (&[(1300.0, 1.0, 0.055, 0.7), (380.0, 1.0, 0.06, 0.8)], false)
+        } else if s.zone[3] > 0.5 || cell.is_some_and(|c| f.moist(c) > 0.5) {
+            // 湿泥
+            (&[(300.0, 1.0, 0.07, 1.0), (850.0, 1.0, 0.03, 0.35)], false)
+        } else if s.grass > 0.4 {
+            (&[(120.0, 0.9, 0.035, 0.7), (1000.0, 1.0, 0.045, 0.38)], true)
+        } else {
+            (&[(150.0, 0.95, 0.035, 0.9), (650.0, 1.0, 0.04, 0.55)], true)
+        }
+    }
+    /// 量出脚底下真正的高度，让靴子贴着它；返回踩着的部件
+    fn sole(&mut self, foot: usize) -> (Option<usize>, Vec3) {
+        let f = &mut self.me.hero.gait.feet[foot];
+        // 不穿过手里拿的东西去找地面，也不去够比膝盖还高的台面
+        let hit = self.sim.ray(f.at + Vec3::Y * 0.40, Vec3::NEG_Y, 0.8);
+        let held = self.me.held.as_ref().map(|h| h.part);
+        let Some((part, p, _)) = hit.filter(|h| h.0.is_none() || h.0 != held) else { return (None, f.at) };
+        (f.at.y, f.sure) = (p.y, true);
+        (part, f.at)
+    }
+    fn tread(&mut self, part: Option<usize>, at: Vec3, gain: f32, pan: f32) -> bool {
+        let (layers, dusty) = self.floor(part, at);
+        // 每一步都略有不同，不像机器
+        let (tune, gain) = (self.fx.roll(0.88, 1.14), gain * self.fx.roll(0.8, 1.15));
+        for (freq, noise, decay, k) in layers {
+            self.audio.play(Voice { freq: freq * tune, noise: *noise, decay: *decay, gain: gain * k, pan });
+        }
+        dusty
+    }
+    /// 使劲时的喘气和闷哼。刚出过声就不再出，免得一直哼
+    fn grunt(&mut self, pitch: f32, time: f32, throat: f32, gain: f32) {
+        if self.time < self.scene.hush {
+            return;
+        }
+        self.scene.hush = self.time + self.fx.roll(0.7, 1.4);
+        let f = pitch * self.fx.roll(0.92, 1.1);
+        self.audio.puff(Puff { from: f * 1.12, to: f * 0.82, time, peak: 0.22, gain, pan: 0.0, wait: 0.0, throat: Some(throat) });
+    }
+    /// 脚步、落地、用力的声音和扬尘，并量出脚下的真实高度
+    pub(super) fn footfall(&mut self) {
+        let feet = self.me.pos - Vec3::Y * 0.87;
+        for b in std::mem::take(&mut self.me.hero.beats) {
+            let rub = Puff { from: 700.0, to: 420.0, time: 0.12, peak: 0.3, gain: 0.05, pan: 0.0, wait: 0.0, throat: None };
+            match b {
+                Beat::Step { foot, speed } => {
+                    let (part, at) = self.sole(foot);
+                    let pan = foot as f32 * 0.3 - 0.15;
+                    let gain = 0.045 + 0.026 * speed;
+                    let dusty = self.tread(part, at, gain, pan);
+                    // 脚跟先响，脚掌随后跟上
+                    self.audio.puff(Puff { gain: gain * 0.35, pan, wait: 0.035, time: 0.07, ..rub });
+                    if dusty && speed > 4.5 {
+                        self.fx.dust(at, 2);
+                    }
+                }
+                Beat::Land { fall } => {
+                    let hard = (fall / 9.0).min(1.3);
+                    self.sole(0);
+                    let part = self.sole(1).0;
+                    let dusty = self.tread(part, feet, 0.16 + 0.30 * hard, 0.0);
+                    self.audio.play(Voice { freq: 75.0, noise: 0.75, decay: 0.06, gain: 0.10 + 0.40 * hard, pan: 0.0 });
+                    if dusty {
+                        self.fx.dust(feet, 2 + (hard * 7.0) as usize);
+                    }
+                    if fall > 7.5 {
+                        self.fx.shake = self.fx.shake.max(0.12 * hard);
+                        self.grunt(135.0, 0.22, 0.75, 0.16);
+                    }
+                }
+                Beat::Jump => {
+                    self.audio.puff(Puff { gain: 0.10, ..rub });
+                    self.grunt(185.0, 0.15, 0.15, 0.11);
+                }
+                Beat::Skid => {
+                    self.audio.puff(Puff { from: 1000.0, time: 0.20, gain: 0.13, ..rub });
+                    let part = self.sim.ray(feet + Vec3::Y * 0.45, Vec3::NEG_Y, 0.9).and_then(|h| h.0);
+                    if self.floor(part, feet).1 {
+                        self.fx.dust(feet, 4);
+                    }
+                }
+                Beat::Swing => {
+                    self.audio.puff(Puff { from: 260.0, to: 1000.0, time: 0.17, peak: 0.6, gain: 0.42, ..rub });
+                    self.grunt(165.0, 0.17, 0.45, 0.13);
+                }
+                Beat::Lift { load } => {
+                    self.audio.puff(Puff { from: 1500.0, to: 900.0, gain: 0.05, ..rub });
+                    if load > 12.0 {
+                        let k = (load / 80.0).min(1.0);
+                        self.grunt(170.0 - 35.0 * k, 0.24 + 0.22 * k, 0.35 + 0.5 * k, 0.09 + 0.07 * k);
+                    }
+                }
+                Beat::Toss { load } => {
+                    let k = (load / 60.0).min(1.0);
+                    self.audio.puff(Puff { from: 420.0, to: 1100.0, time: 0.16, peak: 0.5, gain: 0.22, ..rub });
+                    self.grunt(175.0 - 30.0 * k, 0.18 + 0.12 * k, 0.25 + 0.5 * k, 0.10 + 0.06 * k);
+                }
+            }
         }
     }
     /// 每帧更新镜头附近几格的屋顶高度
@@ -227,8 +354,10 @@ impl Game {
         let mut eye = self.cam.at + j;
         if !self.cam.third {
             let k = (vec2(self.me.vel.x, self.me.vel.z).length() / 4.0).min(1.0) * if self.me.grounded { 1.0 } else { 0.0 };
-            eye.y += (self.me.hero.phase * 2.0 * std::f32::consts::TAU).cos() * 0.02 * k + self.cam.pivot - self.me.pos.y;
+            eye.y += (self.me.hero.gait.phase * 2.0 * std::f32::consts::TAU).cos() * 0.02 * k + self.cam.pivot - self.me.pos.y;
         }
+        // 屈膝时镜头跟着沉一点，落地有分量
+        eye.y -= self.me.hero.dip() * if self.cam.third { 0.22 } else { 0.5 };
         View { eye, dir: (self.me.dir() + j * 0.25).normalize(), fov: self.cam.fov, hour: self.sim.hour, time: self.time }
     }
     pub fn render(&mut self, r: &mut Renderer) -> (View, Vec<Light>, Vec<FxInst>) {

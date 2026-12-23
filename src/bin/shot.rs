@@ -1,8 +1,57 @@
 //! 不开窗口的检查工具：按脚本操作游戏并截图。
 //! 用法：shot "at 0 1; look 0 -5; tool 2; hold 3; shot a.png"
+//!
+//! 看动作用连拍：`film 文件 每几帧一格 从哪边看（度）[距离]` 开始，`cut` 结束，拼成一张图，从左到右、从上到下。
+//! 例：shot "island; at 0 58; cam 1; face 0 0; film run.png 3 90; do 0.8 w run; wait 0.5; cut"
+//! 角度是绕世界竖轴的方位：人朝 face 0 时，90 是右侧面，0 是背后，180 是正面。
+//! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Input};
 use engine::base::math::*;
 use engine::view::render::{all, instance, shot_format, Renderer};
+
+/// 连拍：一格一格攒着，最后拼成一张
+struct Film {
+    path: String,
+    every: usize,
+    angle: f32,
+    dist: f32,
+    tick: usize,
+    tiles: Vec<Vec<u8>>,
+}
+const TILE: (u32, u32) = (256, 288);
+const COLS: usize = 7;
+impl Film {
+    fn frame(&mut self, g: &mut Game, r: &mut Renderer) {
+        self.tick += 1;
+        if (self.tick - 1) % self.every != 0 {
+            return;
+        }
+        let (mut v, l, fx) = g.render(r);
+        r.extra = g.me.body.clone();
+        let mid = g.me.pos - Vec3::Y * 0.02;
+        let (s, c) = self.angle.to_radians().sin_cos();
+        v.eye = mid + vec3(s, 0.10, c) * self.dist;
+        v.eye.y = v.eye.y.max(g.sim.field.ground(v.eye.x, v.eye.z) + 0.2);
+        v.dir = (mid - v.eye).normalize();
+        v.fov = 40.0;
+        r.ui.size = vec2(TILE.0 as f32, TILE.1 as f32);
+        self.tiles.push(r.shot(&g.sim, &v, &l, &fx, TILE.0, TILE.1));
+    }
+    fn save(self) {
+        let (w, h) = (TILE.0 as usize * 4, TILE.1 as usize);
+        let cols = self.tiles.len().clamp(1, COLS);
+        let rows = self.tiles.len().div_ceil(cols);
+        let mut out = vec![0u8; w * cols * h * rows];
+        for (k, t) in self.tiles.iter().enumerate() {
+            for y in 0..h {
+                let at = ((k / cols * h + y) * cols + k % cols) * w;
+                out[at..at + w].copy_from_slice(&t[y * w..(y + 1) * w]);
+            }
+        }
+        Renderer::png(&self.path, &out, TILE.0 * cols as u32, TILE.1 * rows as u32);
+        println!("{} 共 {} 格", self.path, self.tiles.len());
+    }
+}
 
 fn main() {
     let script = std::env::args().nth(1).expect("缺少脚本");
@@ -16,10 +65,11 @@ fn main() {
     let (mut w, mut h) = (1280u32, 720u32);
     let idle = Input::default();
     let mut last = Input::default();
+    let mut film: Option<Film> = None;
     for c in script.split(';') {
         let v: Vec<&str> = c.split_whitespace().collect();
         let n = |i: usize| v.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-        let go = |g: &mut Game, i: &Input, s: f32| {
+        let mut go = |g: &mut Game, i: &Input, s: f32| {
             let mut i = i.clone();
             let (mut sum, mut max, n) = (0.0f32, 0.0f32, (s * 60.0) as usize);
             for _ in 0..n {
@@ -28,6 +78,9 @@ fn main() {
                 let ms = t.elapsed().as_secs_f32() * 1000.0;
                 sum += ms;
                 max = max.max(ms);
+                if let Some(f) = &mut film {
+                    f.frame(g, &mut r);
+                }
                 i.lmb_down = false;
                 i.rmb_down = false;
             }
@@ -57,6 +110,26 @@ fn main() {
                 g.me.yaw = n(1).to_radians();
                 g.me.pitch = n(2).to_radians();
             }
+            "do" => {
+                let k = |s: &str| v[2..].contains(&s);
+                let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
+                let i = Input {
+                    fwd: ax("w", "s"),
+                    side: ax("d", "a"),
+                    run: k("run"),
+                    jump: k("jump"),
+                    lmb: k("lmb"),
+                    lmb_down: k("lmb"),
+                    rmb_down: k("rmb"),
+                    ..idle.clone()
+                };
+                go(&mut g, &i, n(1));
+            }
+            "film" => {
+                let dist = if v.len() > 4 { n(4) } else { 3.4 };
+                film = Some(Film { path: v[1].into(), every: n(2).max(1.0) as usize, angle: n(3), dist, tick: 0, tiles: vec![] });
+            }
+            "cut" => film.take().unwrap().save(),
             "back" => go(&mut g, &Input { fwd: -1.0, ..idle.clone() }, n(1)),
             "strafe" => go(&mut g, &Input { side: n(2), ..idle.clone() }, n(1)),
             "run" => go(&mut g, &Input { fwd: 1.0, run: true, ..idle.clone() }, n(1)),

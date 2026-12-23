@@ -547,24 +547,11 @@ impl Game {
     }
     fn walk(&mut self, i: &Input, dt: f32) {
         let shove = std::mem::take(&mut self.fx.push);
-        let landed = self.me.walk(&mut self.sim, &self.people, i, shove, dt);
+        self.me.walk(&mut self.sim, &self.people, i, shove, dt);
         self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
         let act = self.act();
-        let step = self.me.hero.update(&act, dt);
-        if step && act.vel.length() > 0.8 || landed {
-            let wet = self.sim.field.level(self.me.pos.x, self.me.pos.z).is_some_and(|l| l.0 - act.feet.y > 0.02);
-            let loud = if landed { 0.5 } else { 0.10 + 0.02 * act.vel.length() };
-            self.audio.play(Voice {
-                freq: if wet { 700.0 } else { 260.0 },
-                noise: 1.0,
-                decay: if wet { 0.09 } else { 0.035 },
-                gain: loud,
-                pan: 0.0,
-            });
-            if !wet && (landed || i.run) {
-                self.fx.dust(act.feet, if landed { 7 } else { 2 });
-            }
-        }
+        self.me.hero.update(&act, dt);
+        self.footfall();
     }
     fn act(&self) -> Act {
         let target = self.aim(12.0).map_or(self.cam.origin(&self.me) + self.me.dir() * 12.0, |a| a.at);

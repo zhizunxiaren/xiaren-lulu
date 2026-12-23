@@ -1,0 +1,211 @@
+//! 人物动作：从画出来的身体上量，脚有没有打滑、落地有没有缓冲、手有没有够到东西。
+use engine::base::math::*;
+use engine::view::render::Extra;
+use lulu::game::{Game, Input};
+use lulu::hero::{Act, Beat, Hero};
+
+const DT: f32 = 1.0 / 60.0;
+
+fn lab() -> Game {
+    let mut g = Game::lab(false);
+    g.me.pos = vec3(4.0, g.sim.ground(4.0, 12.0) + 0.95, 12.0);
+    g.cam.pivot = g.me.pos.y;
+    for _ in 0..40 {
+        g.update(&Input::default(), DT);
+    }
+    g
+}
+/// 画出来的两只靴子的前脚掌
+fn soles(body: &[Extra]) -> Vec<Vec3> {
+    let boots = body.iter().filter(|e| e.kind == 0 && (e.size - vec3(0.052, 0.040, 0.125)).length() < 1e-4);
+    boots.map(|e| e.pos + e.rot * vec3(0.0, -0.040, -0.055)).collect()
+}
+fn go(fwd: f32, side: f32, run: bool) -> Input {
+    Input { fwd, side, run, ..Default::default() }
+}
+#[test]
+fn planted_feet_do_not_slide() {
+    let script = [
+        ("走", go(1.0, 0.0, false), 90),
+        ("停", go(0.0, 0.0, false), 40),
+        ("跑", go(1.0, 0.0, true), 90),
+        ("急停", go(0.0, 0.0, false), 40),
+        ("起跑", go(-1.0, 0.0, true), 40),
+        ("掉头", go(1.0, 0.0, true), 40),
+        ("横走", go(0.0, 1.0, false), 60),
+        ("斜跑", go(1.0, -1.0, true), 60),
+        ("站定", go(0.0, 0.0, false), 60),
+    ];
+    let mut g = lab();
+    let mut last: Option<(Vec<Vec3>, [bool; 2])> = None;
+    for (name, i, n) in script {
+        let (mut slid, mut worst, mut stood, mut both) = (0.0f32, 0.0f32, 0, 0);
+        let start = g.me.pos;
+        for _ in 0..n {
+            g.update(&i, DT);
+            let s = soles(&g.me.body);
+            assert_eq!(s.len(), 2);
+            let down = g.me.hero.gait.feet.map(|f| f.down);
+            if let Some((p, was)) = &last {
+                for k in 0..2 {
+                    if down[k] && was[k] {
+                        let d = s[k] - p[k];
+                        let d = vec2(d.x, d.z).length();
+                        slid += d;
+                        worst = worst.max(d);
+                        stood += 1;
+                    }
+                }
+            }
+            both += (down == [true; 2]) as i32;
+            for (k, p) in s.iter().enumerate() {
+                let h = g.sim.ground(p.x, p.z);
+                assert!(p.y > h - 0.05, "{name}：脚 {k} 陷进地里 {:.3}", h - p.y);
+                assert!(!down[k] || p.y < h + 0.07, "{name}：踩着的脚 {k} 悬空 {:.3}", p.y - h);
+            }
+            last = Some((s, down));
+        }
+        let far = g.me.pos.distance(start);
+        println!("{name}：走了 {far:.2} 米，踩住 {stood} 次，滑了 {:.1} 厘米，一帧最多 {:.2} 厘米，双脚着地 {both} 帧", slid * 100.0, worst * 100.0);
+        assert!(slid < 0.02 * far + 0.10, "{name}：脚在打滑，一共 {slid:.2} 米");
+    }
+    let f = &g.me.hero.gait.feet;
+    assert!(f[0].down && f[1].down, "站定以后脚还悬着");
+    assert!(f[0].at.distance(f[1].at) < 0.45, "站定以后两脚还叉着");
+}
+/// 站在东西上，靴子在台面上，不陷进去；走下来以后回到地面
+#[test]
+fn boots_rest_on_things() {
+    let mut g = lab();
+    let at = vec3(4.0, 0.0, 8.0);
+    let floor = g.sim.ground(at.x, at.z);
+    g.sim.spawn_asset("crate", at + Vec3::Y * floor, 0.0).unwrap();
+    for _ in 0..60 {
+        g.update(&Input::default(), DT);
+    }
+    g.me.pos = at + Vec3::Y * (floor + 2.2);
+    for _ in 0..120 {
+        g.update(&Input::default(), DT);
+    }
+    let top = g.sim.ray(at + Vec3::Y * (floor + 1.8), Vec3::NEG_Y, 3.0).unwrap().1.y;
+    let check = |g: &Game, want: f32, why: &str| {
+        for p in soles(&g.me.body) {
+            println!("{why}：靴底 {:.3}，台面 {want:.3}", p.y);
+            assert!((p.y - want).abs() < 0.04, "{why}：靴底离台面 {:.3} 米", p.y - want);
+        }
+    };
+    assert!(top > floor + 0.2, "没站到东西上");
+    check(&g, top, "站在箱子上");
+    for _ in 0..50 {
+        g.update(&go(1.0, 0.0, false), DT);
+    }
+    for _ in 0..60 {
+        g.update(&Input::default(), DT);
+    }
+    for p in soles(&g.me.body) {
+        let h = g.sim.ground(p.x, p.z);
+        assert!((p.y - h).abs() < 0.05, "走下来以后靴底离地 {:.3} 米", p.y - h);
+    }
+}
+#[test]
+fn steps_take_turns() {
+    let mut h = Hero::new();
+    let (mut feet, mut hits) = (Vec3::ZERO, vec![]);
+    for n in 0..240 {
+        let v = 6.4 * (n as f32 / 12.0).min(1.0);
+        feet.z -= v * DT;
+        h.update(&act(feet, vec3(0.0, 0.0, -v)), DT);
+        hits.extend(h.beats.drain(..).filter_map(|b| if let Beat::Step { foot, .. } = b { Some((n, foot)) } else { None }));
+    }
+    println!("{hits:?}");
+    assert!(hits.windows(2).all(|w| w[0].1 != w[1].1), "同一只脚连踩两步");
+    // 跑起来以后步子均匀
+    let gaps: Vec<i32> = hits.windows(2).skip(4).map(|w| w[1].0 - w[0].0).collect();
+    assert!(gaps.iter().max().unwrap() - gaps.iter().min().unwrap() <= 2, "步子忽快忽慢 {gaps:?}");
+}
+fn act(feet: Vec3, vel: Vec3) -> Act {
+    Act {
+        feet,
+        vel,
+        grounded: true,
+        swim: false,
+        look_yaw: 0.0,
+        pitch: 0.0,
+        tool: 0,
+        using: false,
+        swing: 1.0,
+        held: None,
+        grip: None,
+        load: 0.0,
+        target: vec3(0.0, 1.4, -3.0),
+        glide: false,
+        climb: false,
+    }
+}
+#[test]
+fn landing_is_cushioned() {
+    let drop = |fall: f32| {
+        let mut h = Hero::new();
+        for _ in 0..30 {
+            h.update(&Act { grounded: false, ..act(Vec3::ZERO, vec3(0.0, -fall, 0.0)) }, DT);
+        }
+        let mut deep = vec![];
+        for _ in 0..90 {
+            h.update(&act(Vec3::ZERO, Vec3::ZERO), DT);
+            deep.push(h.dip());
+        }
+        let at = (0..90).max_by(|a, b| deep[*a].total_cmp(&deep[*b])).unwrap();
+        (deep[at], at, deep[89])
+    };
+    let (low, high) = (drop(5.0), drop(9.0));
+    println!("从低处落下 {low:?}，从高处落下 {high:?}");
+    assert!(low.0 > 0.08 && high.0 > low.0 * 1.4, "落得越快该蹲得越深");
+    assert!((3..14).contains(&low.1), "该先压下去再站起来");
+    assert!(low.2.abs() < 0.01 && high.2.abs() < 0.01, "没有站回来");
+}
+#[test]
+fn hammer_goes_back_then_down() {
+    let mut h = Hero::new();
+    let flat = |_: f32, _: f32| 0.0;
+    let rest = Act { tool: 1, ..act(Vec3::ZERO, Vec3::ZERO) };
+    for _ in 0..30 {
+        h.update(&rest, DT);
+        h.build(&rest, flat, false);
+    }
+    let mut path = vec![];
+    for n in 0..60 {
+        let s = n as f32 * DT * 2.6;
+        let a = Act { using: s < 1.0, swing: s.min(1.0), tool: 1, ..act(Vec3::ZERO, Vec3::ZERO) };
+        h.update(&a, DT);
+        h.build(&a, flat, false);
+        path.push((s, h.tip));
+    }
+    let at = |t: f32| path.iter().min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs())).unwrap().1;
+    println!("举起 {:?} 砸中 {:?} 收回 {:?}", at(0.26), at(0.50), at(2.0));
+    assert!(at(0.26).y > 1.7 && at(0.26).z > 0.1, "锤子没举到脑后");
+    assert!(at(0.50).y < 1.4 && at(0.50).z < -0.7, "砸中的时刻锤头不在身前");
+    // 锤头每帧都连着走，不瞬移
+    for w in path.windows(2) {
+        assert!(w[0].1.distance(w[1].1) < 0.75, "锤头跳了一下 {w:?}");
+    }
+}
+#[test]
+fn palms_touch_what_they_can_reach() {
+    let flat = |_: f32, _: f32| 0.0;
+    let hands = |z: f32| {
+        let mut h = Hero::new();
+        let (mid, half) = (vec3(0.0, 1.1, z), Vec3::splat(0.3));
+        let a = Act { held: Some(vec3(0.0, 1.1, z + 0.3)), grip: Some((mid, Quat::IDENTITY, half)), load: 15.0, ..act(Vec3::ZERO, Vec3::ZERO) };
+        let mut body = vec![];
+        for _ in 0..90 {
+            h.update(&a, DT);
+            body = h.build(&a, flat, false);
+        }
+        let palms = body.iter().filter(|e| e.kind == 2 && (e.size.x - 0.048).abs() < 1e-5);
+        palms.map(|e| ((e.pos - mid).abs() - half).max(Vec3::ZERO).length()).collect::<Vec<_>>()
+    };
+    let (near, far) = (hands(-0.70), hands(-1.6));
+    println!("手到箱子的距离：近处 {near:?}，远处 {far:?}");
+    assert!(near.len() == 2 && near.iter().all(|d| *d < 0.08), "够得着却没贴住");
+    assert!(far.iter().all(|d| *d > 0.3), "远处的箱子不可能摸到");
+}

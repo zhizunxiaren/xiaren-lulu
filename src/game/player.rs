@@ -258,6 +258,11 @@ impl Player {
             using: self.using > 0.0,
             swing: self.swing.min(1.0),
             held,
+            grip: self.held.as_ref().map(|h| {
+                let (p, q) = (sim.pose(h.part), &sim.parts[h.part]);
+                (p.translation, p.rotation, engine::content::geom::half_extents(&q.geo, q.size * q.scale))
+            }),
+            load: self.held.as_ref().map_or(0.0, |h| sim.body_mass(h.part)),
             target,
             glide: self.glide,
             climb: self.climb,
