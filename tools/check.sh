@@ -7,11 +7,13 @@ cargo test --release --workspace --no-run || exit 1
 cargo test --release --test world >"$out/world" 2>&1 || bad=1
 # 压力场景量每一步要算多久，一个一个来
 cargo test --release --test stress -- --nocapture --test-threads 1 >"$out/stress" 2>&1 || bad=1
+# rules 里这一项也计时
+cargo test --release --test rules coming_back_is_smooth >"$out/rules-timed" 2>&1 || bad=1
 # 其余的不计时，一起跑
 pids=()
 cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 & pids+=($!)
 for t in camera layers rules motion story; do
-  cargo test --release --test $t >"$out/$t" 2>&1 & pids+=($!)
+  cargo test --release --test $t -- --skip coming_back_is_smooth >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
 for f in "$out"/*; do echo "$(basename "$f")：$(grep 'test result' "$f" || echo 没有跑完)"; done
