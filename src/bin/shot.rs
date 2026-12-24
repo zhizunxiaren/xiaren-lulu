@@ -581,6 +581,12 @@ fn main() {
                 put("straw", Shape::Box, vec3(0.20, 0.12, 0.14), e + 1.3, 1.5);
                 put("rope", Shape::Cyl(1.0), vec3(0.13, 0.045, 0.13), e + 1.85, 1.2);
             }
+            // 放一团气：gas 材料 东 北 离地 公斤 半径 度
+            "gas" => {
+                let mat = g.sim.lib().find(v[1]).unwrap();
+                let p = vec3(n(2), g.sim.ground(n(2), -n(3)).max(g.sim.field.level(n(2), -n(3)).map_or(-9.0, |l| l.0)) + n(4), -n(3));
+                g.sim.clouds.push(engine::world::sim::Cloud { p, v: Vec3::ZERO, r: n(6), mat, kg: n(5), t: n(7), age: 1.0 });
+            }
             // 摆一块圆饼：disc 材料 东 北 半径 半厚 度 [绷了几成]
             "disc" => {
                 let m = g.sim.lib().find(v[1]).unwrap();

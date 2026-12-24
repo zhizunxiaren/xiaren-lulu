@@ -131,7 +131,7 @@ impl Game {
         }
     }
     /// 沙漠：风贴着地面推着沙子跑，一道道的；没风时不动
-    pub(super) fn drift(&self, eye: Vec3, out: &mut Vec<FxInst>) {
+    pub fn drift(&self, eye: Vec3, out: &mut Vec<FxInst>) {
         let k = self.clime(eye)[2] * (1.0 - self.sim.field.rain).max(0.0);
         if k < 0.05 {
             return;
@@ -167,7 +167,7 @@ impl Game {
         }
     }
     /// 沼泽：雾气一团团趴在水面和洼地上慢慢挪，水上飞着小虫，夜里是一明一暗的萤火
-    pub(super) fn miasma(&self, eye: Vec3, out: &mut Vec<FxInst>) {
+    pub fn miasma(&self, eye: Vec3, out: &mut Vec<FxInst>) {
         let k = self.clime(eye)[3];
         if k < 0.05 {
             return;
