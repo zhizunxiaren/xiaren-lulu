@@ -7,6 +7,8 @@ use crate::world::stream::scorch::Flame;
 
 /// 部件烧到剩这么高的比例（长度）就没了，对应质量剩四分之一
 const STUB: f32 = 0.63;
+/// 比这还烫的才会烤着近旁的东西，和 chem.rs 里一样（度）
+const RADIANT: f32 = 180.0;
 const NEVER: f64 = f64::INFINITY;
 
 /// 一个部件在离开期间的经历
@@ -91,9 +93,10 @@ impl Sim {
             self.play(&mut all, lick, now);
         }
         self.leave_ash(&all, now);
-        for f in &all {
+        let snug: Vec<f32> = (0..all.len()).map(|k| self.snug(&all, k)).collect();
+        for (f, snug) in all.iter().zip(snug) {
             if self.parts[f.i].alive && !self.parts[f.i].burning {
-                self.settle_heat(f, now);
+                self.settle_heat(f, now, snug);
             }
             if self.parts[f.i].alive {
                 self.settle_water(f, now);
@@ -349,8 +352,21 @@ impl Sim {
             self.emit(m, kg, at, heat);
         }
     }
+    /// 挨在一起的烫东西互相烤着，散得慢：散出去的热有几成回到了自己人身上（chem.rs 里散掉的热六成给近旁）
+    fn snug(&self, all: &[Fate], k: usize) -> f32 {
+        let p = &self.parts[all[k].i];
+        if !p.alive || p.t < RADIANT || p.burning {
+            return 0.0;
+        }
+        let (a, (r, up)) = (all[k].span, reach(p.area));
+        let (lo, hi) = (a.0 - vec3(r, 0.15, r), a.1 + vec3(r, up, r));
+        let hot = |f: &Fate| { let q = &self.parts[f.i]; q.alive && q.mix.is_none() && q.t > p.t * 0.5 };
+        let near = all.iter().enumerate().filter(|(j, f)| *j != k && hot(f) && f.span.0.cmple(hi).all() && lo.cmple(f.span.1).all());
+        let own: f32 = near.map(|(_, f)| warmth(a, p.area, f.span, self.parts[f.i].area)).sum();
+        0.6 * own / (own + p.area * 0.6)
+    }
     /// 没在烧的：冷热回到当地气温，冰块化掉
-    fn settle_heat(&mut self, f: &Fate, now: f64) {
+    fn settle_heat(&mut self, f: &Fate, now: f64, snug: f32) {
         let i = f.i;
         let start = if f.lit < NEVER { f.out } else { f.from };
         let mut left = (now - start) as f32;
@@ -359,16 +375,18 @@ impl Sim {
         let area = match &p.mix {
             // 锅里的东西经过锅壁散热
             Some(x) => p.bonds.iter().map(|b| self.parts[b.0].area).sum::<f32>() * 0.5 + 0.1 * x.r * x.r,
-            None => p.area * p.scale * p.scale,
+            // 散开的粉末表面积更大
+            None => p.area * p.scale * p.scale * if m.phase == Phase::Powder { 4.0 } else { 1.0 },
         };
         let melts = m.melts.filter(|_| p.mix.is_none());
         let c = self.capacity(i);
         let mut t = p.t;
         for _ in 0..60 {
-            if left <= 0.0 || (t - f.air).abs() < 0.5 || melts.is_some() && t >= m.melt {
+            if left <= 0.0 || (t - f.air).abs() < 0.5 || melts.is_some() && t >= m.melt && f.air > m.melt {
                 break;
             }
-            let rate = airing(&m, t, f.air) * area * SPEED / c;
+            let kept = if t > RADIANT { snug } else { 0.0 };
+            let rate = airing(&m, t, f.air) * area * SPEED * (1.0 - kept) / c;
             let dt = ((t - f.air) / rate * 0.3).clamp(0.01, left.max(0.01));
             left -= dt;
             t -= rate * dt;

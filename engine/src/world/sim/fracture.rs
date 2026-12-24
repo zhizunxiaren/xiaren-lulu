@@ -7,7 +7,7 @@ fn tough(m: &Material) -> bool {
 }
 /// 金属在这个温度还剩几成结实。照钢材的实测：400 度起变软，600 度剩一半，800 度只剩一成；
 /// 铁这样的硬金属冻透了会变脆，一敲就断，铜不怕冻
-fn temper(t: f32, hard: f32) -> f32 {
+pub(crate) fn temper(t: f32, hard: f32) -> f32 {
     const SOFT: [(f32, f32); 6] = [(400.0, 1.0), (500.0, 0.78), (600.0, 0.47), (700.0, 0.23), (800.0, 0.11), (900.0, 0.08)];
     if t < 0.0 && hard > 0.9 {
         return 1.0 - 0.7 * (-t / 50.0).min(1.0);
@@ -131,11 +131,12 @@ impl Sim {
             return;
         }
         let bonds = std::mem::take(&mut self.parts[i].bonds);
+        let hole = self.pos(i);
         for (j, _) in bonds {
             self.parts[j].bonds.retain(|b| b.0 != i);
             // 容器壁破了，内容物流出
             if self.parts[j].mix.is_some() {
-                self.pending_spill(j);
+                self.leak(j, hole);
             }
         }
         if let Some(c) = self.parts[i].col.take() {
