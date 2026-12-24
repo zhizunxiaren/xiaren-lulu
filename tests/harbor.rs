@@ -16,7 +16,7 @@ fn dock() -> Game {
 }
 fn stand(g: &mut Game, x: f32, z: f32) {
     g.sim.arrive(vec3(x, 0.0, z));
-    let y = g.sim.ray(vec3(x, 9.0, z), -Vec3::Y, 12.0).unwrap().1.y;
+    let y = g.sim.ray(vec3(x, g.sim.ground(x, z).max(0.0) + 8.0, z), -Vec3::Y, 12.0).unwrap().1.y;
     g.me.pos = vec3(x, y + 0.95, z);
     g.cam.pivot = g.me.pos.y;
 }
