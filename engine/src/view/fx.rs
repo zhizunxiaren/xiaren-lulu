@@ -675,7 +675,7 @@ impl Effects {
                 }
                 let iron = x.items.iter().any(|m| m.1 > 0.01 && lib.get(m.0).look == 3);
                 if (iron || molten.is_some()) && c.distance(eye) < 24.0 {
-                    self.forge(c, x.r, smooth(850.0, 1400.0, p.t) * (x.r * 4.0).clamp(0.5, 1.4), dt, &mut left);
+                    self.forge(c, x.r, smooth(800.0, 1050.0, p.t) * (x.r * 4.0).clamp(0.5, 1.4), dt, &mut left);
                 }
             }
             let burning = p.burning;

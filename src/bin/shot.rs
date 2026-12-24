@@ -16,7 +16,7 @@
 //! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
 //! `craft 材料 柄半长` 手里拿上一件绑好的锤子，`chop` 挥一下
-//! `pour 材料 东 北 公斤 温度` 在地上倒一摊，`heat 温度` 把锅里的东西一下子烧热
+//! `pour 材料 东 北 公斤 温度` 在地上倒一摊，`heat 温度` 把身边锅里的东西一下子烧热
 //! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
@@ -561,7 +561,13 @@ fn main() {
                 put("straw", Shape::Box, vec3(0.20, 0.12, 0.14), e + 1.3, 1.5);
                 put("rope", Shape::Cyl(1.0), vec3(0.13, 0.045, 0.13), e + 1.85, 1.2);
             }
-            "heat" => g.sim.parts.iter_mut().filter(|p| p.alive && p.mix.is_some()).for_each(|p| p.t = n(1)),
+            "heat" => {
+                for i in 0..g.sim.parts.len() {
+                    if g.sim.parts[i].alive && g.sim.parts[i].mix.is_some() && g.sim.pos(i).distance(g.me.pos) < 5.0 {
+                        g.sim.parts[i].t = n(1);
+                    }
+                }
+            }
             "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),
             "ail" => {
                 let p = plight(&v[1..]);
