@@ -873,7 +873,7 @@ impl Sim {
         let softs: Vec<usize> = self.softs_on(ids).into_iter().chain(loose).collect();
         let sheets = softs.iter().filter_map(|k| self.softs[*k].ghost(self.lib()));
         let ghosts = ids.iter().filter_map(|i| self.ghost(*i)).chain(sheets).collect();
-        let hot = ids.iter().any(|i| self.parts[*i].burning);
+        let hot = ids.iter().any(|i| self.parts[*i].burning || self.ember(*i).is_some());
         let fall = self.fallen(ids).map_or(0, |n| n + 1);
         Nap { blob: store::freeze(self, ids, loose), ghosts, at: self.time, hot, fall }
     }
