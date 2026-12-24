@@ -24,6 +24,7 @@
 mod brief;
 pub mod camera;
 mod craft;
+mod crops;
 mod cues;
 mod fete;
 mod harbor;

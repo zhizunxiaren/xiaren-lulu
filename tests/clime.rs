@@ -37,3 +37,28 @@ fn the_edge_does_not_flicker() {
     }
     assert!(turns <= 1, "在边上走走，曲子换了 {turns} 回");
 }
+/// 旱田浇透以后草木慢慢长回来，地干了也不变回去，走远再回来还是绿的；没旱过的地方不受影响
+#[test]
+fn a_parched_field_turns_green() {
+    let mut g = Game::new(false);
+    g.mode = Mode::Island;
+    g.sim.hour = 10.0;
+    g.sim.sky.hold = true;
+    go(&mut g, 112.0, -404.0);
+    let at = |g: &Game, x: f32, z: f32| g.sim.field.cell(x, z).unwrap();
+    let (a, b, far) = (at(&g, 127.0, -403.0), at(&g, 131.0, -406.0), at(&g, 100.0, -404.0));
+    assert!(g.sim.field.thirst(a) > 0.8 && g.sim.field.thirst(b) > 0.8, "田没有旱");
+    assert_eq!(g.sim.field.thirst(far), 0.0);
+    g.sim.field.wet(a, 1.0);
+    let secs = |g: &mut Game, s: f32| (0..(s * 60.0) as usize).for_each(|_| g.sim.step());
+    secs(&mut g, 15.0);
+    let half = g.sim.field.thirst(a);
+    assert!((0.3..0.95).contains(&half), "应该是慢慢转绿的：{half}");
+    secs(&mut g, 100.0);
+    assert!(g.sim.field.thirst(a) < 0.1 && g.sim.field.damp[a] < 0.2, "没有长回来 {}", g.sim.field.thirst(a));
+    assert!(g.sim.field.thirst(b) > 0.8, "没浇的地方也绿了");
+    go(&mut g, -20.0, -640.0);
+    go(&mut g, 112.0, -404.0);
+    let (a, b) = (at(&g, 127.0, -403.0), at(&g, 131.0, -406.0));
+    assert!(g.sim.field.thirst(a) < 0.1 && g.sim.field.thirst(b) > 0.8);
+}

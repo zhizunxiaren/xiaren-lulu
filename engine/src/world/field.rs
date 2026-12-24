@@ -34,6 +34,8 @@ pub struct Field {
     /// 当地气温和地貌
     pub air: Vec<f32>,
     pub zone: Vec<u32>,
+    /// 原来旱了几成，浇过也不变；现在还旱几成用 `thirst`
+    pub arid: Vec<f32>,
     /// 风（米/秒，世界坐标 x、z）
     pub wind: Vec2,
     /// 雨的大小 0..1，以及全岛土壤的湿度
@@ -50,6 +52,10 @@ pub struct Field {
     pub id: u32,
     tick: u32,
 }
+
+/// 旱地长回来以后草有多密；地湿到几成草木才肯长
+const GREEN: f32 = 0.85;
+const SOAKED: f32 = 0.35;
 
 /// 一个区块里和原样不同的格子：格号，然后是高度、温度、冰、草、湿、火、焦，最后是各种液体
 pub type Patch = Vec<(u16, Vec<f32>)>;
@@ -126,6 +132,7 @@ impl Field {
             soot: vec![0.0; n],
             air: vec![AMBIENT; n],
             zone: vec![0; n],
+            arid: vec![0.0; n],
             wind: Vec2::ZERO,
             rain: 0.0,
             soak: 0.0,
@@ -173,7 +180,7 @@ impl Field {
         self.at = to;
         self.id += 1;
         slide(&mut self.zone, N, dx, dz);
-        for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air] {
+        for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid] {
             slide(v, N, dx, dz);
         }
         self.liq.iter_mut().for_each(|v| slide(v, N, dx, dz));
@@ -184,6 +191,7 @@ impl Field {
         let t = terrain.tile(c);
         for (k, i) in self.cells(c).enumerate() {
             (self.h[i], self.grass[i], self.air[i], self.t[i], self.zone[i]) = (t.h[k], t.grass[k], t.air[k], settled(t.air[k], t.water[k]), t.zone[k]);
+            self.arid[i] = t.arid[k];
             self.liq.iter_mut().for_each(|l| l[i] = 0.0);
             (self.damp[i], self.fire[i], self.soot[i]) = (0.0, 0.0, 0.0);
             self.ice[i] = 0.0;
@@ -387,6 +395,7 @@ impl Field {
                 }
             }
             self.temper(lib, i, last);
+            self.sprout(i, secs);
             let mut left = secs;
             let d = self.depth(i);
             if d > 0.0 && d < 0.006 {
@@ -485,6 +494,32 @@ impl Field {
             self.fire[i] = 0.05;
         }
     }
+    /// 旱地还旱几成：草木长回来多少，就好了多少
+    pub fn thirst(&self, i: usize) -> f32 {
+        self.arid[i] * (1.0 - self.grass[i] / GREEN).clamp(0.0, 1.0)
+    }
+    /// 旱地湿透了或者积着浅水，草木正在长回来。烧焦的地方不长
+    fn sprouting(&self, i: usize) -> bool {
+        self.arid[i] > 0.0
+            && self.grass[i] < GREEN * self.arid[i] - 1e-4
+            && self.fire[i] <= 0.0
+            && self.soot[i] < 0.3
+            && self.depth(i) < 0.3
+            && (self.damp[i] > SOAKED || self.flooded(i))
+    }
+    fn flooded(&self, i: usize) -> bool {
+        self.ice[i] <= 0.0 && self.water.is_some_and(|w| self.liq[w][i] > 0.002)
+    }
+    /// 过了 secs 秒，草木长回来多少。返回这一步长了没有
+    fn sprout(&mut self, i: usize, secs: f32) -> bool {
+        if !self.sprouting(i) {
+            return false;
+        }
+        // 地每秒干 0.01，干到不够湿就停；积着水的一直长
+        let secs = if self.flooded(i) { secs } else { secs.min((self.damp[i] - SOAKED) / 0.01) };
+        self.grass[i] = (self.grass[i] + secs * GREEN / 45.0).min(GREEN * self.arid[i]);
+        true
+    }
     pub fn wet(&mut self, i: usize, k: f32) {
         self.wake(i);
         self.damp[i] = (self.damp[i] + k).min(1.0);
@@ -496,7 +531,7 @@ impl Field {
     /// 条件要和 step 里的一样，少一条就会有格子停住不动
     fn stirs(&self, i: usize) -> bool {
         let d = self.depth(i);
-        if self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - settled(self.air[i], d)).abs() > 0.5 {
+        if self.sprouting(i) || self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - settled(self.air[i], d)).abs() > 0.5 {
             return true;
         }
         if d < 0.006 {
@@ -635,6 +670,9 @@ impl Field {
             // 流动：向更低的邻格按液面差输送，留一层薄膜
             if !edge {
                 self.pour(lib, i, &mut stir);
+            }
+            if self.sprout(i, dt) {
+                self.wake(i);
             }
             // 薄水膜蒸发、散热
             if d > 0.0 && d < 0.006 {

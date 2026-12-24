@@ -703,6 +703,7 @@ impl Game {
         self.powder(v.eye, &mut fx);
         r.air = self.clime(v.eye);
         self.leaves(v.eye, &mut r.extra);
+        self.crops(v.eye, &mut r.extra);
         self.beams(&mut fx);
         self.halos(&mut fx);
         if self.me.tool == 6 && self.hud && !self.menu {
