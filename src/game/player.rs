@@ -129,6 +129,10 @@ pub struct Player {
     /// 这一帧画出来的身体
     pub body: Vec<Extra>,
 }
+/// 躺着的圆柱：滚筒、带轮的轴
+fn lies(sim: &Sim, i: usize) -> bool {
+    matches!(sim.parts[i].geo, Shape::Cyl(_)) && sim.pose(i).rotation.mul_vec3(Vec3::Y).y.abs() < 0.5
+}
 impl Player {
     pub fn new(pos: Vec3) -> Player {
         Player {
@@ -432,8 +436,10 @@ impl Player {
         if self.lean.age < LEAN {
             return false;
         }
+        sim.shed(part);
         let kg = sim.body_mass(part);
         let round = self.rolls(sim, part);
+        let barrel = lies(sim, part);
         let (lo, hi) = sim.siblings(part).iter().map(|i| sim.part_aabb(*i)).fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
         let b = &mut sim.phys.bodies[h];
         // 越重越慢；推着推着没力气了，也慢下来
@@ -455,37 +461,55 @@ impl Player {
         let grip = (1.0 - (-6.0 * dt).exp()) * kg;
         b.apply_impulse((-vec3(side.x, 0.0, side.z) * grip).clamp_length_max(250.0 * dt), true);
         let spin = b.angvel();
-        b.set_angvel(vec3(spin.x, spin.y * (-5.0 * dt).exp(), spin.z), true);
+        // 躺着滚的轴，两只手扶着推，慢慢把它带正，朝人使劲的方向滚
+        let aim = if barrel { (-out).cross(to).y.asin().clamp(-0.35, 0.35) * 2.0 } else { 0.0 };
+        let firm = if barrel { 40.0 } else { 5.0 };
+        b.set_angvel(vec3(spin.x, aim + (spin.y - aim) * (-firm * dt).exp(), spin.z), true);
         let hard = (l.force.max(f * 0.5) / most).min(1.0);
         l.stall = if hard > 0.95 && v.abs() < 0.05 { l.stall + dt } else { 0.0 };
+        // 推着走的时候，每四分之一秒把垫在前面的碎冰压碎一回
+        let grind = (l.age * 4.0) as u32 > ((l.age - dt) * 4.0) as u32;
         let was = self.push.map_or(0.0, |p| p.1.hard);
         self.push = Some((part, Push { hard: was + (hard - was) * (1.0 - (-10.0 * dt).exp()), at, out }));
         self.breath = (self.breath - self.tire * hard * hard * dt / if self.fed > 0.0 { 24.0 } else { 12.0 }).max(0.0);
         // 人离它一臂以内跟着走；圆的容易偏，脚下慢慢挪到正后面
         let follow = v.clamp(0.0, pace * 1.2) + ((gap - 0.03) * 6.0).clamp(0.0, 1.0);
         let off = vec3(mid.x - self.pos.x, 0.0, mid.z - self.pos.z);
-        let off = if round { off - to * off.dot(to) } else { Vec3::ZERO };
+        let off = if round {
+            off - to * off.dot(to)
+        } else if barrel {
+            // 手扶在轴的正中，不顺着轴滑到一头去
+            let along = Vec3::Y.cross(out);
+            along * off.dot(along)
+        } else {
+            Vec3::ZERO
+        };
         let go = to * follow + (off * 4.0).clamp_length_max(0.8);
         (self.vel.x, self.vel.z) = (go.x, go.z);
+        if grind {
+            sim.grind(part);
+        }
         true
     }
     /// 正前方一步以内顶着的沉东西：部件、手该放的地方、那一面朝人的方向、还差多远贴上
     fn facing(&self, sim: &Sim, to: Vec3) -> Option<(usize, Vec3, Vec3, f32)> {
         // 已经在推的，离开一点也还算
         let on = self.push.is_some();
-        let reach = if on { 0.45 } else { 0.12 };
+        // 被脚边的零碎挡住、走不到跟前，就伸手去够
+        let reach = if on { 0.45 } else if self.pace < 0.3 { 0.35 } else { 0.12 };
         let side = vec3(-to.z, 0.0, to.x);
         let mut best: Option<(usize, Vec3, Vec3, f32)> = None;
         let mut met = 0;
         for x in [0.0, -0.16, 0.16] {
             for y in [0.25, -0.1, -0.4] {
                 let Some((Some(i), at, n)) = sim.ray(self.pos + side * x + Vec3::Y * y, to, 0.32 + reach) else { continue };
-                if !sim.parts[i].alive || sim.is_fixed(i) || best.is_some_and(|b| sim.parts[b.0].body != sim.parts[i].body) {
+                // 脚边的零碎不算，看它后面那件沉的
+                if !sim.parts[i].alive || sim.is_fixed(i) || sim.body_mass(i) < SLIGHT || best.is_some_and(|b| sim.parts[b.0].body != sim.parts[i].body) {
                     continue;
                 }
                 let out = vec3(n.x, 0.0, n.z).normalize_or_zero();
                 // 只有正对着才算，斜着蹭过去不算
-                if out.dot(-to) < if on { 0.55 } else { 0.8 } {
+                if out.dot(-to) < if on || lies(sim, i) { 0.55 } else { 0.8 } {
                     continue;
                 }
                 met += 1;

@@ -61,8 +61,8 @@ quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
     "!cord() & !hold() & near(stick, 14) & near(flake, 14) => 地上有木棍和石片，绑起来就是斧子。先对准密草按 F 拔一把，再按 G 搓成绳：{grass}",
     "!cord() & hold() & near(stick, 14) & near(flake, 14) & !hold(stick) => 按 G，把手里的草搓成绳"];
   aside = "north(-31) & !at(gap, 20)";
-  guide = ["swim() & near(gap, 40) & !north(-31, -44) => 掉进水里了，先游回岸上：{south}",
-    "swim() & near(gap, 40) => 掉进水里了，先游上岸：{bank_n}",
+  guide = ["under() & near(gap, 14) => 你在桥底下，头顶是桥板。从旁边绕出来再上岸：{shore}",
+    "swim() & near(gap, 40) => 掉进水里了，先游上岸：{shore}",
     "north(-31, -44) & !tool(cold) & !near(gap, 16) => 断桥还没修好，老松过不来。先回到桥边：{bank_n}",
     "north(-31, -44) & !tool(cold) => 你过来了，但老松还过不来。按 5 拿出寒气，从这一边把水面冻到对岸 | 老松还在对岸。按 5，对着桥边的水面冻出一条路：{bank_s}。想先进村就往北走，桥以后再修",
     "north(-31, -44) => 你过来了，但老松还过不来。对准水面按住左键，冻出两步宽的一条冰，一直连到对岸：{bank_s} | 按住左键把脚前没冻实的水面再喷一会儿，走几步冻几步，一直连到对岸：{bank_s}",

@@ -2,7 +2,7 @@
 //! 没有配方，绑出来的是什么样就按什么样算：多重、多长、头多硬、有没有刃。
 use engine::base::math::*;
 use engine::content::geom::half_extents;
-use engine::content::matter::Phase;
+use engine::content::matter::{Break, Phase};
 use engine::world::heft::{Heft, Struck};
 use rapier3d::prelude::{Pose, RigidBodyHandle};
 
@@ -98,12 +98,18 @@ impl Game {
         }
         let Some(Aim { part: Some(p), at, .. }) = self.aim(reach) else { return self.cue(Cue::Miss) };
         let mat = self.sim.parts[p].mat;
+        let set = self.set_in(p);
         let hit = self.sim.strike(with, p, at, dir);
         self.fx.shake = self.fx.shake.max(0.16 * force.min(1.6));
-        self.after_blow(mat, hit);
+        self.after_blow(mat, set, hit);
+    }
+    /// 还冻在冰里、砌在石头里：砸冰的时候敲偏了碰到铁，不用报敲不动
+    pub(super) fn set_in(&self, part: usize) -> bool {
+        let brk = |i: usize| self.sim.lib().get(self.sim.parts[i].mat).brk;
+        self.sim.parts[part].bonds.iter().any(|b| matches!(brk(b.0), Break::Shatter | Break::Crumble))
     }
     /// 敲完说一声：敲不动，还是自己碎了
-    pub(super) fn after_blow(&mut self, mat: engine::content::matter::MatId, hit: Struck) {
+    pub(super) fn after_blow(&mut self, mat: engine::content::matter::MatId, set: bool, hit: Struck) {
         let m = self.sim.lib().get(mat);
         let (name, title) = (m.name.clone(), m.title.clone());
         if hit.bite > 0.3 {
@@ -111,7 +117,7 @@ impl Game {
         }
         if hit.broke {
             self.say("磕碎了，换个更硬的头");
-        } else if hit.bite < 0.25 {
+        } else if hit.bite < 0.25 && !set {
             self.say(format!("敲不动{title}，这个头太软。绑个更硬的试试"));
         }
     }

@@ -1107,7 +1107,7 @@ impl Bot {
         // 顶在石壁上滚不动，就绕到前面把它往回推几秒
         let (mut mark, mut back) = ((t0, flat(self.g.sim.pos(i))), t0);
         while self.g.story.played - t0 < secs && self.g.sim.parts[i].alive {
-            let (p, me) = (flat(self.g.sim.pos(i)), flat(self.g.me.pos));
+            let p = flat(self.g.sim.pos(i));
             let now = self.g.story.played;
             if now - mark.0 > 4.0 {
                 if p.distance(mark.1) < 0.4 {
@@ -1116,28 +1116,32 @@ impl Bot {
                 mark = (now, p);
             }
             let d = (vec2(x, y) - p).normalize_or(Vec2::Y) * if now < back { -1.0 } else { 1.0 };
-            let axis = flat(self.wheels(i)).normalize_or(Vec2::X);
-            let n = axis.perp();
-            let n = if n.dot(d) < 0.0 { -n } else { n };
-            let turn = n.angle_to(d);
-            let end = -n.perp() * (turn * 2.0).clamp(-0.68, 0.68);
-            let from = me - p;
+            // 轴的朝向、滚的方向、离要去的方向还差多少、人相对轴心在哪
+            let see = |b: &Bot| {
+                let axis = flat(b.wheels(i)).normalize_or(Vec2::X);
+                let n = if axis.perp().dot(d) < 0.0 { -axis.perp() } else { axis.perp() };
+                (axis, n, n.angle_to(d), flat(b.g.me.pos) - flat(b.g.sim.pos(i)))
+            };
+            let (axis, n, _, from) = see(self);
             // 不在它背后，就绕过去站好
-            if from.dot(n) > -0.3 || (from - end).dot(axis).abs() > 0.35 {
+            if from.dot(n) > -0.3 || from.dot(axis).abs() > 0.35 {
                 if from.dot(n) > -0.6 {
                     let s = if from.dot(axis) < 0.0 { -1.0 } else { 1.0 };
-                    self.push(
-                        vec3(p.x + axis.x * s * 1.6, 0.0, -(p.y + axis.y * s * 1.6)),
-                        1.0,
-                    );
+                    self.push(vec3(p.x + axis.x * s * 1.6, 0.0, -(p.y + axis.y * s * 1.6)), 1.0);
                 }
-                let back = p + end - n * 1.3;
+                let back = p - n * 1.3;
                 self.push(vec3(back.x, 0.0, -back.y), 1.0);
             }
-            self.g.me.yaw = (-n.x).atan2(n.y);
-            for _ in 0..20 {
-                self.tick(&Input {
-                    fwd: 1.0, ..Default::default() });
+            // 正对着顶上去，再把脸转向要去的地方，它自己慢慢转正
+            for _ in 0..60 {
+                let (axis, n, turn, from) = see(self);
+                if from.dot(axis).abs() > 0.6 {
+                    break;
+                }
+                let lean = if self.g.me.push.is_some() { turn.clamp(-0.5, 0.5) } else { 0.0 };
+                let v = Vec2::from_angle(lean).rotate(n);
+                self.g.me.yaw = (-v.x).atan2(v.y);
+                self.tick(&Input { fwd: 1.0, ..Default::default() });
             }
         }
     }
@@ -1379,6 +1383,40 @@ fn guide_leads_planks() {
     for n in [4, 22, 36, 37, 65] {
         from_the_top("guide_planks", Some(n), false);
     }
+}
+/// 断桥底下不管从哪儿掉下去，照着提示朝岸边游，一分钟内都上得了岸
+#[test]
+fn out_from_under_the_bridge() {
+    let gap = vec3(0.0, 0.0, 37.0);
+    let mut stuck = vec![];
+    for (dx, dy) in (-3..=3).flat_map(|x| [-6.0, -3.0, 0.0, 3.0, 6.0].map(|y| (x as f32 * 3.0, y))) {
+        let mut b = Bot::at("under", "q2");
+        b.g.story.active.insert("q2".into(), 0.0);
+        let (x, z) = (gap.x + dx, gap.z - dy);
+        if b.g.sim.ground(x, z) > -1.2 {
+            continue;
+        }
+        b.g.me.pos = vec3(x, -0.6, z);
+        b.g.sim.arrive(b.g.me.pos);
+        let (mut dry, mut p) = (0, gap);
+        for k in 0..3600 {
+            if let Some(at) = b.g.guide_at().filter(|_| b.g.guide().contains("上岸")) {
+                p = at;
+            }
+            let d = p - b.g.me.pos;
+            b.g.me.yaw = (-d.x).atan2(-d.z);
+            b.tick(&Input { fwd: 1.0, jump: true, ..Default::default() });
+            dry = if b.g.me.swim || b.g.me.pos.y < 0.9 { 0 } else { dry + 1 };
+            if dry > 30 {
+                b.note(format!("{dx} {dy} 上岸 {:.0} 秒", k as f32 / 60.0));
+                break;
+            }
+        }
+        if dry <= 30 {
+            stuck.push(format!("从 {dx},{dy} 困在 {:.1}", b.g.me.pos));
+        }
+    }
+    assert!(stuck.is_empty(), "{stuck:#?}");
 }
 #[test]
 fn guide_leads_ices() {

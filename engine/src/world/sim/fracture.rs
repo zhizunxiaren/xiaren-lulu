@@ -48,6 +48,43 @@ impl Sim {
             }
         }
     }
+    /// i 是粘在金属 j 上的一小块脆东西，轻得挂不住
+    fn brittle_on(&self, i: usize, j: usize) -> bool {
+        let brk = |k: usize| self.pg.lib.get(self.parts[k].mat).brk;
+        matches!(brk(i), Break::Shatter | Break::Crumble) && brk(j) == Break::Ductile && self.parts[i].mass < self.parts[j].mass * 0.15
+    }
+    /// 使劲推一件铁东西，粘在上面的零碎冰和石头松开掉下来
+    pub fn shed(&mut self, part: usize) {
+        for j in self.siblings(part).to_vec() {
+            for (i, _) in self.parts[j].bonds.clone() {
+                if self.brittle_on(i, j) {
+                    self.unbond(i, j);
+                }
+            }
+        }
+    }
+    /// 几百公斤的铁东西顶在碎冰、碎石上还在使劲，把它们压碎。只压比它轻得多、比它软的
+    pub fn grind(&mut self, part: usize) {
+        let (h, kg) = (self.parts[part].body, self.body_mass(part));
+        let mine = self.siblings(part).to_vec();
+        let hard = |s: &Sim, i: usize| s.pg.lib.get(s.parts[i].mat).hard;
+        let iron = mine.iter().copied().filter(|i| self.pg.lib.get(self.parts[*i].mat).brk == Break::Ductile).max_by(|a, b| self.parts[*a].mass.total_cmp(&self.parts[*b].mass));
+        let Some(iron) = iron.filter(|_| kg > 100.0) else { return };
+        let (lo, hi) = mine.iter().map(|i| self.part_aabb(*i)).fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let bits = (0..self.parts.len()).filter(|i| {
+            let p = &self.parts[*i];
+            let m = self.pg.lib.get(p.mat);
+            let (a, b) = self.part_aabb(*i);
+            let meets = (a - hi).max(lo - b).max_element() < 0.02;
+            p.alive && p.body != h && meets && p.level > 0 && p.mass < kg * 0.05 && matches!(m.brk, Break::Shatter | Break::Crumble) && m.phase == Phase::Solid && hard(self, *i) < hard(self, iron)
+        });
+        let bits: Vec<usize> = bits.collect();
+        for i in bits {
+            if mine.iter().any(|j| self.gap(*j, i) < 0.02) {
+                self.damage(i, self.parts[i].hp0 * 1.2, self.pos(i));
+            }
+        }
+    }
     pub(super) fn try_bond(&mut self, i: usize, j: usize, weld: f32, tol: f32) -> bool {
         let (a, b) = (self.part_aabb(i), self.part_aabb(j));
         if (a.0 - b.1).max(b.0 - a.1).max_element() > tol || self.gap(i, j) > tol {
@@ -329,7 +366,9 @@ impl Sim {
             }
             let near = made.iter().copied().map(|k| (self.gap(k, j), k)).min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((d, k)) = near {
-                if d < 0.03 {
+                // 石头、冰的小碎块挂不住铁：比那块铁轻得多的，一碎就掉下来
+                let slips = !tough(&m) && self.brittle_on(k, j);
+                if d < 0.03 && !slips {
                     self.parts[k].bonds.push((j, s * 0.7));
                     self.parts[j].bonds.push((k, s * 0.7));
                 }

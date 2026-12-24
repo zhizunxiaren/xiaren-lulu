@@ -28,6 +28,7 @@
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
 //!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
+//!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
 //! {dry} {water} {heat} {wet} {soak} {glow} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成、灯轴多烫。
 use std::collections::HashMap;
@@ -157,6 +158,8 @@ impl Game {
             }),
             // 人站的地方海拔有多少米
             "up" => self.me.pos.y - 0.87 > num(0),
+            // 头顶两米内压着东西，比如人在桥底下
+            "under" => self.sim.ray(self.me.pos + Vec3::Y * 0.5, Vec3::Y, 2.0).is_some(),
             "tool" => self.me.held.is_none() && NAMES.get(self.me.tool) == Some(&first),
             "has" => NAMES.iter().position(|n| *n == first).is_some_and(|k| self.story.tools[k]),
             "swim" => self.me.swim,
@@ -222,6 +225,24 @@ impl Game {
         }
         out + rest
     }
+    /// 从水里往哪边上岸最近。每个方向找到头一块干地，一路上头顶有东西压着的要多算些路
+    fn shore(&self) -> Option<Vec3> {
+        let (s, me) = (&self.sim, vec2(self.me.pos.x, self.me.pos.z));
+        let way = |k: usize| {
+            let v = Vec2::from_angle(k as f32 * std::f32::consts::TAU / 32.0);
+            let r = (1..80).map(|i| i as f32 * 0.5).find(|r| s.ground(me.x + v.x * r, me.y + v.y * r) > 1.0)?;
+            let shut = |d: f32| {
+                [-0.4, 0.0, 0.4].iter().any(|o| {
+                    let p = me + v * d + v.perp() * *o;
+                    s.ray(vec3(p.x, s.ground(p.x, p.y).max(-0.4) + 0.2, p.y), Vec3::Y, 2.0).is_some_and(|h| h.0.is_some())
+                })
+            };
+            let hard = (0..=(r * 2.0) as usize + 1).filter(|i| shut(*i as f32 * 0.5)).count();
+            let p = me + v * (r + 0.5);
+            Some((r + hard as f32 * 4.0, vec3(p.x, s.ground(p.x, p.y) + 0.3, p.y)))
+        };
+        (0..32).filter_map(way).min_by(|a, b| a.0.total_cmp(&b.0)).map(|w| w.1)
+    }
     /// 一个名字指的是哪里，见文件开头
     fn locate(&self, q: &Def, name: &str) -> Option<Vec3> {
         let s = &self.sim;
@@ -246,6 +267,7 @@ impl Game {
                 let ok = |i: &usize| s.ember(*i).is_some() && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r + 1.5;
                 (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
             }
+            "shore" => self.shore(),
             // 任务地点还湿着的、正烧着的大木料
             "damp" => self.logs(q).first().map(|l| s.pos(l.0)),
             "blaze" => {
@@ -268,27 +290,19 @@ impl Game {
             "rime" => {
                 let i = self.axle()?;
                 let (c, ice) = (s.pos(i), s.lib().find("ice"));
-                // 先是还冻在灯轴上的，轮子上粘一小块也滚不圆，再是十八公斤以上、或者贴在轮子前面卡住它的；碎块推着走就开了
+                // 先是还冻在灯轴上的，剩下零碎的加起来不到五公斤就不管了，一推就掉；再是十八公斤以上、挡着轮子的
                 let all = |ok: &dyn Fn(usize) -> bool| {
-                    let v = (0..s.parts.len()).filter(|j| {
-                        s.parts[*j].alive
-                            && Some(s.parts[*j].mat) == ice
-                            && s.pos(*j).distance(c) < 2.4
-                            && ok(*j)
-                    });
-                    v.map(|j| s.pos(j)).min_by(near)
+                    let ok = |j: &usize| s.parts[*j].alive && Some(s.parts[*j].mat) == ice && s.pos(*j).distance(c) < 2.4 && ok(*j);
+                    (0..s.parts.len()).filter(ok).collect::<Vec<_>>()
                 };
-                let held = all(&|j| s.parts[j].body == s.parts[i].body && s.parts[j].mass > 0.5);
+                let first = |v: Vec<usize>| v.into_iter().map(|j| s.pos(j)).min_by(near);
+                let held = all(&|j| s.parts[j].body == s.parts[i].body);
+                if held.iter().map(|j| s.parts[*j].mass).sum::<f32>() > 5.0 {
+                    return first(held.into_iter().filter(|j| s.parts[*j].mass > 1.0).collect());
+                }
                 let to = self.people.spot("snow_crate")?.at;
                 let to = (vec3(to.x, c.y, to.y) - c).normalize_or(Vec3::Z);
-                held.or_else(|| {
-                    all(&|j| {
-                        s.parts[j].mass > 18.0
-                            || s.parts[j].mass > 4.0
-                                && s.pos(j).distance(c) < 1.0
-                                && (s.pos(j) - c).dot(to) > 0.1
-                    })
-                })
+                first(all(&|j| s.parts[j].mass > 18.0 || s.parts[j].mass > 9.0 && s.pos(j).distance(c) < 1.0 && (s.pos(j) - c).dot(to) > 0.1))
             }
             // 中间那段有电，说明东边接好了，坏在西边
             "dead" => {
