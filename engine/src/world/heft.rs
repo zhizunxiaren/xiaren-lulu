@@ -3,6 +3,7 @@
 use crate::base::math::*;
 use crate::content::geom::{half_extents, Hull};
 use crate::content::matter::{Break, Phase};
+use crate::world::sim::fracture::temper;
 use crate::world::sim::*;
 use rapier3d::prelude::Pose;
 
@@ -152,7 +153,9 @@ impl Sim {
         }
         let mat = self.parts[i].mat;
         let m = self.lib().get(mat);
-        let (hard, brk) = (m.hard.max(0.02), m.brk);
+        // 烧红的铁软了，旧锤也打得动，趁热打铁就是这个道理
+        let red = if m.brk == Break::Ductile && self.parts[i].t > 400.0 { temper(self.parts[i].t, m.hard) } else { 1.0 };
+        let (hard, brk) = ((m.hard * red).max(0.02), m.brk);
         // 比它软得多就完全使不上劲；粉末、草和布谁都打得动
         let bite = {
             let x = ((h.hard / hard - 0.6) / 0.4).clamp(0.0, 1.0);

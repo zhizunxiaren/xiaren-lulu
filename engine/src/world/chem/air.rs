@@ -165,8 +165,9 @@ impl Sim {
                 }
             }
             // 接触导电液体：整片相连的液面一起带电
-            let c = self.pos(i);
-            let Some((lv, cell)) = self.field.level(c.x, c.z) else { continue };
+            // 薄薄一层水也导电，脚沾着水就算接上
+            let Some((_, cell)) = self.field.contact(lo, hi) else { continue };
+            let lv = self.field.h[cell] + self.field.depth(cell);
             if lo.y > lv || !cells.insert(cell) || !self.wet_cell(cell) {
                 continue;
             }

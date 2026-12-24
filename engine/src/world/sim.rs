@@ -2,7 +2,7 @@
 //! 不依赖画面，可以直接在测试里运行。
 mod assembly;
 pub(crate) mod forces;
-mod fracture;
+pub(crate) mod fracture;
 
 use std::collections::HashSet;
 use std::sync::Arc;
