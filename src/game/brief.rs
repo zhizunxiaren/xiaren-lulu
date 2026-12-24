@@ -6,8 +6,9 @@ use engine::base::math::*;
 use engine::world::sim::*;
 
 use super::{Game, Input, Mode, TOOLS};
+use crate::people;
 use crate::story::Stage;
-use crate::{people, wild};
+use crate::wild;
 
 pub const FILE: &str = "lulu-scene.txt";
 /// 看多远（米），一段里最多写几行，记住最近多少件事
