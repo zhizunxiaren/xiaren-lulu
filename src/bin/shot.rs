@@ -573,6 +573,16 @@ fn main() {
                     }
                 }
             }
+            // 点着这一带的火药，看爆炸那几帧：fuse 东 北 半径。接着用 pace 量
+            "fuse" => {
+                let at = vec2(n(1), -n(2));
+                for i in 0..g.sim.parts.len() {
+                    let q = g.sim.pos(i);
+                    if g.sim.parts[i].alive && g.sim.parts[i].mix.is_some() && vec2(q.x, q.z).distance(at) < n(3) {
+                        g.sim.parts[i].t = 900.0;
+                    }
+                }
+            }
             "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),
             "ail" => {
                 let p = plight(&v[1..]);
@@ -710,6 +720,16 @@ fn main() {
                 for i in hit {
                     g.sim.remove(i);
                     go(&mut g, &idle, 0.1);
+                }
+            }
+            // 一下抽掉所有立在地上的件：drop 东 北 半径。接着用 pace 量塌下来那几帧
+            "drop" => {
+                let c = vec2(n(1), -n(2));
+                for i in 0..g.sim.parts.len() {
+                    let q = g.sim.pos(i);
+                    if g.sim.parts[i].alive && g.sim.parts[i].anchor && vec2(q.x, q.z).distance(c) < n(3) {
+                        g.sim.remove(i);
+                    }
                 }
             }
             // 在面前敲一下：hit 材料 能量（焦），听各种材料的声音

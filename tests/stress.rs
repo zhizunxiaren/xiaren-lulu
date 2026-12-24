@@ -99,6 +99,20 @@ fn house_blown_up() {
     l.run(&mut s, 12.0);
     l.pass(&format!("炸房子（{} 件）", v.len()), 10);
 }
+/// 站在广场上，四周的房子和脚边一起炸：几百件碎块同时飞、同时落
+#[test]
+fn village_blown_up() {
+    let mut s = world("island", vec3(0.0, 0.0, 0.0));
+    s.run(1.0);
+    for (x, z) in [(-13.0, 7.0), (13.0, 8.0), (-12.0, -12.0), (10.0, -13.0), (3.0, -3.0)] {
+        let c = vec3(x, s.ground(x, z) + 0.8, z);
+        s.explode(c, 90000.0);
+    }
+    let mut l = Log::default();
+    l.run(&mut s, 12.0);
+    // 草和木头还在烧，不断有东西烧断掉下来，不要求全静下来
+    l.pass("炸广场", 80);
+}
 #[test]
 fn forest_on_fire() {
     let at = vec3(-120.0, 0.0, -470.0);

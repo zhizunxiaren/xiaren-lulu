@@ -211,6 +211,8 @@ pub struct Sim {
     dirty: Set<RigidBodyHandle>,
     pub(crate) joints: Vec<Joint>,
     pub ticks: u64,
+    /// 上一步有多少个碰撞形状
+    settled: usize,
     /// 正在被锤子砸：断开的高东西顺着这个方向倒
     pub(crate) chop: Option<Vec3>,
     /// 这一下是用刃劈的：没连着别的木头顺着纹裂开
@@ -294,6 +296,7 @@ impl Sim {
             dirty: Set::default(),
             joints: vec![],
             ticks: 0,
+            settled: 0,
             chop: None,
             cleave: false,
             pending: vec![],
@@ -711,7 +714,10 @@ impl Sim {
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
-        let few = self.phys.active_bodies().take(CROWD).count() < CROWD;
+        // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
+        let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;
+        self.settled = self.phys.colliders.len();
+        let few = !new && self.phys.active_bodies().take(CROWD).count() < CROWD;
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
         time("·物理", || self.phys.step_with_events(&Seams, &()));
         time("·绳布", || self.sway());
