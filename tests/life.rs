@@ -135,9 +135,16 @@ fn one_blow_counts_once() {
     g.sim.spawn_loose(stone, 20.0, at, vec3(0.0, -6.0, 0.0), 15.0);
     assert_eq!(rises(&mut g, 3.0), 1, "一块石头算了好几下");
     g.me.state = Body::default();
-    let p = g.me.pos + vec3(5.0, 0.0, 0.0);
-    g.sim.explode(p, 3.0e6);
-    assert_eq!(rises(&mut g, 1.5), 1, "一次爆炸算了好几下");
+    let p = g.me.pos + vec3(4.5, 0.0, 0.0);
+    g.sim.spawn_asset("powder_keg", p.with_y(g.sim.ground(p.x, p.z)), 0.0).unwrap();
+    let mut n = 0;
+    for _ in 0..300 {
+        g.sim.tool_fire(p, DT);
+        let was = g.me.state.hurt;
+        g.update(&Input::default(), 1.0 / 60.0);
+        n += (g.me.state.hurt > was + 0.05) as i32;
+    }
+    assert_eq!(n, 1, "一次爆炸算了 {n} 下");
 }
 /// 撑不住就倒下，在歇过的地方醒来；背包留在原地，走回去能捡回来，存档也记得
 #[test]
