@@ -236,7 +236,7 @@ fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
         let s = meter::take();
         cpu.frame(&s);
-        all.push((ms, s, k));
+        all.push((ms, s, k, g.me.pos));
         // 和真的开机一样，第一帧之后收拾一次
         if k == 0 {
             r.settle();
@@ -251,10 +251,10 @@ fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input
     println!("每帧处理器：中位 {:.2}　90% {:.2}　99% {:.2}　最长 {:.1}　超过 3.5 毫秒 {}　超过 6.9 毫秒 {}　共 {} 帧，走到 {:?}", at(0.5), at(0.9), at(0.99), at(1.0), over(3.5), over(6.9), ms.len(), g.me.pos);
     println!("{}", cpu.report());
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (ms, s, t) in all.iter().take(9) {
+    for (ms, s, t, p) in all.iter().take(9) {
         let mut s = s.clone();
         s.sort_by(|a, b| b.1.total_cmp(&a.1));
-        println!("  最慢 {ms:.1} 第 {t} 帧：{}", s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
+        println!("  最慢 {ms:.1} 第 {t} 帧（{:.0} {:.0}）：{}", p.x, -p.z, s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
     }
 }
 /// 短曲的名字和 Sting 里的一样，不分大小写
@@ -690,6 +690,28 @@ fn main() {
                 let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
                 let i = Input { fwd: ax("w", "s"), side: ax("d", "a"), run: k("run"), jump: k("jump"), lmb: k("lmb"), look: vec2(k("look") as i32 as f32 * 0.01, 0.0), ..idle.clone() };
                 pace(&mut g, &mut r, (w, h), (n(1) * 144.0) as usize, &mut |_, _| i.clone());
+            }
+            // 贴着地面一路跑过去，看每一帧：trek 每秒几米 东 北 东 北 …
+            "trek" => {
+                let to: Vec<Vec2> = (2..v.len() / 2 * 2).step_by(2).map(|k| vec2(n(k), -n(k + 1))).collect();
+                let mut p = to[0];
+                g.sim.arrive(vec3(p.x, 0.0, p.y));
+                let far: f32 = to.windows(2).map(|w| w[0].distance(w[1])).sum();
+                let mut next = 1;
+                pace(&mut g, &mut r, (w, h), (far / n(1) * 144.0) as usize, &mut |g, _| {
+                    let q = to[next.min(to.len() - 1)];
+                    if p.distance(q) < 0.5 {
+                        next += 1;
+                    } else {
+                        let d = (q - p).normalize_or_zero();
+                        p += d * n(1) / 144.0;
+                        // 慢慢转过去，和人转头差不多快
+                        let turn = (-d.x).atan2(-d.y) - g.me.yaw;
+                        g.me.yaw += turn.sin().atan2(turn.cos()) * 0.03;
+                    }
+                    g.me.pos = vec3(p.x, g.sim.ground(p.x, p.y).max(0.0) + 0.95, p.y);
+                    idle.clone()
+                });
             }
             // 像真的开机一样：主菜单停 1 秒，点进游戏再玩 n 秒，看每一帧。open new|lab|go 秒 [run]
             "open" => {
