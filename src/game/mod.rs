@@ -604,6 +604,7 @@ impl Game {
             self.sim.focus = self.me.pos;
             let now = self.me.held.as_ref().map(|h| self.sim.parts[h.part].body);
             self.sim.hold(now);
+            self.sim.wielded = self.me.held.as_ref().is_some_and(|h| h.wield.is_some());
             self.step_world();
             self.check_held();
         }

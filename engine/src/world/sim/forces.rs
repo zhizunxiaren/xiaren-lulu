@@ -4,6 +4,9 @@ use super::*;
 /// 一个人多重（公斤）
 pub(crate) const BODY: f32 = 70.0;
 
+/// 耐久按这么重封顶（公斤，见 `hp`）；更重的石头要按比例多撞才裂
+const SOLID_KG: f32 = 40.0;
+
 impl Sim {
     pub(super) fn impacts(&mut self) {
         let mut hits = vec![];
@@ -23,15 +26,11 @@ impl Sim {
                 _ => 0.0,
             };
             let spot = c.find_deepest_contact().and_then(|(m, p)| Some((m.data.normal, self.phys.colliders.get(c.collider1)?.position().transform_point(p.local_p1))));
-            let speed = |i: Option<usize>| i.map_or(0.0, |i| {
-                let h = self.parts[i].body;
-                // 圆的贴着地滚，滚得快不等于撞得重，只看碰到的那一点朝那一面压过去有多快
-                if let (Geo::Sph, [_], Some((n, at)), Some(p)) = (&self.parts[i].geo, self.siblings(i), spot, self.pace.get(&h)) {
-                    return (p.1 + p.2.cross(at - self.pos(i))).dot(n).abs();
-                }
-                let now = self.phys.bodies.get(h).map_or(0.0, |b| b.linvel().length());
-                self.pace.get(&h).map_or(0.0, |p| p.0).max(now)
-            });
+            // 碰到的那一点朝对方压过去有多快。滚着、蹭着的再快，也不等于撞得重
+            let toward = |i: Option<usize>| {
+                let (Some(i), Some((n, at))) = (i, spot) else { return 0.0 };
+                self.pace.get(&self.parts[i].body).map_or(0.0, |p| (p.0 + p.1.cross(at - self.phys.bodies[self.parts[i].body].center_of_mass())).dot(n))
+            };
             // 都睡着了，留着的是睡前那一步的受力，不能反复算作撞击
             let still = |i: Option<usize>| i.is_none_or(|i| self.asleep(i));
             let w = inv(a) + inv(b);
@@ -42,7 +41,7 @@ impl Sim {
             let e = j * j * w * 0.5;
             // 几块石头卡在一起互相顶着时冲量极大，却几乎没动。石头耐压，只怕撞：能量不超过撞上来之前的动能。
             // 木板压弯了会断，照旧按冲量算
-            let v = speed(a) + speed(b) + 0.15;
+            let v = (toward(a) - toward(b)).abs() + 0.15;
             let blow = e.min(v * v / w);
             if e < 1.5 {
                 continue;
@@ -54,15 +53,10 @@ impl Sim {
                     bumps.push(((u - AGENT) as usize, e));
                 }
             }
-            let at = c
-                .find_deepest_contact()
-                .and_then(|(_, p)| {
-                    self.phys.colliders.get(c.collider1).map(|k| k.position().transform_point(p.local_p1))
-                })
-                .unwrap_or(self.pos(i));
+            let at = spot.map_or(self.pos(i), |s| s.1);
             // 朝着人飞过来、砸在人身上的；人自己撞上去、推着走的不算
             let man = [c.collider1, c.collider2].into_iter().filter_map(|h| self.phys.colliders.get(h)).find(|c| c.user_data >= NOT_PART && c.collision_groups().memberships.bits() & G_PLAYER != 0);
-            if let (Some(m), Some((_, v, _))) = (man, self.pace.get(&self.parts[i].body)) {
+            if let (Some(m), Some((v, _))) = (man, self.pace.get(&self.parts[i].body)) {
                 let mid = m.translation();
                 let to = (vec3(mid.x, at.y.clamp(mid.y - 0.5, mid.y + 0.5), mid.z) - at).normalize_or_zero();
                 let (v, kg) = (v.dot(to), self.body_mass(i));
@@ -81,13 +75,10 @@ impl Sim {
             self.knock(at, e, push);
         }
         for (a, b, e, blow, at) in hits {
-            let careful = [a, b].iter().flatten().any(|i| Some(self.parts[*i].body) == self.held);
-            // 手里的东西顶着墙推，不能一直积累伤害
-            let ease = |e: f32| if careful { (e * 0.12).min(100.0) } else { e };
-            let (e, blow) = (ease(e), ease(blow));
+            // 抡着的工具打下去的力气由 strike 算过了，不再算一遍；刚摆好的东西头一会儿不算
             let safe = |s: &Sim, i: usize| {
                 let e = &s.ents[s.parts[i].ent];
-                Some(s.parts[i].body) == s.held || e.src.is_some() && s.ticks < e.born + 40
+                s.wielded && Some(s.parts[i].body) == s.held || e.src.is_some() && s.ticks < e.born + 40
             };
             if let Some(i) = a.or(b) {
                 if e > 4.0 {
@@ -95,15 +86,13 @@ impl Sim {
                     self.fx.push(Fx::Hit { p: at, mat, e });
                 }
             }
-            // 软的一方吸收更多能量
-            let tough = |s: &Sim, i: Option<usize>| i.map_or(60.0, |i| s.lib().get(s.parts[i].mat).tough);
-            let (ta, tb) = (tough(self, a), tough(self, b));
-            let hard = |s: &Sim, i: usize| matches!(s.lib().get(s.parts[i].mat).brk, Break::Crumble | Break::Shatter);
-            if let Some(i) = a.filter(|i| !safe(self, *i)) {
-                self.damage(i, if hard(self, i) { blow } else { e } * tb / (ta + tb), at);
-            }
-            if let Some(i) = b.filter(|i| !safe(self, *i)) {
-                self.damage(i, if hard(self, i) { blow } else { e } * ta / (ta + tb), at);
+            let shares = self.clash(a, b);
+            for (i, share) in [(a, shares.0), (b, shares.1)] {
+                let Some(i) = i.filter(|i| !safe(self, *i)) else { continue };
+                let brittle = matches!(self.lib().get(self.parts[i].mat).brk, Break::Crumble | Break::Shatter);
+                // 撞裂石头要看每公斤摊到多少：几吨的大石头晃一下、磕一下裂不了
+                let e = if brittle { blow * (SOLID_KG / self.parts[i].mass).min(1.0) } else { e };
+                self.damage(i, e * share, at);
             }
         }
     }
