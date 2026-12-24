@@ -1,6 +1,7 @@
 //! 地形的“原样”：由笔刷和种子算出，同一个坐标永远得到同一个结果。
 //! 世界再大也不用存它，存档只记和它的差别。算出来的结果按区块缓存，后台线程提前备好前方的区块。
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -10,6 +11,8 @@ use crate::content::lang::Land;
 pub const CELL: f32 = 0.5;
 /// 区块边长（格）。地形、物体和存档都按区块加载
 pub const T: usize = 32;
+/// 最多留着这么多块算好的地形
+const KEEP: usize = 1200;
 /// 区块边长（米）
 pub const TILE: f32 = T as f32 * CELL;
 pub const AMBIENT: f32 = 18.0;
@@ -87,7 +90,9 @@ pub struct Wide {
 }
 pub struct Terrain {
     pub land: Option<Land>,
-    tiles: RwLock<HashMap<Tid, Arc<Tile>>>,
+    /// 算好的区块，各是什么时候最后用到的
+    tiles: RwLock<HashMap<Tid, (Arc<Tile>, AtomicU64)>>,
+    uses: AtomicU64,
     asked: Mutex<HashSet<Tid>>,
     jobs: Mutex<Option<Sender<Tid>>>,
     wide: OnceLock<Wide>,
@@ -110,6 +115,7 @@ impl Terrain {
         let t = Arc::new(Terrain {
             land: land.cloned(),
             tiles: Default::default(),
+            uses: AtomicU64::new(0),
             asked: Default::default(),
             jobs: Mutex::new(None),
             wide: OnceLock::new(),
@@ -156,8 +162,13 @@ impl Terrain {
             }
         }
     }
+    /// 用到区块的先后
+    fn now(&self) -> u64 {
+        self.uses.fetch_add(1, Relaxed)
+    }
     pub fn tile(&self, c: Tid) -> Arc<Tile> {
-        if let Some(t) = self.tiles.read().unwrap().get(&c) {
+        if let Some((t, used)) = self.tiles.read().unwrap().get(&c) {
+            used.store(self.now(), Relaxed);
             return t.clone();
         }
         let mut t = Tile { h: vec![], grass: vec![], water: vec![], air: vec![], zone: vec![] };
@@ -175,10 +186,17 @@ impl Terrain {
         }
         let t = Arc::new(t);
         let mut all = self.tiles.write().unwrap();
-        if all.len() > 1200 {
-            all.retain(|k, _| (k.0 - c.0).abs().max((k.1 - c.1).abs()) < 14);
+        // 太多了就扔掉最久没用的。不能按离 c 多远来扔：后台先算前面的，会把身后正要收起来的扔掉，又得当场重算
+        let mut old = vec![];
+        if all.len() >= KEEP {
+            let mut last: Vec<(u64, Tid)> = all.iter().map(|(k, v)| (v.1.load(Relaxed), *k)).collect();
+            last.sort_unstable();
+            old.extend(last[..KEEP / 4].iter().filter_map(|x| all.remove(&x.1)));
         }
-        all.insert(c, t.clone());
+        all.insert(c, (t.clone(), AtomicU64::new(self.now())));
+        // 先放开锁再拆，免得主线程等
+        drop(all);
+        drop(old);
         t
     }
     /// 任意一点的原样

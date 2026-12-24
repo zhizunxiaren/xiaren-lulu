@@ -2,6 +2,7 @@ pub mod chem;
 pub mod craft;
 pub mod field;
 pub mod heft;
+pub mod legs;
 pub mod lump;
 pub mod nav;
 pub mod sim;
