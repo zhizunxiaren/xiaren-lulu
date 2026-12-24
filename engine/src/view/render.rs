@@ -300,7 +300,10 @@ fn cover(fx: &[FxInst], v: &View, aspect: f32) -> f32 {
     let t = (v.fov.to_radians() * 0.5).tan();
     let one = |i: &FxInst| {
         let d = Vec3::from_slice(&i.ps[..3]) - v.eye;
-        let z = d.dot(v.dir).max(0.2);
+        let z = d.dot(v.dir);
+        if z < 0.05 {
+            return 0.0;
+        }
         // 圆盖住画面的多少，伸出去的不算
         let r = i.ps[3] / (z * t);
         let side = |c: f32, half: f32| ((c + r).min(half) - (c - r).max(-half)).max(0.0) / (2.0 * half);
@@ -332,4 +335,20 @@ pub fn all() -> wgpu::Backends {
 }
 pub fn shot_format() -> wgpu::TextureFormat {
     LDR
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 站在烟里时软的粒子盖住画面好多遍，要改画半幅；远处的篝火、背后的烟、满天火星都不用
+    #[test]
+    fn only_thick_smoke_goes_half_size() {
+        let v = View { eye: Vec3::ZERO, dir: Vec3::NEG_Z, fov: 60.0, hour: 12.0, time: 0.0 };
+        let puffs = |z: f32, size: f32, kind: f32| {
+            let one = FxInst { ps: [0.0, 0.0, z, size], k: [kind, 0.0, 0.0, 0.0], ..bytemuck::Zeroable::zeroed() };
+            cover(&[one; 40], &v, 16.0 / 9.0)
+        };
+        let (inside, far, behind, sparks) = (puffs(-1.5, 1.2, 1.0), puffs(-30.0, 0.8, 1.0), puffs(9.0, 1.2, 1.0), puffs(-1.5, 1.2, 3.0));
+        println!("烟里 {inside:.1} 遍，远处 {far:.2}，背后 {behind:.2}，火星 {sparks:.2}");
+        assert!(inside > 2.5 && far < 0.2 && behind == 0.0 && sparks == 0.0);
+    }
 }
