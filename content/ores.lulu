@@ -1,0 +1,23 @@
+// 矿脉：石头底座连着地，矿石嵌在上面，敲下来才拿得走。
+// 石灰石和硫磺用石锤就行，铜要多敲几下，铁矿石比石头硬得多，要用铜的或铁的来敲
+asset vein_base "岩石" (r = 0.6) { stone() weld(4) anchor() translate([0, 0, r * 0.3]) scale([1.2, 1, 0.8]) sphere(r); }
+asset lime_vein "石灰石矿脉" () {
+  vein_base(r = 0.7);
+  limestone() for (a = [0, 80, 165, 250]) rotate(a) translate([0.42, -0.2, 0.40 + a * 0.0006]) rotate([0, 12, 0]) cube([0.34, 0.4, 0.32]);
+}
+asset iron_vein "铁矿脉" () {
+  vein_base(r = 0.7);
+  iron_ore() for (a = [20, 110, 200, 290]) rotate(a) translate([0.40, -0.14, 0.44 + a * 0.0005]) rotate([0, 16, 10]) cube([0.30, 0.28, 0.24]);
+}
+asset copper_vein "铜矿脉" () {
+  vein_base(r = 0.6);
+  copper() for (a = [0, 95, 190, 280]) rotate(a) translate([0.36, -0.08, 0.36 + a * 0.0006]) rotate([0, 20, 12]) cube([0.20, 0.16, 0.11]);
+}
+asset sulfur_vein "硫磺矿脉" () {
+  vein_base(r = 0.55);
+  sulfur_ore() for (a = [0:72:288]) rotate(a) translate([0.32, -0.12, 0.32]) rotate([0, 20, 0]) cube([0.24, 0.24, 0.22]);
+}
+asset niter_vein "硝石矿脉" () {
+  vein_base(r = 0.55);
+  niter() for (a = [10:90:280]) rotate(a) translate([0.32, -0.14, 0.32]) rotate([0, 14, 0]) cube([0.24, 0.28, 0.18]);
+}

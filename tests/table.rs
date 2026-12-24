@@ -65,6 +65,9 @@ const TABLE: &[Row] = &[
     ("meat", [(Same, "砸不坏"), (Turns("roast"), "烤熟"), (Sheds, "没变化"), (Chills, "冻硬"), (Same, "没事")]),
     ("roast", [(Same, "砸不坏"), (Burns, "烤焦，再烤就着火"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("molten_glass", [(Turns("glass"), "溅不起来，过一会儿自己冷成玻璃"), (Turns("glass"), "多红热一会儿，最后还是变成玻璃"), (Turns("glass"), "变成玻璃"), (Turns("glass"), "很快变成玻璃"), (Turns("glass"), "没反应，过一会儿自己冷成玻璃")]),
+    ("iron_ore", [(Breaks, "先碎成块，再敲成铁锈粉；石头的头敲不动它"), (Heats, "变烫；敲成粉配上木炭能炼出铁"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
+    ("sulfur_ore", [(Breaks, "先碎成块，再敲成硫磺粉"), (Burns, "着火，冒呛人的毒气"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "火星太小，点不着")]),
+    ("niter", [(Breaks, "先碎成块，再敲成硝石粉"), (Heats, "变烫，自己不会着"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
 ];
 /// 拴着的绳子和张开的布，和成捆的不一样
 const SOFT: &[Row] = &[

@@ -159,6 +159,13 @@ impl Sim {
             self.parts[i].hp = self.parts[i].hp0;
             return;
         }
+        // 矿石敲成小块以后再敲就成了粉
+        if let Some(to) = m.crush.filter(|_| p.level > 0 && p.mass < 40.0) {
+            let (kg, t, at) = (p.mass, p.t, pose.translation);
+            self.fx.push(Fx::Break { p: at, mat: p.mat, size: vol.cbrt() });
+            self.remove(i);
+            return self.emit(to, kg, at, t);
+        }
         // 铁的碎到头就不再碎，只是散开
         if self.chop.is_none() && m.brk == Break::Ductile && (vol < 0.0008 || p.level >= 3) {
             self.parts[i].hp = self.parts[i].hp0;
@@ -178,6 +185,9 @@ impl Sim {
         };
         self.fx.push(Fx::Break { p: pose.translation, mat: p.mat, size: vol.cbrt() });
         if vol < dust || m.soft {
+            if self.chop.is_some() && m.soft {
+                self.twig(i);
+            }
             return self.remove(i);
         }
         self.burst(i, at, if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 });
@@ -195,8 +205,20 @@ impl Sim {
         let thick = (he.x + he.y + he.z - mid - he.min_element()).max(0.01);
         let mut seeds = vec![];
         let mut stretch = Vec3::ONE;
+        // 用刃劈单独的一根木头：顺着木纹从头裂到尾
+        let split = self.cleave && m.brk == Break::Splinter && m.absorb < 0.35 && thick > 0.035 && !p.bonds.iter().any(|b| !self.pg.lib.get(self.parts[b.0].mat).soft);
         let rng = &mut self.rng;
-        if m.brk == Break::Splinter && mid > thick * 3.0 {
+        if split {
+            let (a, b) = ((ax + 1) % 3, (ax + 2) % 3);
+            let (a, b) = if he[a] >= he[b] { (a, b) } else { (b, a) };
+            let four = he[b] > 0.06;
+            for (s, t) in [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)].into_iter().take(if four { 4 } else { 2 }) {
+                let mut v = Vec3::ZERO;
+                v[a] = he[a] * (s * 0.5 + rng.r(-0.1, 0.1));
+                v[b] = if four { he[b] * (t * 0.5 + rng.r(-0.1, 0.1)) } else { 0.0 };
+                seeds.push(v);
+            }
+        } else if m.brk == Break::Splinter && mid > thick * 3.0 {
             // 长木料：在受力处横向折断，断口略斜
             let c = hit[ax].clamp(-mid * 0.6, mid * 0.6);
             for s in [-1.0, 1.0] {
@@ -271,6 +293,9 @@ impl Sim {
             let id = self.add_part(part);
             self.parts[id].hp = self.toughness(id) * 1.5;
             self.parts[id].hp0 = self.parts[id].hp;
+            if split {
+                self.name_wood(id);
+            }
             made.push(id);
         }
         // 原来的邻居接到最近的碎块上（内容物除外，容器破了就会洒）
