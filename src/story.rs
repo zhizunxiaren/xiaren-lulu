@@ -90,9 +90,10 @@ fn restock(w: &mut Sim, list: &[String]) {
     for l in list {
         let v: Vec<&str> = l.split_whitespace().collect();
         // 第四个数是搬出去多远还算在，不写是 24 米
-        let (name, x, y, far) = match v[..] {
-            [name, x, y] => (name, x, y, 24.0),
-            [name, x, y, far] => (name, x, y, far.parse().unwrap_or(24.0)),
+        let (name, x, y, far, core) = match v[..] {
+            [name, x, y] => (name, x, y, 24.0, 0.0),
+            [name, x, y, far] => (name, x, y, far.parse().unwrap_or(24.0), 0.0),
+            [name, x, y, far, core] => (name, x, y, far.parse().unwrap_or(24.0), core.parse().unwrap_or(0.0)),
             _ => continue,
         };
         let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else { continue };
@@ -110,8 +111,15 @@ fn restock(w: &mut Sim, list: &[String]) {
         let left = w.parts.iter().enumerate().filter(|(i, p)| good(*i, p) && !sea(*i) && !buried(w, *i)).count();
         let one = b.parts.iter().filter(|p| Some(p.mat) != ice).count();
         let made = one * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
+        // 写了第五个数的，没有这么重的一整块就不能用了：灯轴断了，光剩两只轮子
+        let split = core > 0.0 && w.parts.iter().any(|p| p.alive && w.ents[p.ent].name == name) && !w.parts.iter().enumerate().any(|(i, p)| good(i, p) && p.mass >= core);
         // 少了大半件就补一件
-        if left * 2 + one < made * 2 {
+        if left * 2 + one < made * 2 || split {
+            // 断了的那根连同碎冰先收走，免得堆在原地卡住新的
+            if split {
+                let old: Vec<usize> = (0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && here(*i) && Some(w.parts[*i].body) != w.held).collect();
+                old.into_iter().for_each(|i| w.remove(i));
+            }
             // 原来的地方被压住了，就摆在旁边
             let ring = (0..8).map(|k| Vec2::from_angle(k as f32 * 0.785) * 2.2);
             let free = |d: &Vec2| {

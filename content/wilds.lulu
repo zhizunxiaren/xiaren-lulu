@@ -179,7 +179,8 @@ quest w1 "干渴的田" { who = "huabo"; at = "birch_field";
     "tool(water) => 对准干裂的地按住左键，一片一片浇（湿了 {wet}，要 40%）{@parched} | 湿了就换旁边一片（湿了 {wet}，要 40%）：{parched}",
     "!near(birch_dam, 12) => 去田东边的土坎，挖条沟把湖水引过来：{birch_dam}",
     "!tool(hammer) => 按 2 拿出锤子，另一头能刨地{@birch_dam}",
-    "=> 对准地面按右键往下刨，从湖边一直挖到田边，让湖水流过来{@birch_dam} | 沟要比湖面低，越靠近田越深，中间不留坎{@birch_dam} | 也可以按 4 拿出水，去田里一片一片浇{@birch_dam}"];
+    "has(water) => 对准地面按右键往下刨，从湖边一直挖到田边，让湖水流过来{@birch_dam} | 沟要比湖面低，越靠近田越深，中间不留坎（田湿了 {wet}，要 40%）{@birch_dam} | 沟通了就等水流满。也可以按 4 拿出水，去田里浇（湿了 {wet}，要 40%）{@birch_dam}",
+    "=> 对准地面按右键往下刨，从湖边一直挖到田边，让湖水流过来{@birch_dam} | 沟要比湖面低，越靠近田越深，中间不留坎（田湿了 {wet}，要 40%）{@birch_dam}"];
   hint = "让桦溪的田湿透。可以用锤子右键在东边的土坎上挖一条沟，让湖水自己流过来，也可以自己浇。";
   when = "wet(birch_field, 0.4)";
   done = ["水来了！听见没有，田在喝水！", "这条沟以后就叫学徒渠。"]; finish = ""; }
@@ -252,8 +253,9 @@ quest w4 "冰下的网" { who = "xueweng"; at = "ice_hole";
   done = ["网收上来了，还有三条大鱼。你有口福。"]; finish = ""; }
 quest m1 "冰里的灯轴" { who = "xueweng"; after = "w4"; also = ["o2"]; at = "ice_vale";
   say = ["灯轴？……三十年没人提它了。", "大灯灭的那年，我和你师父把它拆下来，藏进了北边的冰谷。洞顶漏水，一年一年，整根冻在了冰里。", "把它弄出来，送到营地北边的雪橇那儿。它有两百多公斤，抱是抱不动的，好在两头有铁轮，推着能滚。"];
-  stock = ["axle_ice -17 704 90"];
-  guide = ["!near(ice_vale, 12) & !any(axle) => 去营地北边的冰谷，灯轴冻在谷底的一大块冰里：{ice_vale}",
+  stock = ["axle_ice -17 704 90 100"];
+  guide = ["!near(ice_vale, 16) & !any(axle) => 去营地北边的冰谷，灯轴冻在谷底的一大块冰里：{ice_vale}",
+    "!any(axle) => 灯轴断了，这根不能用了。先往营地走，雪翁会再弄一根来：{snow_crate}",
     "!near(axle, 12) => 灯轴在这边：{axle}",
     "any(rime) & !tool(hammer) & !tool(fire) => 按 2 拿出锤子砸冰最稳当。也可以按 3 用火杖烤，快，可铁轴会烧得烫手{@rime}",
     "any(rime) & !near(rime, 3) => 走近还冻着的冰：{rime}",
@@ -272,7 +274,8 @@ quest w5 "峰顶的烽火" { who = "xueweng"; after = "m1"; at = "summit";
   guide = ["near(summit, 7) & !tool(fire) => 到了。按 3 拿出火杖{@fire_ring}",
     "near(summit, 7) => 对准烽火台按住左键，点着它{@fire_ring}",
     "near(summit, 117) & !up(32) => 这儿是冰谷，两边都是绝壁。顺着谷底往南走出去，再从东边的山脊上：{vale_mouth}",
-    "near(summit, 18) & up(84) => 白牙峰顶就在上头：{summit} | 往上走。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{summit}",
+    "near(summit, 22) & up(84) => 白牙峰顶就在上头：{summit} | 往上走。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{summit}",
+    "near(ridge_top, 19) & up(55) & !up(84) => 你在山脊东边的坡上，朝峰顶下的垭口往上爬：{ridge_top} | 面朝山坡按住空格往上爬，累了松手歇一歇：{ridge_top}",
     "near(ridge_top, 44) & up(78) => 沿着山脊往北，去峰顶下的垭口：{ridge_top} | 靠着东边走，西边是断崖，别往那边跳：{ridge_top}",
     "near(ridge_mid, 75) & up(32) => 上到半山的石脊：{ridge_mid} | 跟着小旗往上走。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{ridge_mid}",
     "=> 去白牙峰要从东边的山脊上，先到山脊脚下：{ridge} | 往东北走，冰谷的东边有一道山脊，插着小旗，从那儿上山：{ridge}"];

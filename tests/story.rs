@@ -1308,6 +1308,7 @@ impl Bot {
             s.parts[*i].alive
                 && Some(s.parts[*i].mat) == iron
                 && s.parts[*i].mass > 100.0
+                && s.parts[*i].level == 0
                 && s.ents[s.parts[*i].ent].name == "axle_ice"
         })
     }
@@ -1331,6 +1332,25 @@ fn axle_home(name: &str, tool: usize) {
         b.axle()
             .map(|i| (b.g.sim.pos(i), b.g.sim.body_mass(i), b.g.sim.parts[i].t))
     );
+}
+/// 铁轴冻得太冷会被锤子砸断：走开一趟，原处又有一根，照着提示做得完
+#[test]
+fn m1_snapped() {
+    let mut b = after_light("m1_snapped", &["o1", "o2", "w1", "b1", "b2", "w4"]);
+    b.put(-22.0, 655.0);
+    b.wait(0.5);
+    let r = b.talk("xueweng").and_then(|_| {
+        b.walk(-17.0, 700.6, 1.0)?;
+        b.wait(0.5);
+        let i = b.axle().ok_or("没有灯轴")?;
+        let rod = b.g.sim.siblings(i).iter().copied().max_by(|p, q| b.g.sim.parts[*p].mass.total_cmp(&b.g.sim.parts[*q].mass)).unwrap();
+        let at = b.g.sim.pos(rod);
+        b.g.sim.fracture(rod, at);
+        b.wait(1.0);
+        b.tool(1);
+        b.led("m1", 420)
+    });
+    run(&mut b, "灯轴断了", r);
 }
 #[test]
 fn m1_hammer() {
@@ -1492,6 +1512,36 @@ fn many_ways_up_the_peak() {
         v.into_iter().map(|h| h.join().unwrap()).collect()
     });
     assert!(ok.iter().all(|k| *k), "有爬不上去的：{ok:?}");
+}
+/// 上山的路两边随便落在哪儿，照着提示都走得回路上、到得了顶
+#[test]
+fn astray_on_the_peak() {
+    let road: [(f32, f32); 5] = [(17.0, 684.0), (41.0, 746.0), (45.0, 764.0), (47.0, 782.0), (40.0, 797.0)];
+    let up = |n: usize| {
+        let mut bad = vec![];
+        for k in (n..48).step_by(4) {
+            // 黄金分割撒点，均匀又每次一样；头一个点是真困住过的
+            let (a, b) = ((k as f32 * 0.618_034).fract() * 3.999, ((k as f32 * 0.754_878).fract() - 0.5) * 40.0);
+            let (p, q) = (road[a as usize], road[a as usize + 1]);
+            let d = vec2(q.0 - p.0, q.1 - p.1);
+            let at = vec2(p.0, p.1) + d * a.fract() + d.normalize().perp() * b;
+            let at = if k == 0 { vec2(57.0, 777.0) } else { at };
+            let mut b = after_light(&format!("astray{k}"), &["o1", "o2", "w1", "b1", "b2", "w4", "m1"]);
+            b.g.story.active.insert("w5".into(), 0.0);
+            b.put(at.x, at.y);
+            b.wait(0.5);
+            if b.led("w5", 60).is_err() {
+                bad.push(format!("从 {at:.0} 出发，停在 {:.1}：{}", b.g.me.pos, b.g.guide()));
+            }
+        }
+        bad
+    };
+    let up = &up;
+    let bad: Vec<String> = std::thread::scope(|t| {
+        let v: Vec<_> = (0..4).map(|n| t.spawn(move || up(n))).collect();
+        v.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 /// 第三章只看提示：从桦溪村一路上山，直到点着峰顶的烽火
 #[test]

@@ -342,6 +342,7 @@ impl Game {
             p.alive
                 && Some(p.mat) == iron
                 && p.mass > 100.0
+                && p.level == 0
                 && ["axle", "axle_ice"].contains(&s.ents[p.ent].name.as_str())
         };
         (0..s.parts.len()).filter(ok).min_by(|a, b| {
