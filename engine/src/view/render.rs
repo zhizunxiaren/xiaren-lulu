@@ -254,7 +254,16 @@ pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>, backe
     let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
     d.backends = backends;
     d.display = display.map(|d| Box::new(d) as _);
+    d.backend_options.vulkan.swapchain_kind = d.backend_options.vulkan.swapchain_kind.with_env();
     wgpu::Instance::new(d)
+}
+/// 画面从哪条路送到屏幕，记进日志。平时走显卡驱动自己的路；
+/// 环境变量 WGPU_VULKAN_SWAPCHAIN_KIND=dxgi-hwnd 改走 Windows 的路，用来比较哪条更稳
+pub fn route() -> &'static str {
+    match wgpu::wgt::VulkanSwapchainKind::from_env() {
+        None | Some(wgpu::wgt::VulkanSwapchainKind::Native) => "驱动自己的路",
+        Some(_) => "Windows 的路",
+    }
 }
 pub fn all() -> wgpu::Backends {
     wgpu::Backends::all()
