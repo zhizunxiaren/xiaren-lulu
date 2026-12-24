@@ -170,14 +170,15 @@ impl Game {
     /// 村民和羊的身体
     pub(super) fn bodies(&mut self, dt: f32) {
         let eye = if self.mode == Mode::Title || self.cine().is_some() { self.view().eye } else { self.cam.at };
-        let (smith, mut lamp) = (self.smith(), vec![]);
+        let (smith, mut lamp, landing) = (self.smith(), vec![], self.aboard("captain"));
         self.casting(&mut lamp);
         self.find_doors();
         self.trim(&mut lamp);
         let manners: Vec<Manner> = (0..self.people.npcs.len()).map(|k| if self.people.npcs[k].pos.distance(eye) < 50.0 { self.manner(k) } else { Manner::default() }).collect();
         self.scene.faces.resize(self.people.npcs.len(), f32::NAN);
         let pg = self.sim.pg.clone();
-        let ship = self.ship();
+        self.fleet(dt, &mut lamp);
+        self.load_up(dt, &mut lamp);
         let f = &self.sim.field;
         self.scene.crowd.clear();
         self.scene.torches.clear();
@@ -186,9 +187,6 @@ impl Game {
         let glide = &mut self.scene.glide;
         let mut seen = |k: usize, p: Vec3, yaw: f32| glide.entry(k).or_insert(Glide::new(p, yaw)).see(tick, blend, p, yaw);
         self.scene.crowd.extend(lamp);
-        if let Some((p, yaw)) = ship {
-            self.scene.crowd.extend(hero::ship(p, yaw, self.time));
-        }
         for l in self.me.left.iter().filter(|l| l.at.distance(eye) < 80.0) {
             self.scene.crowd.extend(hero::sack(l.at));
         }
@@ -220,7 +218,7 @@ impl Game {
         }
         for (k, (n, h)) in self.people.npcs.iter().zip(&mut self.scene.folk).enumerate() {
             let smith = smith.filter(|_| n.name == "tiesheng");
-            if n.pos.distance(eye) > 110.0 && smith.is_none() {
+            if n.pos.distance(eye) > 110.0 && smith.is_none() || landing && n.name == "captain" {
                 continue;
             }
             let (pos, yaw) = seen(k, n.pos, n.yaw);
@@ -332,6 +330,7 @@ impl Game {
     }
     /// 听听周围：风、浪、水、雨、火和虫鸟，按地方、天气、时刻和方向
     pub(super) fn listen(&mut self, eye: Vec3, right: Vec3, fire: f32, jet: Option<usize>) {
+        let birch = self.clime(eye)[0];
         let sim = &mut self.sim;
         let e = &mut self.scene.ears;
         let gale = sim.field.wind.length();
@@ -423,6 +422,9 @@ impl Game {
             gulls: day * sea.gain * (1.0 - ash) * (1.0 - snow * 0.5),
             crickets: night * (0.25 + 0.75 * s.grass) * wild * (1.0 - 0.5 * e.roof),
             owls: night * trees.min(1.0) * wild,
+            pecks: day * birch * (1.0 - 0.6 * e.roof),
+            ravens: day * snow,
+            ice: snow * (1.0 - 0.5 * day),
             frogs: marsh.max(brook.gain * 0.35 * wild) * (0.25 + 0.75 * night),
         });
     }
@@ -625,11 +627,12 @@ impl Game {
     }
     /// 灯塔通电后扫过夜空的光柱
     fn beams(&self, out: &mut Vec<FxInst>) {
-        if let Some((p, _)) = self.ship() {
+        let much = if self.answering().is_some() { super::harbor::FAR } else { 1.0 };
+        if let Some(p) = self.boat().map(|b| b.at + (b.lamp() - b.at) * much) {
             // 船灯：找不到方向时忽明忽暗
-            let k = if self.story.ending.is_some() { 1.0 } else { 0.5 + 0.5 * (self.time * 1.7).sin() };
+            let k = if let Some(b) = self.answering() { b.lit * 1.3 } else if self.story.ending.is_some() { 1.0 } else { 0.5 + 0.5 * (self.time * 1.7).sin() };
             let far = p.distance(self.cam.at);
-            out.push(FxInst { ps: [p.x, p.y + 3.4, p.z, 0.35 + far * 0.012], c: [4.0, 2.2, 0.8, 0.9 * k], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            out.push(FxInst { ps: [p.x, p.y, p.z, 0.35 + far * 0.012], c: [4.0, 2.2, 0.8, 0.9 * k * (0.15 + 0.85 * self.dusk())], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }
         let mut lit: Vec<Vec3> = (0..self.sim.parts.len()).filter(|i| self.sim.parts[*i].alive && self.sim.parts[*i].lamp && self.sim.parts[*i].power > 0.0).map(|i| self.sim.pos(i)).collect();
         // 点亮以后老灯会守着它：用火点亮的，烧完了灯也不再灭
@@ -649,24 +652,6 @@ impl Game {
                 }
             }
         }
-    }
-    /// 海上那条船现在的位置和朝向；最后一个任务开始后才出现
-    pub(super) fn ship(&self) -> Option<(Vec3, f32)> {
-        let lost = self.story.active.contains_key("q6");
-        if self.mode != Mode::Island || !lost && self.story.ending.is_none() {
-            return None;
-        }
-        let far = vec3(-6.0, 0.0, -178.0);
-        let Some(t) = self.story.ending else {
-            let a = self.time * 0.05;
-            return Some((far + vec3(a.sin() * 9.0, 0.0, a.cos() * 4.0), a));
-        };
-        // 看见光以后转向，慢慢驶近
-        let k = (t / 40.0).clamp(0.0, 1.0);
-        let k = k * k * (3.0 - 2.0 * k);
-        let to = vec3(2.0, 0.0, -112.0);
-        let d = to - far;
-        Some((far.lerp(to, k), (-d.x).atan2(-d.z)))
     }
     pub fn view(&self) -> View {
         if self.mode == Mode::Title {
@@ -705,6 +690,9 @@ impl Game {
         r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);
+        self.powder(v.eye, &mut fx);
+        r.air = self.clime(v.eye);
+        self.leaves(v.eye, &mut r.extra);
         self.beams(&mut fx);
         self.halos(&mut fx);
         if self.me.tool == 6 && self.hud && !self.menu {

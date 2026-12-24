@@ -12,10 +12,10 @@ use engine::base::math::*;
 pub const WEAR: &[&str] = &[
     "crop", "bald", "swept", "tuft", "short", "bun", "braid", "long", // 发型
     "mustache", "whisker", "beard", "glasses", "blush", "tan", // 胡子和脸，tan 是晒黑的皮肤
-    "jacket", "stripe", "check", "button", "apron", "overalls", "vest", "shawl", "poncho", "fur", // 上衣
+    "jacket", "stripe", "check", "button", "apron", "overalls", "vest", "shawl", "poncho", "fur", "greatcoat", // 上衣
     "robe", // 裤子和上衣同色
 ];
-pub const HATS: &[&str] = &["none", "straw", "cap", "band", "fur"];
+pub const HATS: &[&str] = &["none", "straw", "cap", "band", "fur", "tricorn"];
 /// 光面塑料，见 scene.wgsl 的 surface
 pub(super) const PLASTIC: u32 = 11;
 /// 大腿和小腿各多长
@@ -175,6 +175,23 @@ impl Body {
                         self.block(at(x, 0.020, -0.124), q * Quat::from_rotation_z(TAU / 8.0), vec3(0.036, 0.036, 0.006), c);
                     }
                 }
+                "greatcoat" => {
+                    // 船长的长大衣：翻领、两排铜扣、肩章，下摆一直垂到膝盖
+                    let gold = [0.86, 0.68, 0.28];
+                    self.block(at(0.0, -0.020, -0.111), q, vec3(0.060, 0.190, 0.008), CREAM);
+                    for s in [-1.0f32, 1.0] {
+                        self.block(at(s * 0.088, 0.110, -0.116), q * Quat::from_rotation_z(-s * 0.30), vec3(0.036, 0.092, 0.010), dark);
+                        self.block(at(s * 0.215, 0.196, 0.0), q, vec3(0.056, 0.016, 0.085), gold);
+                        for y in [0.0, -0.075, -0.150] {
+                            self.drum(at(s * 0.092, y, -0.117), q * Quat::from_rotation_x(TAU / 4.0), 0.015, 0.006, gold, 1.0);
+                        }
+                        // 下摆前面敞开，两边和后面垂着
+                        self.block(hip + hem * vec3(s * 0.186, -0.105, 0.022), hem * Quat::from_rotation_z(s * 0.10), vec3(0.014, 0.165, 0.112), coat);
+                        self.block(hip + hem * vec3(s * 0.096, -0.120, 0.132), hem * Quat::from_rotation_x(-0.12) * Quat::from_rotation_z(s * 0.03), vec3(0.092, 0.185, 0.013), coat);
+                        self.block(hip + hem * vec3(s * 0.096, -0.290, 0.154), hem * Quat::from_rotation_x(-0.12) * Quat::from_rotation_z(s * 0.03), vec3(0.092, 0.012, 0.015), gold);
+                    }
+                    self.drum(at(0.0, 0.200, 0.010), q, 0.118, 0.026, dark, 1.10);
+                }
                 "fur" => {
                     self.drum(at(0.0, 0.195, 0.0), q, 0.165, 0.034, CREAM, 0.94);
                     self.block(at(0.0, -0.010, -0.112), q, vec3(0.028, 0.175, 0.012), CREAM);
@@ -260,7 +277,7 @@ impl Body {
         // 后脑壳：同样粗的圆筒往后挪一点，只露出两侧和后面
         let (lo, hi) = if me.has("bald") { (-0.09, 0.02) } else if me.has("crop") { (-0.05, 0.13) } else { (-0.095, 0.13) };
         self.drum(h(0.0, (lo + hi) / 2.0, 0.026), q, 0.156, (hi - lo) / 2.0, c, 1.0);
-        let hat = matches!(me.hat.as_str(), "straw" | "cap" | "fur");
+        let hat = matches!(me.hat.as_str(), "straw" | "cap" | "fur" | "tricorn");
         if !me.has("bald") && !hat {
             self.drum(h(0.0, 0.142, 0.008), q, 0.159, 0.026, c, 1.0);
             self.drum(h(0.0, 0.184, 0.008), q, 0.159, 0.018, c, 0.86);
@@ -336,6 +353,19 @@ impl Body {
                 for s in [-1.0f32, 1.0] {
                     self.block(h(s * 0.168, 0.030, 0.020), q, vec3(0.017, 0.085, 0.060), CREAM);
                 }
+            }
+            "tricorn" => {
+                // 三角帽：帽檐三面翻起来，镶一道金边
+                let (c, gold) = ([0.12, 0.10, 0.12], [0.86, 0.68, 0.28]);
+                self.drum(h(0.0, 0.130, 0.006), q, 0.215, 0.012, c, 1.0);
+                self.drum(h(0.0, 0.185, 0.006), q, 0.166, 0.050, c, 0.86);
+                for k in 0..3 {
+                    let a = q * Quat::from_rotation_y(k as f32 * TAU / 3.0);
+                    let m = h(0.0, 0.0, 0.006);
+                    self.block(m + a * vec3(0.0, 0.185, 0.155), a * Quat::from_rotation_x(0.28), vec3(0.178, 0.058, 0.012), c);
+                    self.block(m + a * vec3(0.0, 0.243, 0.172), a * Quat::from_rotation_x(0.28), vec3(0.178, 0.009, 0.015), gold);
+                }
+                self.block(h(0.105, 0.225, -0.120), q * Quat::from_rotation_y(-0.9) * Quat::from_rotation_z(0.35), vec3(0.016, 0.070, 0.010), [0.86, 0.36, 0.20]);
             }
             "band" => {
                 self.drum(h(0.0, 0.092, 0.010), q, 0.182, 0.020, [0.78, 0.24, 0.16], 1.0);

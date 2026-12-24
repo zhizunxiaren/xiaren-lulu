@@ -28,10 +28,31 @@ pub(super) enum Cue {
     Snap,
     /// 铁生打灯座的第几锤
     Clang(usize),
+    /// 船靠岸：敲一下船钟，船身碰上栈桥，跳板落在桥上
+    Bell,
+    Moor,
+    Plank,
     /// 从路碑走到了另一处
     Travel,
 }
 impl Game {
+    /// 船边的木头、铁件碰一下
+    pub(super) fn thud(&self, stuff: Stuff, size: f32, gain: f32, wait: f32) {
+        let e = self.dockside();
+        // 离得不远才听得见，近处也不会太响
+        let near = (e.near * 9.0).min(1.0);
+        self.audio.knock(Knock { stuff, size, hard: 0.6, gain: gain * near, pan: e.pan, far: e.far * 0.4, wait });
+    }
+    /// 镜头跟前的一声碰响
+    pub(super) fn knock_near(&self, stuff: Stuff, size: f32, gain: f32, wait: f32) {
+        self.audio.knock(Knock { stuff, size, hard: 0.6, gain, pan: 0.0, far: 3.0, wait });
+    }
+    /// 远处海上的一声船钟
+    pub(super) fn far_bell(&self) {
+        for (freq, decay, gain) in [(784.0, 1.7, 0.050), (1866.0, 0.7, 0.014), (392.0, 2.0, 0.030)] {
+            self.audio.play(Voice { freq, noise: 0.0, decay, gain, pan: -0.15 });
+        }
+    }
     pub(super) fn cue(&self, c: Cue) {
         let au = &self.audio;
         let knock = |stuff, size, hard, gain, wait| au.knock(Knock { stuff, size, hard, gain, pan: 0.0, far: 0.6, wait });
@@ -67,6 +88,22 @@ impl Game {
                 knock(Stuff::Metal, 0.62 - 0.12 * k, 0.75 + 0.1 * k, 0.55, 0.0);
                 knock(Stuff::Metal, 0.30, 1.0, 0.16, 0.012);
                 crunch(4200.0, 500.0, 0.25, 0.16);
+            }
+            Cue::Bell => {
+                let e = self.dockside();
+                let near = (e.near * 20.0).min(1.0);
+                for (freq, decay, gain) in [(1046.0, 1.5, 0.075), (2093.0 * 1.19, 0.7, 0.030), (523.0, 1.9, 0.040)] {
+                    au.play(Voice { freq, noise: 0.0, decay, gain: gain * near, pan: e.pan });
+                }
+                self.thud(Stuff::Metal, 0.25, 0.12, 0.0);
+            }
+            Cue::Moor => {
+                self.thud(Stuff::Wood, 0.95, 0.55, 0.0);
+                self.thud(Stuff::Wood, 0.70, 0.25, 0.22);
+            }
+            Cue::Plank => {
+                self.thud(Stuff::Wood, 0.55, 0.45, 0.0);
+                self.thud(Stuff::Wood, 0.45, 0.18, 0.13);
             }
             // 三个越来越高的音，像石碑醒过来
             Cue::Travel => {

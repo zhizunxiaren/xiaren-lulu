@@ -37,6 +37,7 @@ place home_man "小满家" { at = [38, 3]; r = 0.9; }
 place forge "铁匠铺" { at = [28, 4]; r = 2.2; }
 place anvil "铁砧旁" { at = [30.6, 1.2]; r = 2.6; }
 place dock "码头" { at = [-24, -20]; r = 3; }
+place berth "船边" { at = [-26.74, -28.8]; r = 0.6; }
 place soup "汤锅" { at = [-21.5, -17]; r = 2.6; }
 place shop "木工棚" { at = [-8, -14]; r = 3; }
 place farm "牧场" { at = [46, -10]; r = 6; }

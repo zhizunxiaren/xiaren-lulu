@@ -8,7 +8,7 @@
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
-//! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|night|danger|ending|quiet` 换音乐，`stop` 存盘
+//! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|birch|peak|night|danger|ending|quiet` 换音乐，`stop` 存盘
 //! `reel 文件夹 每几帧一张` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
 //! `soft 东 北 秒` 摆出一排样品绳子和布：干的、湿的、冻的、烧焦的、烧出洞的
 //! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
@@ -17,7 +17,7 @@
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
 //! `craft 材料 柄半长` 手里拿上一件绑好的锤子，`chop` 挥一下
 //! `pour 材料 东 北 公斤 温度` 在地上倒一摊，`heat 温度` 把身边锅里的东西一下子烧热
-//! `roll bridge|gate|cast|bolt` 放一段场面，`sting 名字` 只响那一句
+//! `roll bridge|gate|cast|bolt|ashore|frame|axle` 放一段场面，`sting 名字` 只响那一句
 //! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
@@ -380,28 +380,7 @@ fn main() {
                 let dist = if v.len() > 3 { n(3) } else { 3.4 };
                 let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist, tick: 0, tiles: vec![] };
                 let feet = g.me.pos - Vec3::Y * 0.87;
-                let act = hero::Act {
-                    feet,
-                    vel: Vec3::ZERO,
-                    grounded: true,
-                    swim: false,
-                    look_yaw: g.me.yaw,
-                    pitch: 0.0,
-                    tool: 0,
-                    using: false,
-                    swing: 1.0,
-                    held: None,
-                    grip: None,
-                    wield: false,
-                    load: 0.0,
-                    target: feet,
-                    glide: false,
-                    climb: false,
-                    brake: None,
-                    push: None,
-                    plight: g.me.hero.ail.force.unwrap_or_default(),
-                    deed: None,
-                };
+                let act = hero::Act { plight: g.me.hero.ail.force.unwrap_or_default(), ..hero::Act::plain(feet, Vec3::ZERO, g.me.yaw) };
                 let pg = g.sim.pg.clone();
                 let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));
                 for look in looks.collect::<Vec<_>>() {
@@ -462,6 +441,8 @@ fn main() {
                 tune = Some(match v[1] {
                     "calm" => Tune::Calm,
                     "night" => Tune::Night,
+                    "birch" => Tune::Birch,
+                    "peak" => Tune::Peak,
                     "danger" => Tune::Danger,
                     "ending" => Tune::Ending,
                     _ => Tune::Quiet,

@@ -28,7 +28,7 @@ impl Game {
         } else if self.mode == Mode::Island && !(5.5..20.0).contains(&self.sim.hour) {
             Tune::Night
         } else {
-            Tune::Calm
+            self.local()
         }
     }
     /// 每帧看一眼四周有没有危险。push 是这一帧爆炸或野兽把人推开的速度

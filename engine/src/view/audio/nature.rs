@@ -43,13 +43,17 @@ pub struct Ambient {
     pub crickets: f32,
     pub owls: f32,
     pub frogs: f32,
+    /// 啄木鸟，雪山上的渡鸦，冰在远处开裂
+    pub pecks: f32,
+    pub ravens: f32,
+    pub ice: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 29] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs } = self;
+    fn list(&mut self) -> [&mut f32; 32] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
-            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan,
+            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice,
         ]
     }
     /// 朝目标走一小步
@@ -238,7 +242,8 @@ impl Nature {
         let n = self.now;
         let hush = (1.0 - n.rain * 1.6).max(0.0) * (1.0 - (n.wind - 4.0).max(0.0) * 0.25).max(0.0);
         let mut call = |rng: &mut Rng, rate: f32, notes: &mut dyn FnMut(&mut Rng) -> Vec<Note>, gain: f32, rough: f32, near: f32| {
-            if rng.f() < rate * secs {
+            // 这里没有的不去抽，免得打乱别的声音
+            if rate > 0.0 && rng.f() < rate * secs {
                 let far = near * rng.r(1.0, 4.5);
                 let (v, pan) = (notes(rng), rng.r(-0.9, 0.9));
                 self.calls.push(Call { notes: v, t: 0.0, phase: 0.0, gain: gain * near / (near + far * 0.6), pan, far, rough });
@@ -253,6 +258,20 @@ impl Nature {
             let p = r.r(0.93, 1.05);
             [(0.0, 0.42), (0.85, 0.16), (1.08, 0.60)].map(|(at, len)| Note { at, len, from: 372.0 * p, to: 350.0 * p, trill: (5.5, 0.012) }).to_vec()
         }, 0.16, 0.10, 24.0);
+        // 啄木鸟：一串越敲越轻的笃笃声
+        call(rng, n.pecks * hush * 0.075, &mut |r| {
+            let (p, m) = (r.r(0.88, 1.12), 10 + (r.f() * 8.0) as usize);
+            (0..m).map(|i| Note { at: i as f32 * (0.052 + 0.0006 * i as f32), len: 0.022, from: 1250.0 * p, to: 820.0 * p, trill: (0.0, 0.0) }).collect()
+        }, 0.16, 0.75, 20.0);
+        call(rng, n.ravens * hush.max(0.35) * 0.055, &mut |r| {
+            let (p, m) = (r.r(0.9, 1.1), 1 + (r.f() * 3.0) as usize);
+            (0..m).map(|i| Note { at: i as f32 * 0.48, len: 0.30, from: 640.0 * p, to: 500.0 * p, trill: (74.0, 0.13) }).collect()
+        }, 0.085, 0.85, 26.0);
+        // 冰裂：先脆响一下，再往下沉
+        call(rng, n.ice * 0.035, &mut |r| {
+            let p = r.r(0.8, 1.2);
+            vec![Note { at: 0.0, len: 0.05, from: 1900.0 * p, to: 700.0 * p, trill: (0.0, 0.0) }, Note { at: 0.05, len: 1.5, from: 230.0 * p, to: 70.0 * p, trill: (11.0, 0.05) }]
+        }, 0.085, 0.45, 40.0);
         call(rng, n.frogs * (1.0 - n.wind * 0.05).max(0.0) * 0.8, &mut |r| {
             let (p, m) = (r.r(0.75, 1.25), 1 + (r.f() * 4.0) as usize);
             (0..m).map(|i| Note { at: i as f32 * 0.36, len: 0.24, from: 330.0 * p, to: 410.0 * p, trill: (46.0, 0.30) }).collect()
