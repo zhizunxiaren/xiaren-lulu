@@ -725,6 +725,9 @@ impl Game {
         self.feel(shove.length(), dt);
         self.audio.music(self.tune());
         self.me.walk(&mut self.sim, &self.people, i, shove, dt);
+        if self.me.beaten(dt) {
+            self.say("太沉了，推不动");
+        }
         self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
         let act = self.act();
         self.me.hero.ail.haste = self.me.pace > 0.5;

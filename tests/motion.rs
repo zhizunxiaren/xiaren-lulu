@@ -144,6 +144,7 @@ fn act(feet: Vec3, vel: Vec3) -> Act {
         glide: false,
         climb: false,
         brake: None,
+        push: None,
         plight: Plight::default(),
         deed: None,
     }
