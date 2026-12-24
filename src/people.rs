@@ -1,10 +1,9 @@
 //! 村民和动物：按作息走动，用和玩家相同的世界规则感知火、水、雨和路。
-use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
-use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::*;
 
 use crate::body::{near_line, water_near, Body, Pang};
 use engine::base::math::*;
+use engine::world::legs::{self, FEET, FOLK};
 use engine::world::nav::{Route, Search};
 use engine::world::sim::*;
 
@@ -73,7 +72,6 @@ pub struct Spot {
     /// 说的是原来摆在这里的一件东西：东西没了，这里就什么也没有
     pub item: bool,
 }
-const FEET: f32 = 0.87;
 impl Npc {
     /// 又没走成。连着第四回还在附近 r 米内，就算这里过不去
     fn jam(&mut self, r: f32) -> bool {
@@ -366,8 +364,7 @@ impl People {
         let (pos, beast) = (n.pos, n.beast);
         let feet = pos - Vec3::Y * FEET;
         // 掉进深水：往最近的家游
-        let deep = w.field.level(pos.x, pos.z).map_or(0.0, |l| l.0 - feet.y);
-        if deep > 0.95 {
+        if legs::depth(w, pos).1 {
             if self.npcs[k].mood != Mood::Swim {
                 // 老在同一处滑下水，就别再试那一步了，直接跨到前面去
                 let n = &mut self.npcs[k];
@@ -553,8 +550,7 @@ impl People {
     fn stroll(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
         let feet = pos - Vec3::Y * FEET;
-        let deep = w.field.level(pos.x, pos.z).map_or(0.0, |l| l.0 - feet.y);
-        let swim = deep > 0.95;
+        let (deep, swim) = legs::depth(w, pos);
         // 离得很远又静止的人不用算
         if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.length() < 0.05 && (w.ticks + k as u64) % 30 != 0 {
             if self.npcs[k].busy > 0.0 {
@@ -607,7 +603,7 @@ impl People {
         n.vel.x += (want.x - n.vel.x) * a;
         n.vel.z += (want.z - n.vel.z) * a;
         if swim {
-            n.vel.y += ((deep - 1.15) * 2.5 - n.vel.y) * 0.08;
+            n.vel.y += (legs::float(deep) - n.vel.y) * 0.08;
         } else {
             n.vel.y = if n.grounded { -1.0 } else { n.vel.y - 18.0 * DT };
         }
@@ -616,28 +612,15 @@ impl People {
             turn(&mut n.yaw, y, 0.14);
         }
         let (vel, col) = (n.vel, n.col);
-        let cc = KinematicCharacterController {
-            offset: CharacterLength::Absolute(0.02),
-            autostep: Some(CharacterAutostep {
-                max_height: CharacterLength::Absolute(0.45),
-                min_width: CharacterLength::Absolute(0.12),
-                include_dynamic_bodies: true,
-            }),
-            snap_to_ground: (!swim).then_some(CharacterLength::Absolute(0.3)),
-            max_slope_climb_angle: 1.0,
-            ..Default::default()
-        };
-        let mut q = QueryFilter::default().groups(groups(G_PLAYER, G_TERRAIN | G_SOLID));
+        let mut q = legs::solid();
         if let Some(c) = col {
             q = q.exclude_collider(c);
         }
-        let qp = w.phys.query_pipeline_with_filter(q);
-        let mv = cc.move_shape(DT, &qp, &Capsule::new_y(0.55, 0.26), &Pose::from_translation(pos), vel * DT, |_| {});
-        let mut p = pos + mv.translation;
-        let floor = w.field.ground(p.x, p.z) + 0.85;
+        let mv = FOLK.step(w, pos, vel * DT, !swim, DT, q);
+        let mut p = pos + mv.by;
         let mut ground = mv.grounded;
-        if p.y < floor {
-            p.y = floor;
+        if let Some(y) = legs::sunk(p.y, w.field.ground(p.x, p.z)) {
+            p.y = y;
             ground = true;
         }
         let n = &mut self.npcs[k];

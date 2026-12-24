@@ -4,11 +4,10 @@ use engine::content::geom::Shape;
 use engine::view::render::Extra;
 use engine::world::field::ICE_HOLD;
 use engine::world::heft::Heft;
+use engine::world::legs::{self, FEET, HERO};
 use engine::world::sim::*;
 use engine::world::touch::Touch;
-use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
-use rapier3d::parry::shape::Capsule;
-use rapier3d::prelude::{Pose, QueryFilter, RigidBodyHandle};
+use rapier3d::prelude::{QueryFilter, RigidBodyHandle};
 
 use super::life::Life;
 use super::Input;
@@ -192,7 +191,7 @@ impl Player {
             let p = self.pos + o;
             let c = f.cell(p.x, p.z).filter(|c| f.ice[*c] >= ICE_HOLD)?;
             let y = f.h[c] + f.depth(c);
-            (self.pos.y - 0.87 < y - 0.03 && self.pos.y + 0.85 > y - f.ice[c]).then_some(y)
+            (self.pos.y - FEET < y - 0.03 && self.pos.y + 0.85 > y - f.ice[c]).then_some(y)
         };
         let here = top(Vec3::ZERO);
         let ahead = want.normalize_or_zero() * 0.4;
@@ -210,7 +209,7 @@ impl Player {
             Some(y) => {
                 let up = vec3(self.pos.x, y + 0.9, self.pos.z);
                 let q = QueryFilter { exclude_rigid_body: sim.held, ..QueryFilter::default().groups(groups(G_PLAYER, G_SOLID)) };
-                let free = |o: &Vec3| sim.phys.intersect_shape(Pose::from_translation(up + *o), &Capsule::new_y(0.54, 0.28), q).next().is_none();
+                let free = |o: &Vec3| legs::fits(sim, up + *o, q);
                 let ring = (0..16).map(|k| Quat::from_rotation_y(k as f32 * 0.7854) * Vec3::X * if k < 8 { 0.3 } else { 0.6 });
                 let Some(o) = std::iter::once(Vec3::ZERO).chain(ring).find(free) else { return false };
                 o
@@ -224,9 +223,9 @@ impl Player {
     }
     /// 身上过了一步：着火、着凉、触电。电着了手里的东西会脱手
     pub fn suffer(&mut self, sim: &Sim) -> Option<Pang> {
-        let mut t = sim.touch(self.pos - Vec3::Y * 0.87, 1.7);
+        let mut t = sim.touch(self.pos - Vec3::Y * FEET, 1.7);
         if let Some(h) = self.held.as_ref().filter(|h| sim.parts[h.part].alive) {
-            t.shock = t.shock.max(sim.live_hand(h.part, self.pos - Vec3::Y * 0.87));
+            t.shock = t.shock.max(sim.live_hand(h.part, self.pos - Vec3::Y * FEET));
         }
         self.bag.guard.shield(&mut t);
         let pang = self.state.step(&t, sim.lib(), 1.7, DT);
@@ -242,22 +241,11 @@ impl Player {
         }
         pang
     }
-    /// 头顶着桥板、脚踩着斜坡，两头一夹哪边都挪不动：只要那边真有空当，就放人挪出来
-    fn squeeze(&mut self, sim: &Sim, want: Vec3, q: QueryFilter, dt: f32) {
-        let to = want.normalize_or_zero();
-        let thin = Capsule::new_y(0.54, 0.28);
-        let free = |o: Vec3| sim.phys.intersect_shape(Pose::from_translation(self.pos + o), &thin, q).next().is_none();
-        if let Some(y) = [0.0, -0.03, 0.03].into_iter().find(|y| free(to * 0.05 + Vec3::Y * *y)) {
-            self.pos += (to * 1.5 * dt).clamp_length_max(0.05) + Vec3::Y * y;
-        }
-    }
     /// 走一帧：移动、跳、游泳、推东西。落地的那一帧返回 true。shove 是爆炸之类推来的速度
     pub fn walk(&mut self, sim: &mut Sim, people: &People, i: &Input, shove: Vec3, dt: f32) -> bool {
         let f = vec3(-self.yaw.sin(), 0.0, -self.yaw.cos());
         let want = (f * i.fwd + self.right() * i.side).clamp_length_max(1.0) * if self.state.stiff() { 0.0 } else { 1.0 };
-        let feet = self.pos - Vec3::Y * 0.87;
-        let deep = sim.field.level(self.pos.x, self.pos.z).map_or(0.0, |l| l.0 - feet.y);
-        let swim = deep > 0.95;
+        let (deep, swim) = legs::depth(sim, self.pos);
         self.fed -= dt;
         if self.out_of_ice(sim, want, swim, dt) {
             return false;
@@ -339,7 +327,7 @@ impl Player {
             slip = Vec3::ZERO;
         }
         if swim {
-            let up = if i.jump { 2.0 } else { (deep - 1.15) * 2.5 };
+            let up = if i.jump { 2.0 } else { legs::float(deep) };
             self.vel.y += (up - self.vel.y) * (1.0 - (-dt * 5.0).exp());
         } else if self.coyote > 0.0 && i.jump && self.jump > 0.0 {
             self.vel.y = 5.2;
@@ -370,76 +358,32 @@ impl Player {
             self.vel.y += (v - self.vel.y) * (1.0 - (-dt * if lift > 0 { 2.5 } else { 6.0 }).exp());
         }
         self.vel += shove;
-        let cc = KinematicCharacterController {
-            offset: CharacterLength::Absolute(0.02),
-            autostep: Some(CharacterAutostep {
-                max_height: CharacterLength::Absolute(0.38),
-                min_width: CharacterLength::Absolute(0.15),
-                include_dynamic_bodies: true,
-            }),
-            snap_to_ground: (self.vel.y <= 0.0 && !swim && !self.glide).then_some(CharacterLength::Absolute(0.25)),
-            max_slope_climb_angle: 0.95,
-            ..Default::default()
-        };
-        // 角色只和地形、硬物体碰撞；手里的东西不挡自己
-        let g = groups(G_PLAYER, G_TERRAIN | G_SOLID);
-        let mut q = QueryFilter::default().groups(g);
+        // 手里的东西不挡自己
+        let mut q = legs::solid();
         if let Some(h) = &self.held {
             q = q.exclude_rigid_body(sim.parts[h.part].body);
         }
-        let shape = Capsule::new_y(0.55, 0.30);
-        let ph = &mut sim.phys;
-        let mut hits = vec![];
-        let mv = {
-            let qp = ph.broad_phase.as_query_pipeline(ph.narrow_phase.query_dispatcher(), &ph.bodies, &ph.colliders, q);
-            cc.move_shape(dt, &qp, &shape, &Pose::from_translation(self.pos), self.vel * dt + slip, |c| hits.push(c))
-        };
-        // 人推东西的力气有上限：轻的推得动，重的推不动，也不会一碰就碎
-        let mut done = vec![];
-        for c in &hits {
-            let Some(h) = ph.colliders.get(c.handle).and_then(|k| k.parent()) else { continue };
-            let n = c.hit.normal1 * c.translation_remaining.dot(c.hit.normal1).signum();
-            let stand = n.y < -0.5;
-            let b = &mut ph.bodies[h];
-            if !b.is_dynamic() || done.contains(&(h, stand)) {
-                continue;
-            }
-            done.push((h, stand));
-            if !stand && self.push.is_some() && self.lean.body == Some(h) {
-                continue;
-            }
-            if stand {
-                // 站在上面就是压上体重
-                b.apply_impulse_at_point(Vec3::NEG_Y * 420.0 * dt, self.pos - Vec3::Y * 0.85, true);
-                continue;
-            }
-            let to = vec3(n.x, 0.0, n.z).normalize_or_zero();
-            // 跑得再快，碰到东西也只按小跑的劲推，坛子罐子不会一撞就碎
-            let gap = self.vel.dot(to).min(5.0) * 0.9 - b.linvel().dot(to);
-            if gap > 0.0 {
-                let mut at = self.pos + to * 0.3;
-                at.y = at.y.min(b.center_of_mass().y - 0.15);
-                b.apply_impulse_at_point(to * (gap * b.mass()).min(850.0 * dt), at, true);
-            }
-        }
-        if mv.translation.y.abs() < (self.vel.y * dt).abs() * 0.5 && self.vel.y > 0.0 {
+        let mv = HERO.step(sim, self.pos, self.vel * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide, dt, q);
+        // 正在推的那件有自己的推法，不再吃碰撞这一下
+        legs::shove(sim, &mv.hits, self.pos, self.vel, dt, self.lean.body.filter(|_| self.push.is_some()));
+        if mv.by.y.abs() < (self.vel.y * dt).abs() * 0.5 && self.vel.y > 0.0 {
             self.vel.y = 0.0;
         }
         let landed = mv.grounded && !self.grounded && self.vel.y < -4.0;
         if landed {
             self.fall = -self.vel.y;
         }
-        self.pos += mv.translation;
+        self.pos += mv.by;
         // 一步迈上台阶时身体慢慢跟上去；走斜坡和腾空时身体就在脚上面
-        let (up, along) = (mv.translation.y, vec2(mv.translation.x, mv.translation.z).length());
+        let (up, along) = (mv.by.y, vec2(mv.by.x, mv.by.z).length());
         let stair = self.grounded && mv.grounded && up.abs() > along * 1.2 + 0.02;
         self.bob = ((self.bob - if stair { up } else { 0.0 }) * (-14.0 * dt).exp()).clamp(-0.3, 0.3);
-        let real = vec2(mv.translation.x, mv.translation.z).length() / dt.max(1e-4);
+        let real = vec2(mv.by.x, mv.by.z).length() / dt.max(1e-4);
         self.pace += (real - self.pace) * (1.0 - (-14.0 * dt).exp());
         self.grounded = mv.grounded;
-        self.jam = if want.length() > 0.1 && mv.translation.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
+        self.jam = if want.length() > 0.1 && mv.by.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
         if self.jam > 0.25 {
-            self.squeeze(sim, want, q, dt);
+            self.pos += legs::squeeze(sim, self.pos, want, dt, q).unwrap_or(Vec3::ZERO);
         }
         // 和人贴得太近时互相让开，但不能被挤进墙和桥板里
         for n in &people.npcs {
@@ -448,16 +392,14 @@ impl Player {
             if l < 0.58 && d.y.abs() < 1.4 {
                 let out = vec3(d.x, 0.0, d.z).normalize_or(Vec3::X) * (0.58 - l) * 0.35;
                 let q = q.groups(groups(G_PLAYER, G_SOLID));
-                let shut = sim.phys.intersect_shape(Pose::from_translation(self.pos + out), &Capsule::new_y(0.54, 0.28), q).next().is_some();
-                if !shut {
+                if legs::fits(sim, self.pos + out, q) {
                     self.pos += out;
                 }
             }
         }
         // 掉出地形时送回地面
-        let floor = sim.ground(self.pos.x, self.pos.z) + 0.85;
-        if self.pos.y < floor {
-            self.pos.y = floor;
+        if let Some(y) = legs::sunk(self.pos.y, sim.ground(self.pos.x, self.pos.z)) {
+            self.pos.y = y;
             self.vel.y = self.vel.y.max(0.0);
             self.grounded = true;
         }
@@ -581,7 +523,7 @@ impl Player {
     }
     /// 沿 d 滑出 far 米，一路上脚下都有地面，也不是深水。崖边、板头、屋顶边掉头不能滑
     fn firm(&self, sim: &Sim, d: Vec3, far: f32) -> bool {
-        let feet = self.pos.y - 0.87;
+        let feet = self.pos.y - FEET;
         let mut y = feet;
         let n = ((far + 0.25) / 0.12).ceil();
         (1..=n as usize).all(|k| {
@@ -611,7 +553,7 @@ impl Player {
         let v = vec2(self.vel.x, self.vel.z).length();
         let slip = if v > 0.7 && self.pace < v * 0.75 { (self.pace / v).max(0.7 / v) } else { 1.0 };
         Act {
-            feet: vec3(self.pos.x, self.pos.y + self.bob - 0.87, self.pos.z),
+            feet: vec3(self.pos.x, self.pos.y + self.bob - FEET, self.pos.z),
             vel: self.vel * vec3(slip, 1.0, slip),
             grounded: self.coyote > 0.04,
             swim: self.swim,
