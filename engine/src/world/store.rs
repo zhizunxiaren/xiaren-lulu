@@ -497,6 +497,7 @@ pub(super) fn ghost(b: &mut Bin, g: &mut Ghost) {
 }
 /// 世界里所有和原样不同的东西。clock 为假时读的是没记时间的存档（第三阶段），当作刚刚离开
 pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
+    s.settle_smears();
     sky(b, s);
     if clock {
         b.d(&mut s.time);

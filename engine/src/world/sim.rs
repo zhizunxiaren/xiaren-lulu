@@ -215,6 +215,8 @@ pub struct Sim {
     pub(crate) chop: Option<Vec3>,
     /// 这一下是用刃劈的：没连着别的木头顺着纹裂开
     pub(crate) cleave: bool,
+    /// 沾在东西上、正在蚀的酸，见 chem/flow.rs
+    pub(crate) smears: Vec<crate::world::chem::flow::Smear>,
     pub(crate) pending: Vec<(Vec3, f32)>,
     /// 这一步已经碎了几件；多出来的排到后面几步，免得一下卡住
     cracks: usize,
@@ -296,6 +298,7 @@ impl Sim {
             ticks: 0,
             chop: None,
             cleave: false,
+            smears: vec![],
             pending: vec![],
             cracks: 0,
             cracking: vec![],

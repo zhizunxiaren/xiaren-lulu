@@ -5,6 +5,24 @@ use super::*;
 fn tough(m: &Material) -> bool {
     matches!(m.brk, Break::Splinter | Break::Ductile)
 }
+/// 金属在这个温度还剩几成结实。照钢材的实测：400 度起变软，600 度剩一半，800 度只剩一成；
+/// 铁这样的硬金属冻透了会变脆，一敲就断，铜不怕冻
+fn temper(t: f32, hard: f32) -> f32 {
+    const SOFT: [(f32, f32); 6] = [(400.0, 1.0), (500.0, 0.78), (600.0, 0.47), (700.0, 0.23), (800.0, 0.11), (900.0, 0.08)];
+    if t < 0.0 && hard > 0.9 {
+        return 1.0 - 0.7 * (-t / 50.0).min(1.0);
+    }
+    let k = SOFT.iter().position(|p| t < p.0).unwrap_or(SOFT.len());
+    match k {
+        0 => 1.0,
+        6 => SOFT[5].1,
+        _ => {
+            let (a, b) = (SOFT[k - 1], SOFT[k]);
+            a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)
+        }
+    }
+}
+
 impl Sim {
     pub(crate) fn toughness(&self, i: usize) -> f32 {
         let p = &self.parts[i];
@@ -72,8 +90,8 @@ impl Sim {
         let p = &mut self.parts[i];
         // 烧焦、受热会变脆
         let weak = 1.0 - 0.7 * p.char;
-        // 金属烧红以后变软
-        let weak = if self.pg.lib.get(p.mat).brk == Break::Ductile { weak * (1.0 - 0.85 * ((p.t - 500.0) / 400.0).clamp(0.0, 1.0)) } else { weak };
+        let m = self.pg.lib.get(p.mat);
+        let weak = if m.brk == Break::Ductile { weak * temper(p.t, m.hard) } else { weak };
         let e = e / weak;
         let light = e < p.hp0 * 0.12;
         if light && e < 400.0 {

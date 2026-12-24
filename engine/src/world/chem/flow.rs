@@ -1,6 +1,19 @@
 //! 产物和液体：落地、堆积、倒出、溅开，以及物体泡在液体里会怎样。
 use super::*;
 
+/// 泼上去的酸要多少秒才蚀完
+const CLING: f32 = 7.0;
+/// 沾在部件上、还没反应完的液体
+pub(crate) struct Smear {
+    part: usize,
+    with: MatId,
+    /// 反应编号，还剩多少公斤反应物，每秒反应多少
+    r: usize,
+    left: f32,
+    rate: f32,
+    at: Vec3,
+}
+
 impl Sim {
     /// 把反应产物放回世界：气体成云，液体落到地表，固体成块
     pub fn emit(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) {
@@ -145,18 +158,55 @@ impl Sim {
             let rx = &pg.lib.reactions[*r];
             let ka = rx.input.iter().find(|x| x.0 == self.parts[*j].mat).unwrap().1;
             let x = (kg * w / sum / (1.0 - ka)).min(self.parts[*j].mass / ka);
-            self.parts[*j].mass -= x * ka;
             used += x * (1.0 - ka);
-            let q = self.pos(*j);
-            let tn = (self.parts[*j].t + x * rx.heat / self.capacity(*j)).min(rx.flame.max(self.parts[*j].t));
-            self.parts[*j].t = tn;
-            for (o, w) in &rx.out {
-                self.emit(*o, x * w, q, tn);
+            // 酸沾在上面慢慢蚀；放热猛的（水泼钠）当场就反应
+            if rx.heat < 1000.0 {
+                self.smears.push(Smear { part: *j, with: m, r: *r, left: x, rate: x / CLING, at: self.pos(*j) });
+            } else {
+                self.gnaw(*j, *r, x);
             }
-            self.react_event(*r, q);
-            self.shrunk(*j);
         }
         used
+    }
+    /// 部件 j 和沾着的液体反应掉 x 公斤
+    fn gnaw(&mut self, j: usize, r: usize, x: f32) {
+        let pg = self.pg.clone();
+        let rx = &pg.lib.reactions[r];
+        let ka = rx.input.iter().find(|v| v.0 == self.parts[j].mat).unwrap().1;
+        self.parts[j].mass -= x * ka;
+        let q = self.pos(j);
+        let tn = (self.parts[j].t + x * rx.heat / self.capacity(j)).min(rx.flame.max(self.parts[j].t));
+        self.parts[j].t = tn;
+        for (o, w) in &rx.out {
+            self.emit(*o, x * w, q, tn);
+        }
+        self.react_event(r, q);
+        self.shrunk(j);
+    }
+    /// 沾着的酸过了 dt 秒
+    pub(super) fn cling(&mut self, dt: f32) {
+        for mut s in std::mem::take(&mut self.smears) {
+            let lib = &self.pg.lib;
+            let ka = lib.reactions[s.r].input.iter().find(|v| v.0 != s.with).map_or(0.5, |v| v.1);
+            let p = &self.parts[s.part];
+            if !p.alive || p.mass < 1e-4 {
+                // 蚀没了、断了或收走了，剩下的酸流到地上
+                self.emit(s.with, s.left * (1.0 - ka), s.at, AMBIENT);
+                continue;
+            }
+            let x = (s.rate * dt).min(s.left).min(p.mass / ka);
+            s.at = self.pos(s.part);
+            s.left -= x;
+            self.gnaw(s.part, s.r, x);
+            if s.left > 1e-5 {
+                self.smears.push(s);
+            }
+        }
+    }
+    /// 存档前把沾着的一次算完，免得酸凭空没了
+    pub(crate) fn settle_smears(&mut self) {
+        self.cling(CLING * 2.0);
+        self.cling(CLING * 2.0);
     }
     /// 部件与地表液体：浸湿、换热、材料反应
     pub(super) fn touch_liquids(&mut self, ct: f32) {
