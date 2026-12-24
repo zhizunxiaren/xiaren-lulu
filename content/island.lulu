@@ -220,7 +220,7 @@ asset mine_gate "矿口铁栅" (w = 3.4, h = 2.6) {
   // 石灰岩砌的门柱，中间是铁栅栏
   for (s = [-1, 1]) for (k = [0:2]) translate([s * (w/2 + 1.1) - 1.1, -0.35, k * 1.1]) limestone() if (k == 0) anchor() cube([2.2, 0.7, 1.1]); else cube([2.2, 0.7, 1.1]);
   iron() {
-    for (z = [0.12, h - 0.2]) translate([-w/2, -0.03, z]) cube([w, 0.06, 0.05]);
+    for (z = [0.12, h - 0.2]) translate([-w/2, -0.02, z]) cube([w, 0.04, 0.03]);
     for (i = [1:7]) translate([-w/2 + i * w/8, 0, 0]) cylinder(h = h, r = 0.012);
   }
 }

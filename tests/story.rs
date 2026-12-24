@@ -476,6 +476,16 @@ impl Bot {
                 if stuck > 150 {
                     let ahead = self.g.me.pos + vec3(d.x, 0.0, d.y).normalize() * 1.2;
                     self.tool(1);
+                    let s = &self.g.sim;
+                    let bar = |i: &usize| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "mine_gate" && s.lib().get(s.parts[*i].mat).name == "iron" && s.pos(*i).distance(ahead) < 1.3;
+                    // 拦在身前的是铁栅，就照提示说的砸它
+                    if let Some(i) = (0..s.parts.len()).filter(bar).min_by(|a, b| s.pos(*a).distance(ahead).total_cmp(&s.pos(*b).distance(ahead))) {
+                        for _ in 0..6 {
+                            self.face(self.g.sim.pos(i));
+                            self.click();
+                            self.wait(0.6);
+                        }
+                    }
                     for low in [0.0, 0.4, 0.8] {
                         self.face(ahead - Vec3::Y * low);
                         self.click();
@@ -487,6 +497,7 @@ impl Bot {
                 self.tick(&Input { fwd: 1.0, jump: true, ..Default::default() });
             }
             self.note(format!("翻到 {x},{y}"));
+
         }
     }
     fn q3_hammer(&mut self) -> R {
