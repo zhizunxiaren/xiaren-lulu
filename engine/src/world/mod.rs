@@ -1,4 +1,5 @@
 pub mod chem;
+pub mod craft;
 pub mod field;
 pub mod heft;
 pub mod lump;

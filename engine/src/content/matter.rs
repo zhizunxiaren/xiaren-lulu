@@ -47,6 +47,8 @@ pub struct Material {
     pub boils: Option<MatId>,
     pub freeze: f32,
     pub freezes: Option<MatId>,
+    /// 敲碎以后变成哪种粉末（矿石）
+    pub crush: Option<MatId>,
     /// 相变潜热 kJ/kg（熔化、沸腾）
     pub latent: f32,
     pub latent_boil: f32,
@@ -114,6 +116,7 @@ impl Matter {
             boils: None,
             freeze: f32::NEG_INFINITY,
             freezes: None,
+            crush: None,
             latent: 300.0,
             latent_boil: 2257.0,
             look: 0,
@@ -126,7 +129,7 @@ impl Matter {
             Val::Str(s) => self.names.get(&**s).copied().ok_or(format!("没有材料 `{s}`")),
             _ => Err(format!("`{key}` 要写材料名")),
         };
-        let target = matches!(key, "melts" | "boils" | "freezes").then(|| refer(v)).transpose()?;
+        let target = matches!(key, "melts" | "boils" | "freezes" | "crush").then(|| refer(v)).transpose()?;
         let m = &mut self.mats[id.0 as usize];
         let num = || v.num().map(|x| x as f32).ok_or(format!("`{key}` 要写数字"));
         let word = || match v {
@@ -168,6 +171,7 @@ impl Matter {
             "melts" => m.melts = target,
             "boils" => m.boils = target,
             "freezes" => m.freezes = target,
+            "crush" => m.crush = target,
             "phase" => {
                 m.phase = match word()?.as_str() {
                     "solid" => Phase::Solid,
