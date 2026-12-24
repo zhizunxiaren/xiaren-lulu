@@ -180,7 +180,7 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, w: u32, 
     let (cloud, rain) = (sim.sky.cloud, sim.field.rain);
     let sc = sc * (1.0 - 0.9 * cloud);
     let amb = mood.amb;
-    let grey = Vec3::splat(amb.dot(vec3(0.3, 0.5, 0.2))) * vec3(0.90, 1.0, 1.12) * (1.0 - 0.18 * rain * (1.0 - night)) * (1.0 + 0.25 * night);
+    let grey = Vec3::splat(amb.dot(vec3(0.3, 0.5, 0.2))) * vec3(0.90, 1.0, 1.12) * (1.0 - 0.18 * rain * (1.0 - night)) * (1.0 + 1.9 * night); // 阴天的夜里没有月光，天光要亮一些，不然看不清路
     let amb = amb.lerp(grey, cloud * 0.85) + vec3(0.8, 0.88, 1.0) * sim.sky.flash * 0.9;
     // 对着太阳看时才有光柱
     let shaft = if tier > 1 { fwd.dot(sun).max(0.0) * (0.10 + 0.50 * low) * (1.0 - cloud) * (1.0 - night).max(0.25) } else { 0.0 };

@@ -1406,6 +1406,7 @@ impl Bot {
             }
             if seen.last() != Some(&s) {
                 self.note(&s);
+                self.pic();
                 seen.push(s.clone());
             }
             self.obey(&s).map_err(|e| format!("{s}：{e}"))?;
