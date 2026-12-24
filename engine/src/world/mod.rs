@@ -1,5 +1,6 @@
 pub mod chem;
 pub mod field;
+pub mod lump;
 pub mod nav;
 pub mod sim;
 pub mod soft;

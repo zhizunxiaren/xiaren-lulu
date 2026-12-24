@@ -3,10 +3,12 @@
 mod air;
 mod flow;
 mod lapse;
+mod melt;
 mod tools;
 mod vessel;
 
 use crate::world::field::*;
+use melt::{icy, Spot};
 use crate::base::math::*;
 use crate::content::matter::*;
 use crate::world::sim::*;
@@ -15,6 +17,8 @@ pub const SPEED: f32 = 8.0;
 /// 草火烤旁边东西的火力（kW/平方米），和火苗的温度
 pub(super) const GRASS_FIRE: f32 = 60.0;
 pub(super) const GRASS_FLAME: f32 = 800.0;
+/// 法杖的火对着冰和水烧时的火力（kW）。化一公斤冰、烧干一公斤水要多少热量是真实的，只是火很猛
+const FLAME: f32 = 16000.0;
 
 fn radiate(t: f32, air: f32) -> f32 {
     // 对流 + 辐射散热 kW/m²
@@ -22,19 +26,8 @@ fn radiate(t: f32, air: f32) -> f32 {
     0.02 * (t - air) + 5.67e-11 * 0.9 * (k(t) - k(air))
 }
 
-/// 冰块按真实的热量化，半吨的一块要在火上烧几分钟，看着就像不会化。
-/// 冰块化开只要真实热量的几分之一，水里、火边、手里都一样
-const THAW: f32 = 8.0;
-/// 冰摆在暖和的空气里，再快这么多倍：不去管它，八九分钟化完
-const MILD: f32 = 6.0;
-/// 是不是冰这样常温就化的东西
-fn icy(m: &Material) -> bool {
-    m.melts.is_some() && m.melt < 50.0
-}
-/// 化掉一公斤要多少热量
-fn thaw(m: &Material) -> f32 {
-    if icy(m) { m.latent / THAW } else { m.latent }
-}
+/// 冰摆在暖和的空气里，吸热再快这么多倍：半吨的一块十几分钟化完，拳头大的一两分钟
+const MILD: f32 = 20.0;
 /// 在空气里每平方米散多少热（kW，吸热为负）
 fn airing(m: &Material, t: f32, air: f32) -> f32 {
     radiate(t, air) * if icy(m) && air > t { MILD } else { 1.0 }
@@ -73,6 +66,9 @@ impl Sim {
     }
     /// 给部件加热 q（kJ，可为负）。先蒸发水分，再熔化，剩余的才升温
     pub fn heat_part(&mut self, i: usize, q: f32) {
+        self.heat_all(i, q, Spot::All);
+    }
+    fn heat_all(&mut self, i: usize, q: f32, spot: Spot) {
         if !self.parts[i].alive || q == 0.0 {
             return;
         }
@@ -97,16 +93,10 @@ impl Sim {
                 }
             }
         }
-        if let (Some(to), false) = (m.melts, is_mix) {
-            if t > m.melt {
-                let x = ((t - m.melt) * c / thaw(&m)).min(self.parts[i].mass);
-                t = m.melt;
-                self.parts[i].mass -= x;
-                let at = self.part_aabb(i);
-                let at = vec3((at.0.x + at.1.x) / 2.0, at.0.y, (at.0.z + at.1.z) / 2.0);
-                self.emit(to, x, at, m.melt + 5.0);
-                self.shrunk(i);
-            }
+        if m.melts.is_some() && !is_mix && t > m.melt {
+            let x = (t - m.melt) * c / m.latent;
+            t = m.melt;
+            self.melt(i, x, spot);
         }
         self.parts[i].t = t.clamp(-120.0, 3000.0);
     }
@@ -284,8 +274,9 @@ impl Sim {
         let (ca, cb) = (self.capacity(a), self.capacity(b));
         let eq = d * ca * cb / (ca + cb);
         let q = (k * area * d * ct).abs().min(eq.abs() * 0.4) * d.signum();
-        self.heat_part(a, -q);
-        self.heat_part(b, q);
+        let (on_a, on_b) = (self.beside(b, a), self.beside(a, b));
+        self.heat_at(a, -q, on_a);
+        self.heat_at(b, q, on_b);
     }
     pub fn ignite_part(&mut self, i: usize) {
         self.ignite_near(i, 0.0)
@@ -428,7 +419,8 @@ impl Sim {
         let total: f32 = w.iter().map(|x| x.1).sum::<f32>() + area * 0.6;
         for (j, k) in w {
             let q = budget * k / total;
-            self.heat_part(j, q);
+            let near = self.beside(i, j);
+            self.heat_at(j, q, near);
             // 容器壁受热，也让内容物受热
             let inner: Vec<usize> =
                 self.parts[j].bonds.iter().map(|b| b.0).filter(|b| self.parts[*b].mix.is_some()).collect();

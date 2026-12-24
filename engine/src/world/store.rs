@@ -12,6 +12,7 @@ use crate::content::geom::{Hull, Shape as Geo};
 use crate::content::lang::{JointKind, Program};
 use crate::content::matter::{MatId, Phase};
 use crate::world::field::*;
+use crate::world::lump::Lump;
 use crate::world::sim::*;
 use crate::world::soft::{Pin, Soft};
 use crate::world::stream::{Ghost, Nap};
@@ -284,7 +285,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
     let blank = |body, geo, mat| Part {
         alive: true, ent: 0, body, col: None, geo, size: Vec3::ONE, local: Pose::IDENTITY, mat, mass: 1.0, mass0: 1.0,
         vol: 1.0, area: 1.0, scale: 1.0, t: 18.0, wet: 0.0, burning: false, char: 0.0, hp: 1.0, hp0: 1.0, bonds: vec![],
-        anchor: false, mix: None, battery: false, lamp: false, power: 0.0, color: None, seed: 0.0, level: 0, age: 0.0, float: 0.0,
+        anchor: false, mix: None, battery: false, lamp: false, power: 0.0, color: None, seed: 0.0, level: 0, age: 0.0, float: 0.0, lump: None,
     };
     for i in ids {
         if b.bad {
@@ -296,7 +297,10 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
         let mut kind = 0;
         let mut taper = 1.0;
         let mut hull = Hull::default();
-        if b.write {
+        let mut lump = Lump::default();
+        if let Some(l) = s.parts.get(i).filter(|_| b.write).and_then(|p| p.lump.as_ref()) {
+            (kind, lump) = (4, (**l).clone());
+        } else if b.write {
             match &s.parts[i].geo {
                 Geo::Box => {}
                 Geo::Cyl(t) => (kind, taper) = (1, *t),
@@ -322,6 +326,20 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
                 }
             }
         }
+        if kind == 4 {
+            lump.n.iter_mut().for_each(|n| b.n(n));
+            b.v3(&mut lump.cell);
+            b.v3(&mut lump.org);
+            b.f(&mut lump.trim);
+            let n = b.len(lump.n.iter().fold(1, |a, n| a.saturating_mul(*n)));
+            lump.fill.resize(n, 0.0);
+            for f in &mut lump.fill {
+                let mut u = [(*f * 255.0).round() as u8];
+                b.raw(&mut u);
+                *f = u[0] as f32 / 255.0;
+            }
+            hull = lump.skin();
+        }
         if !b.write {
             let geo = match kind {
                 0 => Geo::Box,
@@ -337,6 +355,9 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
         }
         let i = if b.write { i } else { made[i] };
         let p = &mut s.parts[i];
+        if !b.write && kind == 4 {
+            p.lump = Some(Box::new(lump));
+        }
         let mut e = ents.iter().position(|e| *e == p.ent).unwrap_or(0);
         b.n(&mut e);
         if !b.write {

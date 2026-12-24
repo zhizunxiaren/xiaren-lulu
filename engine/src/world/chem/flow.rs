@@ -201,10 +201,12 @@ impl Sim {
             if (tp - tl).abs() > 1.0 {
                 let a = self.parts[i].area * deep;
                 let cp = self.capacity(i);
-                let q = ((tp - tl).abs() * a * 1.2 * ct).min((tp - tl).abs() * cp * 0.5) * (tp - tl).signum();
-                self.heat_part(i, -q);
+                // 水在冰边上流来流去，换热比静水快
+                let stir = if icy(m) { 4.0 } else { 1.0 };
+                let q = ((tp - tl).abs() * a * 1.2 * stir * ct).min((tp - tl).abs() * cp * 0.5) * (tp - tl).signum();
+                self.heat_at(i, -q, Spot::Under(lv));
                 // 冰块把周围的水一起冷下来，不只冻住脚下那一格
-                let round = if icy(m) && q < 0.0 { self.field.around(vec2(c.x, c.z), 1.3) } else { vec![] };
+                let round = if icy(m) && q < 0.0 { self.field.around(vec2(c.x, c.z), 2.5) } else { vec![] };
                 let round: Vec<_> = round.into_iter().filter(|k| self.field.depth(*k) > 0.05).collect();
                 let s = if round.is_empty() {
                     self.field.heat(lib, cell, q)

@@ -7,6 +7,8 @@ pub struct Hull {
     pub verts: Vec<Vec3>,
     /// 每个面按逆时针（从外看）列出顶点
     pub faces: Vec<Vec<u16>>,
+    /// 每个顶点的法线。有它就按圆滑的表面画，形状也不一定是凸的
+    pub smooth: Vec<Vec3>,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +34,7 @@ impl Hull {
                 vec![0, 2, 3, 1],
                 vec![4, 5, 7, 6],
             ],
+            ..Default::default()
         }
     }
     pub fn cylinder(r: f32, hh: f32, taper: f32, n: usize) -> Hull {
@@ -48,7 +51,7 @@ impl Hull {
             let j = (i + 1) % n;
             f.push(vec![i, n + i, n + j, j]);
         }
-        Hull { verts: v, faces: f }
+        Hull { verts: v, faces: f, ..Default::default() }
     }
     pub fn sphere(r: Vec3) -> Hull {
         let (lat, lon) = (6usize, 10usize);
@@ -71,7 +74,7 @@ impl Hull {
                 f.push(vec![id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)]);
             }
         }
-        Hull { verts: v, faces: f }
+        Hull { verts: v, faces: f, ..Default::default() }
     }
     pub fn of(shape: &Shape, size: Vec3) -> Hull {
         match shape {
@@ -79,9 +82,14 @@ impl Hull {
             Shape::Cyl(t) => Hull::cylinder(size.x, size.y, *t, 10),
             Shape::Sph => Hull::sphere(size),
             Shape::Hull(h) => {
-                Hull { verts: h.verts.iter().map(|v| *v * size).collect(), faces: h.faces.clone() }
+                Hull { verts: h.verts.iter().map(|v| *v * size).collect(), faces: h.faces.clone(), smooth: h.smooth.clone() }
             }
         }
+    }
+    /// 包住全部顶点的凸形
+    pub fn wrap(&self) -> Hull {
+        let Ok((verts, tris)) = rapier3d::parry::transformation::try_convex_hull(&self.verts) else { return self.clone() };
+        Hull { verts, faces: tris.iter().map(|t| t.iter().map(|i| *i as u16).collect()).collect(), ..Default::default() }
     }
     pub fn normal(&self, f: &[u16]) -> Vec3 {
         let p = |i: usize| self.verts[f[i] as usize];
@@ -205,7 +213,7 @@ pub fn measure(shape: &Shape, s: Vec3) -> (f32, f32) {
             (4.0 / 3.0 * PI * r * r * r, 4.0 * PI * r * r)
         }
         Shape::Hull(h) => {
-            let m = Hull { verts: h.verts.iter().map(|v| *v * s).collect(), faces: h.faces.clone() }.measure();
+            let m = Hull { verts: h.verts.iter().map(|v| *v * s).collect(), faces: h.faces.clone(), smooth: h.smooth.clone() }.measure();
             (m.0, m.2)
         }
     }

@@ -1608,24 +1608,30 @@ fn w4_w5_snow() {
         b.active("w4")?;
         b.put(-81.0, 665.6);
         b.pic();
-        // 先融再砸
-        for a in 0..8 {
-            let a = a as f32 * 0.785;
-            let p = b.ground(-84.0 + 1.5 * a.cos(), 668.0 + 1.5 * a.sin()) - Vec3::Y * 0.95;
-            b.spray(2, p, 2.0);
+        // 只用火：三十厘米厚的冰，这么大一片要十几亿焦，火杖得绕着圈烧两三分钟
+        let left = |b: &Bot| {
+            let f = &b.g.sim.field;
+            f.around(vec2(-84.0, -668.0), 2.2).iter().map(|i| f.ice[*i]).sum::<f32>() / 61.0
+        };
+        let (thick, from) = (left(b), b.g.story.played);
+        assert!(thick > 0.28, "冰 {thick}");
+        while !b.g.story.done.iter().any(|d| d == "w4") {
+            // 对着还最厚的地方烧
+            let f = &b.g.sim.field;
+            let Some(c) = f.around(vec2(-84.0, -668.0), 2.2).into_iter().max_by(|a, b| f.ice[*a].total_cmp(&f.ice[*b])) else { break };
+            let p = vec3(f.pos(c).x, f.h[c] + f.depth(c), f.pos(c).y);
+            // 离得远就绕到那一边去，站在圈外还冻着的冰上
+            if vec2(p.x, p.z).distance(vec2(b.g.me.pos.x, b.g.me.pos.z)) > 3.2 {
+                let out = (vec2(p.x, p.z) - vec2(-84.0, -668.0)).normalize_or(Vec2::X) * 3.4;
+                b.put(-84.0 + out.x, 668.0 - out.y);
+            }
+            b.spray(2, p, 1.0);
+            if b.g.story.played - from > 200.0 {
+                return Err(format!("烧了 200 秒还剩 {:.2} 米", left(b)));
+            }
         }
-        b.note(format!("还有冰 {:?}", b.g.sim.field.around(vec2(-84.0, -668.0), 2.2).iter().map(|i| (b.g.sim.field.ice[*i] * 100.0) as i32).collect::<Vec<_>>()));
-        b.tool(1);
-        for a in 0..9 {
-            let r = if a < 5 { 0.8 } else { 1.9 };
-            let a = a as f32 * if a < 5 { 1.257 } else { 0.698 };
-            let p = vec3(-84.0 + r * a.cos(), 21.5, -668.0 - r * a.sin());
-            b.face(p);
-            b.tick(&Input { rmb_down: true, ..Default::default() });
-            b.wait(0.42);
-        }
-        b.pic();
-        b.note(format!("砸完 {:?}", b.g.sim.field.around(vec2(-84.0, -668.0), 2.2).iter().map(|i| (b.g.sim.field.ice[*i] * 100.0) as i32).collect::<Vec<_>>()));
+        b.note(format!("烧了 {:.0} 秒", b.g.story.played - from));
+        assert!(b.g.story.played - from > 50.0, "化得太快，能量对不上");
         b.until("w4", 5.0)?;
         b.put(-22.0, 648.0);
         b.wait(0.5);

@@ -130,7 +130,11 @@ impl Renderer {
             return r.1.clone();
         }
         let mut v = vec![];
-        for f in &h.faces {
+        for f in h.faces.iter().filter(|_| !h.smooth.is_empty()) {
+            let at = |i: usize| Vtx { p: h.verts[f[i] as usize], n: h.smooth[f[i] as usize], ins: Vec3::ZERO };
+            (1..f.len() - 1).for_each(|i| v.extend([at(0), at(i), at(i + 1)]));
+        }
+        for f in h.faces.iter().filter(|_| h.smooth.is_empty()) {
             let n = h.normal(f).normalize_or(Vec3::Y);
             let c = f.iter().map(|i| h.verts[*i as usize]).sum::<Vec3>() / f.len() as f32;
             let n = if n.dot(c) < 0.0 { -n } else { n };

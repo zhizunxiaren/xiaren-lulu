@@ -11,7 +11,8 @@ impl Sim {
         for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
             if self.parts[i].t < 1300.0 {
                 let a = self.parts[i].area.min(0.8);
-                self.heat_part(i, 5000.0 * a * dt);
+                let kw = if icy(self.lib().get(self.parts[i].mat)) { FLAME } else { 5000.0 * a };
+                self.heat_at(i, kw * dt, Spot::Near(at, 0.16));
                 self.ignite_part(i);
                 let inner: Vec<usize> =
                     self.parts[i].bonds.iter().map(|b| b.0).filter(|b| self.parts[*b].mix.is_some()).collect();
@@ -28,12 +29,33 @@ impl Sim {
         if let Some(c) = self.field.cell(at.x, at.z) {
             if at.y - self.field.h[c] < 0.6 + self.field.depth(c) {
                 let pg = self.pg.clone();
-                if self.field.ice[c] > 0.0 {
-                    // 对着冰面烧：火舌贴着冰铺开，化得快
-                    for i in self.field.around(vec2(at.x, at.z), 0.8) {
-                        self.field.heat(&pg.lib, i, 16000.0 * dt);
+                let water = pg.lib.find("water").and_then(|w| self.field.slot(w));
+                let wet = |f: &Field, i: usize| water.is_some_and(|w| f.liq[w][i] > 0.0) && f.depth(i) > 0.0;
+                if wet(&self.field, c) {
+                    // 对着冰面、水面和积水烧：火舌贴着铺开。冰先化，水再烧热、烧开，薄的一会儿就干
+                    let mut round = self.field.around(vec2(at.x, at.z), 0.8);
+                    // 挨着冰的水一直停在冰点，热先拿去化冰
+                    if round.iter().any(|i| self.field.ice[*i] > 0.0) {
+                        round.retain(|i| self.field.ice[*i] > 0.0);
+                    }
+                    let q = FLAME * dt / round.len() as f32;
+                    let mut steam = (vec2(at.x, at.z), 0.0);
+                    for i in round {
+                        if !wet(&self.field, i) {
+                            continue;
+                        }
+                        let kg = self.field.heat(&pg.lib, i, q);
+                        steam.1 += kg;
+                        if kg > 0.0 && self.rng.f() < 0.3 {
+                            steam.0 = self.field.pos(i);
+                        }
+                    }
+                    if steam.1 > 0.0 {
+                        self.fx.push(Fx::Steam { p: vec3(steam.0.x, at.y, steam.0.y), kg: steam.1 });
                     }
                 } else if self.field.t[c] < 1300.0 {
+                    // 水干了还是湿的，再烤一会儿才干透
+                    self.field.damp[c] = (self.field.damp[c] - 0.5 * dt).max(0.0);
                     self.field.heat(&pg.lib, c, 700.0 * dt);
                 }
                 self.field.ignite(c);
@@ -68,9 +90,9 @@ impl Sim {
             p.burning = false;
             // 浇在冰上：水凉下来，冰化掉一层
             if icy(m) && p.t <= m.melt && kg > 0.0 && warm > m.melt {
-                let drop = (warm - m.melt) * 0.3;
+                let drop = (warm - m.melt) * 0.8;
                 warm -= drop;
-                self.heat_part(i, kg * 4.18 * drop);
+                self.heat_at(i, kg * 4.18 * drop, Spot::Near(at, 0.25));
                 if !self.parts[i].alive {
                     continue;
                 }
@@ -131,10 +153,8 @@ impl Sim {
         }
     }
     /// 电火花落在部件上：干的火药当场就炸，绳子、布和干草着火，木头只烫一下
-    fn spark(&mut self, i: usize) {
-        // 冰只在落点化掉一点
-        let few = if icy(self.lib().get(self.parts[i].mat)) { THAW } else { 1.0 };
-        self.heat_part(i, 900.0 * self.parts[i].area.min(1.0) / few);
+    fn spark(&mut self, i: usize, at: Vec3) {
+        self.heat_at(i, 900.0 * self.parts[i].area.min(1.0), Spot::Near(at, 0.12));
         let dry = self.parts[i].wet <= 0.02 * self.parts[i].mass;
         match self.lib().solo.get(&self.parts[i].mat).copied().filter(|r| self.lib().reactions[*r].blast) {
             Some(r) if dry && self.parts[i].mix.is_none() => self.blow(i, r),
@@ -146,7 +166,7 @@ impl Sim {
         self.jolt(from, at, 30.0);
         self.soft_spark(at);
         if let Some(i) = hit {
-            self.spark(i);
+            self.spark(i, at);
             self.damage(i, 120.0, at);
             if self.parts[i].alive && self.conductive(i) {
                 self.electrify(&[i], 1.5);

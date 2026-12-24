@@ -71,7 +71,7 @@ impl Sim {
             if flame > 0.0 {
                 for j in self.near(at - vec3(0.25, 0.3, 0.25), at + vec3(0.25, 0.9, 0.25)) {
                     let k = (self.parts[j].area * 1.5).min(1.0);
-                    self.heat_part(j, flame * k);
+                    self.heat_at(j, flame * k, Spot::Near(at, 0.3));
                     self.ignite_near(j, GRASS_FLAME);
                 }
             }

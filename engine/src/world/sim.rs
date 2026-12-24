@@ -10,6 +10,7 @@ use std::sync::Arc;
 use rapier3d::prelude::*;
 
 use crate::world::field::*;
+use crate::world::lump::Lump;
 use crate::world::terrain::Terrain;
 use crate::content::geom::{self, Hull, Shape as Geo};
 use crate::content::lang::{Built, Fill, JointKind, Program};
@@ -63,6 +64,7 @@ impl Mix {
     }
 }
 
+#[derive(Clone)]
 pub struct Part {
     pub alive: bool,
     pub ent: usize,
@@ -98,6 +100,8 @@ pub struct Part {
     pub level: u8,
     pub age: f32,
     pub float: f32,
+    /// 化过一点的冰：每一小格还剩多少。没化过的是空的
+    pub lump: Option<Box<Lump>>,
 }
 #[derive(Default)]
 pub struct Ent {
@@ -423,6 +427,7 @@ impl Sim {
                     level: 0,
                     age: 0.0,
                     float: 0.0,
+                    lump: None,
                 });
                 // 焊得更牢的部件自身也更结实
                 self.parts[id].hp = self.toughness(id) * s.weld.max(1.0);
@@ -484,7 +489,7 @@ impl Sim {
         b.size = 0.0;
         self.collider(i);
     }
-    fn add_part(&mut self, p: Part) -> usize {
+    pub(crate) fn add_part(&mut self, p: Part) -> usize {
         let h = p.body;
         let id = self.slot(p);
         self.adopt(h, id);
@@ -535,7 +540,9 @@ impl Sim {
         let s = p.size * p.scale;
         let crumb = p.level > 0 && p.vol * p.scale.powi(3) < CRUMB;
         let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
+        let worn = p.lump.as_ref().filter(|_| !crumb).and_then(|l| l.solid());
         let b = match &p.geo {
+            _ if worn.is_some() => worn.map(ColliderBuilder::new),
             Geo::Box => None,
             // 碎屑看不清棱角，用盒子碰撞，便宜得多
             _ if crumb => None,
@@ -731,9 +738,7 @@ impl Sim {
     pub(crate) fn resize(&mut self, i: usize) {
         let p = &mut self.parts[i];
         let k = (p.mass / p.mass0).clamp(0.0, 8.0).cbrt();
-        // 冰是一点点化小的，跳一下看得出来
-        let step = if self.pg.lib.get(p.mat).melt < 50.0 { 0.015 } else { 0.05 };
-        if (k - p.scale).abs() > step {
+        if p.lump.is_none() && (k - p.scale).abs() > 0.05 {
             p.scale = k;
             let b = p.body;
             self.collider(i);
@@ -794,6 +799,7 @@ impl Sim {
             level: 1,
             age: 0.0,
             float: 0.0,
+                    lump: None,
         });
         self.parts[id].hp = self.toughness(id);
         self.parts[id].hp0 = self.parts[id].hp;

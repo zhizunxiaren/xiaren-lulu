@@ -43,6 +43,9 @@ struct App {
     left: Instant,
     /// 显示器多大，鼠标每动一下都要用，不必每次去问系统
     screen: Vec2,
+    /// 屏幕每秒换几次画面；显卡吃紧了多少秒
+    hz: f32,
+    tight: f32,
     pace: Pace,
     /// 平均帧时间与模拟时间（毫秒）
     frame: f32,
@@ -83,6 +86,7 @@ impl App {
         self.grabbed = on;
         if let Some(m) = w.current_monitor() {
             self.screen = vec2(m.size().width as f32, m.size().height as f32);
+            self.hz = m.refresh_rate_millihertz().map_or(60.0, |h| h as f32 / 1000.0).clamp(30.0, 360.0);
         }
         self.mouse.reset();
         self.keys.clear();
@@ -127,6 +131,14 @@ impl App {
             }
         } else {
             self.slow_for = 0.0;
+        }
+        // 显卡画一张的时间快赶上屏幕换一次的时间了，就少画几个点，不等它掉帧
+        let beat = 1000.0 / self.hz;
+        let gpu = r.gpu.now();
+        self.tight = if gpu > beat * 0.75 { self.tight + dt } else { 0.0 };
+        if quality == 0 && self.tight > 1.0 && self.auto > 0.6 {
+            self.auto = (self.auto * (beat * 0.65 / gpu).sqrt()).max(0.6);
+            self.tight = 0.0;
         }
         r.scale = if quality == 0 { self.auto } else { QUALITY[quality] };
         self.game.stats = format!(
@@ -183,6 +195,10 @@ impl App {
         self.panel.frame(r, raw, &|| {
             format!("{shape} {}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
         });
+        // 设置页和 F11 都只改设置，这里照着换
+        if win.fullscreen().is_some() != self.game.settings.full {
+            win.set_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
+        }
         // 菜单出现时放开鼠标，关掉后收回
         if self.grabbed == self.game.free() && self.focused {
             self.grab(!self.game.free());
@@ -199,7 +215,8 @@ impl ApplicationHandler for App {
         }
         let a = Window::default_attributes()
             .with_title("灰湾岛")
-            .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0));
+            .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
+            .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
         self.step("建窗口");
         // 优先 Vulkan，不行再用 DirectX 12
@@ -320,10 +337,8 @@ impl ApplicationHandler for App {
                     }
                     KeyCode::F4 => self.panel.on = !self.panel.on,
                     KeyCode::F11 => {
-                        if let Some(w) = &self.win {
-                            let f = w.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
-                            w.set_fullscreen(f);
-                        }
+                        self.game.settings.full ^= true;
+                        self.game.keep_settings();
                     }
                     KeyCode::Escape => i.esc = true,
                     _ => {}
@@ -403,6 +418,8 @@ fn main() {
         last: Instant::now(),
         left: Instant::now(),
         screen: vec2(1920.0, 1080.0),
+        hz: 60.0,
+        tight: 0.0,
         pace: Pace::default(),
         frame: 16.0,
         sim: 1.0,

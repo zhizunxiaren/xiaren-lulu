@@ -351,15 +351,14 @@ impl Sim {
         }
         if let (Some(to), true) = (melts, t >= m.melt && f.air > m.melt) {
             t = m.melt;
-            let p = &mut self.parts[i];
-            let speed = -airing(&m, m.melt, f.air) * SPEED * p.area / (3.0 * p.mass0 * thaw(&m));
-            let s = (p.mass / p.mass0).cbrt();
-            let at = |left: f32| p.mass0 * (s - speed * left).max(0.0).powi(3);
+            let p = &self.parts[i];
+            // 边化边变小，露在外面的也越来越少
+            let speed = -airing(&m, m.melt, f.air) * SPEED * area / (3.0 * p.mass * m.latent);
+            let at = |left: f32| p.mass * (1.0 - speed * left).max(0.0).powi(3);
             // 早先化出来的水已经渗走、蒸干，只留下最近的
             let (rest, late) = (at(left.max(0.0)), at((left - 60.0).max(0.0)));
-            p.mass = rest;
-            self.emit(to, late - rest, (f.span.0 + f.span.1) / 2.0, m.melt + 5.0);
-            self.shrunk(i);
+            self.emit(to, late - rest, (f.span.0 + f.span.1) / 2.0, m.melt + 0.5);
+            self.dwindle(i, rest);
         }
         if f.got > 0.0 {
             t = (t + f.got / c).min(t.max(600.0));

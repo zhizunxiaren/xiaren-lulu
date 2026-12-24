@@ -6,7 +6,7 @@ fn tough(m: &Material) -> bool {
     matches!(m.brk, Break::Splinter | Break::Ductile)
 }
 impl Sim {
-    pub(super) fn toughness(&self, i: usize) -> f32 {
+    pub(crate) fn toughness(&self, i: usize) -> f32 {
         let p = &self.parts[i];
         self.lib().get(p.mat).tough * p.mass.clamp(0.3, 40.0)
     }
@@ -47,6 +47,20 @@ impl Sim {
         self.parts[j].bonds.retain(|b| b.0 != i);
         let b = self.parts[i].body;
         self.dirty.insert(b);
+    }
+
+    /// 部件的坐标原点挪了 by，连在它上面的铰链和绳头还留在原处
+    pub(crate) fn shift_ties(&mut self, i: usize, by: Vec3) {
+        for j in &mut self.joints {
+            if j.a == i {
+                j.la -= by;
+            }
+            if j.b == i {
+                j.lb -= by;
+            }
+        }
+        let pins = self.softs.iter_mut().flat_map(|s| &mut s.pins);
+        pins.filter(|p| p.part == Some(i)).for_each(|p| p.at -= by);
     }
 
     // ───────────── 断裂 ─────────────
@@ -208,6 +222,8 @@ impl Sim {
             }
         }
         let hull = Hull::of(&p.geo, p.size * p.scale);
+        // 化过的冰坑坑洼洼，按包住它的凸形来碎
+        let hull = if p.lump.is_some() { hull.wrap() } else { hull };
         let cells = hull.voronoi(&seeds, stretch);
         let p = &self.parts[i];
         let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
@@ -215,7 +231,7 @@ impl Sim {
         let (local, old) = (p.local, p.bonds.clone());
         // 太小的碎屑不单独成块：木头和金属的分量算到别的块里，石头的成了灰
         let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && m.0 >= 0.00015).collect();
-        let whole = if tough(&m) { cells.iter().map(|c| c.0.0).sum() } else { vol };
+        let whole = if tough(&m) || m.melt < 50.0 { cells.iter().map(|c| c.0.0).sum() } else { vol };
         let mut made = vec![];
         for ((v, _, area), h, c) in cells {
             let k = v / whole;
@@ -250,6 +266,7 @@ impl Sim {
                 level: level.saturating_add(1),
                 age: 0.0,
                 float: 0.0,
+                lump: None,
             };
             let id = self.add_part(part);
             self.parts[id].hp = self.toughness(id) * 1.5;
