@@ -400,7 +400,14 @@ impl Renderer {
             dev,
             queue,
         };
+        // 开头传的一大批东西当场传完、收拾干净，不留到出画面以后的头几帧
+        r.queue.submit(None);
+        r.settle();
         Ok(r)
+    }
+    /// 等显卡把交过去的都做完，用过的内存还回去
+    pub fn settle(&self) {
+        let _ = self.dev.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
     }
     /// 画面出来以后调用：在后台把编好的显卡程序存盘。没有可存的就是 None
     pub fn keep(&mut self) -> Option<std::thread::JoinHandle<()>> {

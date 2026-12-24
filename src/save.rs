@@ -192,7 +192,10 @@ pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, St
     if b.bad || m != magic {
         return Err("存档不完整".into());
     }
-    s.field.wake_all();
+    // 新的存档一片片放回来时，变过的地方已经叫醒了；全部叫醒的话，进来以后头两秒每一步都要多算好几毫秒
+    if magic == OLD {
+        s.field.wake_all();
+    }
     s.rebuild();
     Ok((s, pp, wd, st, pl))
 }

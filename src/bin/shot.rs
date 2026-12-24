@@ -185,6 +185,10 @@ fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input
         let s = meter::take();
         cpu.frame(&s);
         all.push((ms, s, k));
+        // 和真的开机一样，第一帧之后收拾一次
+        if k == 0 {
+            r.settle();
+        }
         let _ = r.dev.poll(wgpu::PollType::Poll);
     }
     (r.dry, r.every) = (false, 8);

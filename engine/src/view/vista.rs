@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use wgpu::BufferUsages as U;
 
 use crate::base::math::*;
-use crate::view::render::Inst;
+use crate::view::render::{cut, Inst};
 use crate::world::sim::Sim;
 use crate::world::stream::Ghost;
 use crate::world::terrain::{FAR_N, FAR_STEP, TILE};
@@ -128,14 +128,20 @@ impl Vista {
             self.cursor = 0;
             self.woods.fill(Wood::default());
             let w = sim.stream.terrain.wide();
-            queue.write_buffer(&self.far, 0, bytemuck::cast_slice(&w.far));
             let k = FAR_N / 16;
-            self.tops = (0..k * k)
+            let far: &[u8] = bytemuck::cast_slice(&w.far);
+            let piece = far.len() / 64;
+            let mut to = queue.write_buffer_with(&self.far, 0, (far.len() as u64).try_into().unwrap()).expect("显存写不进去");
+            let to = cut(&mut to, piece);
+            // 数据有好几兆，几个核一起抄
+            together(|| to.into_par_iter().zip(far.par_chunks(piece)).for_each(|(mut to, from)| to.copy_from_slice(from)));
+            self.tops = together(|| (0..k * k)
+                .into_par_iter()
                 .map(|b| {
                     let row = |z: usize| &w.far[(b / k * 16 + z) * FAR_N + b % k * 16..][..16];
                     (0..16).flat_map(row).map(|f| f[0]).fold(0.0, f32::max)
                 })
-                .collect();
+                .collect());
         }
         self.repaint(queue, sim);
         // ── 地块：近处细、远处粗 ──
