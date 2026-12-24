@@ -37,7 +37,7 @@ impl Game {
             return self.over(u, input);
         }
         // 准星
-        if !self.menu {
+        if !self.menu && !self.packing {
             u.rect(w / 2.0 - 3.0, h / 2.0 - 3.0, 6.0, 6.0, 3.0, [0.0, 0.0, 0.0, 0.45]);
             u.rect(w / 2.0 - 2.0, h / 2.0 - 2.0, 4.0, 4.0, 2.0, [1.0, 1.0, 1.0, 0.9]);
         }
@@ -61,7 +61,7 @@ impl Game {
             tip = format!("{tip}　背着 {:.1} 方土", self.me.soil);
         }
         if self.me.held.is_some() {
-            tip = "左键放下　右键扔出　滚轮推远收近".into();
+            tip = "左键放下　右键扔出　F 收进背包　滚轮推远收近".into();
         }
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
@@ -96,12 +96,12 @@ impl Game {
         }
         // 身上怎么样了
         self.plight(u, y0 - 74.0);
-        let rope = if self.menu || self.paused { None } else { self.rope_tip() };
+        let rope = if self.menu || self.packing || self.paused { None } else { self.rope_tip() };
         if let (Some(s), false) = (&rope, self.rope.holding()) {
             self.shadow_text(u, h * 0.62, 17.0, gold, s);
         }
         // 眼前物体
-        if !self.menu && self.me.held.is_none() {
+        if !self.menu && !self.packing && self.me.held.is_none() {
             if let Some(a) = self.aim(6.0) {
                 let v = match a.part {
                     Some(p) => self.sim.describe(p),
@@ -110,7 +110,7 @@ impl Game {
                 // 够得着又搬得动的东西，说明怎么拿
                 let hand = |p: usize| self.me.tool == 0 && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
                 if let (Some(_), Some(n), None, None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing(), &rope) {
-                    self.shadow_text(u, h * 0.62, 17.0, ink, &format!("左键　拿起{}", n.split('　').next().unwrap_or(n)));
+                    self.shadow_text(u, h * 0.62, 17.0, ink, &format!("左键　拿起{}　F 收进背包", n.split('　').next().unwrap_or(n)));
                 }
                 let mut lines = vec![];
                 for l in &v {
@@ -190,6 +190,7 @@ impl Game {
     fn plight(&self, u: &mut Ui, y: f32) {
         let b = &self.me.state;
         let all = [
+            (b.hurt + 0.1, "受伤", if b.hurt > 0.7 { [0.95, 0.30, 0.24, 1.0] } else { [0.92, 0.62, 0.52, 1.0] }),
             (b.burn, "着火", [0.95, 0.42, 0.16, 1.0]),
             (if b.shock > 0.0 { 1.0 } else { 0.0 }, "触电", [0.98, 0.88, 0.36, 1.0]),
             (b.cold, "发冷", [0.62, 0.84, 0.98, 1.0]),
@@ -207,8 +208,9 @@ impl Game {
     }
     /// 盖在最上面的菜单
     fn over(&mut self, u: &mut Ui, input: &Input) {
-        if self.veil > 0.0 {
-            u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.0, 0.0, 0.0, self.veil.min(1.0)]);
+        let dark = self.veil.max(self.dim());
+        if dark > 0.0 {
+            u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.0, 0.0, 0.0, dark.min(1.0)]);
         }
         if self.page.open {
             self.settings_page(u, input);
@@ -218,6 +220,8 @@ impl Game {
             self.map_page(u, input);
         } else if self.menu {
             self.palette(u, input);
+        } else if self.packing {
+            self.bag_page(u, input);
         } else if self.help {
             self.help_box(u);
         } else if self.story.ending.is_some_and(|t| t > 9.0 && t < 900.0) {
@@ -361,6 +365,14 @@ impl Game {
         if self.cam.shot.is_some() {
             return;
         }
+        for l in &self.me.left {
+            let d = l.at.distance(self.me.pos);
+            if d > 1.8 {
+                self.point(u, l.at, [0.86, 0.72, 0.62, 1.0], &format!("背包 {d:.0} 米"));
+            } else {
+                self.shadow_text(u, u.h() * 0.62, 17.0, gold, "E　捡回背包");
+            }
+        }
         // 眼前的事指着“下一步”说的那个地方，别的事指着任务地点
         let now = self.story.focus(&self.sim).map(|q| (q.0, gold, self.guide_at()));
         let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, [0.62, 0.82, 0.95, 1.0], None));
@@ -376,28 +388,29 @@ impl Game {
             if d < close && (seen || !open) || d < 45.0 && open && seen {
                 continue;
             }
-            let (w, h) = (u.w(), u.h());
-            let f = self.me.dir();
-            let behind = (at - self.me.pos).dot(vec3(f.x, 0.0, f.z)) < 0.0;
-            let mut p = self.project(u, at).unwrap_or(vec2(w / 2.0, h));
-            if behind {
-                // 在身后：贴着屏幕左右边缘指过去
-                let s = (at - self.me.pos).dot(self.me.right());
-                p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.64);
-            }
-            p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
-            for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
-                u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
-            }
             // 走到跟前就只留圆点，不挡着要对准的东西
-            if d < 5.0 && seen {
-                continue;
-            }
-            let s = format!("{:.0} 米", d);
-            let tw = u.width(&s, 14.0);
-            u.label(p.x - tw / 2.0 + 1.0, p.y + 13.0, 14.0, [0.0, 0.0, 0.0, 0.65], &s);
-            u.label(p.x - tw / 2.0, p.y + 12.0, 14.0, c, &s);
+            let s = if d < 5.0 && seen { String::new() } else { format!("{d:.0} 米") };
+            self.point(u, at, c, &s);
         }
+    }
+    /// 屏幕上指着世界里一处的圆点，下面写着 s。在身后时贴着屏幕边缘
+    fn point(&self, u: &mut Ui, at: Vec3, c: [f32; 4], s: &str) {
+        let (w, h) = (u.w(), u.h());
+        let f = self.me.dir();
+        let behind = (at - self.me.pos).dot(vec3(f.x, 0.0, f.z)) < 0.0;
+        let mut p = self.project(u, at).unwrap_or(vec2(w / 2.0, h));
+        if behind {
+            // 在身后：贴着屏幕左右边缘指过去
+            let s = (at - self.me.pos).dot(self.me.right());
+            p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.64);
+        }
+        p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
+        for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
+            u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
+        }
+        let tw = u.width(s, 14.0);
+        u.label(p.x - tw / 2.0 + 1.0, p.y + 13.0, 14.0, [0.0, 0.0, 0.0, 0.65], s);
+        u.label(p.x - tw / 2.0, p.y + 12.0, 14.0, c, s);
     }
     /// 左上角的任务
     fn journal(&self, u: &mut Ui) {
@@ -557,6 +570,8 @@ impl Game {
             ("-  =", "调鼠标灵敏度，设置里也能调"),
             ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
             ("E", "和人说话，拿起东西，或从锅里取出一份"),
+            ("F", "把手里的，或对准的东西收进背包"),
+            ("B", "打开背包，左键拿到手里，右键放到脚边"),
             ("G", "系绳子：对准一处按一下，走到另一处再按一下。按住左键拽着走，对着绳子按 G 解开"),
             ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),
             ("J", "手上有好几件事时，换一个看"),

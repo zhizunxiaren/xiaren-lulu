@@ -9,6 +9,7 @@ use super::camera::Aim;
 use super::cues::Cue;
 use super::player::Held;
 use super::{Game, Input};
+use crate::hero::Deed;
 
 /// 比这轻的端得起来（公斤），再重只能拖。木箱约 115
 pub(super) const LIGHT: f32 = 130.0;
@@ -237,8 +238,13 @@ impl Game {
             }
             _ => {}
         }
+        if i.stow {
+            self.stow();
+        }
         if i.take && self.facing().is_none() {
-            if self.eat() {
+            if let Some(k) = self.left_near() {
+                self.regain(k);
+            } else if self.eat() {
             } else if self.me.held.is_some() {
                 self.me.held = None;
             } else if !self.take_out() {
@@ -280,7 +286,9 @@ impl Game {
                 self.sim.remove(p);
                 self.sim.rebuild();
                 (self.me.breath, self.me.fed) = (1.0, 240.0);
-                self.say("吃饱了，四分钟内攀爬更省力");
+                self.me.state.mend(0.35);
+                self.do_now(Deed::Eat, 1.6);
+                self.say("吃饱了，伤也好了些，四分钟内攀爬更省力");
                 true
             }
             "meat" => {
@@ -300,6 +308,11 @@ impl Game {
             self.say("太重了，搬不动");
             return;
         }
+        self.take_hold(p, at, dist);
+        self.do_now(Deed::Pick, 0.5);
+    }
+    /// 握住 p，手抓在 at，离身体 dist 米
+    pub(super) fn take_hold(&mut self, p: usize, at: Vec3, dist: f32) {
         let mut local = self.sim.pose(p).inverse_transform_point(at);
         let long = self.long_axis(p).map(|(l, t, half)| {
             // 握住靠近自己的一头，另一头朝前
@@ -340,7 +353,7 @@ impl Game {
         }
     }
     /// 整个物体此刻的中心和半边长
-    fn extent(&self, i: usize) -> (Vec3, Vec3) {
+    pub(super) fn extent(&self, i: usize) -> (Vec3, Vec3) {
         let phys = &self.sim.phys;
         let all = phys.bodies[self.sim.parts[i].body].colliders().iter().map(|c| phys.colliders[*c].compute_aabb());
         let (a, b) = all.fold((Vec3::MAX, Vec3::MIN), |s, b| (s.0.min(b.mins), s.1.max(b.maxs)));

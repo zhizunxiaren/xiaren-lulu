@@ -500,6 +500,8 @@ fn main() {
                 let mut i = idle.clone();
                 match v[1] {
                     "e" => i.take = true,
+                    "f" => i.stow = true,
+                    "b" => i.bag = true,
                     "g" => i.tie = true,
                     "tab" => i.tab = true,
                     "m" => i.map = true,
@@ -511,6 +513,8 @@ fn main() {
                 }
                 g.update(&i, 1.0 / 60.0);
             }
+            // 伤到几成
+            "hurt" => g.me.state.hurt = n(1),
             "who" => println!("准星 {:?}", g.target()),
             "mouse" => last.mouse = vec2(n(1), n(2)),
             "hud" => g.hud = n(1) > 0.0,

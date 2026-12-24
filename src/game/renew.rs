@@ -95,7 +95,10 @@ impl Game {
     fn swap(&mut self, mut d: Draft) {
         self.news.tight = self.people.npcs.iter().filter(|n| self.sim.squeezed(n.pos)).map(|n| n.name.clone()).collect();
         self.news.tight.extend(self.sim.squeezed(self.me.pos).then(String::new));
+        let was = self.sim.pg.clone();
         let c = self.sim.renew(&mut d);
+        let left = self.me.left.iter_mut().flat_map(|l| &mut l.items);
+        self.me.bag.items.iter_mut().chain(&mut self.me.bag.worn).chain(left).for_each(|p| d.recast(&was, p));
         if self.sim.land != "lab" {
             let who = |g: &Game| g.people.npcs.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
             let was = who(self);

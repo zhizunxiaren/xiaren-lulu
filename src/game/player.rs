@@ -3,13 +3,16 @@ use engine::base::math::*;
 use engine::view::render::Extra;
 use engine::world::field::ICE_HOLD;
 use engine::world::sim::*;
+use engine::world::touch::Touch;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::shape::Capsule;
 use rapier3d::prelude::{Pose, QueryFilter};
 
+use super::life::Life;
 use super::Input;
+use crate::bag::{Bag, Left};
 use crate::body::{Body, Pang};
-use crate::hero::{Act, Hero, Plight};
+use crate::hero::{Act, Deed, Hero, Plight};
 use crate::people::People;
 use crate::story::GLIDE;
 
@@ -65,6 +68,18 @@ pub struct Player {
     pub glide: bool,
     /// 着火、湿透、发冷这些
     pub state: Body,
+    /// 这一步身上受到了什么
+    pub felt: Touch,
+    /// 刚落地时有多快，算完摔伤就清掉
+    pub(crate) fall: f32,
+    /// 多怕伤，1 为平常。随难度变
+    pub harm: f32,
+    pub life: Life,
+    pub bag: Bag,
+    /// 倒下时留在各处的背包
+    pub left: Vec<Left>,
+    /// 手上正做的事：什么事、做了多久、一共要多久（秒）
+    pub deed: Option<(Deed, f32, f32)>,
     /// 背着多少土（立方米）
     pub soil: f32,
     /// 当前工具
@@ -110,6 +125,13 @@ impl Player {
             climb: false,
             glide: false,
             state: Body::default(),
+            felt: Touch::default(),
+            fall: 0.0,
+            harm: 1.0,
+            life: Life::default(),
+            bag: Bag::default(),
+            left: vec![],
+            deed: None,
             soil: 0.0,
             tool: 0,
             using: 0.0,
@@ -175,6 +197,13 @@ impl Player {
     pub fn suffer(&mut self, sim: &Sim) -> Option<Pang> {
         let t = sim.touch(self.pos - Vec3::Y * 0.87, 1.7);
         let pang = self.state.step(&t, sim.lib(), 1.7, DT);
+        if self.life.down <= 0.0 {
+            self.state.wound(&t, sim.lib(), 1.7, DT, self.harm);
+            if pang == Some(Pang::Jolt) {
+                self.state.blow(0.16 * self.harm);
+            }
+        }
+        self.felt = t;
         if self.state.stiff() {
             self.held = None;
         }
@@ -225,7 +254,7 @@ impl Player {
         if self.grounded || !steady {
             self.stride = (self.stride + if steady { dt / 2.5 } else { -dt * 3.0 }).clamp(0.0, 1.0);
         }
-        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace();
+        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace() * self.bag.pace();
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
         let k = if !self.grounded && !swim { if want.length() > 0.1 { 4.5 } else { 1.5 } } else if want.length() > 0.1 { 11.0 } else { 16.0 };
@@ -357,6 +386,9 @@ impl Player {
             self.vel.y = 0.0;
         }
         let landed = mv.grounded && !self.grounded && self.vel.y < -4.0;
+        if landed {
+            self.fall = -self.vel.y;
+        }
         self.pos += mv.translation;
         // 一步迈上台阶时身体慢慢跟上去；走斜坡和腾空时身体就在脚上面
         let (up, along) = (mv.translation.y, vec2(mv.translation.x, mv.translation.z).length());
@@ -452,11 +484,11 @@ impl Player {
             climb: self.climb,
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
             plight: plight(&self.state),
-            deed: None,
+            deed: self.deed.map(|(d, t, all)| (d, (t / all).min(1.0))),
         }
     }
 }
 /// 身体状况交给动作和外观
 pub(super) fn plight(b: &Body) -> Plight {
-    Plight { burn: b.burn, wet: b.wet, cold: b.cold, hot: b.hot, shock: b.shock, choke: b.choke, hurt: 0.0 }
+    Plight { burn: b.burn, wet: b.wet, cold: b.cold, hot: b.hot, shock: b.shock, choke: b.choke, hurt: b.hurt }
 }
