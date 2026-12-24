@@ -12,7 +12,7 @@ material leaf "树叶" {
 }
 material straw "干草" {
   color = [0.74, 0.60, 0.33]; density = 70; cp = 1.6; k = 0.08;
-  absorb = 0.06; tough = 60; hard = 0; break = splinter; look = cloth;
+  absorb = 0.2; tough = 60; hard = 0; break = splinter; look = cloth;
 }
 material cloth "布" {
   color = [0.72, 0.62, 0.47]; density = 260; cp = 1.4; k = 0.05;
