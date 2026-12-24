@@ -12,6 +12,7 @@ fn island(name: &str) -> Game {
     g.save_path = d.to_string_lossy().into();
     g.start_new();
     g.story.tools = [true, true, true, true, true, true, false];
+    g.me.state = Default::default();
     g
 }
 fn put(g: &mut Game, x: f32, y: f32) {

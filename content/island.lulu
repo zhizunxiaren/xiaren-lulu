@@ -275,7 +275,7 @@ asset oak "阔叶树" (h = 4.4) {
     translate([-h * 0.02, -h * 0.19, h * 0.57]) sphere(h * 0.18);
   }
 }
-asset tall_pine "大松树" (h = 15, r = 0.34) {
+asset tall_pine "大松树" (h = 17, r = 0.34) {
   // 树干是一整根，多砸几下就从根部整根倒下
   wood() anchor() cylinder(h = 0.6, r1 = r * 1.15, r2 = r);
   weld(40) wood() translate([0, 0, 0.6]) cylinder(h = h - 0.6, r1 = r, r2 = r * 0.4);

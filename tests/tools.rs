@@ -12,6 +12,7 @@ fn yard(name: &str) -> Game {
     g.sim.arrive(vec3(4.0, 0.0, 56.0));
     g.me.pos = vec3(4.0, g.sim.ground(4.0, 56.0) + 0.95, 56.0);
     g.cam.third = false;
+    g.me.state = Default::default();
     tick(&mut g, &Input::default(), 0.5);
     g
 }

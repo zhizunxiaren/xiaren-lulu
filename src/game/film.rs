@@ -218,6 +218,10 @@ impl Game {
             }
         }
     }
+    /// 正在放一段场面，这时不听玩家的
+    pub fn filming(&self) -> bool {
+        self.film.on.is_some()
+    }
     /// 现在画面该从哪看；None 是平时的镜头
     pub(crate) fn cine(&self) -> Option<Shot> {
         if let Some(p) = &self.film.on {

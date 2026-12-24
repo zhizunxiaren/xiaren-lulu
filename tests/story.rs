@@ -57,6 +57,10 @@ impl Bot {
                 b.g.story.tools[2] = true;
             }
         }
+        // 醒来时带着的伤，做完第一个任务就歇好了
+        if quest > "q1" {
+            b.g.me.state = Default::default();
+        }
         if quest > "q2" {
             b.put(-2.0, -6.0);
             b.wait(0.5);
@@ -253,6 +257,7 @@ impl Bot {
                 }
             }
         }
+        self.note(format!("目标在 {:?}，对着 {:?}，场面 {}", self.g.sim.pos(i), self.g.target(), self.g.filming()));
         Err(format!("抓不起来 {:?}", self.g.sim.describe(i)))
     }
     fn drop_at(&mut self, p: Vec3) {
@@ -1581,6 +1586,7 @@ fn q4_thermite() {
 fn boxed(name: &str, f: impl FnOnce(&mut Bot) -> R) {
     let mut b = Bot::new(name);
     b.g.story.tools = [true, true, true, true, true, true, false];
+    b.g.me.state = Default::default();
     let r = f(&mut b);
     run(&mut b, name, r);
 }

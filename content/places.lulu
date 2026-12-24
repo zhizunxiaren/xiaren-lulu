@@ -16,7 +16,6 @@ asset big_pack "大背包" () {
 }
 asset old_coat "旧外套" () {
   color([0.34, 0.42, 0.50]) cloth() translate([-0.26, -0.18, 0]) cube([0.52, 0.36, 0.07]);
-  color([0.62, 0.56, 0.44]) cloth() translate([-0.26, -0.18, 0.07]) cube([0.52, 0.07, 0.03]);
 }
 asset fur_coat "皮袄" () {
   color([0.40, 0.28, 0.18]) cloth() translate([-0.28, -0.20, 0]) cube([0.56, 0.40, 0.12]);
@@ -89,7 +88,7 @@ asset copper_strap "铜条" (l = 1.0) { copper() translate([-l/2, -0.03, 0]) cub
 place pile "压着的货" { at = [645, 327]; r = 5; lure = "木顶上压着几块大石头，全靠两根柱子撑着，柱脚下露出两块好铁"; }
 asset propped "撑着的石头" () {
   color([0.66, 0.44, 0.30]) stone() anchor() translate([-1.6, -1.3, -1.6]) cube([3.2, 2.6, 1.6]);
-  wood() anchor() for (x = [-1.0, 1.0]) translate([x - 0.11, 0.70, -0.3]) cube([0.22, 0.22, 3.16]);
+  wood() anchor() for (x = [-1.0, 1.0]) translate([x - 0.11, 0.92, -0.3]) cube([0.22, 0.22, 3.16]);
 }
 asset rock_floor "木顶" () { wood() translate([-1.3, -1.05, 0]) cube([2.6, 2.1, 0.20]); }
 asset prop_post "木柱" () { wood() translate([-0.15, -0.15, 0]) cube([0.30, 0.30, 2.77]); }
@@ -157,10 +156,10 @@ scene island {
   // 矿脉。开局附近的石锤就敲得下来，铁矿在赤砂
   at([26, -55], rot = 30) lime_vein(); at([-31, -55]) copper_vein(); at([-17, -69], rot = 50) sulfur_vein(); at([41, -55]) niter_vein();
   at([518, 345]) iron_vein(); at([504, 289], rot = 70) iron_vein(); at([521, 374], rot = 20) lime_vein();
-  // 阿禾留给你的
-  at([-0.6, -57.6], rot = 20) old_coat();
   // 顺手能捡的木棍、石块、石片，绑起来就是工具
   at([9, -60], rot = 25) stick(); at([11.4, -58.2]) cobble(); at([10.2, -61.8], rot = 60) flake(); at([-14, -61], rot = 100) stick(); at([-15.2, -59.6]) cobble();
   at([22, -52], rot = 160) stick(); at([23.4, -53.2]) cobble(); at([52, 376], rot = 12) stick(); at([53.4, 375]) cobble();
   at([-16, 645], rot = 70) stick(); at([-17.4, 643.6]) flake(); at([-506, 210], rot = 20) stick(); at([-507.6, 211]) cobble();
+  // 阿禾留给你的
+  at([-0.6, -57.6], rot = 20) old_coat();
 }

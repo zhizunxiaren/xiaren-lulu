@@ -16,6 +16,8 @@
 //!   hurt(几成)      身上的伤有这么重     cord()  背包里有绳子
 //!   pack(名称)      背包里收着它，写显示出来的名字
 //!   lamp()          灯塔的灯此刻有电
+//!   tall(物体)      还高高地立着，没被放倒
+//!   worn(名称)      正穿着它
 //!   made()          手里是自己绑成的工具
 //! 任务的 before 写法一样，在去找人接任务的路上说，教一样顺手的本事。不照做也行，说够 45 秒或者走远了就不再提。
 //! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
@@ -157,6 +159,11 @@ impl Game {
             "hurt" => self.me.state.hurt >= num(0),
             "cord" => self.me.bag.items.iter().any(|p| p.title == "绳子"),
             "pack" => self.me.bag.items.iter().any(|p| p.title == first),
+            "tall" => (0..self.sim.parts.len()).any(|i| {
+                let (p, at) = (&self.sim.parts[i], self.sim.pos(i));
+                p.alive && self.sim.ents[p.ent].name == first && self.sim.is_fixed(i) && at.y > self.sim.field.ground(at.x, at.z) + 4.0
+            }),
+            "worn" => self.me.bag.worn.iter().any(|p| p.title == first),
             "made" => self.me.held.as_ref().is_some_and(|h| h.wield.is_some() && self.sim.siblings(h.part).len() > 1),
             "laid" => self.people.spot(a.get(1).unwrap_or(&"")).is_some_and(|l| {
                 let (s, mine) = (&self.sim, self.me.held.as_ref().map(|h| self.sim.parts[h.part].body));
@@ -245,7 +252,13 @@ impl Game {
             }
             "grass" => {
                 let me = vec2(self.me.pos.x, self.me.pos.z);
-                let v = s.field.around(me, 16.0).into_iter().filter(|c| s.field.grass[*c] > 0.6 && s.field.depth(*c) < 0.01).map(|c| s.field.pos(c));
+                let v = s.field.around(me, 16.0).into_iter().filter(|c| s.field.grass[*c] > 0.6 && s.field.depth(*c) < 0.01);
+                // 一把够搓一根绳：四周也都得长着
+                let thick = |c: &usize| {
+                    let near = s.field.around(s.field.pos(*c), 0.8);
+                    near.iter().map(|n| s.field.grass[*n]).sum::<f32>() > near.len() as f32 * 0.6
+                };
+                let v = v.filter(thick).map(|c| s.field.pos(c));
                 v.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).map(floor)
             }
             "parched" => cells(&|c| s.field.damp[c] <= 0.35 && s.field.depth(c) <= 0.01, 0.0).map(floor),

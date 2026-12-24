@@ -340,7 +340,7 @@ impl Game {
         }
         let small = |i: &usize| {
             let p = &self.sim.parts[*i];
-            p.alive && Some(p.body) != self.sim.held && self.sim.surface_dist(*i, a.at) < 0.22 && !self.sim.is_fixed(*i) && self.sim.body_mass(*i) < 12.0
+            p.alive && Some(p.body) != self.sim.held && self.sim.surface_dist(*i, a.at) < 0.22 && !self.sim.is_fixed(*i) && (self.sim.body_mass(*i) < 12.0 || self.long_axis(*i).is_some())
         };
         let near = (0..self.sim.parts.len()).filter(small).min_by(|x, y| self.sim.surface_dist(*x, a.at).total_cmp(&self.sim.surface_dist(*y, a.at)));
         Some(Aim { part: near, ..a })

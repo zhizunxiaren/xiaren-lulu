@@ -14,6 +14,8 @@ fn at(name: &str, dx: f32, dy: f32) -> Game {
     g.sim.arrive(vec3(p.x, 0.0, p.y));
     g.me.pos = vec3(p.x, g.sim.ground(p.x, p.y) + 0.95, p.y);
     g.cam.third = false;
+    // 醒来时带着的伤先算养好了，这里只看各处险地自己伤人多少
+    g.me.state = Default::default();
     g
 }
 fn tick(g: &mut Game, i: &Input, s: f32) {
@@ -126,7 +128,8 @@ fn rewards_work() {
     assert!(shield("rubber_boots", Touch { shock: 3.0, ..Default::default() }).shock < 0.5);
     assert!(shield("mask", Touch { smoke: 1.0, ..Default::default() }).smoke < 0.3);
     assert!(wear("ice_claws").climb > 0.4 && wear("big_pack").hold > 40.0);
-    assert_eq!(pg.defs("gear").count(), 5);
+    assert!((5.0..15.0).contains(&wear("old_coat").warm), "旧外套只该挡挡海风");
+    assert_eq!(pg.defs("gear").count(), 6);
 }
 fn look(g: &mut Game, at: Vec3) {
     for _ in 0..4 {
