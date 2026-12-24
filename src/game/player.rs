@@ -13,7 +13,7 @@ use super::life::Life;
 use super::Input;
 use crate::bag::{Bag, Left};
 use crate::body::{Body, Pang};
-use crate::hero::{Act, Deed, Hero, Plight};
+use crate::hero::{Act, Deed, Hero, Plight, Push};
 use crate::people::People;
 use crate::story::GLIDE;
 
@@ -100,6 +100,8 @@ pub struct Player {
     pub(crate) held: Option<Held>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
     pub(crate) leash: Option<(Vec3, f32, f32)>,
+    /// 正推着哪个部件，使几成劲
+    pub push: Option<(usize, Push)>,
     /// 想走却一点没动，有多久了
     jam: f32,
     pub hero: Hero,
@@ -144,6 +146,7 @@ impl Player {
             zap: 0.0,
             held: None,
             leash: None,
+            push: None,
             jam: 0.0,
             hero: Hero::new(),
             body: vec![],
@@ -492,6 +495,7 @@ impl Player {
             glide: self.glide,
             climb: self.climb,
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
+            push: self.push.map(|p| p.1),
             plight: plight(&self.state),
             deed: self.deed.map(|(d, t, all)| (d, (t / all).min(1.0))),
         }
