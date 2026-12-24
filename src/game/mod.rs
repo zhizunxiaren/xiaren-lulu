@@ -4,6 +4,8 @@
 //! - player.rs 玩家的身体和移动
 //! - camera.rs 镜头和准星
 //! - hands.rs  抓、扔、锤子、法杖、放置
+//! - life.rs   受伤、歇息、昏倒和醒来
+//! - pack.rs   背包：收、取、放下
 //! - rope.rs   绑绳子、解绳子
 //! - map.rs    地图、路碑和远距离移动
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
@@ -17,9 +19,11 @@ mod cues;
 mod guide;
 mod hands;
 mod hud;
+pub mod life;
 mod load;
 mod map;
 mod mood;
+mod pack;
 mod renew;
 pub mod player;
 pub mod rope;
@@ -40,7 +44,7 @@ use engine::world::sim::{Sim, DT};
 use crate::content;
 use crate::people::People;
 use crate::body::Pang;
-use crate::hero::Act;
+use crate::hero::{Act, Deed};
 use crate::save;
 use crate::story::Story;
 pub use load::Goal;
@@ -75,6 +79,10 @@ pub struct Input {
     pub rmb_down: bool,
     pub tool: Option<usize>,
     pub take: bool,
+    /// 收进背包
+    pub stow: bool,
+    /// 打开、关上背包
+    pub bag: bool,
     /// 系绳子、解绳子
     pub tie: bool,
     pub reset: bool,
@@ -146,6 +154,8 @@ pub struct Game {
     /// 玩家选了退出
     pub quit: bool,
     pub menu: bool,
+    /// 正看着背包里
+    pub packing: bool,
     pub map: bool,
     /// 远距离移动后画面从黑里亮起来
     veil: f32,
@@ -224,6 +234,7 @@ impl Game {
             paused: false,
             quit: false,
             menu: false,
+            packing: false,
             map: false,
             veil: 0.0,
             chart: vec![],
@@ -255,6 +266,7 @@ impl Game {
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
         self.menu = false;
+        self.packing = false;
         self.map = false;
         self.paused = false;
         self.toasts.clear();
@@ -315,8 +327,9 @@ impl Game {
         self.since = 0.0;
         // 拽着的那根是临时的，不写进存档；左键还按着，下一帧又攥住
         self.rope.ease(&mut self.sim);
-        let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state };
+        let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state, fed: self.me.fed, rest: self.me.life.rest, bag: std::mem::take(&mut self.me.bag), left: std::mem::take(&mut self.me.left) };
         let d = save::pack(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
+        (self.me.bag, self.me.left) = (p.bag, p.left);
         if let Err(e) = self.desk.send(&self.save_path, d) {
             self.say(format!("存档没写成：{e}"));
         }
@@ -328,7 +341,7 @@ impl Game {
     }
     /// 需要鼠标指针的界面打开着
     pub fn free(&self) -> bool {
-        self.mode == Mode::Title || self.menu || self.map || self.paused
+        self.mode == Mode::Title || self.menu || self.packing || self.map || self.paused
     }
     /// 剧情模式里眼前能说话的人
     pub fn facing(&self) -> Option<usize> {
@@ -387,8 +400,8 @@ impl Game {
         if i.esc {
             if self.map {
                 self.map = false;
-            } else if self.menu {
-                self.menu = false;
+            } else if self.menu || self.packing {
+                (self.menu, self.packing) = (false, false);
             } else if self.help {
                 self.help = false;
             } else {
@@ -402,8 +415,13 @@ impl Game {
         }
         let lab = self.mode == Mode::Lab;
         self.sim.hour = (self.sim.hour + dt / if lab { 100.0 } else { 150.0 }) % 24.0;
-        if i.map {
+        if i.map && !self.fainted() {
             self.map = !self.map && self.can_map();
+            self.packing = false;
+        }
+        if i.bag && !self.map && !self.fainted() && self.story.talk.is_none() {
+            self.packing = !self.packing;
+            self.menu = false;
         }
         if i.next && !lab {
             match self.story.next_focus(&mut self.sim) {
@@ -444,6 +462,7 @@ impl Game {
         }
         if i.tab && self.story.tools[6] {
             self.menu = !self.menu;
+            self.packing = false;
             self.me.held = None;
         }
         if let Some(t) = i.tool.filter(|t| !self.story.tools[*t]) {
@@ -469,7 +488,7 @@ impl Game {
             if i.take || i.lmb_down {
                 self.story.next_line(&mut self.sim, &mut self.people);
             }
-        } else if let (true, Some(k)) = (i.take && !self.menu, self.facing()) {
+        } else if let (true, Some(k)) = (i.take && !self.menu && !self.packing && !self.fainted(), self.facing()) {
             self.story.talk_to(&mut self.sim, &mut self.people, k);
         }
         if let Some(k) = talking {
@@ -481,13 +500,17 @@ impl Game {
             self.me.yaw += a * k;
             self.me.pitch += (-0.14 - self.me.pitch) * k;
         }
-        let i = if self.menu || self.map || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
+        let i = if self.menu || self.packing || self.map || self.fainted() || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
         let held = Input { run: self.running(i), look: i.look * vec2(1.0, if self.settings.invert { -1.0 } else { 1.0 }), ..i.clone() };
         let i = &held;
         self.zoom(i);
         self.me.yaw -= i.look.x;
         self.me.pitch = (self.me.pitch - i.look.y).clamp(-1.54, 1.54);
         self.me.using -= dt;
+        if let Some(d) = &mut self.me.deed {
+            d.1 += dt;
+        }
+        self.me.deed.take_if(|d| d.1 > d.2 && d.0 != Deed::Rest);
         self.check_held();
         if (1..=5).contains(&self.me.tool) && (i.lmb || i.lmb_down) && !self.rope.holding() || self.me.strike {
             self.me.using = 0.25;
@@ -596,6 +619,7 @@ impl Game {
     }
     /// 世界走一步，然后人走一步
     fn step_world(&mut self) {
+        let before = self.sim.fx.len();
         self.sim.step();
         if let Some(p) = self.me.suffer(&self.sim).filter(|_| self.mode != Mode::Title) {
             self.say(match p {
@@ -606,7 +630,9 @@ impl Game {
                 Pang::Choke => "烟太呛，快走到空旷的地方",
             });
         }
+        self.bruise(before);
         time("·村民", || self.people.step(&mut self.sim));
+        self.live();
         if self.mode != Mode::Island {
             return;
         }
@@ -622,6 +648,7 @@ impl Game {
             self.fx.push += d * 5.0 + Vec3::Y * 2.2;
             self.fx.shake = self.fx.shake.max(0.5);
             self.me.held = None;
+            self.me.state.blow(0.22 * self.me.harm);
             self.say("被狼撞开了！狼怕火，把火杖举在手里");
         }
     }

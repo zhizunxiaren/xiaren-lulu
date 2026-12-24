@@ -1065,6 +1065,17 @@ fn body(s: f32) -> (f32, f32, f32) {
     (mix(a.0, b.0, k), mix(a.1, b.1, k), mix(a.2, b.2, k))
 }
 /// 船的位置、朝向交给剧情，这里只管搭出来
+/// 丢在地上的背包
+pub fn sack(at: Vec3) -> Vec<Extra> {
+    let mut b = Body { out: vec![] };
+    let q = Quat::from_rotation_y(at.x * 3.0 + at.z) * Quat::from_rotation_x(-0.25);
+    let w = |x: f32, y: f32, z: f32| at + q * vec3(x, y, z);
+    b.block(w(0.0, 0.20, 0.0), q, vec3(0.20, 0.22, 0.12), LEATHER);
+    b.block(w(0.0, 0.40, 0.02), q, vec3(0.21, 0.05, 0.14), [0.30, 0.19, 0.11]);
+    b.block(w(0.0, 0.16, 0.14), q, vec3(0.13, 0.10, 0.04), [0.30, 0.19, 0.11]);
+    b.drum(w(0.0, 0.50, 0.0), q * Quat::from_rotation_z(TAU / 4.0), 0.07, 0.19, [0.62, 0.30, 0.24], 1.0);
+    b.out
+}
 pub fn ship(at: Vec3, yaw: f32, time: f32) -> Vec<Extra> {
     let mut b = Body { out: vec![] };
     let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_z((time * 0.7).sin() * 0.05) * Quat::from_rotation_x((time * 0.9).sin() * 0.03);
