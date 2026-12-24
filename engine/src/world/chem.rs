@@ -22,6 +22,24 @@ fn radiate(t: f32, air: f32) -> f32 {
     0.02 * (t - air) + 5.67e-11 * 0.9 * (k(t) - k(air))
 }
 
+/// 冰块按真实的热量化，半吨的一块要在火上烧几分钟，看着就像不会化。
+/// 冰块化开只要真实热量的几分之一，水里、火边、手里都一样
+const THAW: f32 = 8.0;
+/// 冰摆在暖和的空气里，再快这么多倍：不去管它，八九分钟化完
+const MILD: f32 = 6.0;
+/// 是不是冰这样常温就化的东西
+fn icy(m: &Material) -> bool {
+    m.melts.is_some() && m.melt < 50.0
+}
+/// 化掉一公斤要多少热量
+fn thaw(m: &Material) -> f32 {
+    if icy(m) { m.latent / THAW } else { m.latent }
+}
+/// 在空气里每平方米散多少热（kW，吸热为负）
+fn airing(m: &Material, t: f32, air: f32) -> f32 {
+    radiate(t, air) * if icy(m) && air > t { MILD } else { 1.0 }
+}
+
 /// 露天的湿东西自己变干：每平方米每秒蒸发多少公斤
 const DRY: f32 = 0.001;
 
@@ -81,7 +99,7 @@ impl Sim {
         }
         if let (Some(to), false) = (m.melts, is_mix) {
             if t > m.melt {
-                let x = ((t - m.melt) * c / m.latent).min(self.parts[i].mass);
+                let x = ((t - m.melt) * c / thaw(&m)).min(self.parts[i].mass);
                 t = m.melt;
                 self.parts[i].mass -= x;
                 let at = self.part_aabb(i);
@@ -308,8 +326,7 @@ impl Sim {
         let area = if lib.get(self.parts[i].mat).phase == Phase::Powder { area * 4.0 } else { area };
         let c = self.capacity(i);
         let dt0 = self.parts[i].t - air;
-        let q = (radiate(self.parts[i].t, air) * area * ct).abs().min(dt0.abs() * c * 0.3) * dt0.signum();
-        // 冰在常温里化得很慢，用同样的公式即可
+        let q = (airing(lib.get(self.parts[i].mat), self.parts[i].t, air) * area * ct).abs().min(dt0.abs() * c * 0.3) * dt0.signum();
         self.heat_part(i, -q);
         // 高温物体把散掉的热辐射给近旁的东西
         if self.parts[i].alive && self.parts[i].t > 180.0 && !self.parts[i].burning && q > 0.5 {

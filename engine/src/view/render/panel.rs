@@ -21,8 +21,6 @@ pub struct Panel {
     /// 正在画的一帧、刚画完的一帧所在的核
     core: Core,
     now: Core,
-    pin: os::Pin,
-    trial: os::Trial,
     cycles: Option<u64>,
     since: f32,
     age: f32,
@@ -30,7 +28,30 @@ pub struct Panel {
     spent: Option<u64>,
     /// 最近一段的帧耗时：中位数、最慢的百分之一
     last: (f32, f32),
-    file: Option<std::fs::File>,
+    log: Option<Log>,
+}
+/// 在后台写日志的人。硬盘忙、杀毒软件要先查一遍的时候，画面不跟着停
+struct Log(Option<std::sync::mpsc::Sender<String>>, Option<std::thread::JoinHandle<()>>);
+impl Log {
+    /// 上一次运行的日志改名留一份。写不了文件时是 None
+    fn open(path: &str) -> Option<Log> {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let path = path.to_string();
+        let job = move || {
+            os::later();
+            let _ = std::fs::rename(&path, format!("{path}.old"));
+            let Ok(mut f) = std::fs::File::create(&path) else { return };
+            rx.iter().for_each(|s| drop(writeln!(f, "{s}")));
+        };
+        std::thread::Builder::new().name("log".into()).spawn(job).ok().map(|h| Log(Some(tx), Some(h)))
+    }
+}
+impl Drop for Log {
+    /// 退出前把手上的写完
+    fn drop(&mut self) {
+        self.0 = None;
+        self.1.take().map(|h| h.join());
+    }
 }
 /// 一帧用了多少毫秒，处理器跑了多少周期，时间花在哪
 struct Took {
@@ -64,6 +85,40 @@ fn worst(spans: &Spans, n: usize) -> String {
     v.sort_by(|a, b| b.1.total_cmp(&a.1));
     v.iter().take(n).map(|s| format!("{} {:.1}", s.0, s.1)).collect::<Vec<_>>().join("  ")
 }
+/// 这一帧里没有哪一段认领的时间
+fn lost(t: &Took) -> f32 {
+    t.ms - t.spans.iter().filter(|s| !s.0.starts_with('·')).map(|s| s.1).sum::<f32>()
+}
+/// 看得出来的停顿逐次记下：什么时候、多久、忙在哪。另外数一数等屏幕多等了一拍的帧，
+/// 紧接着的一帧马上补回来的，说明屏幕没有真的少换一次
+fn hitches(f: &[Took], usual: f32, start: f32) -> String {
+    let (mut at, mut out, mut long) = (start, String::new(), vec![]);
+    let (mut waits, mut caught) = (0, 0);
+    for (k, t) in f.iter().enumerate() {
+        at += t.ms / 1000.0;
+        if t.busy() > SLOW {
+            long.push((at, t));
+        } else if late(t.ms, usual) {
+            waits += 1;
+            caught += f.get(k + 1).is_some_and(|n| n.ms < usual * 0.6) as u32;
+        }
+    }
+    // 只写最长的几次，按发生的先后
+    let all = long.len();
+    long.sort_by(|a, b| b.1.ms.total_cmp(&a.1.ms));
+    long.truncate(8);
+    long.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (at, t) in long {
+        out += &format!("\n  停顿 {}:{:05.2}　{:.1} 毫秒：{}  没量到的 {:.1}", at as u32 / 60, at % 60.0, t.ms, worst(&t.spans, 5), lost(t).max(0.0));
+    }
+    if all > 8 {
+        out += &format!("\n  这样的停顿一共 {all} 次");
+    }
+    if waits > 0 {
+        out += &format!("\n  不忙却晚了一拍的 {waits} 帧，其中下一帧马上补回来的 {caught} 帧");
+    }
+    out
+}
 /// 晚了的帧占多少，那时主要在忙什么，最慢的一帧是怎么回事
 fn tardy(f: &[Took], usual: f32) -> String {
     let slow: Vec<&Took> = f.iter().filter(|t| late(t.ms, usual)).collect();
@@ -94,20 +149,28 @@ fn rank(v: &[f32], k: f32) -> f32 {
     v.get(((v.len() as f32 * k) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0)
 }
 impl Panel {
-    /// 上一次运行的日志改名留一份。写不了文件也照常运行
+    /// 写不了文件也照常运行
     pub fn new(path: &str, title: &str) -> Panel {
-        let _ = std::fs::rename(path, format!("{path}.old"));
-        let mut file = std::fs::File::create(path).ok();
-        if let Some(f) = &mut file {
-            let _ = writeln!(f, "{title}\n每 {EVERY:.0} 秒一段。每项是“平均/最长”，单位毫秒；名字前有点的，时间已算在外面那一段里");
-        }
-        Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), pin: os::Pin::default(), trial: os::Trial::default(), cycles: os::cycles(), since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), file }
+        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), log: Log::open(path) };
+        p.say(&format!("{title}\n每 {EVERY:.0} 秒一段。每项是“平均/最长”，单位毫秒；名字前有点的，时间已算在外面那一段里"));
+        p
     }
     /// 往日志里写一行
-    pub fn say(&mut self, s: &str) {
-        if let Some(f) = &mut self.file {
-            let _ = writeln!(f, "{s}");
+    pub fn say(&self, s: &str) {
+        if let Some(Log(Some(tx), _)) = &self.log {
+            let _ = tx.send(s.to_string());
         }
+    }
+    /// 上一帧画完以后、这一帧开始以前花的时间：处理窗口消息、存东西
+    pub fn between(&mut self, ms: f32) {
+        add(&mut self.done, "窗口消息", ms);
+    }
+    /// 窗口最小化了，这段时间什么也没画，不算数
+    pub fn skip(&mut self) {
+        meter::take();
+        self.done.clear();
+        self.cycles = os::cycles();
+        self.spent = None;
     }
     /// 出画面之前的事单独记一行，不混进每帧的统计
     pub fn started(&mut self, note: &str) {
@@ -144,33 +207,20 @@ impl Panel {
             (_, 0) => "还没有数字".to_string(),
             _ => format!("合计 {:.2}  {}", r.gpu.total(), r.gpu.report()),
         };
-        if let Some(out) = &mut self.file {
-            let s = self.age as u32;
-            let _ = writeln!(
-                out,
-                "\n[{}:{:02}] {:.0} 帧/秒，每帧中位 {:.1}，最慢的百分之一 {:.1}，最长 {:.1}　{}\n  {}\n  显卡 {gpu}\n  处理器 {}",
-                s / 60,
-                s % 60,
-                f.len() as f32 / self.since,
-                self.last.0,
-                self.last.1,
-                rank(&f, 1.0),
-                note(),
-                tardy(&self.frames, self.last.0),
-                self.cpu.report()
-            );
-        }
-        if os::core().is_some() {
-            let was = if self.pin.on() { "固定在两个核上" } else { "随系统安排" };
-            let settled = self.trial.done();
-            self.trial.end(self.frames.iter().filter(|t| t.busy() > SLOW).count() as u32);
-            self.pin.set(self.trial.pin());
-            let [free, pinned] = self.trial.score();
-            self.say(&format!("  主线程这一段{was}"));
-            if self.trial.done() && !settled {
-                self.say(&format!("  试完了：随系统安排时卡 {free} 帧，固定时卡 {pinned} 帧，以后{}", if self.trial.pin() { "固定" } else { "随系统安排" }));
-            }
-        }
+        let s = self.age as u32;
+        self.say(&format!(
+            "\n[{}:{:02}] {:.0} 帧/秒，每帧中位 {:.1}，最慢的百分之一 {:.1}，最长 {:.1}　{}\n  {}\n  显卡 {gpu}\n  处理器 {}{}",
+            s / 60,
+            s % 60,
+            f.len() as f32 / self.since,
+            self.last.0,
+            self.last.1,
+            rank(&f, 1.0),
+            note(),
+            tardy(&self.frames, self.last.0),
+            self.cpu.report(),
+            hitches(&self.frames, self.last.0, self.age - self.since)
+        ));
         self.frames.clear();
         self.since = 0.0;
         self.cpu.clear();
@@ -213,5 +263,22 @@ mod tests {
         assert_eq!(tardy(&f, 7.0), "没有晚的帧");
         f.push(Took { ms: 25.0, cycles: Some(3000), spans: vec![("更新", 20.0), ("·化学", 18.0), ("等画布", 5.0)], core: Core { id: Some(5), moved: true, sprint: 20.0 } });
         assert_eq!(tardy(&f, 7.0), "晚一拍的帧占 1.0%，平均忙在 ·化学 18.0  等画布 5.0；最慢 25.0，其中处理器真在跑的占 15%：·化学 18.0  等画布 5.0\n  处理器跑不到平时一半快的有 1 帧，其中刚换核的 1 帧；最慢那帧是平时的 10%，在 5 号核，刚换来");
+    }
+    #[test]
+    fn hitches_are_listed() {
+        let f = |ms: f32, spans: &[(&'static str, f32)]| Took { ms, cycles: None, spans: spans.to_vec(), core: Core::default() };
+        let v = [f(7.0, &[("等画布", 6.0)]), f(14.0, &[("等画布", 13.0)]), f(1.0, &[]), f(500.0, &[("更新", 1.0), ("窗口消息", 480.0)])];
+        assert_eq!(hitches(&v, 7.0, 60.0), "\n  停顿 1:00.52　500.0 毫秒：窗口消息 480.0  没量到的 19.0\n  不忙却晚了一拍的 1 帧，其中下一帧马上补回来的 1 帧");
+        assert_eq!(hitches(&v[..1], 7.0, 0.0), "");
+    }
+    #[test]
+    fn log_is_whole_on_exit() {
+        let path = std::env::temp_dir().join(format!("lulu-log-{}", std::process::id()));
+        let p = Panel::new(path.to_str().unwrap(), "头");
+        (0..100).for_each(|k| p.say(&k.to_string()));
+        drop(p);
+        let s = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(s.starts_with("头\n") && s.ends_with("\n99\n"), "{s}");
     }
 }

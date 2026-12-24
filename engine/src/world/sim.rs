@@ -731,7 +731,9 @@ impl Sim {
     pub(crate) fn resize(&mut self, i: usize) {
         let p = &mut self.parts[i];
         let k = (p.mass / p.mass0).clamp(0.0, 8.0).cbrt();
-        if (k - p.scale).abs() > 0.05 {
+        // 冰是一点点化小的，跳一下看得出来
+        let step = if self.pg.lib.get(p.mat).melt < 50.0 { 0.015 } else { 0.05 };
+        if (k - p.scale).abs() > step {
             p.scale = k;
             let b = p.body;
             self.collider(i);

@@ -80,6 +80,10 @@ fn heap(n: usize) -> Sim {
 #[test]
 fn two_hundred_bodies() {
     let mut s = heap(200);
+    // 冷天：里面的冰不化，这一堆才有停下来的时候
+    s.field.air.fill(-5.0);
+    s.field.t.fill(-5.0);
+    s.parts.iter_mut().for_each(|p| p.t = -5.0);
     let mut l = Log::default();
     l.run(&mut s, 24.0);
     l.pass("200 个物体", 40);

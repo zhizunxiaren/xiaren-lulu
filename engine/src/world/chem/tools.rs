@@ -49,7 +49,7 @@ impl Sim {
         self.soft_water(at, dir, dt);
         let pg = self.pg.clone();
         let Some(w) = pg.lib.find("water") else { return };
-        let mut kg = 14.0 * dt;
+        let (mut kg, mut warm) = (14.0 * dt, AMBIENT);
         for i in self.contents_at(at) {
             self.parts[i].mix.as_mut().unwrap().add(w, kg);
             kg = 0.0;
@@ -66,6 +66,16 @@ impl Sim {
             let cap = (m.absorb * p.mass).min(p.area * 1.2 * loose).max(0.0);
             p.wet = (p.wet + 2.5 * dt * p.area.min(1.0) * loose).min(cap.max(p.wet));
             p.burning = false;
+            // 浇在冰上：水凉下来，冰化掉一层
+            if icy(m) && p.t <= m.melt && kg > 0.0 && warm > m.melt {
+                let drop = (warm - m.melt) * 0.3;
+                warm -= drop;
+                self.heat_part(i, kg * 4.18 * drop);
+                if !self.parts[i].alive {
+                    continue;
+                }
+            }
+            let p = &mut self.parts[i];
             // 冲水带走热量
             if p.t > 60.0 {
                 self.quench(i);
@@ -86,7 +96,7 @@ impl Sim {
             }
         }
         if kg > 0.0 {
-            self.field.add_liquid(&pg.lib, at, w, kg, AMBIENT);
+            self.field.add_liquid(&pg.lib, at, w, kg, warm);
         }
         for (x, z) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5f32)] {
             if let Some(c) = self.field.cell(at.x + x, at.z + z) {
@@ -122,7 +132,9 @@ impl Sim {
     }
     /// 电火花落在部件上：干的火药当场就炸，绳子、布和干草着火，木头只烫一下
     fn spark(&mut self, i: usize) {
-        self.heat_part(i, 900.0 * self.parts[i].area.min(1.0));
+        // 冰只在落点化掉一点
+        let few = if icy(self.lib().get(self.parts[i].mat)) { THAW } else { 1.0 };
+        self.heat_part(i, 900.0 * self.parts[i].area.min(1.0) / few);
         let dry = self.parts[i].wet <= 0.02 * self.parts[i].mass;
         match self.lib().solo.get(&self.parts[i].mat).copied().filter(|r| self.lib().reactions[*r].blast) {
             Some(r) if dry && self.parts[i].mix.is_none() => self.blow(i, r),

@@ -39,6 +39,10 @@ struct App {
     focused: bool,
     mouse: engine::host::look::Mouse,
     last: Instant,
+    /// 上一帧什么时候画完的
+    left: Instant,
+    /// 显示器多大，鼠标每动一下都要用，不必每次去问系统
+    screen: Vec2,
     pace: Pace,
     /// 平均帧时间与模拟时间（毫秒）
     frame: f32,
@@ -77,6 +81,9 @@ impl App {
         }
         w.set_cursor_visible(!on);
         self.grabbed = on;
+        if let Some(m) = w.current_monitor() {
+            self.screen = vec2(m.size().width as f32, m.size().height as f32);
+        }
         self.mouse.reset();
         self.keys.clear();
         self.lmb = false;
@@ -85,6 +92,7 @@ impl App {
         // 第一帧之前的等待算启动，不算一帧
         let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
         self.step("窗口准备好");
+        self.panel.between(self.left.elapsed().as_secs_f32() * 1000.0);
         let dt = self.pace.step(raw);
         self.last = Instant::now();
         self.age += dt;
@@ -132,6 +140,11 @@ impl App {
         let (Some(s), Some(cfg), Some(win)) = (&self.surface, &self.cfg, &self.win) else { return };
         let size = win.inner_size();
         if size.width == 0 || size.height == 0 {
+            // 最小化了：没有东西可画，歇着，别占着处理器空转
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            self.panel.skip();
+            self.left = Instant::now();
+            self.last = self.left;
             return;
         }
         let Some(tex) = self.next.take().or_else(|| canvas(s, r, cfg)) else { return };
@@ -156,6 +169,7 @@ impl App {
             self.panel.started(&format!("启动到出画面 {all:.0} 毫秒：{list}　显卡程序{}", if r.kept { "用上次存的" } else { "重新生成" }));
             self.next = canvas(s, r, cfg);
             self.last = Instant::now();
+            self.left = self.last;
             return;
         }
         // 出画面几秒以后再存显卡程序，不和开头抢
@@ -164,8 +178,10 @@ impl App {
         }
         // 等屏幕放在一帧的最后：等完马上读按键、算、画，屏幕上看到的就是刚按下的
         self.next = canvas(s, r, cfg);
+        self.left = Instant::now();
+        let shape = if win.fullscreen().is_some() { "全屏" } else { "窗口" };
         self.panel.frame(r, raw, &|| {
-            format!("{}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
+            format!("{shape} {}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
         });
         // 菜单出现时放开鼠标，关掉后收回
         if self.grabbed == self.game.free() && self.focused {
@@ -320,8 +336,7 @@ impl ApplicationHandler for App {
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = e {
             if self.grabbed {
-                let m = self.win.as_ref().and_then(|w| w.current_monitor()).map_or(vec2(1920.0, 1080.0), |m| vec2(m.size().width as f32, m.size().height as f32));
-                self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), m) * 0.0021 * self.game.settings.sense;
+                self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), self.screen) * 0.0021 * self.game.settings.sense;
             }
         }
     }
@@ -386,6 +401,8 @@ fn main() {
         focused: true,
         mouse: Default::default(),
         last: Instant::now(),
+        left: Instant::now(),
+        screen: vec2(1920.0, 1080.0),
         pace: Pace::default(),
         frame: 16.0,
         sim: 1.0,

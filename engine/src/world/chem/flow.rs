@@ -203,7 +203,14 @@ impl Sim {
                 let cp = self.capacity(i);
                 let q = ((tp - tl).abs() * a * 1.2 * ct).min((tp - tl).abs() * cp * 0.5) * (tp - tl).signum();
                 self.heat_part(i, -q);
-                let s = self.field.heat(lib, cell, q);
+                // 冰块把周围的水一起冷下来，不只冻住脚下那一格
+                let round = if icy(m) && q < 0.0 { self.field.around(vec2(c.x, c.z), 1.3) } else { vec![] };
+                let round: Vec<_> = round.into_iter().filter(|k| self.field.depth(*k) > 0.05).collect();
+                let s = if round.is_empty() {
+                    self.field.heat(lib, cell, q)
+                } else {
+                    round.iter().map(|k| self.field.heat(lib, *k, q / round.len() as f32)).sum()
+                };
                 if s > 0.002 {
                     self.fx.push(Fx::Steam { p: vec3(c.x, lv, c.z), kg: s });
                 }

@@ -344,7 +344,7 @@ impl Sim {
             if left <= 0.0 || (t - f.air).abs() < 0.5 || melts.is_some() && t >= m.melt {
                 break;
             }
-            let rate = radiate(t, f.air) * area * SPEED / c;
+            let rate = airing(&m, t, f.air) * area * SPEED / c;
             let dt = ((t - f.air) / rate * 0.3).clamp(0.01, left.max(0.01));
             left -= dt;
             t -= rate * dt;
@@ -352,7 +352,7 @@ impl Sim {
         if let (Some(to), true) = (melts, t >= m.melt && f.air > m.melt) {
             t = m.melt;
             let p = &mut self.parts[i];
-            let speed = -radiate(m.melt, f.air) * SPEED * p.area / (3.0 * p.mass0 * m.latent);
+            let speed = -airing(&m, m.melt, f.air) * SPEED * p.area / (3.0 * p.mass0 * thaw(&m));
             let s = (p.mass / p.mass0).cbrt();
             let at = |left: f32| p.mass0 * (s - speed * left).max(0.0).powi(3);
             // 早先化出来的水已经渗走、蒸干，只留下最近的

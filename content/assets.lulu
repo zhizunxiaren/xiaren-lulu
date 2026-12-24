@@ -49,7 +49,7 @@ asset crate "木箱" (s = 0.8) {
 }
 asset boulder "巨石" (r = 0.75) { translate([0, 0, r * 0.85]) stone() scale([1, 0.9, 0.85]) sphere(r); }
 asset lime_block "石灰石块" () { translate([-0.35, -0.3, 0]) limestone() cube([0.7, 0.6, 0.55]); }
-asset ice_block "冰块" () { translate([-0.45, -0.45, 0]) ice() heat(-12) cube([0.9, 0.9, 0.8]); }
+asset ice_block "冰块" () { translate([-0.45, -0.45, 0]) ice() heat(-4) cube([0.9, 0.9, 0.8]); }
 asset iron_ball "铁球" (r = 0.32) { translate([0, 0, r]) iron() sphere(r); }
 asset iron_bar "铁条" (l = 2.4) { translate([-l/2, -0.03, 0]) iron() cube([l, 0.06, 0.05]); }
 asset ship_anchor "旧船锚" () {

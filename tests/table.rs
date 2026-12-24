@@ -15,6 +15,8 @@ enum Kind {
     /// 着火，自己接着烧
     Burns,
     Explodes,
+    /// 浇了水化掉一部分
+    Melts,
     /// 变成另一种材料
     Turns(&'static str),
     /// 只是变烫，没有别的变化
@@ -40,7 +42,7 @@ const TABLE: &[Row] = &[
     ("brick", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("limestone", [(Breaks, "碎成几块"), (Turns("quicklime"), "烧透了变成生石灰"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("glass", [(Breaks, "一下就碎"), (Turns("molten_glass"), "先发红，再化成玻璃液"), (Sheds, "没变化；烧烫了再泼会炸裂"), (Chills, "变冷；烧烫了再冻会炸裂"), (Breaks, "击碎")]),
-    ("ice", [(Breaks, "一下就碎"), (Turns("water"), "化成水"), (Sheds, "慢慢化"), (Chills, "冻得更硬，不化"), (Same, "化掉一点")]),
+    ("ice", [(Breaks, "一下就碎"), (Turns("water"), "化成水"), (Melts, "化得更快"), (Chills, "冻得更硬，不化"), (Same, "化掉一点")]),
     ("iron", [(Same, "很结实，砸很多下才断"), (Heats, "整块慢慢变烫；一千五百度以上才化"), (Sheds, "没变化"), (Chills, "整块变冷"), (Conducts, "带电，摸着会触电")]),
     ("copper", [(Same, "很结实，砸很多下才断"), (Heats, "整块慢慢变烫"), (Sheds, "没变化"), (Chills, "整块变冷"), (Conducts, "带电，摸着会触电")]),
     ("charcoal", [(Same, "砸不散，还是一堆"), (Burns, "慢慢烧，很烫"), (Soaks, "吸水，烧着的会灭"), (Chills, "变冷，烧着的会灭"), (Same, "点不着")]),
@@ -152,6 +154,10 @@ fn seen(pg: &Arc<engine::content::lang::Program>, name: &str, how: usize) -> See
     } else {
         s.spawn_asset(&format!("t_{name}"), vec3(0.0, g, 0.0), 0.0).unwrap();
     }
+    if name == "ice" && how != 1 {
+        // 只看这一种手段的作用，不算它自己在暖和的地方化掉的
+        s.field.air.fill(-1.0);
+    }
     s.run(if liquid { 0.05 } else { 0.5 });
     let was = stock(&s);
     let mut o = Seen { hits: 0, pieces: 1, left: 1.0, hot: -99.0, cold: 9999.0, burnt: 0.0, boom: false, wet: 0.0, shock: 0.0, made: vec![] };
@@ -214,6 +220,7 @@ fn fits(k: Kind, how: usize, o: &Seen) -> bool {
         Heats => o.hot > 150.0 && o.left > 0.97 && calm && o.pieces >= 1,
         Soaks => o.wet > 0.05 && o.left > 0.97 && calm,
         Sheds => o.wet == 0.0 && o.left > 0.9 && calm && o.pieces == 1 && o.hot < 30.0,
+        Melts => o.wet == 0.0 && (0.05..0.85).contains(&o.left) && calm,
         Chills => o.cold < -30.0 && o.left > 0.97 && calm && o.pieces == 1,
         Conducts => o.shock > 0.5 && calm,
         // 摊开的水有一点会渗掉、晾干
@@ -395,7 +402,7 @@ fn pairs_work_as_written() {
     s.run(120.0);
     let (left, all) = (s.parts[i].mass, s.parts[i].mass0);
     eprintln!("冰块在 18 度里两分钟：{all:.1} -> {left:.1} 公斤");
-    assert!(left < all * 0.999 && left > all * 0.8);
+    assert!(left < all * 0.8 && left > all * 0.1);
 }
 /// 表写成文件，给人看的和检查的是同一份
 #[test]
