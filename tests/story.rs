@@ -1102,9 +1102,18 @@ impl Bot {
     fn roll(&mut self, i: usize, x: f32, y: f32, secs: f32) {
         let flat = |p: Vec3| vec2(p.x, -p.z);
         let t0 = self.g.story.played;
+        // 顶在石壁上滚不动，就绕到前面把它往回推几秒
+        let (mut mark, mut back) = ((t0, flat(self.g.sim.pos(i))), t0);
         while self.g.story.played - t0 < secs && self.g.sim.parts[i].alive {
             let (p, me) = (flat(self.g.sim.pos(i)), flat(self.g.me.pos));
-            let d = (vec2(x, y) - p).normalize_or(Vec2::Y);
+            let now = self.g.story.played;
+            if now - mark.0 > 4.0 {
+                if p.distance(mark.1) < 0.4 {
+                    back = now + 3.0;
+                }
+                mark = (now, p);
+            }
+            let d = (vec2(x, y) - p).normalize_or(Vec2::Y) * if now < back { -1.0 } else { 1.0 };
             let axis = flat(self.wheels(i)).normalize_or(Vec2::X);
             let n = axis.perp();
             let n = if n.dot(d) < 0.0 { -n } else { n };
@@ -1226,7 +1235,8 @@ fn b1_by_the_fire() {
 #[test]
 fn b2_cold() {
     yard_work("b2_cold", "b2", |b| {
-        b.stand(100.0, 380.0);
+        // 别站进草堆中间，从东边灭起
+        b.stand(105.6, 378.0);
         b.tool(4);
         b.led("b2", 200)
     });
@@ -1664,9 +1674,15 @@ fn lost_things(q: &str) {
             // 走到十几米外等一会儿，再回来看
             b.put(x + 9.0, y + if q == "q2" { -14.0 } else { 14.0 });
             b.wait(if matches!(how, "毁掉" | "背包") { 24.0 } else { 44.0 });
+            // 同一样东西可能摆在几处，在哪一处补上都算
+            let at = |l: &String| {
+                let v: Vec<&str> = l.split(' ').collect();
+                (v[0] == name).then(|| vec2(v[1].parse().unwrap(), -v[2].parse::<f32>().unwrap()))
+            };
+            let spots: Vec<Vec2> = stock.iter().filter_map(at).collect();
             let whole = |i: &usize| {
                 let p = b.g.sim.pos(*i);
-                b.g.sim.parts[*i].level == 0 && !lost.contains(i) && vec2(p.x, p.z).distance(vec2(x, -y)) < 5.0
+                b.g.sim.parts[*i].level == 0 && !lost.contains(i) && spots.iter().any(|s| vec2(p.x, p.z).distance(*s) < 5.0)
             };
             let new = of(&b).into_iter().filter(whole).count();
             let one = b.g.sim.pg.clone().build(&name, 1).unwrap().parts.len();
@@ -1934,7 +1950,23 @@ impl Bot {
                     self.g.me.pos
                 );
             }
-            self.roll(i, p.x, -p.z, 8.0);
+            self.roll(i, p.x, -p.z, 12.0);
+            return Ok(());
+        }
+        if has("寒气够不着") {
+            self.push(p, 0.4);
+            return Ok(());
+        }
+        if has("接着喷") || self.g.me.tool == 4 && (has("把火浇灭") || has("一处一处灭")) {
+            // 真人是按着不松手，圆点挪到哪就喷到哪；松开一下，冒烟的又会着
+            for _ in 0..25 {
+                let t = self.g.guide().to_string();
+                let Some(p) = self.g.guide_at() else { break };
+                if !["接着喷", "把火浇灭", "一处一处灭"].iter().any(|k| t.contains(k)) || self.g.me.pos.distance(p) > 5.0 {
+                    break;
+                }
+                self.spray(4, p, 0.4);
+            }
             return Ok(());
         }
         if has("大块的冰") {

@@ -197,9 +197,12 @@ quest b2 "顺风的火" { who = "huabo"; after = "b1"; at = "birch_grove"; wait 
   begin = "sky cloudy; spawn hay 100 380; spawn hay 101.6 380.2; spawn hay 103.2 380; spawn hay 104.2 380.2; strike 90 372; strike 92 368; strike 99.7 380; say huabo 草坡着火了，别让它烧到木料！";
   stock = ["timber 107.6 376.4", "timber 108.6 375.6", "timber 109.6 376.2"];
   guide = ["!near(birch_grove, 22) => 木工场西边的草坡着火了，快过去：{birch_grove}",
-    "!any(fire) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃。烧掉的，桦伯会从屋后再搬几根来{@birch_yard}",
+    "!any(fire) & !any(smoke) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃。烧掉的，桦伯会从屋后再搬几根来{@birch_yard}",
     "hold(timber) => 把木料搬到东边，离烧着的草料五步以外，{drop}放下{@birch_ring} | 往东走几步再放，别搁进火塘里",
     "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",
+    "tool(cold) & any(smoke) & near(smoke, 4.5) => 明火压灭了，里头还闷着，停手又会着。按着别松手，接着喷到不冒烟，再换下一处{@smoke}",
+    "tool(cold) & any(fire) & !near(fire, 4.5) => 寒气够不着，再走近两步：{fire}",
+    "!any(fire) => 还有草料在冒烟，过一会儿又会着：{smoke}",
     "!near(fire, 6) => 走近还在烧的地方，站在上风头：{fire}",
     "=> 对准火苗按住左键，把火浇灭：{fire} | 先浇挡在木料前面的草，湿草烧不过来。再一处一处灭：{fire}。来不及就按 1，把木料抱到东边去"];
   hint = "别让火烧到木工场的木料。可以浇水、放寒气，也可以先把木料搬到火够不着的地方。";
@@ -252,7 +255,7 @@ quest m1 "冰里的灯轴" { who = "xueweng"; after = "w4"; also = ["o2"]; at = 
     "any(rime) => 对准大块的冰，按左键把它砸碎{@rime} | 砸不着的绕到另一边去砸，大块的冰碎完，轮子才滚得出来：{rime}",
     "warm(axle, 80) & !tool(water) & !tool(cold) => 冰清干净了，可铁轴还烫手（{glow}）。按 4 拿出水{@axle}",
     "warm(axle, 80) => 对准铁轴按住左键浇凉它（{glow}，要 80 ℃ 以下）{@axle}",
-    "=> 绕到灯轴的北边，面朝它按住 W，推着它往南滚回营地：{snow_crate} | 推歪了，就去顶落在后面的那个轴头。卡住了，看看轮子前面有没有碎冰：{snow_crate}"];
+    "=> 绕到灯轴的北边，面朝它按住 W，推着它往南滚回营地：{snow_crate} | 推歪了，就去顶落在后面的那个轴头。前面卡着碎冰就清开，顶到石壁就从另一面推出来：{snow_crate}"];
   hint = "把冻在冰谷里的灯轴弄出来，送到雪线营地北边的雪橇旁。冰可以砸，可以烤；灯轴两头有轮子，推着能滚。";
   when = "stuff(snow_crate, iron, 1, 100, 1)";
   done = ["就是它……轴头上这道印子，还是你师父磕的。", "他去年上山以前来看过我，我没拦住他。你替他把灯点起来吧。"]; finish = "load snow_crate iron 1 100"; }

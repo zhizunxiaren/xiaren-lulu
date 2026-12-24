@@ -147,6 +147,9 @@ fn deliveries_can_be_missing_or_skipped() {
     g.story.done.extend(["o1".to_string()]);
     run(&mut g, &Input::default(), 0.1);
     let there = g.sim.pg.def("place", "birch_crate").is_some();
+    // 离得远不切过去，先站到装箱处旁边
+    stand(&mut g, 113.0, -384.0);
+    run(&mut g, &Input::default(), 1.0);
     g.story.done.push("b2".into());
     run(&mut g, &Input::default(), 0.2);
     assert_eq!(g.reel() == Some(Reel::Frame), there);

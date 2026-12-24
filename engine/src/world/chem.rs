@@ -431,7 +431,7 @@ impl Sim {
     }
     /// 明火压灭了，里头还闷着：烧焦过、没湿透、还比着火点的一半热。返回着火点。
     /// 画面上还在冒烟的条件和这里一样（view 里），改的话两边一起改
-    pub(crate) fn ember(&self, i: usize) -> Option<f32> {
+    pub fn ember(&self, i: usize) -> Option<f32> {
         let p = &self.parts[i];
         let rx = &self.lib().reactions[*self.lib().solo.get(&p.mat)?];
         let still = p.alive && !p.burning && p.mix.is_none() && rx.air > 0.0 && !rx.blast && p.char > 0.03 && p.wet <= 0.02 * p.mass;

@@ -259,13 +259,15 @@ impl Sim {
     /// 倒着的结构先整个歪过去，再一处处散架
     pub(super) fn tear(&mut self) {
         let now = self.ticks;
+        // 铁和铁焊在一起的，歪倒了也不散
+        let metal = |s: &Self, i: usize| s.pg.lib.get(s.parts[i].mat).brk == Break::Ductile;
         for (ids, from) in std::mem::take(&mut self.falling) {
             // 读档以后步数从头数，起点可能在“零步以前”
             let age = now.wrapping_sub(from);
             if age >= 24 && age % 8 == 0 {
                 for i in &ids {
                     for (j, _) in self.parts[*i].bonds.clone() {
-                        if self.parts[*i].alive && j < *i && self.parts[j].mix.is_none() && self.rng.f() < 0.17 {
+                        if self.parts[*i].alive && j < *i && self.parts[j].mix.is_none() && !(metal(self, *i) && metal(self, j)) && self.rng.f() < 0.17 {
                             self.unbond(*i, j);
                         }
                     }

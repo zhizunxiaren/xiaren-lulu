@@ -238,6 +238,12 @@ impl Game {
                 let part = part.filter(|p| vec2(p.x, p.z).distance(l.at) < l.r + 1.5);
                 part.chain(cells(&|c| s.field.fire[c] > 0.0, 1.5).map(floor)).min_by(near)
             }
+            // 明火压灭了、里头还闷着冒烟的，停手早了会复燃
+            "smoke" => {
+                let l = spot?;
+                let ok = |i: &usize| s.ember(*i).is_some() && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r + 1.5;
+                (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
+            }
             // 任务地点还湿着的、正烧着的大木料
             "damp" => self.logs(q).first().map(|l| s.pos(l.0)),
             "blaze" => {
