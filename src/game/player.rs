@@ -452,10 +452,11 @@ impl Player {
             climb: self.climb,
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
             plight: plight(&self.state),
+            deed: None,
         }
     }
 }
 /// 身体状况交给动作和外观
 pub(super) fn plight(b: &Body) -> Plight {
-    Plight { burn: b.burn, wet: b.wet, cold: b.cold, hot: b.hot, shock: b.shock, choke: b.choke }
+    Plight { burn: b.burn, wet: b.wet, cold: b.cold, hot: b.hot, shock: b.shock, choke: b.choke, hurt: 0.0 }
 }

@@ -144,6 +144,7 @@ fn act(feet: Vec3, vel: Vec3) -> Act {
         climb: false,
         brake: None,
         plight: Plight::default(),
+        deed: None,
     }
 }
 #[test]
@@ -564,7 +565,7 @@ fn plights() -> [(&'static str, Plight); 7] {
         ("热", Plight { hot: 1.0, ..o }),
         ("触电", Plight { shock: 1.0, ..o }),
         ("呛烟", Plight { choke: 1.0, ..o }),
-        ("全都有", Plight { burn: 1.0, wet: 1.0, cold: 1.0, hot: 1.0, shock: 1.0, choke: 1.0 }),
+        ("全都有", Plight { burn: 1.0, wet: 1.0, cold: 1.0, hot: 1.0, shock: 1.0, choke: 1.0, hurt: 0.0 }),
     ]
 }
 /// 每种状况都有自己的样子和声音；没事的时候和从前一模一样；好了以后恢复原样

@@ -246,6 +246,7 @@ impl Game {
                 climb: false,
                 brake: None,
                 plight: super::player::plight(&n.body),
+                deed: None,
             };
             h.update(&act, dt);
             if still {

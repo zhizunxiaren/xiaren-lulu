@@ -566,6 +566,18 @@ impl Sim {
             s.stir();
         }
     }
+    /// 编号从 first 起的绳和布整个平移，不算甩动
+    pub(crate) fn shift_softs(&mut self, first: usize, by: Vec3) {
+        for s in self.softs.iter_mut().filter(|s| s.id >= first) {
+            for v in [&mut s.pts, &mut s.old] {
+                v.iter_mut().for_each(|p| *p += by);
+            }
+            s.vel.fill(Vec3::ZERO);
+            s.pins.iter_mut().filter(|p| p.part.is_none()).for_each(|p| p.at += by);
+            s.bound();
+            s.stir();
+        }
+    }
     /// 没拴着部件、也不属于原样摆放的绳和布
     pub(crate) fn loose_softs(&self, fresh: &Set<usize>) -> Vec<usize> {
         let v = self.softs.iter().filter(|s| s.pins.iter().all(|p| p.part.is_none()) && !s.ent.is_some_and(|e| fresh.contains(&e)));

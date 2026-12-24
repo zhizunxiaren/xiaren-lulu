@@ -87,6 +87,8 @@ pub struct Act {
     pub brake: Option<f32>,
     /// 身上怎么样了：着火、湿透、发冷、触电
     pub plight: Plight,
+    /// 手上正做着什么
+    pub deed: Option<(Deed, f32)>,
 }
 /// 身上的状况，都是 0..1，0 是没事
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -102,6 +104,22 @@ pub struct Plight {
     pub shock: f32,
     /// 被烟呛着
     pub choke: f32,
+    /// 伤得多重。1 是撑不住倒下了
+    pub hurt: f32,
+}
+/// 正在用手做的一件事，带着做到了几成 0..1
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Deed {
+    /// 弯腰捡起来、摘下来
+    Pick,
+    /// 放进背包、从背包里拿出来
+    Bag,
+    /// 把两件东西绑到一起
+    Lash,
+    Eat,
+    Drink,
+    /// 坐下歇着，火边或床上
+    Rest,
 }
 /// 动作里值得出声、扬尘的瞬间
 #[derive(Clone, Copy, Debug, PartialEq)]

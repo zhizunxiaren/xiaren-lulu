@@ -5,6 +5,7 @@
 //! - 地表：13×13 个区块（208 米见方）实时计算
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
 mod blaze;
+pub mod pocket;
 pub mod renew;
 pub(crate) mod scorch;
 
