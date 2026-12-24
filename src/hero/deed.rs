@@ -38,7 +38,7 @@ fn marks(d: Deed) -> &'static [f32] {
         Deed::Lash => &[0.88],
         Deed::Eat => &[0.22, 0.48, 0.74],
         Deed::Drink => &[0.28, 0.50, 0.62, 0.74],
-        Deed::Rest => &[],
+        Deed::Rest | Deed::Talk | Deed::Wave => &[],
     }
 }
 /// 绑一圈要多久
@@ -167,6 +167,11 @@ impl Doing {
                 o.nod = (0.05 - 0.06 * self.sip() + 0.022 * (self.time * 15.0).sin() * (1.0 - self.sip())) * self.on;
             }
             Deed::Rest => {}
+            Deed::Talk => {
+                o.nod = (0.05 + 0.07 * (self.time * 4.1).sin()) * on;
+                o.twist = 0.05 * (self.time * 1.7).sin() * on;
+            }
+            Deed::Wave => o.twist = 0.10 * on,
         }
         o.sink += 0.42 * o.bend;
         o.lean -= 0.86 * o.bend;

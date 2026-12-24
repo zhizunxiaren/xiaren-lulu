@@ -591,7 +591,7 @@ fn main() {
             "deed" => {
                 use hero::Deed::*;
                 g.me.hero.doing.force = v.get(1).map(|w| {
-                    let all = [("pick", Pick), ("bag", Bag), ("lash", Lash), ("eat", Eat), ("drink", Drink), ("rest", Rest)];
+                    let all = [("pick", Pick), ("bag", Bag), ("lash", Lash), ("eat", Eat), ("drink", Drink), ("rest", Rest), ("talk", Talk), ("wave", Wave)];
                     (all.iter().find(|d| d.0 == *w).unwrap_or_else(|| panic!("没有这件事：{w}")).1, n(2).max(0.2))
                 });
             }

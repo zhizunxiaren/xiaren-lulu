@@ -10,7 +10,9 @@ use engine::world::sim::DT;
 use engine::world::soft::Strand;
 
 use super::cues::{ailment, Ear, Voicing};
+use super::folk::Manner;
 use super::{Game, Input, Mode};
+use std::f32::consts::{PI, TAU};
 use crate::hero::{self, smooth, Act, Beat, Hero, Plight};
 use crate::people::{Mood, People};
 use crate::wild;
@@ -27,6 +29,8 @@ pub(super) struct Scene {
     glide: HashMap<usize, Glide>,
     /// 每一小块地面上方遮挡物的高度，雨滴到这里为止
     roofs: HashMap<(i32, i32), f32>,
+    /// 村民的脸朝着哪，慢慢转
+    faces: Vec<f32>,
     pub lights: Vec<Light>,
     /// 到这个时刻之前不再哼声
     hush: f32,
@@ -168,6 +172,10 @@ impl Game {
         let eye = if self.mode == Mode::Title || self.cine().is_some() { self.view().eye } else { self.cam.at };
         let (smith, mut lamp) = (self.smith(), vec![]);
         self.casting(&mut lamp);
+        self.find_doors();
+        self.trim(&mut lamp);
+        let manners: Vec<Manner> = (0..self.people.npcs.len()).map(|k| if self.people.npcs[k].pos.distance(eye) < 50.0 { self.manner(k) } else { Manner::default() }).collect();
+        self.scene.faces.resize(self.people.npcs.len(), f32::NAN);
         let pg = self.sim.pg.clone();
         let ship = self.ship();
         let f = &self.sim.field;
@@ -236,6 +244,22 @@ impl Game {
             // 玩家在旁边时看着玩家
             let to = self.me.pos - n.pos;
             let near = to.length() < 5.0 && still && smith.is_none();
+            // 站着时慢慢转向要看的人或东西，走起来就照走的方向
+            let m = if smith.is_some() { Manner::default() } else { manners[k] };
+            let face = &mut self.scene.faces[k];
+            let yaw = match m.face.filter(|_| still) {
+                Some(to) if face.is_finite() => {
+                    let gap = (to - *face + PI).rem_euclid(TAU) - PI;
+                    *face += gap * (1.0 - (-dt * 5.0).exp());
+                    *face
+                }
+                _ if smith.is_some() || !still || !face.is_finite() => {
+                    *face = yaw;
+                    yaw
+                }
+                _ => *face,
+            };
+            let smith = smith.or(m.swing.map(|s| (feet, yaw, s.0)));
             let act = Act {
                 feet,
                 vel,
@@ -250,13 +274,21 @@ impl Game {
                 grip: None,
                 wield: false,
                 load: 0.0,
-                target: smith.map_or(Vec3::ZERO, |s| s.0 + vec3(1.08, 0.7, 0.0)),
+                target: m.swing.map(|s| s.1).or(smith.map(|s| s.0 + vec3(1.08, 0.7, 0.0))).unwrap_or_default(),
                 glide: false,
                 climb: false,
                 brake: None,
                 plight: super::player::plight(&n.body),
-                deed: None,
+                deed: m.deed,
             };
+            // 锤子砸到铁砧上那一下
+            if let Some((s, at)) = m.swing {
+                if h.last_swing() < 0.48 && s >= 0.48 && at.distance(eye) < 30.0 {
+                    let e = Ear::of(at, eye, right);
+                    self.audio.knock(Knock { stuff: Stuff::Metal, size: 0.42, hard: 0.85, gain: 0.42 * e.near, pan: e.pan, far: e.far, wait: 0.0 });
+                    (0..3).for_each(|_| self.fx.ember(at + Vec3::Y * 0.03));
+                }
+            }
             h.update(&act, dt);
             if still {
                 h.yaw = yaw;
@@ -600,7 +632,7 @@ impl Game {
                 let d = vec3((a + s).cos(), -0.02, (a + s).sin());
                 for (w, c) in [(0.5, 0.16), (1.6, 0.05)] {
                     let m = p + d * 42.0;
-                    out.push(FxInst { ps: [m.x, m.y, m.z, w], c: [2.0, 1.7, 1.1, c], k: [3.0, 0.0, 0.0, 0.0], vel: [d.x, d.y, d.z, 42.0] });
+                    out.push(FxInst { ps: [m.x, m.y, m.z, w], c: [2.0, 1.7, 1.1, c * (0.25 + 0.75 * self.dusk())], k: [3.0, 0.0, 0.0, 0.0], vel: [d.x, d.y, d.z, 42.0] });
                 }
             }
         }
@@ -661,6 +693,7 @@ impl Game {
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);
         self.beams(&mut fx);
+        self.halos(&mut fx);
         if self.me.tool == 6 && self.hud && !self.menu {
             if let Some(a) = self.aim(9.0) {
                 let p = a.at + Vec3::Y * 0.05;

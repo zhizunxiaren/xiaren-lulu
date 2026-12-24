@@ -343,6 +343,9 @@ impl Game {
         } else if let Some((at, _)) = self.story.ending.and(self.lantern()) {
             l = Some(Light { p: at, r: 26.0, c: vec3(1.7, 1.35, 0.75) * 5.0 });
         }
+        let mut own = std::mem::take(&mut self.scene.lights);
+        self.trim_lights(self.cam.at, &mut own);
+        self.scene.lights = own;
         if let Some(l) = l {
             self.scene.lights.insert(0, l);
             self.scene.lights.truncate(16);
@@ -357,6 +360,12 @@ impl Game {
             let at = self.sim.pos(i);
             (p.alive && p.lamp && vec2(at.x, at.z).distance(s.at) < s.r && at.y > g + 4.2).then_some((at, p.power > 0.0))
         })
+    }
+    /// 铁砧面的中心；搬走了就没有
+    pub(super) fn anvil(&self) -> Option<Vec3> {
+        let p = self.scene_at(Reel::Cast);
+        let at = self.people.spot("anvil")?.at;
+        (vec2(p.x, p.z).distance(at) < 3.0).then_some(p)
     }
     /// 铁生这时站在铁砧边抡锤：站哪、朝哪、抡到几成
     pub(super) fn smith(&self) -> Option<(Vec3, f32, f32)> {
