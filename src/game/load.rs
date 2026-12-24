@@ -45,6 +45,11 @@ pub(super) fn door(sim: &Sim) -> Vec3 {
     let (x, z) = if sim.land == "lab" { (0.0, 1.5) } else { (-1.0, 65.5) };
     vec3(x, sim.ground(x, z) + 0.95, z)
 }
+/// 新世界的头几步特别费事：所有东西第一次互相找邻居，整片地都要看一遍。
+/// 趁还没交出去先走完，进来以后就不会顿。读存档时不能这样：读出来的要和存的时候一样
+pub(super) fn warm(sim: &mut Sim) {
+    (0..4).for_each(|_| sim.step());
+}
 fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
     if goal == Goal::Resume {
         let d = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -66,6 +71,7 @@ fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
             story.run(&mut sim, &mut people, q.str("open"));
         }
     }
+    warm(&mut sim);
     Ok(World { sim, people, wild, story, me: None })
 }
 
