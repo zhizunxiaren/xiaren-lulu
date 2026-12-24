@@ -225,6 +225,9 @@ impl Game {
                 return self.bind(a, b);
             }
         }
+        if let Some(p) = self.fibre().filter(|_| s.strand.is_none() && !self.rope.holding()) {
+            return self.spin(p);
+        }
         if let Some(why) = s.spot.filter(|_| s.strand.is_none()).and_then(|p| self.slippery(p.0?)) {
             self.cue(Cue::Blocked);
             return self.say(why);
@@ -308,6 +311,9 @@ impl Game {
                 let name = |i: usize| self.sim.ents[self.sim.parts[i].ent].title.clone();
                 return Some(format!("G　把{}和{}绑成一件", name(a), name(b)));
             }
+        }
+        if self.fibre().is_some() && s.strand.is_none() {
+            return Some("G　搓成绳子".into());
         }
         s.strand.map(|_| "G　解开绳子".into())
     }

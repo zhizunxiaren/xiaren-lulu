@@ -258,7 +258,7 @@ impl Game {
             let body = h.build(&act, |x, z| f.ground(x, z), false);
             // 走路抡锤这些不出声，身上的状况听得见也看得见
             let beats: Vec<Beat> = h.beats.drain(..).filter(Beat::ailing).collect();
-            if h.ail.any() && n.pos.distance(eye) < 30.0 {
+            if (h.ail.any() || h.doing.on > 0.0) && n.pos.distance(eye) < 30.0 {
                 let who = Voicing { ear: Ear::of(h.mouth.0, eye, right), pitch: 0.85 + 0.35 * (k as f32 * 0.618).fract() };
                 beats.into_iter().for_each(|b| ailment(&mut self.fx, &self.audio, b, h.mouth, who));
                 aura(&mut self.fx, &body, (h.ail.now, h.ail.soot, h.mouth.0), vel, dt, None, &mut self.scene.torches);
@@ -656,6 +656,8 @@ impl Game {
         r.extra = if self.cine().is_some() || self.cam.third && self.cam.boom > 0.75 || !self.cam.third { self.me.body.clone() } else { vec![] };
         r.extra.extend_from_slice(&self.scene.crowd);
         self.fx.tier = r.tier();
+        // 镜头不在自己身上时眼前不发黑
+        r.dim = if self.cine().is_some() || self.cam.shot.is_some() { 0.0 } else { self.me.hero.ail.dim() };
         r.strands.retain(|s| s.id != usize::MAX);
         r.strands.extend(self.scene.cord.clone());
         r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);

@@ -15,12 +15,14 @@
 //! - settings.rs 设置页，和难度改了什么
 //! - renew.rs  内容文件改了，世界原地更新
 //! - mood.rs   什么时候放什么音乐
+mod brief;
 pub mod camera;
 mod craft;
 mod cues;
 mod guide;
 mod hands;
 mod hud;
+mod journal;
 pub mod life;
 mod load;
 mod map;
@@ -85,6 +87,8 @@ pub struct Input {
     pub stow: bool,
     /// 打开、关上背包
     pub bag: bool,
+    /// 打开、合上见闻本
+    pub notes: bool,
     /// 系绳子、解绳子
     pub tie: bool,
     pub reset: bool,
@@ -98,6 +102,8 @@ pub struct Input {
     pub map: bool,
     /// 换一个任务看
     pub next: bool,
+    /// 把现场写成一份文字
+    pub brief: bool,
     /// 切换第一、第三人称
     pub camera: bool,
     /// 暂停菜单
@@ -143,6 +149,7 @@ pub struct Game {
     coming: Option<load::Coming>,
     /// 盯着内容文件的人，和他送来的新内容
     news: renew::News,
+    diary: brief::Diary,
     // ── 给人看和听的 ──
     pub audio: Audio,
     pub fx: Effects,
@@ -158,6 +165,10 @@ pub struct Game {
     pub menu: bool,
     /// 正看着背包里
     pub packing: bool,
+    /// 打开的是见闻本，不是背包；看到第几页；上次看时发生过几件事、记了哪几条
+    pub reading: bool,
+    leaf: usize,
+    told: Option<(usize, Vec<String>)>,
     pub map: bool,
     /// 远距离移动后画面从黑里亮起来
     veil: f32,
@@ -226,6 +237,7 @@ impl Game {
             desk: Default::default(),
             coming: None,
             news: Default::default(),
+            diary: Default::default(),
             audio: Audio::new(sound),
             fx: Effects::new(),
             guide: Default::default(),
@@ -237,6 +249,9 @@ impl Game {
             quit: false,
             menu: false,
             packing: false,
+            reading: false,
+            leaf: 0,
+            told: None,
             map: false,
             veil: 0.0,
             chart: vec![],
@@ -268,10 +283,12 @@ impl Game {
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
         self.menu = false;
+        self.told = None;
         self.packing = false;
         self.map = false;
         self.paused = false;
         self.toasts.clear();
+        self.diary = Default::default();
         self.cheer = None;
         self.since = 0.0;
         self.time = 0.0;
@@ -369,6 +386,7 @@ impl Game {
     }
     pub fn say(&mut self, s: impl Into<String>) {
         let s = s.into();
+        self.diary.note(self.sim.time, s.clone());
         if let Some(t) = self.toasts.iter_mut().find(|t| t.text == s && t.age < 5.0) {
             t.n += 1;
             t.age = t.age.min(0.4);
@@ -390,6 +408,7 @@ impl Game {
         self.new_ask -= dt;
         self.veil -= dt * 1.6;
         self.toasts.iter_mut().for_each(|t| t.age += dt);
+        self.ask_brief(i);
         self.toasts.retain(|t| t.age < 6.0);
         if i.esc && self.page.open {
             self.page.open = false;
@@ -421,8 +440,9 @@ impl Game {
             self.map = !self.map && self.can_map();
             self.packing = false;
         }
-        if i.bag && !self.map && !self.fainted() && self.story.talk.is_none() {
-            self.packing = !self.packing;
+        if (i.bag || i.notes) && !self.map && !self.fainted() && self.story.talk.is_none() {
+            self.packing = !self.packing || self.reading != i.notes;
+            self.reading = i.notes;
             self.menu = false;
         }
         if i.next && !lab {
@@ -567,6 +587,7 @@ impl Game {
             self.check_held();
         }
         self.between(fdt);
+        self.jot();
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
@@ -591,6 +612,7 @@ impl Game {
         }
         if !lab {
             time("·剧情", || self.tell(dt));
+            self.note_down();
         }
         let pg = self.sim.pg.clone();
         for e in pg.defs("experiment").filter(|_| lab) {

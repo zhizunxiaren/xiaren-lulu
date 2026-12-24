@@ -211,6 +211,8 @@ pub struct Sim {
     pub ticks: u64,
     /// 正在被锤子砸：断开的高东西顺着这个方向倒
     pub(crate) chop: Option<Vec3>,
+    /// 这一下是用刃劈的：没连着别的木头顺着纹裂开
+    pub(crate) cleave: bool,
     pub(crate) pending: Vec<(Vec3, f32)>,
     /// 这一步已经碎了几件；多出来的排到后面几步，免得一下卡住
     cracks: usize,
@@ -288,6 +290,7 @@ impl Sim {
             joints: vec![],
             ticks: 0,
             chop: None,
+            cleave: false,
             pending: vec![],
             cracks: 0,
             cracking: vec![],

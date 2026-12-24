@@ -32,7 +32,7 @@ material brick "砖" {
 }
 material limestone "石灰石" {
   color = [0.80, 0.77, 0.68]; density = 2600; cp = 0.9; k = 0.5;
-  tough = 18; hard = 0.4; friction = 0.8; break = crumble; look = stone_look;
+  tough = 18; hard = 0.5; friction = 0.8; break = crumble; look = stone_look;
 }
 material glass "玻璃" {
   color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4;
@@ -129,6 +129,18 @@ material roast "烤肉" { color = [0.34, 0.17, 0.08]; density = 950; cp = 3.0; k
 material molten_glass "玻璃液" {
   color = [1.0, 0.58, 0.24]; density = 2300; cp = 1.2; k = 1.0; phase = liquid;
   freeze = 1000; freezes = glass; latent = 120;
+}
+material iron_ore "铁矿石" {
+  color = [0.42, 0.22, 0.17]; density = 4600; cp = 0.65; k = 0.6;
+  tough = 25; hard = 0.95; friction = 0.8; break = crumble; look = stone_look; crush = rust;
+}
+material sulfur_ore "硫磺矿" {
+  color = [0.80, 0.70, 0.22]; density = 2000; cp = 0.71; k = 0.3;
+  tough = 15; hard = 0.35; friction = 0.8; break = crumble; look = stone_look; crush = sulfur;
+}
+material niter "硝石矿" {
+  color = [0.84, 0.82, 0.77]; density = 2100; cp = 0.95; k = 0.4;
+  tough = 15; hard = 0.35; friction = 0.8; break = crumble; look = stone_look; crush = saltpeter;
 }
 material rubber "橡胶" {
   color = [0.15, 0.16, 0.18]; density = 1100; cp = 1.9; k = 0.08; tough = 700; hard = 0.05; friction = 0.95; bounce = 0.4;

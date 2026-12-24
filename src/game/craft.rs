@@ -79,14 +79,24 @@ impl Game {
         if h.edge > 0.3 && self.sever(reach) {
             return self.cue(Cue::Snap);
         }
+        // 有刃的对着草地挥就是割草
+        if let Some(a) = self.aim(reach).filter(|a| a.part.is_none() && h.edge > 0.3) {
+            if self.sim.mow(a.at).is_some() {
+                return self.cue(Cue::Snap);
+            }
+        }
         let Some(Aim { part: Some(p), at, .. }) = self.aim(reach) else { return self.cue(Cue::Miss) };
+        let ore = self.sim.lib().get(self.sim.parts[p].mat).name.clone();
         let hit = self.sim.strike(with, p, at, dir);
         self.fx.shake = self.fx.shake.max(0.16 * force.min(1.6));
-        let title = |i: usize| self.sim.lib().get(self.sim.parts[i].mat).title.clone();
+        let title = self.sim.lib().get(self.sim.parts[p].mat).title.clone();
+        if hit.bite > 0.3 {
+            self.sim.event(&format!("mine_{ore}"));
+        }
         if hit.broke {
             self.say("磕碎了，换个更硬的头");
         } else if hit.bite < 0.25 && hit.e > 0.0 {
-            self.say(format!("敲不动{}，这个头太软", title(p)));
+            self.say(format!("敲不动{title}，这个头太软"));
         }
     }
     /// 这两样东西是不是能绑到一起的散件
@@ -100,6 +110,12 @@ impl Game {
     }
     /// 把 b 绑到手里的 a 上。有长柄的，另一件绑在柄的那一头
     pub(super) fn bind(&mut self, a: usize, b: usize) {
+        const HOW: &str = "公斤绳子。对着密草按 F 拔一把，再按 G 就能搓出绳来；芦苇也行";
+        // 连一小段绳子都没有，就先别动它们
+        if !self.pay_cord(0.0) {
+            self.cue(Cue::Blocked);
+            return self.say(format!("绑东西要绳子，大约 0.3 {HOW}"));
+        }
         // 哪件当柄：更细长的那件
         let slim = |i: usize| self.sim.handle(i).filter(|_| self.sim.siblings(i).len() == 1).map(|h| h.2);
         let (ha, hb) = (slim(a), slim(b));
@@ -108,14 +124,30 @@ impl Game {
         self.offer(a, b, a_holds && ha.is_some(), !a_holds);
         match self.sim.lash(a, b) {
             Ok(i) => {
+                // 用掉多少绳子，就从身边的绳子上剪掉多少
+                let cord = self.sim.lashed(a, b);
+                let need = cord.map_or(0.0, |c| self.sim.cord_kg(c));
+                if !self.pay_cord(need) {
+                    if let Some(c) = cord {
+                        self.sim.untie(c);
+                    }
+                    self.me.held = None;
+                    self.take_hold(a, self.sim.pos(a), 1.3);
+                    self.cue(Cue::Blocked);
+                    return self.say(format!("绳子不够，要 {need:.1} {HOW}"));
+                }
                 let (pos, dist) = (self.sim.pos(i), 1.3);
                 self.me.held = None;
                 self.take_hold(i, pos, dist);
                 let held = self.me.held.as_ref().map(|h| self.sim.parts[h.part].body);
                 self.sim.hold(held);
                 self.do_now(Deed::Lash, 1.4);
-                self.sim.event("tie");
                 self.cue(Cue::Place);
+                match self.me.held.as_ref().and_then(|h| h.wield) {
+                    Some(h) if h.edge > 0.4 => self.sim.event("made_axe"),
+                    Some(h) if h.hard > 0.5 && h.kg > 1.5 => self.sim.event("made_hammer"),
+                    _ => {}
+                }
                 self.say(match self.me.held.as_ref().and_then(|h| h.wield) {
                     Some(h) => format!("绑牢了：{}。左键挥动", feel(&h)),
                     None => "绑牢了".into(),
@@ -128,6 +160,75 @@ impl Game {
                 self.say(e);
             }
         }
+    }
+    /// 手边一共有多少绳子可用：背包里的和脚边地上的，从中剪掉 need 公斤。不够就一点不动；need 是 0 就只问有没有
+    fn pay_cord(&mut self, need: f32) -> bool {
+        let Some(rope) = self.sim.lib().find("rope") else { return false };
+        let title = self.sim.lib().get(rope).title.clone();
+        let me = self.me.pos;
+        let near = (0..self.sim.parts.len()).find(|i| {
+            let p = &self.sim.parts[*i];
+            p.alive && p.mat == rope && p.mass >= need && self.sim.siblings(*i).len() == 1 && self.sim.pos(*i).distance(me) < 3.0
+        });
+        if need == 0.0 {
+            return near.is_some() || self.me.bag.items.iter().any(|p| p.title == title);
+        }
+        if let Some(i) = near {
+            return self.sim.spend(i, need);
+        }
+        // 背包里的拿出来剪一段，剩下的放回去
+        let Some(k) = self.me.bag.items.iter().position(|p| p.title == title && p.kg >= need) else { return false };
+        let p = self.me.bag.items.remove(k);
+        let Some(i) = self.sim.unpocket(p, me + Vec3::Y * 2.5).first().copied() else { return false };
+        let ok = self.sim.spend(i, need);
+        if self.sim.parts[i].alive {
+            if let Ok(p) = self.sim.pocket(i) {
+                self.me.bag.items.insert(k, p);
+            }
+        }
+        ok
+    }
+    /// 能搓成绳的：手里的干草，或者准星指着的芦苇、地上的干草
+    pub(super) fn fibre(&self) -> Option<usize> {
+        let i = self.held_part().or_else(|| self.pointed(4.2)?.part)?;
+        let p = &self.sim.parts[i];
+        let m = self.sim.lib().get(p.mat);
+        let reed = self.sim.ents[p.ent].name == "reed";
+        (p.alive && !p.burning && (m.name == "straw" && !self.sim.is_fixed(i) && self.sim.body_mass(i) < 12.0 || m.soft && reed)).then_some(i)
+    }
+    /// 搓成一卷绳子，装得下就收进背包
+    pub(super) fn spin(&mut self, i: usize) {
+        match self.sim.twist(i) {
+            Ok(c) => {
+                self.me.held = None;
+                self.do_now(Deed::Lash, 1.2);
+                self.keep(c, "搓成了绳子");
+            }
+            Err(e) => {
+                self.cue(Cue::Blocked);
+                self.say(e);
+            }
+        }
+    }
+    /// 刚做好、刚拔下的东西：背包装得下就收起来，装不下就留在地上
+    fn keep(&mut self, i: usize, what: &str) {
+        let kg = self.sim.body_mass(i);
+        let half = self.extent(i).1;
+        let t = self.sim.parts[i].t;
+        let got = self.me.bag.takes(kg, half, t).is_ok().then(|| self.sim.pocket(i).ok()).flatten();
+        self.cue(Cue::Grab);
+        self.say(format!("{what}，{kg:.1} 公斤{}", if got.is_some() { "，收进了背包" } else { "，放在脚边" }));
+        self.me.bag.items.extend(got);
+    }
+    /// 空手对着密草拔一把，拿在手里
+    pub(super) fn pluck(&mut self) -> bool {
+        let Some(a) = self.aim(3.6).filter(|a| a.part.is_none()) else { return false };
+        let Some(i) = self.sim.mow(a.at) else { return false };
+        self.take_hold(i, self.sim.pos(i), 1.2);
+        self.do_now(Deed::Pick, 0.6);
+        self.cue(Cue::Grab);
+        self.say(format!("拔了一把干草，{:.1} 公斤。按 G 搓成绳，按 F 收进背包", self.sim.body_mass(i)));
+        true
     }
     fn body_pose(&self, i: usize) -> (RigidBodyHandle, Pose) {
         let h = self.sim.parts[i].body;

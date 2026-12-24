@@ -392,6 +392,7 @@ impl Renderer {
             strands: vec![],
             sheets: vec![],
             reveal: None,
+            dim: 0.0,
             globals,
             globals_ui,
             tex_l,

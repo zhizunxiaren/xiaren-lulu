@@ -263,7 +263,7 @@ impl Game {
             } else if self.eat() {
             } else if self.me.held.is_some() {
                 self.me.held = None;
-            } else if !self.take_out() {
+            } else if !self.take_out() && !self.drink() {
                 self.grab();
             }
         }
@@ -291,6 +291,22 @@ impl Game {
         self.me.soil = self.me.soil.max(0.0);
         self.fx.dust(a.at, 9);
         self.cue(Cue::Dig);
+    }
+    /// 对着水面喝几口：喘匀了气，嗓子里的烟也压下去
+    fn drink(&mut self) -> bool {
+        let Some(a) = self.aim(2.6).filter(|a| a.part.is_none()) else { return false };
+        let f = &self.sim.field;
+        let Some((_, c)) = f.level(a.at.x, a.at.z).filter(|l| (l.0 - a.at.y).abs() < 0.1) else { return false };
+        let Some(m) = f.main_liquid(c).filter(|m| self.sim.lib().get(*m).name == "water") else { return false };
+        if f.t[c] > 55.0 {
+            self.say(format!("{}还烫嘴", self.sim.lib().get(m).title));
+            return true;
+        }
+        self.me.breath = 1.0;
+        self.me.state.choke *= 0.4;
+        self.do_now(Deed::Drink, 1.4);
+        self.say("喝了几口水，喘匀了气");
+        true
     }
     /// 吃掉手里的烤肉
     fn eat(&mut self) -> bool {

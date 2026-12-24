@@ -148,6 +148,9 @@ scene island {
   at([487.3, -529.4]) hot_rock(); at([485.0, -530.0]) hot_rock(r = 0.5); at([485.6, -527.7]) hot_rock();
   // 八
   at([641, 296], z = 6.0) nest_ring(); at([641, 296], z = 6.02) mask();
+  // 矿脉。开局附近的石锤就敲得下来，铁矿在赤砂
+  at([26, -55], rot = 30) lime_vein(); at([-31, -55]) copper_vein(); at([-17, -69], rot = 50) sulfur_vein(); at([41, -55]) niter_vein();
+  at([518, 345]) iron_vein(); at([504, 289], rot = 70) iron_vein(); at([521, 374], rot = 20) lime_vein();
   // 顺手能捡的木棍、石块、石片，绑起来就是工具
   at([9, -60], rot = 25) stick(); at([11.4, -58.2]) cobble(); at([10.2, -61.8], rot = 60) flake(); at([-14, -61], rot = 100) stick(); at([-15.2, -59.6]) cobble();
   at([22, -52], rot = 160) stick(); at([23.4, -53.2]) cobble(); at([52, 376], rot = 12) stick(); at([53.4, 375]) cobble();

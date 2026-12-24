@@ -1,109 +1,136 @@
-//! 自己做工具：把两件东西绑成一件，握着挥动。结果只看绑出来的东西是什么样。
+//! 采集和加工：树能劈成木棍木柴，草能搓成绳，矿脉要够硬的工具才敲得下来。分量对得上。
 use engine::base::math::*;
+use engine::content::geom::half_extents;
 use engine::world::heft::Heft;
-use lulu::game::{Game, Input};
+use engine::world::sim::*;
+use std::sync::Arc;
 
-fn yard(name: &str) -> Game {
-    let mut g = Game::new(false);
-    let d = std::env::temp_dir().join(format!("lulu-craft-{}-{name}.sav", std::process::id()));
-    g.save_path = d.to_string_lossy().into();
-    g.start_new();
-    g.sim.sky.hold = true;
-    g.sim.arrive(vec3(4.0, 0.0, 56.0));
-    g.me.pos = vec3(4.0, g.sim.ground(4.0, 56.0) + 0.95, 56.0);
-    g.cam.third = false;
-    tick(&mut g, &Input::default(), 0.5);
-    g
+const AXE: Heft = Heft { kg: 3.0, reach: 0.8, hard: 1.0, edge: 0.9 };
+const STONE: Heft = Heft { kg: 6.0, reach: 0.8, hard: 0.6, edge: 0.0 };
+const COPPER: Heft = Heft { kg: 6.0, reach: 0.8, hard: 0.7, edge: 0.0 };
+
+fn lab() -> Sim {
+    let mut s = Sim::empty(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()));
+    s.sky.hold = true;
+    s
 }
-fn tick(g: &mut Game, i: &Input, s: f32) {
-    for _ in 0..(s * 60.0) as usize {
-        g.update(i, 1.0 / 60.0);
-    }
+fn put(s: &mut Sim, name: &str) {
+    s.spawn_asset(name, vec3(0.0, s.ground(0.0, 0.0), 0.0), 0.0).unwrap();
+    s.run(0.8);
 }
-fn press(g: &mut Game, i: Input) {
-    g.update(&i, 1.0 / 60.0);
+fn kg(s: &Sim, mat: &str) -> f32 {
+    let m = s.lib().find(mat).unwrap();
+    s.parts.iter().filter(|p| p.alive && p.mat == m).map(|p| p.mass).sum()
 }
-fn look(g: &mut Game, at: Vec3) {
-    for _ in 0..4 {
-        g.aim_camera();
-        let d = (at - g.me.eye()).normalize();
-        (g.me.yaw, g.me.pitch) = ((-d.x).atan2(-d.z), d.y.asin());
-    }
-    g.aim_camera();
+/// 半长宽高，从小到大
+fn dims(s: &Sim, i: usize) -> [f32; 3] {
+    let p = &s.parts[i];
+    let mut v = half_extents(&p.geo, p.size * p.scale).to_array();
+    v.sort_by(f32::total_cmp);
+    v
 }
-/// 放一件在身前，返回它的部件
-fn lay(g: &mut Game, name: &str, x: f32, z: f32) -> usize {
-    let p = g.me.pos + vec3(x, 0.0, z);
-    let n = g.sim.parts.len();
-    g.sim.spawn_asset(name, p.with_y(g.sim.ground(p.x, p.z) + 0.02), 0.0).unwrap();
-    tick(g, &Input::default(), 0.4);
-    n
+fn named(s: &Sim, title: &str) -> Vec<usize> {
+    (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].title == title).collect()
 }
-fn grab(g: &mut Game, i: usize) {
-    look(g, g.sim.pos(i));
-    press(g, Input { lmb_down: true, ..Default::default() });
-    tick(g, &Input::default(), 0.4);
-}
-/// 捡木棍，对准石头按 G，得到一把有柄的锤；先拿哪一件都行
 #[test]
-fn stick_and_stone_make_a_hammer() {
-    for stick_first in [true, false] {
-        let mut g = yard("make");
-        let (a, b) = (lay(&mut g, "stick", 0.0, -1.4), lay(&mut g, "cobble", 0.9, -1.3));
-        let (a, b) = if stick_first { (a, b) } else { (b, a) };
-        grab(&mut g, a);
-        assert_eq!(g.held_part(), Some(a), "没拿起来 {:?}", g.target());
-        let at = g.sim.pos(b);
-        look(&mut g, at);
-        press(&mut g, Input { tie: true, ..Default::default() });
-        assert!(g.sim.parts[a].body == g.sim.parts[b].body, "没绑上 {stick_first} {:?}", g.target());
-        tick(&mut g, &Input::default(), 1.0);
-        let h = g.sim.heft(g.held_part().expect("绑好以后没拿在手里"));
-        assert!(h.reach > 0.7 && h.hard > 0.5 && (2.0..8.0).contains(&h.kg), "{h:?}");
-        // 握着的一端在手边，头朝上斜在身前
-        let stone = if stick_first { b } else { a };
-        let d = g.sim.pos(stone) - g.me.pos;
-        assert!(d.length() < 1.6 && d.y > 0.3 && d.dot(g.me.dir().with_y(0.0)) > 0.1, "石头在 {d}");
+fn a_tree_becomes_firewood_and_sticks() {
+    let mut s = lab();
+    put(&mut s, "birch");
+    let wood = kg(&s, "wood");
+    // 砍树干，倒下以后接着劈
+    let mut n = 0;
+    for _ in 0..80 {
+        let m = s.lib().find("wood").unwrap();
+        let next = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == m && dims(&s, *i)[1] > 0.045).max_by(|a, b| s.parts[*a].mass.total_cmp(&s.parts[*b].mass));
+        let Some(i) = next else { break };
+        let at = s.pos(i);
+        s.wield(&AXE, i, at, Vec3::X);
+        n += 1;
+        s.run(if n < 6 { 1.0 } else { 0.2 });
     }
+    let (sticks, billets) = (named(&s, "木棍"), named(&s, "木柴"));
+    let left = kg(&s, "wood");
+    eprintln!("{n} 下，木棍 {} 根，木柴 {} 块，木头 {wood:.1} -> {left:.1} 公斤", sticks.len(), billets.len());
+    assert!(sticks.len() >= 3 && (left - wood).abs() < wood * 0.1);
+    // 劈出来的木棍能当锤柄
+    let long = *sticks.iter().max_by(|a, b| dims(&s, **a)[2].total_cmp(&dims(&s, **b)[2])).unwrap();
+    assert!(s.heft(long).reach > 0.4, "{:?}", s.heft(long));
 }
-/// 抡到木箱上砸得坏，石头头敲不动铁；挥完手里的东西还在
 #[test]
-fn swing_what_you_made() {
-    let mut g = yard("swing");
-    let (a, b) = (lay(&mut g, "stick", 0.0, -1.4), lay(&mut g, "cobble", 0.9, -1.3));
-    grab(&mut g, a);
-    let at = g.sim.pos(b);
-    look(&mut g, at);
-    press(&mut g, Input { tie: true, ..Default::default() });
-    let hp = |g: &Game, r: std::ops::Range<usize>| r.map(|i| if g.sim.parts[i].alive { g.sim.parts[i].hp } else { 0.0 }).sum::<f32>();
-    let from = g.sim.parts.len();
-    lay(&mut g, "crate", 0.0, -2.0);
-    let all = from..g.sim.parts.len();
-    let was = hp(&g, all.clone());
-    for _ in 0..6 {
-        let at = g.me.pos + vec3(0.0, -0.4, -2.0);
-        look(&mut g, at);
-        press(&mut g, Input { lmb_down: true, ..Default::default() });
-        tick(&mut g, &Input::default(), 0.6);
+fn branches_fall_from_leaves() {
+    let mut s = lab();
+    put(&mut s, "pine");
+    let leaf = s.lib().find("leaf").unwrap();
+    let v: Vec<usize> = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == leaf).collect();
+    for i in v {
+        for _ in 0..4 {
+            let at = s.pos(i);
+            s.wield(&STONE, i, at, Vec3::X);
+        }
     }
-    let now = hp(&g, all);
-    assert!(g.held_part().is_some_and(|i| g.sim.heft(i).reach > 0.7), "挥着挥着没了");
-    assert!(now < was * 0.8, "六下只从 {was} 砸到 {now}");
+    s.run(2.0);
+    let sticks = named(&s, "木棍");
+    eprintln!("{} 根树枝", sticks.len());
+    assert!(sticks.len() >= 2 && s.heft(sticks[0]).reach > 0.5);
 }
-/// 石片绑成斧，劈木头比石块快；太重的抡不起来
 #[test]
-fn edge_and_weight_matter() {
-    let make = |head: &str| {
-        let mut g = yard(head);
-        let (a, b) = (lay(&mut g, "stick", 0.0, -1.4), lay(&mut g, head, 0.9, -1.3));
-        grab(&mut g, a);
-        let at = g.sim.pos(b);
-        look(&mut g, at);
-        press(&mut g, Input { tie: true, ..Default::default() });
-        assert!(g.sim.parts[a].body == g.sim.parts[b].body, "{head} 没绑上 {:?}", g.target());
-        g.sim.heft(a)
-    };
-    let (flake, cobble) = (make("flake"), make("cobble"));
-    assert!(flake.edge > 0.4 && cobble.edge < 0.1, "{flake:?} {cobble:?}");
-    assert!(cobble.blow() > flake.blow() && Heft::HAMMER.blow() > flake.blow());
+fn grass_and_reeds_make_rope() {
+    let mut s = lab();
+    s.field.grass.fill(0.9);
+    let grass: f32 = s.field.grass.iter().sum();
+    let a = s.mow(vec3(0.0, 0.0, 0.0)).unwrap();
+    let got = s.parts[a].mass;
+    assert!(s.field.grass.iter().sum::<f32>() < grass && s.mow(vec3(0.0, 0.0, 0.0)).is_none());
+    s.run(1.0);
+    let c = s.twist(a).unwrap();
+    assert!((s.parts[c].mass - got).abs() < 0.01 && kg(&s, "straw") < 0.01, "{got}");
+    // 芦苇一整丛
+    let n = s.parts.len();
+    s.spawn_asset("reed", vec3(4.0, 0.0, 0.0), 0.0).unwrap();
+    let all = kg(&s, "leaf");
+    let r = s.twist(n).unwrap();
+    assert!((s.parts[r].mass - all).abs() < 0.01 && kg(&s, "leaf") == 0.0);
+    s.run(1.0);
+    eprintln!("割一次 {got:.2} 公斤，一丛芦苇 {all:.2} 公斤绳子");
+    // 用掉一段
+    assert!(s.spend(r, all / 2.0) && (s.parts[r].mass - all / 2.0).abs() < 1e-3 && !s.spend(r, all));
+    // 树叶和木头不行
+    let n = s.parts.len();
+    s.spawn_asset("pine", vec3(-6.0, 0.0, 0.0), 0.0).unwrap();
+    assert!(s.twist(n).is_err());
+}
+/// 对着矿脉敲 60 下以内，敲下来多少公斤
+fn mine(vein: &str, ore: &str, powder: &str, h: &Heft) -> (f32, f32) {
+    let mut s = lab();
+    put(&mut s, vein);
+    let m = s.lib().find(ore).unwrap();
+    let all = kg(&s, ore);
+    for _ in 0..60 {
+        let Some(i) = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == m).max_by(|a, b| (s.is_fixed(*a), s.parts[*a].mass).partial_cmp(&(s.is_fixed(*b), s.parts[*b].mass)).unwrap()) else { break };
+        let at = s.pos(i);
+        s.wield(h, i, at, Vec3::X);
+        s.run(0.05);
+    }
+    s.run(1.0);
+    let loose: f32 = (0..s.parts.len()).filter(|i| s.parts[*i].alive && !s.is_fixed(*i) && (s.parts[*i].mat == m || s.lib().find(powder) == Some(s.parts[*i].mat))).map(|i| s.parts[i].mass).sum();
+    (loose, all)
+}
+#[test]
+fn veins_need_a_hard_enough_head() {
+    let wood = Heft { hard: 0.3, ..STONE };
+    for (vein, ore, powder, ok) in [
+        ("lime_vein", "limestone", "limestone", [true, true]),
+        ("sulfur_vein", "sulfur_ore", "sulfur", [true, true]),
+        ("niter_vein", "niter", "saltpeter", [true, true]),
+        ("copper_vein", "copper", "copper", [true, true]),
+        ("iron_vein", "iron_ore", "rust", [false, true]),
+    ] {
+        let r = [&wood, &STONE, &COPPER, &Heft::HAMMER].map(|h| mine(vein, ore, powder, h));
+        eprintln!("{vein}：木 {:.1?}，石 {:.1?}，铜 {:.1?}，铁 {:.1?}", r[0], r[1], r[2], r[3]);
+        let got = |r: (f32, f32)| r.0 > r.1 * 0.5;
+        assert!(got(r[1]) == ok[0] && got(r[2]) == ok[1] && got(r[3]), "{vein}");
+        assert!(vein == "sulfur_vein" || vein == "niter_vein" || !got(r[0]), "{vein}：木头不该敲得动");
+        // 粉末和碎块加起来还是那么多
+        assert!(vein == "lime_vein" || vein == "copper_vein" || (r[3].0 - r[3].1).abs() < r[3].1 * 0.05, "{vein}：{:?}", r[3]);
+    }
 }

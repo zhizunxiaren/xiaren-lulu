@@ -145,6 +145,10 @@ impl Sim {
         self.event("lash");
         Ok(a)
     }
+    /// 把这两件绑在一起的那根绳子
+    pub fn lashed(&self, a: usize, b: usize) -> Option<usize> {
+        self.softs.iter().rev().find(|s| s.wound() && [a, b].iter().all(|i| s.bound_to().contains(i))).map(|s| s.id)
+    }
     /// 绳子顺着哪根轴绕：两件里更细长的那件的长边
     fn lengthwise(&self, a: usize, b: usize, normal: Vec3) -> Vec3 {
         let long = |i: usize| {

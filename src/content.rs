@@ -11,6 +11,8 @@ pub const SCHEMA: Schema = Schema {
             &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
         ),
         ("experiment", &["hint", "when"]),
+        // 见闻本里的一条：on 是世界里发生的事，text 是记下的话
+        ("note", &["on", "text"]),
         // 能穿戴的东西，和同名的 asset 是一回事。slot 是穿在哪，warm 多暖和（度），其余 0..1 是挡掉几成；climb 爬得省几成力，hold 多背多少公斤
         ("gear", &["slot", "warm", "shock", "smoke", "fire", "climb", "hold"]),
     ],
@@ -44,8 +46,10 @@ pub fn builtin() -> Vec<(String, String)> {
         ("lab.lulu", include_str!("../content/lab.lulu")),
         ("materials.lulu", include_str!("../content/materials.lulu")),
         ("reactions.lulu", include_str!("../content/reactions.lulu")),
+        ("ores.lulu", include_str!("../content/ores.lulu")),
         ("wilds.lulu", include_str!("../content/wilds.lulu")),
         ("places.lulu", include_str!("../content/places.lulu")),
+        ("notes.lulu", include_str!("../content/notes.lulu")),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .to_vec()

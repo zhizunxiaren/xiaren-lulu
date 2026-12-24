@@ -136,10 +136,6 @@ fn look(g: &mut Game, at: Vec3) {
     }
     g.aim_camera();
 }
-fn move_to(g: &mut Game, p: Vec3) {
-    g.me.pos = vec3(p.x, g.sim.ground(p.x, p.z) + 0.95, p.z);
-    g.me.vel = Vec3::ZERO;
-}
 /// 对着它抡锤，直到中间没东西挡着，再收进背包
 fn dig_out(g: &mut Game, i: usize) {
     g.me.tool = 1;
@@ -343,4 +339,16 @@ fn nest_needs_strength() {
         got.push((top, low));
     }
     assert!(got[0].1 <= 0.0 && got[1].1 > 0.2 && got[2].1 > 0.2 && got[1].0 > 31.0 && got[2].0 > 31.0, "{got:?}");
+}
+/// 五种矿脉摆在地图上：开局附近的石锤敲得动，铁矿在远处
+#[test]
+fn veins_are_on_the_map() {
+    let g = at("camp", 0.0, 0.0);
+    for v in ["lime_vein", "copper_vein", "sulfur_vein", "niter_vein"] {
+        let i = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == v).unwrap_or_else(|| panic!("附近没有 {v}"));
+        assert!(g.sim.pos(i).distance(vec3(0.0, 0.0, 60.0)) < 60.0);
+    }
+    let mut g = at("pile", -127.0, 18.0);
+    tick(&mut g, &Input::default(), 0.2);
+    assert!(!parts(&g, "iron_vein").is_empty());
 }

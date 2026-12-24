@@ -13,6 +13,7 @@ pub(super) struct Globals {
     pub amb: Vec4,
     pub screen: Vec4,
     pub right: Vec4,
+    /// 镜头的上方；w 是眼前发黑几成
     pub up: Vec4,
     /// 云量、雨量、地面湿度、闪光
     pub env: Vec4,
