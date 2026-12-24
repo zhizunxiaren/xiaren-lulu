@@ -28,6 +28,10 @@ pub(super) enum Cue {
     Snap,
     /// 铁生打灯座的第几锤
     Clang(usize),
+    /// 船靠岸：敲一下船钟，船身碰上栈桥，跳板落在桥上
+    Bell,
+    Moor,
+    Plank,
     /// 从路碑走到了另一处
     Travel,
 }
@@ -67,6 +71,22 @@ impl Game {
                 knock(Stuff::Metal, 0.62 - 0.12 * k, 0.75 + 0.1 * k, 0.55, 0.0);
                 knock(Stuff::Metal, 0.30, 1.0, 0.16, 0.012);
                 crunch(4200.0, 500.0, 0.25, 0.16);
+            }
+            Cue::Bell => {
+                let e = self.dockside();
+                let near = (e.near * 20.0).min(1.0);
+                for (freq, decay, gain) in [(1046.0, 1.5, 0.075), (2093.0 * 1.19, 0.7, 0.030), (523.0, 1.9, 0.040)] {
+                    au.play(Voice { freq, noise: 0.0, decay, gain: gain * near, pan: e.pan });
+                }
+                self.thud(Stuff::Metal, 0.25, 0.12, 0.0);
+            }
+            Cue::Moor => {
+                self.thud(Stuff::Wood, 0.95, 0.55, 0.0);
+                self.thud(Stuff::Wood, 0.70, 0.25, 0.22);
+            }
+            Cue::Plank => {
+                self.thud(Stuff::Wood, 0.55, 0.45, 0.0);
+                self.thud(Stuff::Wood, 0.45, 0.18, 0.13);
             }
             // 三个越来越高的音，像石碑醒过来
             Cue::Travel => {

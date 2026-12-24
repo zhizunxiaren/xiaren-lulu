@@ -29,6 +29,8 @@ pub enum Reel {
     Gate,
     Cast,
     Bolt,
+    /// 船长的船靠岸
+    Ashore,
 }
 impl Reel {
     pub fn of(name: &str) -> Option<Reel> {
@@ -37,6 +39,7 @@ impl Reel {
             "gate" => Reel::Gate,
             "cast" => Reel::Cast,
             "bolt" => Reel::Bolt,
+            "ashore" => Reel::Ashore,
             _ => return None,
         })
     }
@@ -46,11 +49,12 @@ impl Reel {
             Reel::Gate => 3.8,
             Reel::Cast => 3.9,
             Reel::Bolt => 3.0,
+            Reel::Ashore => super::harbor::END,
         }
     }
     /// 在哪发生
     fn spot(self) -> &'static str {
-        ["gap", "bars", "anvil", "hayfield"][self as usize]
+        ["gap", "bars", "anvil", "hayfield", "berth"][self as usize]
     }
 }
 /// 正在放的一段
@@ -94,6 +98,7 @@ fn sting(quest: &str) -> Sting {
         "q6" => Sting::Light,
         "s1" => Sting::Flock,
         "s2" => Sting::Soup,
+        "o1" => Sting::Ashore,
         _ => Sting::Done,
     }
 }
@@ -109,6 +114,9 @@ impl Game {
     }
     /// 放一段，不问条件（检查画面用）
     pub fn roll(&mut self, reel: Reel) {
+        if reel == Reel::Ashore {
+            self.moor();
+        }
         let p = self.scene_at(reel);
         let to = self.me.pos - p;
         // 从玩家对面看过去，不让玩家的后脑勺挡住；那一侧有东西挡着就换一侧
@@ -166,6 +174,9 @@ impl Game {
             let cut = press && t > GRACE || p.held && t > HELD || p.turned > TURNED;
             if cut || t > reel.time() || self.me.state.hurt > p.hurt + 0.02 || !self.fit() {
                 self.film.on = None;
+                if reel == Reel::Ashore {
+                    self.moored();
+                }
                 self.veil = self.veil.max(if cut { 0.3 } else { 0.7 });
             } else if reel == Reel::Cast {
                 self.forge(was, t);
@@ -189,6 +200,10 @@ impl Game {
                 "q2" if self.people.linked("south", "village") => Reel::Bridge,
                 "q3" if self.people.linked("village", "mine") => Reel::Gate,
                 "q4" => Reel::Cast,
+                "o1" => {
+                    self.moor();
+                    Reel::Ashore
+                }
                 _ => continue,
             };
             self.cut_to(reel);
@@ -205,7 +220,7 @@ impl Game {
     }
     /// 现在适不适合把镜头拿走：没在说话看地图，人站得稳，身上没事，旁边没有狼
     fn fit(&self) -> bool {
-        let busy = self.story.talk.is_some() || self.menu || self.packing || self.map || self.help || self.fainted() || self.story.ending.is_some();
+        let busy = self.story.talk.is_some() || self.menu || self.packing || self.map || self.help || self.fainted() || self.story.ending.is_some_and(|t| t < 900.0);
         let b = &self.me.state;
         let steady = self.me.grounded && !self.me.climb && !self.me.swim;
         !busy && steady && b.burn < 0.05 && b.shock == 0.0 && b.hurt < 0.6 && !self.wild.stalks(vec2(self.me.pos.x, self.me.pos.z))
@@ -231,7 +246,7 @@ impl Game {
         let f = &self.sim.field;
         let g = f.ground(5.0, -71.0);
         let lamp = vec3(5.0, g + 6.0, -71.0);
-        let ship = self.ship()?.0;
+        let ship = self.boat()?.at;
         if t < LAMP {
             // 就在灯旁边，慢慢升起来
             let k = smooth(0.0, LAMP, t);
@@ -287,13 +302,25 @@ impl Game {
                 let drop = smooth(0.15, 1.1, t);
                 shot(above(e, 1.2), p + vec3(-1.0, 5.5 - 4.9 * drop, 0.8), 58.0 - 8.0 * k)
             }
+            // 先从岸边看船慢慢靠过来，停稳了再切到桥上，看船长走下跳板
+            Reel::Ashore => {
+                use super::harbor::{HEAD, MOOR};
+                if t < MOOR + 0.2 {
+                    let ship = self.boat().map_or(HEAD, |b| b.at);
+                    let e = vec3(-17.5, 3.6, 29.0) + vec3(-1.2, 0.5, 0.4) * (t / MOOR);
+                    return shot(above(e, 1.2), ship.lerp(HEAD, 0.25) + Vec3::Y * 2.6, 46.0);
+                }
+                let k = smooth(MOOR, reel.time(), t);
+                shot(above(HEAD + vec3(3.6 - 0.8 * k, 1.5 - 0.2 * k, -4.6 + 0.3 * k), 1.2), HEAD + vec3(-0.5, 1.5 - 0.2 * k, 1.7 - 1.7 * k), 48.0 - 4.0 * k)
+            }
         }
     }
     /// 黑几成：切过去、切回来时眨一下眼，不硬跳。雷击要快，不眨
     pub(super) fn blink(&self) -> f32 {
         if let Some(p) = &self.film.on {
             let open = if p.reel == Reel::Bolt { 0.0 } else { 1.0 - smooth(0.0, 0.35, p.t) };
-            return open.max(smooth(-0.25, 0.0, p.t - p.reel.time()));
+            let cut = if p.reel == Reel::Ashore { 1.0 - ((p.t - super::harbor::MOOR - 0.2).abs() / 0.22).min(1.0) } else { 0.0 };
+            return open.max(cut).max(smooth(-0.25, 0.0, p.t - p.reel.time()));
         }
         let near = |t: f32, at: f32| 1.0 - ((t - at).abs() / 0.22).min(1.0);
         match self.story.ending {
@@ -350,7 +377,7 @@ impl Game {
         let mut own = std::mem::take(&mut self.scene.lights);
         self.trim_lights(self.cam.at, &mut own);
         self.scene.lights = own;
-        if let Some(l) = l {
+        for l in [self.ship_light(), l].into_iter().flatten() {
             self.scene.lights.insert(0, l);
             self.scene.lights.truncate(16);
         }

@@ -4,6 +4,7 @@ use engine::view::render::Extra;
 
 pub mod ail;
 pub mod animal;
+pub mod boat;
 pub mod brick;
 pub mod deed;
 pub mod gait;
@@ -22,12 +23,39 @@ pub struct Look {
     pub trouser: [f32; 3],
     pub scarf: Option<[f32; 3]>,
     pub pack: bool,
-    /// none straw cap band fur
+    /// 见 brick.rs 的 HATS
     pub hat: String,
     pub skin: [f32; 3],
     /// 发型、胡子和衣服的样子，用空格隔开，见 brick.rs
     pub wear: String,
     pub size: f32,
+}
+impl Act {
+    /// 空着手站着或走着
+    pub fn plain(feet: Vec3, vel: Vec3, yaw: f32) -> Act {
+        Act {
+            feet,
+            vel,
+            grounded: true,
+            swim: false,
+            look_yaw: yaw,
+            pitch: 0.0,
+            tool: 0,
+            using: false,
+            swing: 1.0,
+            held: None,
+            grip: None,
+            wield: false,
+            load: 0.0,
+            target: feet,
+            glide: false,
+            climb: false,
+            brake: None,
+            push: None,
+            plight: Plight::default(),
+            deed: None,
+        }
+    }
 }
 impl Look {
     pub fn hero() -> Look {
