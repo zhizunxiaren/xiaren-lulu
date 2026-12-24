@@ -328,7 +328,7 @@ impl Game {
                 let e = p + vec3(a.sin(), 0.0, a.cos()) * (5.4 - 0.6 * k) + Vec3::Y * (1.5 + 0.5 * k);
                 shot(above(e, 0.9), p + Vec3::Y * (0.95 + 0.1 * k), 46.0)
             }
-            // 先看火，再越过火望到北边的海上，远远一点灯火在闪
+            // 先看火，再越过火望到北边的海上：开头看得见天边，远远一点灯火在闪，慢慢推近
             Reel::Axle => {
                 use super::freight::{SEAWARD, SEEN};
                 if t < SEEN {
@@ -337,7 +337,7 @@ impl Game {
                 }
                 let k = smooth(SEEN, reel.time() - 1.0, t);
                 let ship = self.boat().map_or(p - Vec3::Z * 300.0, |b| b.at + Vec3::Y * 12.0);
-                shot(above(p + SEAWARD * 2.4 + Vec3::Y * 3.4, 3.0), ship, 30.0 - 20.0 * k)
+                shot(above(p + SEAWARD * 2.4 + Vec3::Y * 3.4, 3.0), ship + Vec3::Y * 62.0 * (1.0 - k), 38.0 - 28.0 * k)
             }
             // 先从岸边看船慢慢靠过来，停稳了再切到桥上，看船长走下跳板
             Reel::Ashore => {
