@@ -1404,8 +1404,60 @@ led_far! {
     guide_w1 110.0 405.0 "huabo" "w1"
     guide_w2 62.0 386.0 "huaniang" "w2"
     guide_w3 560.0 142.0 "shashen" "w3"
-    guide_w4_w5 -22.0 648.0 "xueweng" "w5"
     guide_w6 -503.0 200.0 "wupo" "w6"
+}
+/// 从雪线营地起：收网、灯轴、烽火。船已经来过了
+#[test]
+fn guide_w4_w5() {
+    let mut b = after_light("guide_w4_w5", &["o1", "o2", "w1", "b1", "b2"]);
+    b.put(-22.0, 648.0);
+    b.wait(0.5);
+    let r = b.talk("xueweng").and_then(|_| b.led("w5", 700));
+    run(&mut b, "照着提示做", r);
+}
+/// 第三章只看提示：从桦溪村一路上山，直到点着峰顶的烽火
+#[test]
+fn chapter_three_by_prompts() {
+    let mut b = after_light("three", &["o1", "o2", "w1", "b1", "b2"]);
+    b.put(113.0, 392.0);
+    let r = b.led("w5", 900);
+    run(&mut b, "第三章照着提示做", r);
+    b.note(format!("第三章用时 {:.0} 秒", b.g.story.played));
+}
+/// 灯轴冻在谷里的时候昏倒、存档再读，任务都还在，接着做得完
+#[test]
+fn faint_m1() {
+    let mut b = after_light("faint_m1", &["o1", "o2", "w1", "b1", "b2", "w4"]);
+    b.put(-22.0, 655.0);
+    b.wait(0.5);
+    let r = b.talk("xueweng").and_then(|_| {
+        b.walk(-17.0, 700.6, 1.0)?;
+        b.wait(2.0);
+        b.g.me.state.hurt = 1.0;
+        b.wait(6.0);
+        if b.g.fainted() || !b.g.story.active.contains_key("m1") {
+            return Err("醒来以后任务没了".into());
+        }
+        b.reload()?;
+        b.led("m1", 420)
+    });
+    run(&mut b, "灯轴昏倒以后", r);
+}
+/// 旧存档里先做完了烽火，或者正做到一半，接上灯轴以后都走得下去
+#[test]
+fn old_saves_meet_the_axle() {
+    for had in ["w5 做完", "w5 做到一半"] {
+        let mut b = after_light("old_axle", &["o1", "o2", "w1", "b1", "b2", "w4"]);
+        if had == "w5 做完" {
+            b.g.story.done.push("w5".into());
+        } else {
+            b.g.story.active.insert("w5".into(), 0.0);
+        }
+        b.put(-22.0, 655.0);
+        b.wait(0.5);
+        let r = b.reload().and_then(|_| b.led("m1", 600)).and_then(|_| b.led("w5", 400));
+        run(&mut b, had, r);
+    }
 }
 /// 还没有水的时候，桦溪的田要靠挖沟
 #[test]
@@ -1629,7 +1681,7 @@ macro_rules! lost {
         }
     )* };
 }
-lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" lost_b1 "b1" lost_b2 "b2" }
+lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" lost_b1 "b1" lost_b2 "b2" lost_m1 "m1" }
 impl Bot {
     /// 按 J 直到看着这个任务
     fn pick(&mut self, title: &str) {
@@ -2255,6 +2307,8 @@ fn w4_w5_snow() {
         b.put(-22.0, 648.0);
         b.wait(0.5);
         b.talk("xueweng")?;
+        // 中间的灯轴另有测试，这里当它已经送到了
+        b.g.story.done.extend(["o1", "o2", "m1"].map(String::from));
         b.talk("xueweng")?;
         b.active("w5")?;
         b.put(38.0, 793.0);
@@ -2314,14 +2368,13 @@ fn player_save_goes_on() {
 /// 选了最难的一档，照样爬得上最高的山
 #[test]
 fn hard_mode_reaches_the_peak() {
-    boxed("hard", |b| {
-        b.g.settings.ease = lulu::game::settings::Ease::Hard;
-        b.g.keep_settings();
-        b.put(-22.0, 648.0);
-        b.wait(0.5);
-        b.talk("xueweng")?;
-        b.led("w5", 200)
-    });
+    let mut b = after_light("hard", &["o1", "o2", "w1", "b1", "b2"]);
+    b.g.settings.ease = lulu::game::settings::Ease::Hard;
+    b.g.keep_settings();
+    b.put(-22.0, 648.0);
+    b.wait(0.5);
+    let r = b.talk("xueweng").and_then(|_| b.led("w5", 700));
+    run(&mut b, "hard", r);
 }
 
 // ───────── 任务的歪办法 ─────────
