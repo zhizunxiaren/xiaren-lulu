@@ -3,9 +3,11 @@
 //! 新内容先在后台排好（Draft），`Sim::renew` 只做替换，所以一帧就能换完。
 use super::pocket::Pocketed;
 use super::*;
+use crate::base::crew::together;
 use crate::content::lang::{Dice, Error, Program};
 use crate::content::matter::Matter;
 use crate::world::terrain::Tile;
+use rayon::prelude::*;
 
 /// 照新内容排好、还没有启用的世界
 pub struct Draft {
@@ -218,8 +220,10 @@ impl Sim {
         ride.sort_by_key(|x| x.0.into_raw_parts());
         let mut order: Vec<Tid> = bent.iter().copied().collect();
         order.sort_unstable();
-        for t in order {
-            let mut p = self.field.patch(ta, t);
+        // 每块动过哪里各算各的，几个核一起
+        let field = &self.field;
+        let patches: Vec<Patch> = together(|| order.par_iter().map(|t| field.patch(ta, *t)).collect());
+        for (t, mut p) in order.into_iter().zip(patches) {
             rebase(&mut p, &ta.tile(t), &tb.tile(t), water);
             self.field.load(tb, t, Some(&p));
             self.stream.dug.insert(t);
@@ -228,7 +232,7 @@ impl Sim {
                 let g = self.field.global(i);
                 if self.field.ice[i] >= ICE_HOLD {
                     self.stream.iced.insert(g);
-                } else {
+                } else if !self.stream.iced.is_empty() {
                     self.stream.iced.remove(&g);
                 }
             }
@@ -407,7 +411,7 @@ impl Sim {
             self.nav.touch(a, b, t);
         }
     }
-    /// 眼前缺的都摆出来：摆放立刻放，远一点的草木排队，排到之前照样画着
+    /// 眼前缺的都摆出来：脚边的立刻放，远一点的排队，一步一块，排到之前照样画着
     fn set_out(&mut self) {
         let s = &self.stream;
         let new = |id: &u64| !s.gone.contains(id) && !s.src.contains_key(id);
@@ -415,16 +419,22 @@ impl Sim {
         put.sort_unstable();
         let mut grow: Vec<Tid> = s.green.iter().copied().filter(|t| s.terrain.plants(*t).iter().enumerate().any(|(k, p)| new(&plant_id(*t, k)) && !s.crowded(*t, p))).collect();
         grow.sort_unstable();
+        let c = tile_of(self.focus.x, self.focus.z);
+        // 附近有留着没换的东西就不能等：它可能正搁在桌上、靠着墙，等一会儿就掉下来了
+        let loose = self.parts.iter().enumerate().filter(|(i, p)| p.alive && self.ents[p.ent].src.is_none() && !self.is_fixed(*i));
+        let busy: Set<Tid> = loose.map(|(i, _)| self.pos(i)).flat_map(|p| scorch::nine(tile_of(p.x, p.z))).collect();
+        // 只换几件花不了多久，不用排队
+        let few = put.len() <= 40;
         for k in put {
-            let e = self.raise(k);
-            self.unbury(e);
-            for i in self.ents[e].parts.clone() {
-                let (a, b) = self.part_aabb(i);
-                let t = self.settled();
-                self.nav.touch(a, b, t);
+            let p = self.stream.placed[k].1.pos;
+            let t = tile_of(p[0], p[1]);
+            if few || ring(t, c) <= 1 || busy.contains(&t) {
+                self.reset(k);
+            } else if self.stream.mend.insert(t) {
+                self.stream.queue.push((t, false));
+                self.stream.mark(t);
             }
         }
-        let c = tile_of(self.focus.x, self.focus.z);
         for t in grow {
             self.stream.green.remove(&t);
             if ring(t, c) <= 1 {
@@ -436,6 +446,16 @@ impl Sim {
         self.rebuild();
     }
 
+    /// 换了内容以后重新摆出一件
+    pub(super) fn reset(&mut self, k: usize) {
+        let e = self.raise(k);
+        self.unbury(e);
+        for i in self.ents[e].parts.clone() {
+            let (a, b) = self.part_aabb(i);
+            let t = self.settled();
+            self.nav.touch(a, b, t);
+        }
+    }
     /// 新地面在屋里拱起来时，床这类散放的东西抬到地面上。陷在土里会被猛地弹出去，把房子撞塌
     fn unbury(&mut self, e: usize) {
         let mut up: Map<RigidBodyHandle, f32> = Map::default();

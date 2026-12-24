@@ -471,3 +471,19 @@ fn ropes_ride_the_ground() {
     assert!(over(s.pts.last().unwrap()).abs() < 0.1 || over(&s.pts[0]).abs() < 0.1, "地上那头没有跟着抬");
     assert!(d.g.sim.pos(i).y > p.y + 1.0, "箱子没有跟着抬");
 }
+/// 整片地形换掉时，远处的东西一步一块重新摆，摆完一件不少
+#[test]
+fn far_things_come_back() {
+    let mut d = Desk::new("far", false);
+    d.put(0.0, 0.0);
+    d.play(8.0);
+    let was = d.all().len();
+    let s = std::fs::read_to_string(d.dir.join("island.lulu")).unwrap();
+    std::fs::write(d.dir.join("island.lulu"), format!("{s}\nland island {{ brush = [[\"hill\", 0, 0, 90, 1.5]]; }}\n")).unwrap();
+    d.wait();
+    let now = d.all().len();
+    assert!(now < was, "没有排队，一帧里全摆了：{now} 件");
+    d.play(4.0);
+    assert!(d.g.sim.unpacked());
+    assert_eq!(d.all().len(), was);
+}
