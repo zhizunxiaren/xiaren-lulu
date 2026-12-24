@@ -1,4 +1,4 @@
-//! 一个地方一个样：走到桦溪和白牙山，光线、飘的东西和音乐都换；站在边上来回走，音乐不来回换。
+//! 一个地方一个样：走到桦溪、白牙山、赤砂和雾沼，光线、飘的东西和音乐都换；站在边上来回走，音乐不来回换。
 use engine::base::math::*;
 use engine::view::audio::Tune;
 use lulu::game::{Game, Input, Mode};
@@ -14,11 +14,11 @@ fn each_place_has_its_own_air() {
     let mut g = Game::new(false);
     g.mode = Mode::Island;
     g.sim.hour = 10.0;
-    for (name, x, z, tune, [a, b]) in [("灰湾", 0.0, 0.0, Tune::Calm, [0.0, 0.0]), ("桦溪", 60.0, -384.0, Tune::Birch, [1.0, 0.0]), ("雪线营地", -20.0, -651.0, Tune::Peak, [0.0, 1.0]), ("赤砂", 520.0, -500.0, Tune::Calm, [0.0, 0.0])] {
+    for (name, x, z, tune, want) in [("灰湾", 0.0, 0.0, Tune::Calm, [0.0; 4]), ("桦溪", 60.0, -384.0, Tune::Birch, [1.0, 0.0, 0.0, 0.0]), ("雪线营地", -20.0, -651.0, Tune::Peak, [0.0, 1.0, 0.0, 0.0]), ("赤砂驿", 560.0, -146.0, Tune::Sand, [0.0, 0.0, 1.0, 0.0]), ("雾沼", -500.0, -202.0, Tune::Marsh, [0.0, 0.0, 0.0, 1.0]), ("烬山", 520.0, 500.0, Tune::Calm, [0.0; 4])] {
         go(&mut g, x, z);
         let k = g.clime(g.me.pos);
-        println!("{name} 秋 {:.2} 雪 {:.2} {:?}", k[0], k[1], g.tune());
-        assert!((k[0] - a).abs() < 0.1 && (k[1] - b).abs() < 0.1, "{name}");
+        println!("{name} {k:.2?} {:?}", g.tune());
+        assert!(k.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.1), "{name}");
         assert_eq!(g.tune(), tune, "{name}");
     }
 }

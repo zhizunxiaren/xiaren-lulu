@@ -95,8 +95,8 @@ impl Mood {
     }
 }
 impl Mood {
-    /// 同一个时刻，不同的地方：桦溪的光像隔着黄叶子，雪山的光又薄又冷。early 是清晨的程度
-    fn at(self, [autumn, snow]: [f32; 2], early: f32) -> Mood {
+    /// 同一个时刻，不同的地方：桦溪的光像隔着黄叶子，雪山的光又薄又冷，沙漠上空蒙着沙尘，沼泽的光发灰发绿。early 是清晨的程度
+    fn at(self, [autumn, snow, desert, marsh]: [f32; 4], early: f32) -> Mood {
         let warm = Mood {
             sun: self.sun * vec3(1.06, 0.95, 0.76),
             amb: self.amb * vec3(1.16, 1.00, 0.84),
@@ -115,7 +115,25 @@ impl Mood {
             sat: self.sat - 0.10,
             mist: self.mist + 0.22,
         };
-        self.mix(&warm, autumn).mix(&cold, snow)
+        let dusty = Mood {
+            sun: self.sun * vec3(0.92, 0.80, 0.62),
+            amb: self.amb * vec3(1.08, 0.92, 0.76),
+            zen: self.zen.lerp(vec3(0.42, 0.48, 0.52), 0.30),
+            hor: self.hor.lerp(vec3(0.94, 0.72, 0.48), 0.55),
+            tint: self.tint * vec3(1.03, 0.995, 0.95),
+            sat: self.sat + 0.02,
+            mist: self.mist + 0.22,
+        };
+        let murky = Mood {
+            sun: self.sun * vec3(0.46, 0.50, 0.38),
+            amb: self.amb * vec3(0.80, 0.90, 0.74),
+            zen: self.zen.lerp(vec3(0.34, 0.41, 0.37), 0.72),
+            hor: self.hor.lerp(vec3(0.50, 0.56, 0.45), 0.80),
+            tint: self.tint * vec3(0.99, 1.015, 0.96),
+            sat: self.sat - 0.10,
+            mist: self.mist + 0.70 + 0.5 * early,
+        };
+        self.mix(&warm, autumn).mix(&cold, snow).mix(&dusty, desert).mix(&murky, marsh)
     }
 }
 /// 粗阴影盖住镜头周围多远（米）
@@ -182,7 +200,7 @@ impl Frame {
     }
 }
 /// 算出这一帧的取景和传给着色器的全局量
-pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, air: [f32; 2], w: u32, h: u32) -> (Frame, Globals) {
+pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, air: [f32; 4], w: u32, h: u32) -> (Frame, Globals) {
     let up = Vec3::Y;
     let fwd = view.dir.normalize();
     let right = fwd.cross(up).normalize();

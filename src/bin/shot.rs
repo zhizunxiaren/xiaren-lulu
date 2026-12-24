@@ -443,6 +443,8 @@ fn main() {
                     "night" => Tune::Night,
                     "birch" => Tune::Birch,
                     "peak" => Tune::Peak,
+                    "sand" => Tune::Sand,
+                    "marsh" => Tune::Marsh,
                     "danger" => Tune::Danger,
                     "ending" => Tune::Ending,
                     _ => Tune::Quiet,

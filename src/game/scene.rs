@@ -424,6 +424,9 @@ impl Game {
             owls: night * trees.min(1.0) * wild,
             pecks: day * birch * (1.0 - 0.6 * e.roof),
             ravens: day * snow,
+            hawks: day * sand,
+            booms: marsh * (0.35 + 0.65 * night),
+            mud: marsh * (1.0 - 0.6 * e.roof),
             ice: snow * (1.0 - 0.5 * day),
             frogs: marsh.max(brook.gain * 0.35 * wild) * (0.25 + 0.75 * night),
         });
@@ -701,6 +704,8 @@ impl Game {
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);
         self.powder(v.eye, &mut fx);
+        self.drift(v.eye, &mut fx);
+        self.miasma(v.eye, &mut fx);
         r.air = self.clime(v.eye);
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);

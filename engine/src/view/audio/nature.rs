@@ -47,13 +47,17 @@ pub struct Ambient {
     pub pecks: f32,
     pub ravens: f32,
     pub ice: f32,
+    /// 沙漠上空的鹰，沼泽深处的麻鳽（像吹空瓶子），泥里冒上来的气泡
+    pub hawks: f32,
+    pub booms: f32,
+    pub mud: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 32] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice } = self;
+    fn list(&mut self) -> [&mut f32; 35] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
-            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice,
+            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice, hawks, booms, mud,
         ]
     }
     /// 朝目标走一小步
@@ -272,6 +276,25 @@ impl Nature {
             let p = r.r(0.8, 1.2);
             vec![Note { at: 0.0, len: 0.05, from: 1900.0 * p, to: 700.0 * p, trill: (0.0, 0.0) }, Note { at: 0.05, len: 1.5, from: 230.0 * p, to: 70.0 * p, trill: (11.0, 0.05) }]
         }, 0.085, 0.45, 40.0);
+        // 鹰：一声拖长的哨，往下滑
+        call(rng, n.hawks * hush.max(0.3) * 0.05, &mut |r| {
+            let p = r.r(0.92, 1.08);
+            vec![Note { at: 0.0, len: 0.16, from: 2300.0 * p, to: 3050.0 * p, trill: (0.0, 0.0) }, Note { at: 0.16, len: 0.95, from: 3050.0 * p, to: 1950.0 * p, trill: (31.0, 0.035) }]
+        }, 0.060, 0.40, 34.0);
+        call(rng, n.booms * hush * 0.05, &mut |r| {
+            let (p, m) = (r.r(0.92, 1.08), 2 + (r.f() * 2.0) as usize);
+            (0..m).map(|i| Note { at: i as f32 * 1.7, len: 0.75, from: 150.0 * p, to: 138.0 * p, trill: (0.0, 0.0) }).collect()
+        }, 0.10, 0.22, 26.0);
+        // 一串气泡顶破泥面，越小的越尖
+        call(rng, n.mud * 0.45, &mut |r| {
+            let m = 1 + (r.f() * 4.0) as usize;
+            let mut at = 0.0;
+            (0..m).map(|_| {
+                let f = r.r(170.0, 420.0);
+                at += r.r(0.09, 0.30);
+                Note { at, len: r.r(0.05, 0.10), from: f, to: f * r.r(1.7, 2.4), trill: (0.0, 0.0) }
+            }).collect()
+        }, 0.11, 0.12, 8.0);
         call(rng, n.frogs * (1.0 - n.wind * 0.05).max(0.0) * 0.8, &mut |r| {
             let (p, m) = (r.r(0.75, 1.25), 1 + (r.f() * 4.0) as usize);
             (0..m).map(|i| Note { at: i as f32 * 0.36, len: 0.24, from: 330.0 * p, to: 410.0 * p, trill: (46.0, 0.30) }).collect()

@@ -16,6 +16,10 @@ pub enum Tune {
     Birch,
     /// 白牙山：空旷，隔很久才有一个音
     Peak,
+    /// 赤砂：手鼓和长笛，音阶里有半音的弯
+    Sand,
+    /// 雾沼：低而慢，走走停停
+    Marsh,
     Night,
     Danger,
     Ending,
@@ -232,6 +236,53 @@ const PEAK: Score = Score {
         Dress { part: 1, lead: Some(Horn), lead_gain: 0.35, pad: 0.9, strings: 0.3, ..BARE },
         Dress { lead: Some(Flute), lead_gain: 0.45, pad: 0.9, bass: 0.5, ..BARE },
         Dress { part: 1, lead: Some(Chime), lead_gain: 0.65, pad: 0.9, strings: 0.4, bass: 0.5, ..BARE },
+    ],
+    rest: (55.0, 95.0),
+    fade: (5.0, 4.0),
+    gain: 0.70,
+};
+const SAND: Score = Score {
+    bpm: 84.0,
+    beats: 4,
+    parts: &[
+        Part {
+            chords: "D2 A3 D4 F#4 A4|D2 A3 D4 G4 A4|G1 G3 Bb3 D4 G4|D2 A3 D4 F#4 A4|Eb2 G3 Bb3 Eb4 G4|D2 A3 D4 F#4 A4|C2 G3 C4 Eb4 G4|D2 A3 D4 F#4 A4",
+            lead: "A4 1.5 Bb4 .5 A4 1 G4 1 F#4 2 G4 1 A4 1 Bb4 1.5 C5 .5 D5 1 Bb4 1 A4 3 - 1 G4 1 Bb4 1 Eb5 1 D5 1 C5 1 Bb4 .5 A4 .5 F#4 2 G4 1 A4 .5 G4 .5 Eb4 2 D4 3 - 1",
+        },
+        Part {
+            chords: "G1 G3 Bb3 D4 G4|G1 G3 Bb3 D4 F4|Eb2 G3 Bb3 D4 G4|D2 A3 D4 F#4 A4|G1 G3 Bb3 D4 G4|C2 G3 C4 Eb4 G4|Eb2 Bb3 Eb4 G4 Bb4|D2 A3 D4 F#4 A4",
+            lead: "D5 2 Eb5 .5 D5 .5 C5 1 Bb4 2 D5 2 C5 1 Bb4 1 G4 1 Bb4 1 A4 3 - 1 D5 1 F5 1 G5 1 F5 .5 Eb5 .5 Eb5 1 D5 1 C5 2 Bb4 1 C5 .5 Bb4 .5 G4 2 A4 1 F#4 1 D4 2",
+        },
+    ],
+    form: &[
+        Dress { arp: Some((Thumb, 0.7)), pad: 0.5, beat: 0.25, ..BARE },
+        Dress { lead: Some(Flute), lead_gain: 0.75, arp: Some((Thumb, 0.55)), pad: 0.6, bass: 0.7, beat: 0.4, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.75, arp: Some((Thumb, 0.55)), pad: 0.6, bass: 0.8, beat: 0.45, ..BARE },
+        Dress { lead: Some(Thumb), lead_gain: 1.0, pad: 0.8, bass: 0.5, ..BARE },
+        Dress { part: 1, lead: Some(Thumb), lead_gain: 0.95, pad: 0.6, strings: 0.35, bass: 0.8, beat: 0.4, ..BARE },
+    ],
+    rest: (50.0, 85.0),
+    fade: (4.0, 3.5),
+    gain: 0.66,
+};
+const MARSH: Score = Score {
+    bpm: 50.0,
+    beats: 4,
+    parts: &[
+        Part {
+            chords: "E2 B3 D4 F#4 G4|E2 B3 C#4 E4 G4|C2 G3 B3 E4 F#4|B1 F#3 A3 D4 E4|A1 G3 C4 E4 B4|E2 B3 D4 E4 G4|F#1 A3 C4 E4 A4|B1 F#3 A3 Eb4 F#4",
+            lead: "- 1 B4 1 E5 2 D5 1.5 C#5 .5 B4 2 G4 1 B4 1 F#5 2 E5 3 - 1 - 1 E5 1 C5 1 B4 1 G4 3 - 1 A4 1 C5 1 E5 1 A4 1 F#4 3 - 1",
+        },
+        Part {
+            chords: "C2 G3 C4 E4 G4|G1 G3 B3 D4 F#4|A1 E3 A3 C4 E4|B1 F#3 A3 D4 F#4",
+            lead: "G5 2 F#5 1 E5 1 D5 3 - 1 C5 1 E5 1 A5 1 G5 1 F#5 3 - 1",
+        },
+    ],
+    form: &[
+        Dress { lead: Some(Thumb), lead_gain: 0.85, pad: 0.8, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.5, pad: 0.9, bass: 0.6, ..BARE },
+        Dress { lead: Some(Strings), lead_gain: 0.5, pad: 0.8, arp: Some((Thumb, 0.35)), bass: 0.6, ..BARE },
+        Dress { part: 1, lead: Some(Thumb), lead_gain: 0.8, pad: 0.9, strings: 0.3, bass: 0.5, ..BARE },
     ],
     rest: (55.0, 95.0),
     fade: (5.0, 4.0),
@@ -632,11 +683,13 @@ fn slot(t: Tune) -> Option<usize> {
         Tune::Ending => Some(3),
         Tune::Birch => Some(4),
         Tune::Peak => Some(5),
+        Tune::Sand => Some(6),
+        Tune::Marsh => Some(7),
     }
 }
 impl Music {
     pub fn new() -> Music {
-        const ALL: [&Score; 6] = [&CALM, &NIGHT, &DANGER, &ENDING, &BIRCH, &PEAK];
+        const ALL: [&Score; 8] = [&CALM, &NIGHT, &DANGER, &ENDING, &BIRCH, &PEAK, &SAND, &MARSH];
         Music { decks: ALL.into_iter().map(Deck::new).collect(), now: Tune::Quiet, sting: vec![], duck: Glide { now: 1.0, to: 1.0 }, quiet: 0.0 }
     }
     pub fn switch(&mut self, to: Tune) {

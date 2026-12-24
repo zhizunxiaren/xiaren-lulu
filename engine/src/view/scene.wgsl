@@ -652,6 +652,7 @@ fn open_sea(p: vec3f, d: f32) -> vec3f {
   let k = smoothstep(40.0, 260.0, far);
   let n = normalize(vec3f(w.x + big * 0.10 * k, 1.0, w.y + big * 0.16 * k));
   var s: Surf; s.alb = mix(vec3f(0.0085, 0.044, 0.051), vec3f(0.05, 0.085, 0.075), smoothstep(2.2, 0.0, d)); s.rough = 0.06;
+  s.alb = mix(s.alb, vec3f(0.018, 0.023, 0.011), clamp(G.wind.w, 0.0, 1.0));
   return fog(light(p, n, s) * (1.0 + (big * 0.35 + gust * 0.40) * k * (1.0 + 1.6 * G.sunc.w)), p);
 }
 @fragment fn fs_far(o: RO) -> @location(0) vec4f {
@@ -781,9 +782,11 @@ fn rings(p: vec2f, t: f32) -> vec2f {
   let clear = 1.0 - step(o.c.z, 0.1);
   // 浅处透着青绿，深处沉成墨蓝
   let deep = 1.0 - exp(-thick * 0.55);
-  let shoal = o.c.xyz * vec3f(1.0, 2.3, 1.9) + vec3f(0.0, 0.03, 0.03);
-  var s: Surf; s.alb = mix(o.c.xyz * 0.6, mix(shoal, o.c.xyz * vec3f(0.35, 0.50, 0.75), deep), clear * step(o.c.x, 0.05)); s.rough = mix(0.05, 0.2, ice);
-  var a = clamp(1.0 - exp(-thick * mix(8.0, 1.5, clear)), 0.0, 0.96);
+  // 沼泽的水：浑，黄绿发黑，看不见底
+  let bog = clamp(G.wind.w, 0.0, 1.0) * clear;
+  let shoal = mix(o.c.xyz * vec3f(1.0, 2.3, 1.9) + vec3f(0.0, 0.03, 0.03), vec3f(0.050, 0.056, 0.022), bog);
+  var s: Surf; s.alb = mix(o.c.xyz * 0.6, mix(shoal, mix(o.c.xyz * vec3f(0.35, 0.50, 0.75), vec3f(0.016, 0.021, 0.010), bog), deep), clear * step(o.c.x, 0.05)); s.rough = mix(0.05, 0.2, ice);
+  var a = clamp(1.0 - exp(-thick * mix(8.0, 1.5 + 5.0 * bog, clear)), 0.0, 0.96);
   a = max(a, 0.30 * film);
   var c = light(o.p, n, s);
   // 岸边的泡沫：一圈圈往岸上推的细线，加上水边的碎沫
