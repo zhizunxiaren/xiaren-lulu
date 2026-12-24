@@ -49,6 +49,8 @@ fn noise(p: vec3f) -> f32 {
   let h = mix(h0, h1, u.z); let g = mix(h.xy, h.zw, u.y); return mix(g.x, g.y, u.x);
 }
 fn fbm(p: vec3f) -> f32 { return noise(p) * 0.5 + noise(p * 2.03 + 11.0) * 0.27 + noise(p * 4.1 + 5.0) * 0.15 + noise(p * 8.3) * 0.08; }
+// 少算最细的一层，差别看不出来
+fn fbm3(p: vec3f) -> f32 { return noise(p) * 0.5 + noise(p * 2.03 + 11.0) * 0.27 + noise(p * 4.1 + 5.0) * 0.15 + 0.04; }
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 fn sky(d: vec3f) -> vec3f { return skyd(d, 1.0); }
@@ -756,7 +758,7 @@ fn p2(p: vec2f, t: f32) -> vec2f {
 }
 
 // ───────── 粒子 ─────────
-struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f, @location(4) side: vec3f };
+struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f, @location(4) side: vec3f, @location(5) lit: vec3f, @location(6) toward: vec3f };
 @vertex fn vs_fx(@builtin(vertex_index) i: u32, @location(0) ps: vec4f, @location(1) c: vec4f, @location(2) k: vec4f, @location(3) vel: vec4f) -> PO {
   var o: PO; let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
   var r = G.right.xyz; var u = G.up.xyz;
@@ -775,7 +777,20 @@ struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1)
   else if (k.x > 2.5 && sp > 0.01) { b = vel.xyz / sp; a = normalize(cross(b, ps.xyz - G.cam.xyz)); sz = vec2f(ps.w, max(ps.w, sp * vel.w)); }
   o.side = a * q.x + b * q.y;
   o.p = ps.xyz + a * q.x * sz.x + b * q.y * sz.y;
-  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c; return o;
+  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c;
+  if ((k.x > 0.5 && k.x < 1.5) || (k.x > 3.5 && k.x < 4.5)) {
+    // 照在烟团上的灯在四个角上算好，铺满画面的烟就不用每个像素把灯都走一遍
+    let at = mix(ps.xyz, o.p, 0.5); var sum = 0.0;
+    for (var i = 0; i < i32(G.amb.w); i++) {
+      let q = G.lp[i].xyz - at; let d = length(q); let rr = G.lp[i].w * 1.4;
+      if (d < rr) {
+        let w = pow(1.0 - d / rr, 2.0) / (1.0 + d * d * 0.35) * 0.8;
+        o.lit += G.lc[i].xyz * w; o.toward += q / max(d, 0.01) * w * dot(G.lc[i].xyz, vec3f(1.0)); sum += w * dot(G.lc[i].xyz, vec3f(1.0));
+      }
+    }
+    o.toward /= max(sum, 1e-4);
+  }
+  return o;
 }
 // 烟团受的光：当成一个鼓起来的球，朝太阳的一面亮，背光和厚的地方暗，近处的火从下面照红
 fn puff(o: PO, n: f32, thick: f32) -> vec3f {
@@ -785,24 +800,26 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
   let sun = max(dot(nn, G.sun.xyz) * 0.62 + 0.38, 0.0);
   let rim = pow(max(dot(-v, G.sun.xyz), 0.0), 4.0) * (1.0 - thick);
   var li = G.amb.xyz * (0.75 + 0.35 * nn.y) + G.sunc.xyz * G.sun.w * (sun * sun * 0.62 * (0.65 + 0.7 * n) + rim * 0.6);
-  for (var i = 0; i < i32(G.amb.w); i++) {
-    let q = G.lp[i].xyz - o.p; let d = length(q); let rr = G.lp[i].w * 1.4;
-    if (d < rr) { li += G.lc[i].xyz * pow(1.0 - d / rr, 2.0) / (1.0 + d * d * 0.35) * (0.45 + 0.55 * max(dot(nn, q / max(d, 0.01)), 0.0)) * 0.8; }
-  }
-  return li;
+  return li + o.lit * (0.45 + 0.55 * max(dot(nn, o.toward), 0.0));
 }
 // k.x：-1 喷出的火团 0 火焰 1 烟 2 光晕 3 拉长的火星/水滴 4 爆炸火球（从炽热冷成黑烟） 5 水面波纹
-@fragment fn fs_fx(o: PO) -> @location(0) vec4f {
+@fragment fn fs_fx(o: PO) -> @location(0) vec4f { return mist(o, vec2i(o.clip.xy)); }
+// 画在一半大的画布上时，深度去大画布的同一处取
+@fragment fn fs_haze(o: PO) -> @location(0) vec4f {
+  let big = vec2f(textureDimensions(depth_tex)); return mist(o, vec2i(o.clip.xy * big / ceil(big * 0.5)));
+}
+fn mist(o: PO, px: vec2i) -> vec4f {
   let r = length(o.uv); if (r > 1.0) { discard; }
-  let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
+  let zs = eye(textureLoad(depth_tex, px, 0)); let zw = eye(o.clip.z);
   let gap = select(0.25, 0.7, o.k.x > 0.5);
   let soft = clamp((zs - zw) / gap, 0.0, 1.0) * clamp((zw - 0.15) / 0.4, 0.0, 1.0);
+  if (o.c.a * soft < 0.002) { discard; }
   if (o.k.x < 0.5 && o.k.x > -0.5) {
     let y = o.uv.y * 0.5 + 0.5; let sd = o.k.z * 37.0;
     // 火舌最胖也到不了这里，不用算噪声
     if (abs(o.uv.x) - 0.65 * y > 1.42 * mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y)) { discard; }
     let wob = (noise(vec3f(sd, y * 2.6 - o.k.w * 3.4, o.k.w)) - 0.5) * 1.3 * y;
-    let n = fbm(vec3f(o.uv.x * 2.0 + sd, y * 2.6 - o.k.w * 3.4, sd));
+    let n = fbm3(vec3f(o.uv.x * 2.0 + sd, y * 2.6 - o.k.w * 3.4, sd));
     let wid = mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y) * (0.62 + n * 0.8);
     let x = abs(o.uv.x + wob) / max(wid, 0.01);
     let body = smoothstep(1.0, 0.15, x) * smoothstep(1.0, 0.5, y + (n - 0.45) * 0.9) * o.c.a * soft;
@@ -817,7 +834,7 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
     return vec4f(o.c.rgb * m * (0.5 + 1.6 * m), m * 0.25);
   }
   if (o.k.x < 1.5) {
-    let n = fbm(vec3f(o.uv * 1.5 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
+    let n = fbm3(vec3f(o.uv * 1.5 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
     // 越老越散：边缘先化开
     let body = smoothstep(0.12 + 0.22 * o.k.y, 0.62 + 0.25 * o.k.y, (1.0 - r) + (n - 0.5) * 1.15);
     let m = body * o.c.a * soft;
@@ -832,7 +849,7 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
     return vec4f(o.c.rgb * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.3) * m, m);
   }
   if (o.k.x > 3.5) {
-    let n = fbm(vec3f(o.uv * 1.6 + o.k.z * 31.0, o.k.w * 0.9 + o.k.z * 7.0));
+    let n = fbm3(vec3f(o.uv * 1.6 + o.k.z * 31.0, o.k.w * 0.9 + o.k.z * 7.0));
     let body = smoothstep(0.10 + 0.2 * o.k.y, 0.50 + 0.3 * o.k.y, (1.0 - r) + (n - 0.5) * 1.2);
     let m = body * o.c.a * soft;
     if (m < 0.002) { discard; }

@@ -166,6 +166,8 @@ pub struct Renderer {
     ticks: u64,
     inst: wgpu::Buffer,
     fx: wgpu::Buffer,
+    /// 烟和火正厚得要画在小画布上
+    thick: bool,
     uib: wgpu::Buffer,
     hulls: wgpu::Buffer,
     hull_at: u32,
@@ -229,8 +231,19 @@ impl Renderer {
         let land = self.pick_land(sim, &f);
         let parts = time("·挑部件", || self.pick_parts(sim, &f));
         let nfx = fx.len().min(MAX_FX);
+        let mut haze = 0;
         if nfx > 0 {
-            self.queue.write_buffer(&self.fx, 0, bytemuck::cast_slice(&fx[..nfx]));
+            let fx = &fx[..nfx];
+            // 所有烟和火加起来盖住几个画面。来回变的时候留一点余地，免得一会儿这样一会儿那样
+            let much = cover(fx, view, w as f32 / h as f32);
+            self.thick = much > if self.thick { 1.5 } else { 2.5 };
+            if self.thick {
+                let (a, b): (Vec<FxInst>, Vec<FxInst>) = fx.iter().partition(|i| misty(i));
+                haze = a.len();
+                self.queue.write_buffer(&self.fx, 0, bytemuck::cast_slice(&[a, b].concat()));
+            } else {
+                self.queue.write_buffer(&self.fx, 0, bytemuck::cast_slice(fx));
+            }
         }
         let nui = self.ui.q.len().min(MAX_UI);
         if nui > 0 {
@@ -265,8 +278,26 @@ impl Renderer {
         }
         self.turn += 1;
         let timed = self.every > 0 && self.turn % self.every == 0;
-        time("·录制", || self.record(&Scene { f: &f, land, parts, woods, groves, nfx, nui }, out, timed));
+        time("·录制", || self.record(&Scene { f: &f, land, parts, woods, groves, nfx, haze, nui }, out, timed));
     }
+}
+/// 烟、火、光晕这些软的、大的。火星、水滴和波纹不算
+fn misty(i: &FxInst) -> bool {
+    i.k[0] < 2.5 || i.k[0] == 4.0
+}
+/// 软的粒子一共要画多少像素，按画面的几倍算
+fn cover(fx: &[FxInst], v: &View, aspect: f32) -> f32 {
+    let t = (v.fov.to_radians() * 0.5).tan();
+    let one = |i: &FxInst| {
+        let d = Vec3::from_slice(&i.ps[..3]) - v.eye;
+        let z = d.dot(v.dir).max(0.2);
+        // 圆盖住画面的多少，伸出去的不算
+        let r = i.ps[3] / (z * t);
+        let side = |c: f32, half: f32| ((c + r).min(half) - (c - r).max(-half)).max(0.0) / (2.0 * half);
+        let right = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        side(d.dot(right) / (z * t), aspect) * side(d.dot(right.cross(v.dir)) / (z * t), 1.0) * 0.785
+    };
+    fx.iter().filter(|i| misty(i)).map(one).sum()
 }
 fn vec3_of(c: [f32; 3]) -> Vec3 {
     Vec3::from_array(c)

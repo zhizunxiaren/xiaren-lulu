@@ -904,9 +904,13 @@ impl Effects {
     }
     pub fn instances(&self, sim: &Sim, eye: Vec3, dir: Vec3) -> Vec<FxInst> {
         let mut v: Vec<(f32, FxInst)> = vec![];
-        let mut put = |i: FxInst| {
+        let mut put = |mut i: FxInst| {
             let z = (Vec3::from_slice(&i.ps[..3]) - eye).dot(dir);
-            if z > -0.5 {
+            if i.k[0] == 1.0 || i.k[0] == 4.0 {
+                // 贴着脸的烟团只会糊住整个画面，淡掉
+                i.c[3] *= smooth(0.0, 0.45, z / i.ps[3].max(0.05));
+            }
+            if z > -0.5 && i.c[3] > 0.003 {
                 v.push((z, i));
             }
         };

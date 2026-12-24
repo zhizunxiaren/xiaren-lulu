@@ -149,3 +149,18 @@ struct UO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1)
   }
   return vec4f(o.c.rgb * a, a);
 }
+
+// 把一半大的烟和火贴回来：周围四个点里，深度和这里差不多的说了算，物体的边才不会糊
+@fragment fn haze_up(o: FO) -> @location(0) vec4f {
+  let big = vec2f(textureDimensions(depth_tex)); let low = vec2f(textureDimensions(tex));
+  let deep = 1.0 / (1.0 - textureLoad(depth_tex, vec2i(o.clip.xy), 0) + 1e-5);
+  let p = o.clip.xy / big * low - 0.5; let b = floor(p); let f = p - b;
+  var c = vec4f(0.0); var sum = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let d = vec2f(f32(k & 1), f32(k >> 1u)); let q = clamp(b + d, vec2f(0.0), low - 1.0);
+    let z = 1.0 / (1.0 - textureLoad(depth_tex, vec2i((q + 0.5) * big / low), 0) + 1e-5);
+    let m = mix(1.0 - f, f, d); let w = m.x * m.y / (0.02 + abs(z - deep) / deep) + 1e-5;
+    c += textureLoad(tex, vec2i(q), 0) * w; sum += w;
+  }
+  return c / sum;
+}
