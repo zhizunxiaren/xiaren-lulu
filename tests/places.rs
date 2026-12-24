@@ -261,7 +261,7 @@ fn power_can_be_cut() {
 #[test]
 fn pile_falls_when_the_prop_goes() {
     let mut hurt = vec![];
-    for y in [0.2, -4.0] {
+    for y in [0.2, -7.0] {
         let mut g = at("pile", 0.0, y);
         // 石板底下是垒平的石台
         if y > 0.0 { g.me.pos.y += 0.9; }

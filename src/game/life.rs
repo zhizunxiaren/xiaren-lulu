@@ -24,6 +24,8 @@ const LEAP: f32 = 13.5;
 /// 砸到身上的东西慢过这么多不疼（米每秒），能量小过这么多也不疼（焦）
 const SLOW: f32 = 3.5;
 const TAP: f32 = 80.0;
+/// 前后隔不到这么多步的几下，算同一次塌落
+const HEAP: u64 = 120;
 
 /// 伤势以外，和歇息、昏倒有关的几个数
 #[derive(Default)]
@@ -40,6 +42,8 @@ pub struct Life {
     woke: f32,
     /// 刚砸过人的东西，一次撞击只算一回
     knocks: Vec<(usize, u64)>,
+    /// 这一阵塌落里最重的一下伤了多少，最近一下是哪一步
+    struck: (f32, u64),
 }
 impl Game {
     /// 倒在地上，什么都做不了
@@ -67,7 +71,13 @@ impl Game {
             self.say("摔伤了。太高的地方慢慢爬下来");
         }
         if let Some((e, push)) = self.struck() {
-            self.me.state.blow((e / 2500.0).min(0.7) * harm);
+            // 一堆东西一起塌下来，按其中最重的一下算，不一块块累加
+            let now = self.sim.ticks;
+            let (had, at) = self.me.life.struck;
+            let had = if now < at + HEAP { had } else { 0.0 };
+            let hit = (e / 2500.0).min(0.7);
+            self.me.state.blow((hit - had).max(0.0) * harm);
+            self.me.life.struck = (hit.max(had), now);
             self.fx.push += push;
             self.fx.shake = self.fx.shake.max(0.4);
             self.say("被砸中了！");
