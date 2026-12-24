@@ -179,6 +179,8 @@ impl App {
             let all: f32 = b.iter().map(|x| x.1).sum();
             let list = b.iter().map(|x| format!("{} {:.0}", x.0, x.1)).collect::<Vec<_>>().join("  ");
             self.panel.started(&format!("启动到出画面 {all:.0} 毫秒：{list}　显卡程序{}", if r.kept { "用上次存的" } else { "重新生成" }));
+            // 第一帧传的地形和树林特别多，趁还没开始动，等它传完、收拾干净
+            r.settle();
             self.next = canvas(s, r, cfg);
             self.last = Instant::now();
             self.left = self.last;

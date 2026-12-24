@@ -208,9 +208,11 @@ impl Game {
     fn open(sound: bool, land: &str) -> Game {
         let (pg, errors) = load();
         let mut sim = Sim::world(pg, land);
+        let people = load::people_of(&mut sim);
+        load::warm(&mut sim);
         let mut g = Game {
             mode: Mode::Title,
-            people: load::people_of(&mut sim),
+            people,
             wild: Wild::new(&sim),
             sim,
             story: Story::new(false),

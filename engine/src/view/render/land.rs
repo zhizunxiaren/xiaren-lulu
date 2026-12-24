@@ -5,6 +5,12 @@ use rayon::prelude::*;
 use super::*;
 use crate::world::field::Field;
 
+/// 要传给显卡的一块内存，切成每段 size 字节，好让几个核各写各的
+pub(in crate::view) fn cut(v: &mut wgpu::QueueWriteBufferView, size: usize) -> Vec<wgpu::WriteOnly<'_, [u8]>> {
+    let mut rest = v.slice(..);
+    std::iter::from_fn(|| rest.split_off(..size)).collect()
+}
+
 /// 一个区块多少格
 const CELLS: usize = B * B;
 
@@ -141,25 +147,30 @@ impl Renderer {
             }
         }
     }
-    /// 整片地表一次传完：各区块互不相干，几个核一起算
+    /// 整片地表一次传完：各区块互不相干，几个核一起算，直接写进要传的那块内存，不另抄一遍
     fn upload_all(&mut self, f: &Field, cell: &(dyn Fn(usize) -> ([Vec4; 2], Vec4) + Sync), slot: &dyn Fn(usize) -> usize) {
         self.late.fill(false);
         let mut from = vec![0; NB * NB];
         (0..NB * NB).for_each(|b| from[slot(b)] = b);
-        let (mut land, mut pool, mut zone) = (vec![Vec4::ZERO; N * N * 2], vec![Vec4::ZERO; N * N], vec![0u32; N * N]);
-        let out = land.par_chunks_mut(CELLS * 2).zip(pool.par_chunks_mut(CELLS)).zip(zone.par_chunks_mut(CELLS));
-        out.zip(self.sent.par_chunks_mut(CELLS * 3)).zip(&from).for_each(|((((land, pool), zone), sent), b)| {
-            for k in 0..CELLS {
-                let i = (b / NB * B + k / B) * N + b % NB * B + k % B;
-                let (q, l) = cell(i);
-                (land[k * 2], land[k * 2 + 1], pool[k], zone[k]) = (q[0], q[1], l, f.zone[i]);
-            }
-            sent[..CELLS * 2].copy_from_slice(land);
-            sent[CELLS * 2..].copy_from_slice(pool);
+        let q = &self.queue;
+        let room = |b: &wgpu::Buffer, size: usize| q.write_buffer_with(b, 0, ((N * N * size) as u64).try_into().unwrap()).expect("显存写不进去");
+        let (mut land, mut pool, mut zone) = (room(&self.field, 32), room(&self.liquid, 16), room(&self.zone, 4));
+        let sent = &mut self.sent;
+        let (land, pool, zone) = (cut(&mut land, CELLS * 32), cut(&mut pool, CELLS * 16), cut(&mut zone, CELLS * 4));
+        together(|| {
+            let out = land.into_par_iter().zip(pool).zip(zone);
+            out.zip(sent.par_chunks_mut(CELLS * 3)).zip(&from).for_each(|((((mut land, mut pool), mut zone), sent), b)| {
+                let mut kind = [0u32; CELLS];
+                for k in 0..CELLS {
+                    let i = (b / NB * B + k / B) * N + b % NB * B + k % B;
+                    let (q, l) = cell(i);
+                    (sent[k * 2], sent[k * 2 + 1], sent[CELLS * 2 + k], kind[k]) = (q[0], q[1], l, f.zone[i]);
+                }
+                land.copy_from_slice(bytemuck::cast_slice(&sent[..CELLS * 2]));
+                pool.copy_from_slice(bytemuck::cast_slice(&sent[CELLS * 2..]));
+                zone.copy_from_slice(bytemuck::cast_slice(&kind));
+            });
         });
-        self.queue.write_buffer(&self.field, 0, bytemuck::cast_slice(&land));
-        self.queue.write_buffer(&self.liquid, 0, bytemuck::cast_slice(&pool));
-        self.queue.write_buffer(&self.zone, 0, bytemuck::cast_slice(&zone));
     }
     pub(super) fn pick_land(&self, sim: &Sim, f: &Frame) -> Land {
         let mut o = Land::default();

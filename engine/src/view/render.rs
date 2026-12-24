@@ -24,6 +24,7 @@ use crate::world::soft::{Sheet, Strand};
 mod cache;
 mod clock;
 mod land;
+pub(in crate::view) use land::cut;
 mod mesh;
 mod panel;
 mod parts;
