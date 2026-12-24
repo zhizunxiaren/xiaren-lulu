@@ -2,7 +2,7 @@
 //! 原则：质量和热量守恒；化学过程的时间整体加快 `SPEED` 倍，这是唯一的“游戏化”倍率。
 mod air;
 mod cast;
-mod flow;
+pub(crate) mod flow;
 mod kiln;
 mod lapse;
 mod melt;
@@ -159,6 +159,7 @@ impl Sim {
         match turn {
             0 => {
                 self.touch_liquids(ct);
+                self.cling(dt);
                 self.contacts(ct);
             }
             1 => {

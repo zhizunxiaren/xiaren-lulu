@@ -147,7 +147,7 @@ impl Sim {
                 continue;
             }
             let p = &mut self.parts[i];
-            let cap = (absorb * p.mass).min(p.area * 0.5) * 0.7;
+            let cap = (absorb * p.mass).min(p.area) * 0.7;
             p.wet = (p.wet + r * p.area * 0.02 * secs).min(cap.max(p.wet));
             if burning && self.rng.f() < r * secs * 0.03 {
                 self.parts[i].burning = false;
