@@ -241,7 +241,7 @@ impl ApplicationHandler for App {
         } else {
             wgpu::PresentMode::AutoVsync
         };
-        self.panel.say(&format!("{}，{}", r.adapter, if r.timed() { "支持计时" } else { "不支持计时" }));
+        self.panel.say(&format!("{}，送显走{}，{}", r.adapter, engine::view::render::route(), if r.timed() { "支持计时" } else { "不支持计时" }));
         s.configure(&r.dev, &cfg);
         self.step("显卡");
         self.surface = Some(s);

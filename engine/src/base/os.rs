@@ -26,6 +26,7 @@ extern "system" {
     fn QueryThreadCycleTime(t: isize, n: *mut u64) -> i32;
     fn GetCurrentProcessorNumber() -> u32;
     fn GetCurrentProcess() -> isize;
+    fn QueryPerformanceFrequency(n: *mut i64) -> i32;
     fn SetProcessInformation(p: isize, class: i32, info: *const u32, size: u32) -> i32;
 }
 #[cfg(windows)]
@@ -62,4 +63,37 @@ pub fn sprint() -> f32 {
     let x = (0..3000u64).fold(std::hint::black_box(7u64), |x, k| x.wrapping_mul(6364136223846793005).wrapping_add(k));
     std::hint::black_box(x);
     t.elapsed().as_secs_f32() * 1e6
+}
+
+/// 屏幕到现在换过几次画面、系统把各个窗口拼成一张拼过几次，屏幕每秒换几次
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Screen {
+    pub shown: u64,
+    pub made: u64,
+    pub hz: f32,
+}
+/// 问系统的合成器。只在 Windows 上有，问不到时是 None
+#[cfg(windows)]
+pub fn screen() -> Option<Screen> {
+    // DWM_TIMING_INFO：各项紧挨着，共 292 字节，这里只用开头几项
+    const SIZE: usize = 292;
+    let mut b = [0u8; SIZE];
+    b[..4].copy_from_slice(&(SIZE as u32).to_le_bytes());
+    if unsafe { DwmGetCompositionTimingInfo(0, b.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let long = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    let mut ticks = 0i64;
+    unsafe { QueryPerformanceFrequency(&mut ticks) };
+    let period = long(12);
+    (period > 0).then(|| Screen { shown: long(36), made: long(56), hz: ticks as f32 / period as f32 })
+}
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmGetCompositionTimingInfo(w: isize, info: *mut u8) -> i32;
+}
+#[cfg(not(windows))]
+pub fn screen() -> Option<Screen> {
+    None
 }
