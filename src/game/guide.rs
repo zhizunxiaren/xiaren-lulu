@@ -14,7 +14,9 @@
 //!   high(地点, 米)  人在这个地点上方这么高
 //! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
 //! 说法里的 {名字} 换成方向和距离，{@名字} 只标在画面上，不写进句子。名字可以是物体（最近的一件）、地点，或者
+//!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
+//! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
 //! {dry} {water} {heat} {wet} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成。
 use std::collections::HashMap;
 
@@ -26,6 +28,9 @@ use crate::story::{call, holds, Stage, NAMES};
 
 /// 同一步停留多少秒以后换下一句
 const TIERS: [f32; 2] = [25.0, 60.0];
+
+/// 比这烫的铁先别抱（℃）
+const SCALD: f32 = 90.0;
 
 /// 隔多久重新想一次
 const STEP: f32 = 0.2;
@@ -142,7 +147,7 @@ impl Game {
             "late" => self.story.active.get(&q.name).is_some_and(|t| *t >= num(0)),
             "water" => self.pot(q).0 >= num(0),
             "hold" => self.me.held.as_ref().is_some_and(|h| {
-                first.is_empty() || self.sim.ents[self.sim.parts[h.part].ent].name == first
+                first.is_empty() || first == "lump" && self.scrap(h.part) || self.sim.ents[self.sim.parts[h.part].ent].name == first
             }),
             _ => holds(&mut self.sim, &mut self.people, c),
         }
@@ -154,6 +159,7 @@ impl Game {
             let (key, tail) = b.split_once('}').unwrap_or((b, ""));
             out += a;
             match key {
+                "drop" => out += if self.wielding() { "按 E " } else { "按左键" },
                 "dry" => out += &format!("{:.0}%", self.dry(q.str("at")) * 100.0),
                 "water" => out += &format!("{:.0} 公斤", self.pot(q).0),
                 "heat" => out += &format!("{:.0} ℃", self.pot(q).1),
@@ -190,6 +196,12 @@ impl Game {
                 let part = part.filter(|p| vec2(p.x, p.z).distance(l.at) < l.r + 1.5);
                 part.chain(cells(&|c| s.field.fire[c] > 0.0, 1.5).map(floor)).min_by(near)
             }
+            "lump" | "glow" => {
+                let l = spot?;
+                let ok = |i: &usize| self.scrap(*i) && self.me.held.as_ref().is_none_or(|h| s.parts[h.part].body != s.parts[*i].body);
+                let v = (0..s.parts.len()).filter(ok).filter(|i| name == "lump" || s.parts[*i].t > SCALD && !s.parts[*i].burning);
+                v.map(|i| s.pos(i)).filter(|p| vec2(p.x, p.z).distance(l.at) > l.r).min_by(near)
+            }
             "sheep" => {
                 let l = spot?;
                 let out = self.people.npcs.iter().filter(|n| n.beast && vec2(n.pos.x, n.pos.z).distance(l.at) > l.r + 0.4);
@@ -206,6 +218,11 @@ impl Game {
             // 能搬走的东西看它现在在哪，其余的看地点
             _ => self.thing(name, false).or_else(|| self.people.spot(name).filter(|l| !l.item || !s.awake_at(l.at)).map(|l| floor(l.at) + Vec3::Y * 1.3)).or_else(|| self.thing(name, true)),
         }
+    }
+    /// 一块搬得动、分量也够看的散铁
+    fn scrap(&self, i: usize) -> bool {
+        let (s, p) = (&self.sim, &self.sim.parts[i]);
+        p.alive && p.mix.is_none() && p.mass > 3.0 && Some(p.mat) == s.lib().find("iron") && !s.is_fixed(i) && s.body_mass(i) < super::hands::LIGHT && !["anvil", "cauldron"].contains(&s.ents[p.ent].name.as_str())
     }
     /// 最近的一件还完好的物体
     fn thing(&self, name: &str, fixed: bool) -> Option<Vec3> {
