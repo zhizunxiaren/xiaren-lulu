@@ -4,6 +4,7 @@ use crate::base::math::*;
 use crate::content::matter::*;
 pub use crate::world::terrain::{AMBIENT, CELL, T, TILE};
 use crate::world::terrain::{Terrain, Tid};
+use rayon::prelude::*;
 
 /// 活动窗口：玩家周围这么多格是实时计算的，窗口跟着玩家走
 pub const TILES: usize = 13;
@@ -452,9 +453,48 @@ impl Field {
             self.fire[i] = 0.0;
         }
     }
+    /// 这一步算下来会不会有变化：水要流、薄水膜在干、地还湿着、冷热没追平、有火。
+    /// 条件要和 step 里的一样，少一条就会有格子停住不动
+    fn stirs(&self, i: usize) -> bool {
+        let d = self.depth(i);
+        if self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - settled(self.air[i], d)).abs() > 0.5 {
+            return true;
+        }
+        if d < 0.006 {
+            return d > 0.0 || self.damp[i] > 0.0 || self.ice[i] != 0.0;
+        }
+        let (x, z) = (i % N, i / N);
+        let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
+        !edge && self.ice[i] < ICE_HOLD && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| {
+            self.ice[j] < ICE_HOLD && self.h[i] + d - self.h[j] - self.depth(j) > 0.002
+        })
+    }
+    /// 先挑出会变的格子。刚读档、刚走进一片新地方时十几万格都醒着，真有变化的没几格，几个核一起挑很快
+    fn stirring(&self, cells: &[usize]) -> Vec<bool> {
+        let mut out = vec![false; N * N];
+        if cells.len() < 8 * B * B {
+            cells.iter().for_each(|i| out[*i] = self.stirs(*i));
+            return out;
+        }
+        let hit: Vec<Vec<usize>> = crate::base::crew::together(|| {
+            cells.par_chunks(4096).map(|c| c.iter().copied().filter(|i| self.stirs(*i)).collect()).collect()
+        });
+        hit.into_iter().flatten().for_each(|i| out[i] = true);
+        out
+    }
     pub fn step(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
+        let cells = self.due(dt);
+        let stir = self.stirring(&cells);
+        self.sweep(cells, stir, lib, dt, rng);
+    }
+    /// 和 step 一样，只是不挑，每格都算。慢，只用来核对 step 有没有漏掉哪一格
+    pub fn step_every(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
+        let cells = self.due(dt);
+        self.sweep(cells, vec![true; N * N], lib, dt, rng);
+    }
+    /// 这一步轮到哪些格子，按什么顺序
+    fn due(&mut self, dt: f32) -> Vec<usize> {
         self.tick += 1;
-        let nk = self.kinds.len();
         self.soak = (self.soak + dt * if self.rain > 0.05 { 0.03 * self.rain } else { -0.004 }).clamp(0.0, 1.0);
         // 轮流叫醒一个区块兜底
         let b = self.tick as usize % (NB * NB);
@@ -466,7 +506,15 @@ impl Field {
         if self.tick % 2 == 1 {
             cells.reverse();
         }
+        cells
+    }
+    /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
+    fn sweep(&mut self, cells: Vec<usize>, mut stir: Vec<bool>, lib: &Matter, dt: f32, rng: &mut Rng) {
+        let nk = self.kinds.len();
         for i in cells {
+            if !stir[i] {
+                continue;
+            }
             let (x, z) = (i % N, i / N);
             let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
             let d = self.depth(i);
@@ -490,6 +538,8 @@ impl Field {
                         let w = mv / a * (ca - BED);
                         self.t[j] = (self.t[j] * cb + self.t[i] * w) / (cb + w);
                         self.damp[j] = 1.0;
+                        // 自己低了，四邻可能流过来；流进去的那格也在四邻里
+                        around(i, &mut stir);
                         if mv > 4e-5 {
                             self.wake(i);
                             self.wake(j);
@@ -500,6 +550,7 @@ impl Field {
             // 薄水膜蒸发、散热
             if d > 0.0 && d < 0.006 {
                 self.wake(i);
+                around(i, &mut stir);
                 for k in 0..nk {
                     if self.liq[k][i] > 0.0 && lib.get(self.kinds[k]).boil < 105.0 {
                         self.liq[k][i] = (self.liq[k][i] - 0.0001 * dt).max(0.0);
@@ -517,6 +568,9 @@ impl Field {
                 let (c, loss) = (self.capacity(i, lib), self.loss(i));
                 let q = (loss * dt).abs().min((self.t[i] - air).abs() * c * 0.5);
                 self.heat(lib, i, -q * loss.signum());
+                if d > 0.0 {
+                    around(i, &mut stir);
+                }
             }
             // 草火（没有加载的地方见 stream/blaze.rs，改规律时两边一起改）
             if self.fire[i] > 0.0 {
@@ -535,11 +589,20 @@ impl Field {
                     let k = (1.0 + to.dot(self.wind) * 0.28).clamp(0.15, 3.5);
                     if rng.f() < dt * 0.42 * k * self.grass[j] * (1.0 - self.moist(j)) {
                         self.ignite(j);
+                        stir[j] = true;
                     }
                 }
             } else if self.t[i] > 260.0 {
                 self.ignite(i);
             }
+        }
+    }
+}
+/// 这一格的水面变了，四邻也要跟着算
+fn around(i: usize, stir: &mut [bool]) {
+    for j in [i.wrapping_sub(1), i + 1, i.wrapping_sub(N), i + N] {
+        if let Some(s) = stir.get_mut(j) {
+            *s = true;
         }
     }
 }

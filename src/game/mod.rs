@@ -16,11 +16,15 @@
 //! - renew.rs  内容文件改了，世界原地更新
 //! - mood.rs   什么时候放什么音乐
 //! - film.rs   几个大场面的镜头，随时能跳过
+//! - folk.rs   村民闲着时手上在做什么
+//! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
 mod brief;
 pub mod camera;
 mod craft;
 mod cues;
+mod fete;
 pub mod film;
+mod folk;
 mod guide;
 mod hands;
 mod hud;
@@ -158,6 +162,7 @@ pub struct Game {
     guide: guide::Guide,
     nerves: mood::Nerves,
     film: film::Film,
+    fete: fete::Fete,
     scene: Scene,
     // ── 界面 ──
     pub settings: settings::Settings,
@@ -248,6 +253,7 @@ impl Game {
             guide: Default::default(),
             nerves: Default::default(),
             film: Default::default(),
+            fete: Default::default(),
             scene: Scene::default(),
             settings: Default::default(),
             page: Default::default(),
@@ -286,6 +292,7 @@ impl Game {
         self.rope = Default::default();
         self.nerves = Default::default();
         self.film = Default::default();
+        self.fete = Default::default();
         self.apply_settings();
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
