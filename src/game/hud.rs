@@ -87,7 +87,13 @@ impl Game {
         }
         // 现在该做什么：放在画面上方，不挡人物
         if story && !self.help && !self.menu && !self.guide().is_empty() {
-            self.shadow_text(u, 26.0, 21.0, gold, self.guide());
+            // 太长就折行，两行差不多长；左上角留给任务栏
+            let (px, room) = (21.0, (w - 680.0).max(420.0));
+            let rows = (u.width(self.guide(), px) / room).ceil().max(1.0);
+            let max = (u.width(self.guide(), px) / rows + px).min(room);
+            for (k, l) in wrap(u, self.guide(), px, max).iter().enumerate() {
+                self.shadow_text(u, 26.0 + k as f32 * (px + 11.0), px, gold, l);
+            }
         }
         if story {
             self.journal(u);
