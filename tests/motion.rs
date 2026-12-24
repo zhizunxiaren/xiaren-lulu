@@ -767,6 +767,12 @@ fn pushing_leans_and_slips() {
             let gap = (p.z - (feet.z + face)).abs();
             assert!(gap < 0.09, "使 {hard} 成劲、高 {tall}：手离那一面 {gap:.2} 米");
         }
+        // 第一人称身子不弯，手也得按在上面
+        let a = Act { tool, push: Some(Push { hard, at: vec3(feet.x, tall, feet.z + face), out: Vec3::Z }), ..act(feet, vec3(0.0, 0.0, -v)) };
+        for p in palms(&h.build(&a, |_, _| 0.0, true)) {
+            let gap = (p - vec3(p.x, tall.min(p.y), feet.z + face)).length();
+            assert!(gap < 0.12 && p.y < tall + 0.10, "第一人称使 {hard} 成劲、高 {tall}：手在 {p}");
+        }
         (h, feet, ahead(&body), slid, slips)
     };
     let (_, _, light, s0, n0) = run(0.3, 1.4, 1.2, 0);
@@ -778,7 +784,10 @@ fn pushing_leans_and_slips() {
     assert!(n0 == 0 && s0 < 0.02, "推得动时脚不该打滑");
     assert!(slips >= 3 && slid > 0.3, "推不动时看不出打滑");
     let a = act(feet, Vec3::ZERO);
-    (0..120).for_each(|_| h.update(&a, DT));
+    for _ in 0..120 {
+        h.update(&a, DT);
+        h.build(&a, |_, _| 0.0, false);
+    }
     let mut calm = Hero::new();
     (0..300).for_each(|_| calm.update(&a, DT));
     let (b, c) = (palms(&h.build(&a, |_, _| 0.0, false)), palms(&calm.build(&a, |_, _| 0.0, false)));

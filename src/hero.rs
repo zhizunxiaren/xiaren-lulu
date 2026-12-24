@@ -956,7 +956,12 @@ impl Hero {
         // ── 手臂 ──
         let look = base * Quat::from_rotation_y(wrap(a.look_yaw - self.yaw)) * Quat::from_rotation_x(a.pitch);
         // 第一人称做事时两只胳膊往前上方挪，手才进得了画面。肩膀反正看不见
-        let near = if first { (look * vec3(0.0, 0.0, -0.20) + Vec3::Y * 0.19) * job.on * (1.0 - job.sit) } else { Vec3::ZERO };
+        let mut near = if first { (look * vec3(0.0, 0.0, -0.20) + Vec3::Y * 0.19) * job.on * (1.0 - job.sit) } else { Vec3::ZERO };
+        if first && shove > 0.0 {
+            // 身子不弯，矮东西够不着，肩膀就往那边挪到够得着
+            let d = a.feet + self.face.0 - chest(SHOULDER.with_x(0.0));
+            near += d * (1.0 - 0.44 / d.length().max(0.44)) * shove;
+        }
         let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y + breath * 0.005 * still, SHOULDER.z)) + if up.tooled && s > 0.0 { Vec3::ZERO } else { near };
         let Upper { work, two, tooled, blow, .. } = up;
         let fast = (sp / 6.0).min(1.0);

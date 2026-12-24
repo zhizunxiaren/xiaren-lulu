@@ -353,31 +353,24 @@ fn main() {
                 let dist = if v.len() > 4 { n(4) } else { 3.4 };
                 film = Some(Film { path: v[1].into(), every: n(2).max(1.0) as usize, angle: n(3), dist, tick: 0, tiles: vec![] });
             }
-            // 推东西的样子：shove 图片 角度 距离。每排一种：轻的走着推、重的慢慢推、推不动、推矮的
+            // 真的推几样东西，每排一样：shove 图片 角度 距离 名字…
             "shove" => {
                 let g = &mut g;
                 let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
-                let start = g.me.pos;
-                for (hard, speed, tall) in [(0.35, 1.5, 0.5), (0.8, 0.7, 0.75), (1.0, 0.0, 0.75), (0.6, 1.0, 0.25)] {
-                    let mut h = hero::Hero::new();
-                    let (mut feet, y) = (start - Vec3::Y * 0.87, start.y - 0.87);
-                    h.yaw = 0.0;
-                    for k in 0..150 {
-                        feet.z -= speed / 60.0;
-                        let face = feet + vec3(0.0, 0.0, -0.33);
-                        let at = vec3(face.x, y + (tall * 2.0f32).min(1.25), face.z);
-                        let push = (k > 20).then_some(hero::Push { hard, at, out: Vec3::Z });
-                        let act = hero::Act { feet, vel: vec3(0.0, 0.0, -speed), look_yaw: 0.0, push, ..g.me.act(&g.sim, feet) };
-                        h.update(&act, 1.0 / 60.0);
-                        if k == 25 || k >= 60 && k % 13 == 0 {
-                            g.me.body = h.build(&act, |_, _| y, false);
-                            let m = face + vec3(0.0, tall, -tall);
-                            g.me.body.push(engine::view::render::Extra { kind: 0, pos: vec3(m.x, y + tall, m.z), rot: Quat::IDENTITY, size: Vec3::splat(tall), color: [0.5, 0.36, 0.22], look: 0, glow: 0.0, t: 20.0, wet: 0.0, char: 0.0, taper: 1.0 });
-                            g.me.pos = feet + Vec3::Y * 0.87;
+                for name in &v[4..] {
+                    let at = vec3(0.0, g.sim.ground(0.0, 16.0) + 0.02, 16.0);
+                    let e = g.sim.spawn_asset(name, at, 0.0).unwrap();
+                    (g.me.pos, g.me.yaw) = (vec3(0.0, g.sim.ground(0.0, 18.2) + 0.9, 18.2), 0.0);
+                    for k in 0..300 {
+                        g.update(&Input { fwd: f32::from(k > 30), ..idle.clone() }, 1.0 / 60.0);
+                        if k >= 60 && k % 38 == 0 {
                             f.frame(g, &mut r);
+                            let (roll, drag) = (g.fx.roll.0, g.fx.drag.0);
+                            println!("{name} {k} 劲 {:.2} 速 {:.2} 蹭 {drag:.2} 滚 {roll:.2}", g.me.push.map_or(0.0, |p| p.1.hard), g.me.vel.length());
                         }
                     }
-                    g.me.pos = start;
+                    let gone: Vec<_> = (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && g.sim.parts[*i].ent == e).collect();
+                    gone.into_iter().for_each(|i| g.sim.remove(i));
                 }
                 f.save();
             }
