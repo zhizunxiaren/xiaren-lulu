@@ -11,7 +11,7 @@ const AWAY: Vec3 = vec3(300.0, 0.0, 400.0);
 /// 泡透了的木料含多少水（公斤）
 const SOAKED: f32 = 2.3;
 /// 一根六十公斤的木料，一堆交叉码着、钉住不会滚的柴
-const SRC: &str = "asset timber \"木料\" () { wood() translate([-1, -0.13, 0]) cube([2, 0.26, 0.2]); }
+const SRC: &str = "asset wet_beam \"木料\" () { wood() translate([-1, -0.13, 0]) cube([2, 0.26, 0.2]); }
 asset pyre \"火堆\" () { wood() anchor() for (i = [0:5]) rotate(i * 30) translate([-0.45, -0.06, 0.01 + i * 0.12]) cube([0.9, 0.12, 0.12]); }";
 fn pg() -> Arc<engine::content::lang::Program> {
     let mut f = lulu::content::builtin();
@@ -19,7 +19,7 @@ fn pg() -> Arc<engine::content::lang::Program> {
     Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])))
 }
 fn timber(s: &Sim) -> usize {
-    (0..s.parts.len()).find(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "timber").expect("木料没了")
+    (0..s.parts.len()).find(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "wet_beam").expect("木料没了")
 }
 /// at 处一堆点着的柴，离火堆边 d 米搁一根湿木料，整个摆法转过 deg 度。没有 d 就只有木料
 fn bake(mut s: Sim, at: Vec3, d: Option<f32>, deg: f32) -> Sim {
@@ -29,7 +29,7 @@ fn bake(mut s: Sim, at: Vec3, d: Option<f32>, deg: f32) -> Sim {
     }
     let turn = deg.to_radians();
     let p = at + Quat::from_rotation_y(turn) * vec3(0.0, 0.0, 0.58 + d.unwrap_or(0.0));
-    s.spawn_asset("timber", p.with_y(s.ground(p.x, p.z)), turn).unwrap();
+    s.spawn_asset("wet_beam", p.with_y(s.ground(p.x, p.z)), turn).unwrap();
     if d.is_some() {
         s.spawn_asset("pyre", at, 0.0).unwrap();
     }

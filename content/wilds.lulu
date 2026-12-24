@@ -141,6 +141,10 @@ place north_road "北岸的路" { at = [120, 180]; r = 5; }
 place reef_camp "礁屿上的火堆" { at = [-431, -421]; r = 2; }
 place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
 place rock_fall "塌方的石头" { at = [630.6, 288]; r = 3; }
+place vale_mouth "冰谷口" { at = [-14, 674]; r = 4; }
+place ridge "山脊脚下" { at = [17, 684]; r = 4; }
+place ridge_mid "半山的石脊" { at = [41, 746]; r = 4; }
+place ridge_top "峰顶下的垭口" { at = [47, 782]; r = 4; }
 place summit "白牙峰顶" { at = [40, 797]; r = 4; way = 1; }
 place marsh "雾沼" { at = [-500, 202]; r = 6; way = 1; }
 place marsh_home "雾婆家" { at = [-494, 210]; r = 0.9; }
@@ -262,9 +266,14 @@ quest m1 "冰里的灯轴" { who = "xueweng"; after = "w4"; also = ["o2"]; at = 
 quest w5 "峰顶的烽火" { who = "xueweng"; after = "m1"; at = "summit";
   say = ["轴有了，可船停在南边，不知道该绕到这儿来取。", "北边白牙峰顶上有座旧烽火台，三十年没亮过了。从前点着它，海上的船就往这边靠。", "爬上去，点着它。陡的地方抱紧石壁，按住空格往上爬。"];
   stock = ["fire_ring 40 797"];
-  guide = ["!near(summit, 7) => 去北边的白牙峰顶：{summit} | 往北上山。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{summit}",
-    "!tool(fire) => 到了。按 3 拿出火杖{@fire_ring}",
-    "=> 对准烽火台按住左键，点着它{@fire_ring}"];
+  // 正北面是冰谷和八十米的绝壁，好走的只有东边那道山脊，插着小旗
+  guide = ["near(summit, 7) & !tool(fire) => 到了。按 3 拿出火杖{@fire_ring}",
+    "near(summit, 7) => 对准烽火台按住左键，点着它{@fire_ring}",
+    "near(summit, 117) & !up(32) => 这儿是冰谷，两边都是绝壁。顺着谷底往南走出去，再从东边的山脊上：{vale_mouth}",
+    "near(summit, 18) & up(84) => 白牙峰顶就在上头：{summit} | 往上走。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{summit}",
+    "near(ridge_top, 44) & up(78) => 沿着山脊往北，去峰顶下的垭口：{ridge_top} | 靠着东边走，西边是断崖，别往那边跳：{ridge_top}",
+    "near(ridge_mid, 75) & up(32) => 上到半山的石脊：{ridge_mid} | 跟着小旗往上走。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{ridge_mid}",
+    "=> 去白牙峰要从东边的山脊上，先到山脊脚下：{ridge} | 往东北走，冰谷的东边有一道山脊，插着小旗，从那儿上山：{ridge}"];
   hint = "登上白牙峰，把峰顶的烽火点着。面朝陡坡按住空格可以攀爬，注意体力。";
   when = "burning(summit)";
   done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按住空格就会张开。"];
@@ -314,6 +323,8 @@ scene island {
   at([-545, 242]) stele();
   // ── 没有人住的地方 ──
   at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
+  // 上白牙峰的山脊，一路插着小旗
+  for (p = [[17, 684], [25, 705], [33, 724], [41, 746], [45, 764], [47, 782]]) at(p) flag();
 }
 // 大灯的灯轴：一根铁轴穿着两只铁轮，两百八十公斤，抱不动，推着能滚。轴头伸在轮子外面，歪了顶轴头就转得过来
 asset axle "灯轴" () {

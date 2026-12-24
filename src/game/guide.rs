@@ -155,6 +155,8 @@ impl Game {
             "high" => self.people.spot(first).is_some_and(|s| {
                 self.off(s.at) < s.r && self.me.pos.y - 0.87 > self.sim.field.ground(s.at.x, s.at.y) + num(1)
             }),
+            // 人站的地方海拔有多少米
+            "up" => self.me.pos.y - 0.87 > num(0),
             "tool" => self.me.held.is_none() && NAMES.get(self.me.tool) == Some(&first),
             "has" => NAMES.iter().position(|n| *n == first).is_some_and(|k| self.story.tools[k]),
             "swim" => self.me.swim,

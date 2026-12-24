@@ -13,6 +13,8 @@ struct Bot {
     ice: bool,
     /// 路上学着绑一把石斧，用它放倒大树
     axe: bool,
+    /// 上山时为躲断崖偏开了多少
+    lean: f32,
 }
 type R = Result<(), String>;
 impl Bot {
@@ -33,7 +35,7 @@ impl Bot {
         let eyes = std::env::var("BOT_PIC").ok().map(|_| {
             Renderer::new(None, &instance(None, engine::view::render::all()), Some(engine::view::render::shot_format())).unwrap()
         });
-        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false }
+        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false, lean: 0.0 }
     }
     fn pic(&mut self) {
         let Some(r) = &mut self.eyes else { return };
@@ -1434,6 +1436,25 @@ fn guide_w4_w5() {
     let r = b.talk("xueweng").and_then(|_| b.led("w5", 700));
     run(&mut b, "照着提示做", r);
 }
+/// 从营地各处出发、掉进冰谷里，照着提示都爬得上白牙峰，不会冲下断崖
+#[test]
+fn many_ways_up_the_peak() {
+    let up = |x: f32, y: f32| {
+        let mut b = after_light(&format!("up{x}-{y}"), &["o1", "o2", "w1", "b1", "b2", "w4", "m1"]);
+        b.g.story.active.insert("w5".into(), 0.0);
+        b.put(x, y);
+        b.wait(0.5);
+        let r = b.led("w5", 60);
+        b.note(format!("从 {x} {y} 出发，{:.0} 秒，{:?}", b.g.story.played, r.is_ok()));
+        r.is_ok()
+    };
+    let up = &up;
+    let ok: Vec<bool> = std::thread::scope(|t| {
+        let v: Vec<_> = [(-24.0, 660.0), (-14.0, 660.0), (-8.0, 660.0), (-14.0, 712.0), (4.0, 750.0)].into_iter().map(|(x, y)| t.spawn(move || up(x, y))).collect();
+        v.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(ok.iter().all(|k| *k), "有爬不上去的：{ok:?}");
+}
 /// 第三章只看提示：从桦溪村一路上山，直到点着峰顶的烽火
 #[test]
 fn chapter_three_by_prompts() {
@@ -2080,13 +2101,29 @@ impl Bot {
         } else if has("站在羊圈") {
             self.stand(54.0, -1.2);
             self.wait(8.0);
-        } else if has("白牙峰顶") || has("陡壁") {
-            // 朝着山顶直走，陡的地方按住空格爬，气短了就停下来歇
-            for _ in 0..600 {
-                let d = vec2(p.x - self.g.me.pos.x, p.z - self.g.me.pos.z);
-                self.g.me.yaw = (-d.x).atan2(-d.y);
+        } else if has("山脊") || has("石脊") || has("白牙峰") || has("陡壁") {
+            // 朝着山顶走，陡的地方按住空格爬，气短了就停下来歇。前面是断崖就偏开，像真人一样不往下跳
+            for k in 0..240 {
+                let me = self.g.me.pos;
+                let d = vec2(p.x - me.x, p.z - me.z);
+                if d.length() < 2.0 {
+                    break;
+                }
+                let d = d.normalize();
+                let drop = |a: f32| {
+                    let v = Vec2::from_angle(a).rotate(d);
+                    [1.2, 2.2, 3.2].iter().any(|r| me.y - 0.95 - self.g.sim.ground(me.x + v.x * r, me.z + v.y * r) > 1.2 + r * 0.9)
+                };
+                if k % 10 == 0 {
+                    // 绕开了就先沿着那边走一阵，别来回摆
+                    let turns = [0.0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.0, -2.0];
+                    self.lean = if self.lean != 0.0 && k % 60 != 0 && !drop(self.lean) { self.lean } else { turns.into_iter().find(|a| !drop(*a)).unwrap_or(0.0) };
+                }
+                let v = Vec2::from_angle(self.lean).rotate(d);
+                self.g.me.yaw = (-v.x).atan2(-v.y);
                 let rest = self.g.me.grounded && self.g.me.breath < 0.9 && !self.g.me.climb;
-                self.tick(&Input { fwd: if rest { 0.0 } else { 1.0 }, jump: !rest, ..Default::default() });
+                let slow = self.g.me.pace < 1.5;
+                self.tick(&Input { fwd: if rest { 0.0 } else { 1.0 }, jump: !rest && (slow || self.g.me.climb), ..Default::default() });
             }
             let me = &self.g.me;
             let s = format!("上山 {:?} 还有 {:.0} 米，体力 {:.2}", me.pos, self.dist(p.x, -p.z), me.breath);
