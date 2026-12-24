@@ -106,9 +106,4 @@ impl Sim {
         self.lapse(ids.iter().map(|i| (*i, p.at)).collect(), &[]);
         ids.into_iter().filter(|i| self.parts[*i].alive).collect()
     }
-    /// 把两件东西绑死成一件（石头绑在木棍上就是锤子）。绳子烧断、砸断就散开。
-    /// 返回连着两件的部件。世界模拟线实现，现在总是失败
-    pub fn lash(&mut self, _a: usize, _b: usize) -> Result<usize, &'static str> {
-        Err("还绑不牢")
-    }
 }

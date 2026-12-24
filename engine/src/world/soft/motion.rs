@@ -67,6 +67,7 @@ impl Sim {
         }
         let mut k = 0;
         while k < self.softs.len() {
+            self.mind_lash(k);
             let mut s = std::mem::take(&mut self.softs[k]);
             self.regrip(&mut s);
             let broke = self.pull(&mut s);
@@ -109,7 +110,7 @@ impl Sim {
     }
     /// 绳子上相邻的系点之间拉一个“最长这么远”的关节；太重拉断了，返回断在哪个点
     fn pull(&mut self, s: &mut Soft) -> Option<usize> {
-        if s.w > 1 {
+        if s.w > 1 || s.wound() {
             return None;
         }
         self.grasp(s);
