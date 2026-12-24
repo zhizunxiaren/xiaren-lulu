@@ -1098,6 +1098,50 @@ fn yard_work(name: &str, q: &str, f: impl FnOnce(&mut Bot) -> R) {
     b.note(format!("用时 {:.0} 秒", b.g.story.played));
 }
 impl Bot {
+    /// 推着灯轴滚：它只能朝垂直于轴的方向走，歪了就去顶该往前的那只轮子
+    fn roll(&mut self, i: usize, x: f32, y: f32, secs: f32) {
+        let flat = |p: Vec3| vec2(p.x, -p.z);
+        let t0 = self.g.story.played;
+        while self.g.story.played - t0 < secs && self.g.sim.parts[i].alive {
+            let (p, me) = (flat(self.g.sim.pos(i)), flat(self.g.me.pos));
+            let d = (vec2(x, y) - p).normalize_or(Vec2::Y);
+            let axis = flat(self.wheels(i)).normalize_or(Vec2::X);
+            let n = axis.perp();
+            let n = if n.dot(d) < 0.0 { -n } else { n };
+            let turn = n.angle_to(d);
+            let end = -n.perp() * (turn * 2.0).clamp(-0.68, 0.68);
+            let from = me - p;
+            // 不在它背后，就绕过去站好
+            if from.dot(n) > -0.3 || (from - end).dot(axis).abs() > 0.35 {
+                if from.dot(n) > -0.6 {
+                    let s = if from.dot(axis) < 0.0 { -1.0 } else { 1.0 };
+                    self.push(
+                        vec3(p.x + axis.x * s * 1.6, 0.0, -(p.y + axis.y * s * 1.6)),
+                        1.0,
+                    );
+                }
+                let back = p + end - n * 1.3;
+                self.push(vec3(back.x, 0.0, -back.y), 1.0);
+            }
+            self.g.me.yaw = (-n.x).atan2(n.y);
+            for _ in 0..20 {
+                self.tick(&Input {
+                    fwd: 1.0, ..Default::default() });
+            }
+        }
+    }
+    /// 灯轴从一只轮子指向另一只的方向
+    fn wheels(&self, i: usize) -> Vec3 {
+        let s = &self.g.sim;
+        let far = (0..s.parts.len())
+            .filter(|j| s.parts[*j].alive && s.parts[*j].body == s.parts[i].body)
+            .max_by(|a, b| {
+                s.pos(*a)
+                    .distance(s.pos(i))
+                    .total_cmp(&s.pos(*b).distance(s.pos(i)))
+            });
+        far.map_or(Vec3::X, |j| (s.pos(j) - s.pos(i)).normalize_or(Vec3::X))
+    }
     fn timbers(&self) -> Vec<usize> {
         let s = &self.g.sim;
         (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "timber").collect()
@@ -1229,6 +1273,47 @@ fn faint_b1() {
 #[test]
 fn faint_b2() {
     faint_at_yard("b2");
+}
+impl Bot {
+    /// 冰谷里的灯轴
+    fn axle(&self) -> Option<usize> {
+        let s = &self.g.sim;
+        let iron = s.lib().find("iron");
+        (0..s.parts.len()).find(|i| {
+            s.parts[*i].alive
+                && Some(s.parts[*i].mat) == iron
+                && s.parts[*i].mass > 100.0
+                && s.ents[s.parts[*i].ent].name == "axle_ice"
+        })
+    }
+}
+/// 冰里的灯轴：先用一种办法照提示清开冰，再推回营地
+fn axle_home(name: &str, tool: usize) {
+    let mut b = after_light(name, &["o1", "o2", "w1", "b1", "b2", "w4"]);
+    b.put(-22.0, 655.0);
+    b.wait(0.5);
+    let r = b.talk("xueweng").and_then(|_| {
+        b.walk(-17.0, 700.6, 1.0)?;
+        b.tool(tool);
+        b.led("m1", 420)
+    });
+    b.note(format!("用时 {:.0} 秒", b.g.story.played));
+    run(&mut b, name, r);
+    assert!(b.g.story.played < 600.0, "十分钟做不完");
+    assert!(
+        b.axle().is_none(),
+        "灯轴该装上雪橇了，还在 {:?}",
+        b.axle()
+            .map(|i| (b.g.sim.pos(i), b.g.sim.body_mass(i), b.g.sim.parts[i].t))
+    );
+}
+#[test]
+fn m1_hammer() {
+    axle_home("m1_hammer", 1);
+}
+#[test]
+fn m1_fire() {
+    axle_home("m1_fire", 2);
 }
 /// 第二章只看提示：船靠岸、见船长、引水、烤木料、护住木料
 #[test]
@@ -1766,6 +1851,84 @@ impl Bot {
             self.wait(1.0);
             return Ok(());
         };
+        if has("推着它往南滚") || has("推歪了") {
+            let Some(i) = self.axle() else { return Ok(()) };
+            // 推一阵再看一眼提示
+            if self.log {
+                let s = &self.g.sim;
+                let v: Vec<_> = (0..s.parts.len())
+                    .filter(|j| {
+                        s.parts[*j].alive
+                            && s.pos(*j).distance(s.pos(i)) < 1.6
+                            && s.ents[s.parts[*j].ent].name == "axle_ice"
+                            && s.parts[*j].mass > 1.0
+                            && *j != i
+                    })
+                    .map(|j| (s.parts[j].mass, s.pos(j) - s.pos(i)))
+                    .collect();
+                println!(
+                    "轴 {:.1} 朝 {:.1} 人 {:.1} 旁边 {v:.1?}",
+                    s.pos(i),
+                    self.wheels(i),
+                    self.g.me.pos
+                );
+            }
+            self.roll(i, p.x, -p.z, 8.0);
+            return Ok(());
+        }
+        if has("大块的冰") {
+            if self.log {
+                let s = &self.g.sim;
+                let i = self.axle().unwrap();
+                let v: Vec<_> = (0..s.parts.len())
+                    .filter(|j| s.parts[*j].alive && s.parts[*j].body == s.parts[i].body && *j != i)
+                    .map(|j| {
+                        (
+                            s.lib().get(s.parts[j].mat).name.clone(),
+                            s.parts[j].mass,
+                            s.pos(j) - s.pos(i),
+                            s.is_fixed(j),
+                        )
+                    })
+                    .collect();
+                println!(
+                    "目标 {p:.1} 对着 {:.1?} 人 {:.1} 连着 {v:.1?}",
+                    self.g.target(),
+                    self.g.me.pos
+                );
+            }
+            let k = self.g.me.tool;
+            // 隔几秒换一边：绕开灯轴走到冰块的另一侧，离它一步多远
+            if has("绕到另一边") {
+                let turn = (self.g.sim.time / 5.0).floor() as f32 * 1.9;
+                let to = p + vec3(turn.cos(), 0.0, turn.sin()) * 1.4;
+                let c = vec3(-17.0, 0.0, -704.0);
+                let (from, goal) = ((self.g.me.pos - c).with_y(0.0), (to - c).with_y(0.0));
+                if from.angle_between(goal) > 0.9 {
+                    let side = Vec3::Y.cross(from).normalize_or(Vec3::X);
+                    let side = if side.dot(goal) < 0.0 { -side } else { side };
+                    self.push(
+                        c + (from.normalize_or(Vec3::X) + side).normalize() * 2.6,
+                        0.9,
+                    );
+                } else {
+                    self.push(to, 0.8);
+                }
+            }
+            let p = self.g.guide_at().unwrap_or(p);
+            self.face(p);
+            if k == 2 {
+                self.spray(2, p, 1.0);
+            } else {
+                self.click();
+                self.wait(0.6);
+            }
+            return Ok(());
+        }
+        if has("对准铁轴按住左键浇") {
+            self.spray(3, p, 1.0);
+            return Ok(());
+        }
         if has("抱起") {
             let near = |s: &engine::world::sim::Sim, i: usize| s.pos(i).distance(p);
             let sim = &self.g.sim;

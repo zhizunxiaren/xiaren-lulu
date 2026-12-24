@@ -126,12 +126,14 @@ place pass_s "山口南" { at = [627, 256]; r = 3; }
 place pass_n "山口北" { at = [631, 304]; r = 3; }
 place oasis "北边的商路" { at = [632, 328]; r = 6; way = 1; }
 place snow "雪线营地" { at = [-20, 651]; r = 6; way = 1; }
+place snow_road "去雪山的路" { at = [-22, 565]; r = 5; }
+place ice_vale "冰谷" { at = [-17, 704]; r = 6; }
 place snow_home "雪翁的帐篷" { at = [-27, 658]; r = 2; }
 place ice_hole "冰面下的网" { at = [-84, 668]; r = 2.2; }
 place birch_dam "田东边的土坎" { at = [150, 409.5]; r = 4; }
 place birch_yard "桦溪的木工场" { at = [108, 380]; r = 8; }
 place birch_crate "装箱处" { at = [116.5, 380.5]; r = 2; }
-place snow_crate "雪线营地的装箱处" { at = [-12, 648]; r = 3; }
+place snow_crate "雪线营地的装箱处" { at = [-18, 666]; r = 5; }
 place birch_ring "木工场的火堆" { at = [110.6, 380.2]; r = 1.4; }
 place birch_grove "木工场边的草坡" { at = [100, 376]; r = 13; }
 place sand_bar "东北角的沙堤" { at = [62, 54]; r = 4; }
@@ -225,8 +227,10 @@ quest w3 "塌掉的山口" { who = "shashen"; side = 1; at = "pass_s";
   hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
   when = "link(pass_s, pass_n)";
   done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
-quest w4 "冰下的网" { who = "xueweng"; side = 1; at = "ice_hole";
+quest w4 "冰下的网" { who = "xueweng"; at = "ice_hole";
   say = ["坐，烤烤火。我下在湖里的网，一夜之间全冻在冰里了。", "就在西边冰湖靠岸的地方，插着一根旗。把那块冰化开，我就能收网。"];
+  before = ["!north(560, 470) => 下一样去白牙山找雪翁。从桦溪村口往北，顺着山路上去：{snow_road}",
+    "!north(640, 600) => 顺着山路接着往北走，雪地里有几顶帐篷：{snow}"];
   stock = ["quicklime_pile -29 648", "quicklime_pile -30 649"];
   guide = ["!near(ice_hole, 6) => 去西边冰湖上插小旗的地方：{ice_hole}",
     "!any(ice) => 冰化开了，等一等{@ice_hole}",
@@ -237,8 +241,23 @@ quest w4 "冰下的网" { who = "xueweng"; side = 1; at = "ice_hole";
   hint = "化开西边冰湖上小旗旁边的冰。用锤子砸最快。火、生石灰和炸药也行，但冰有一尺厚，光用火要绕着烧两三分钟。天冷，慢了又会冻上。";
   when = "thawed(ice_hole)";
   done = ["网收上来了，还有三条大鱼。你有口福。"]; finish = ""; }
-quest w5 "峰顶的烽火" { who = "xueweng"; after = "w4"; side = 1; at = "summit";
-  say = ["你手脚利索，我有件东西想给你，不过得先看看你的胆子。", "北边白牙峰顶上有座旧烽火台，三十年没亮过了。", "爬上去，点着它。陡的地方抱紧石壁，按住空格往上爬。"];
+quest m1 "冰里的灯轴" { who = "xueweng"; after = "w4"; also = ["o2"]; at = "ice_vale";
+  say = ["灯轴？……三十年没人提它了。", "大灯灭的那年，我和你师父把它拆下来，藏进了北边的冰谷。洞顶漏水，一年一年，整根冻在了冰里。", "把它弄出来，送到营地北边的雪橇那儿。它有两百多公斤，抱是抱不动的，好在两头有铁轮，推着能滚。"];
+  stock = ["axle_ice -17 704 90"];
+  guide = ["!near(ice_vale, 12) & !any(axle) => 去营地北边的冰谷，灯轴冻在谷底的一大块冰里：{ice_vale}",
+    "!near(axle, 12) => 灯轴在这边：{axle}",
+    "any(rime) & !tool(hammer) & !tool(fire) => 按 2 拿出锤子砸冰最稳当。也可以按 3 用火杖烤，快，可铁轴会烧得烫手{@rime}",
+    "any(rime) & !near(rime, 3) => 走近还冻着的冰：{rime}",
+    "any(rime) & tool(fire) => 对准大块的冰按住左键烤，烤化一块换一块{@rime} | 烤不着的绕到另一边去烤，大块的冰化完，轮子才滚得出来：{rime}",
+    "any(rime) => 对准大块的冰，按左键把它砸碎{@rime} | 砸不着的绕到另一边去砸，大块的冰碎完，轮子才滚得出来：{rime}",
+    "warm(axle, 80) & !tool(water) & !tool(cold) => 冰清干净了，可铁轴还烫手（{glow}）。按 4 拿出水{@axle}",
+    "warm(axle, 80) => 对准铁轴按住左键浇凉它（{glow}，要 80 ℃ 以下）{@axle}",
+    "=> 绕到灯轴的北边，面朝它按住 W，推着它往南滚回营地：{snow_crate} | 推歪了，就去顶落在后面的那个轴头。卡住了，看看轮子前面有没有碎冰：{snow_crate}"];
+  hint = "把冻在冰谷里的灯轴弄出来，送到雪线营地北边的雪橇旁。冰可以砸，可以烤；灯轴两头有轮子，推着能滚。";
+  when = "stuff(snow_crate, iron, 1, 100, 1)";
+  done = ["就是它……轴头上这道印子，还是你师父磕的。", "他去年上山以前来看过我，我没拦住他。你替他把灯点起来吧。"]; finish = "load snow_crate iron 1 100"; }
+quest w5 "峰顶的烽火" { who = "xueweng"; after = "m1"; at = "summit";
+  say = ["轴有了，可船停在南边，不知道该绕到这儿来取。", "北边白牙峰顶上有座旧烽火台，三十年没亮过了。从前点着它，海上的船就往这边靠。", "爬上去，点着它。陡的地方抱紧石壁，按住空格往上爬。"];
   stock = ["fire_ring 40 797"];
   guide = ["!near(summit, 7) => 去北边的白牙峰顶：{summit} | 往北上山。遇到陡壁就面朝它按住空格往上爬，累了找平地歇一歇：{summit}",
     "!tool(fire) => 到了。按 3 拿出火杖{@fire_ring}",
@@ -282,6 +301,7 @@ scene island {
   at([630.6, 290]) rock_fall();
   at([632, 332]) way_stone(); at([628, 334], rot = 30) tent(); at([636, 334], rot = -30) tent(); at([632, 328]) fire_ring();
   // ── 雪线营地 ──
+  at([-17, 704], rot = 0) axle_ice();
   at([-24, 647]) way_stone(); at([-20, 653]) fire_ring(); at([-27, 659], rot = 20) tent(); at([-13, 658], rot = -30) tent();
   at([-29, 648]) quicklime_pile(); at([-30, 649]) quicklime_pile(); at([-16, 648]) crate(); at([-15, 650], rot = 40) hay(); at([-25, 654], rot = 100) bench();
   at([-80, 668]) flag(); at([40, 797]) fire_ring(); at([43.5, 797]) way_stone();
@@ -291,6 +311,20 @@ scene island {
   at([-545, 242]) stele();
   // ── 没有人住的地方 ──
   at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
+}
+// 大灯的灯轴：一根铁轴穿着两只铁轮，两百八十公斤，抱不动，推着能滚。轴头伸在轮子外面，歪了顶轴头就转得过来
+asset axle "灯轴" () {
+  color([0.36, 0.34, 0.33]) iron() translate([-0.8, 0, 0.42]) rotate([0, 90, 0]) cylinder(h = 1.6, r = 0.06);
+  color([0.42, 0.38, 0.34]) iron() for (x = [-0.42, 0.404]) translate([x, 0, 0.42]) rotate([0, 90, 0]) cylinder(h = 0.016, r = 0.42);
+}
+// 封着灯轴的冰：两侧、中间和顶上一块块冻在一起
+asset axle_ice "冰里的灯轴" () {
+  axle();
+  color([0.66, 0.84, 0.94]) ice() heat(-12) {
+    for (x = [-1.0, -0.33, 0.34]) for (y = [-0.52, 0.44]) anchor() translate([x, y, 0]) cube([0.66, 0.08, 0.86]);
+    for (x = [-0.38, 0.01]) anchor() translate([x, -0.10, 0]) cube([0.37, 0.20, 0.36]);
+    for (x = [-1.0, -0.33, 0.34]) translate([x, -0.52, 0.86]) cube([0.66, 1.04, 0.07]);
+  }
 }
 // 烘东西的火堆：柴多，围的石头矮，挡不住火光
 asset log_fire "火堆" () {

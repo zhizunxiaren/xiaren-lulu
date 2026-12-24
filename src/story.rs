@@ -89,7 +89,12 @@ fn buried(w: &Sim, i: usize) -> bool {
 fn restock(w: &mut Sim, list: &[String]) {
     for l in list {
         let v: Vec<&str> = l.split_whitespace().collect();
-        let [name, x, y] = v[..] else { continue };
+        // 第四个数是搬出去多远还算在，不写是 24 米
+        let (name, x, y, far) = match v[..] {
+            [name, x, y] => (name, x, y, 24.0),
+            [name, x, y, far] => (name, x, y, far.parse().unwrap_or(24.0)),
+            _ => continue,
+        };
         let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else { continue };
         let Ok(b) = w.pg.clone().build(name, 1) else { continue };
         if vec2(w.focus.x, w.focus.z).distance(vec2(x, -y)) < 14.0 || !w.awake_at(vec2(x, -y)) {
@@ -98,10 +103,12 @@ fn restock(w: &mut Sim, list: &[String]) {
         // 沉在或漂在深水里的捞不上来，也算没了
         let sea = |i: usize| w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.depth(c) > 2.0 && w.pos(i).y < w.field.h[c] + w.field.depth(c) + 0.7);
         // 岛上别处的同样东西不算：可能隔着河，过不去
-        let here = |i: usize| vec2(w.pos(i).x, w.pos(i).z).distance(vec2(x, -y)) < 24.0;
-        let good = |i: usize, p: &Part| p.alive && w.ents[p.ent].name == name && p.level == 0 && p.char < 0.5 && p.hp > 0.0 && here(i);
+        let here = |i: usize| vec2(w.pos(i).x, w.pos(i).z).distance(vec2(x, -y)) < far;
+        // 裹在外面的冰本来就是要化掉的，不算在内
+        let ice = w.lib().find("ice");
+        let good = |i: usize, p: &Part| p.alive && Some(p.mat) != ice && w.ents[p.ent].name == name && p.level == 0 && p.char < 0.5 && p.hp > 0.0 && here(i);
         let left = w.parts.iter().enumerate().filter(|(i, p)| good(*i, p) && !sea(*i) && !buried(w, *i)).count();
-        let one = b.parts.len();
+        let one = b.parts.iter().filter(|p| Some(p.mat) != ice).count();
         let made = one * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
         // 少了大半件就补一件
         if left * 2 + one < made * 2 {
@@ -406,7 +413,14 @@ impl Story {
                         let mut all: Vec<usize> = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive).filter(good).collect();
                         all.sort_by(|a, b| sim.parts[*a].char.total_cmp(&sim.parts[*b].char));
                         for i in all.into_iter().take(n(3) as usize) {
-                            sim.remove(i);
+                            // 连着的一起走
+                            let body = sim.parts[i].body;
+                            for j in (0..sim.parts.len())
+                                .filter(|j| sim.parts[*j].alive && sim.parts[*j].body == body)
+                                .collect::<Vec<_>>()
+                            {
+                                sim.remove(j);
+                            }
                         }
                     }
                 }

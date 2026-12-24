@@ -18,6 +18,7 @@
 //!   lamp()          灯塔的灯此刻有电
 //!   tall(物体)      还高高地立着，没被放倒
 //!   worn(名称)      正穿着它
+//!   warm(名字, ℃)   灯轴比这还烫，目前只认 axle
 //!   made()          手里是自己绑成的工具
 //! 任务的 before 写法一样，在去找人接任务的路上说，教一样顺手的本事。不照做也行，说够 45 秒或者走远了就不再提。
 //! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
@@ -25,9 +26,10 @@
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
+//!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
-//! {dry} {water} {heat} {wet} {soak} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成。
+//! {dry} {water} {heat} {wet} {soak} {glow} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成、灯轴多烫。
 use std::collections::HashMap;
 
 use engine::base::math::*;
@@ -164,6 +166,7 @@ impl Game {
                 let (p, at) = (&self.sim.parts[i], self.sim.pos(i));
                 p.alive && self.sim.ents[p.ent].name == first && self.sim.is_fixed(i) && at.y > self.sim.field.ground(at.x, at.z) + 4.0
             }),
+            "warm" => self.axle().is_some_and(|i| self.sim.parts[i].t > num(1)),
             "worn" => self.me.bag.worn.iter().any(|p| p.title == first),
             "made" => self.me.held.as_ref().is_some_and(|h| h.wield.is_some() && self.sim.siblings(h.part).len() > 1),
             "laid" => self.people.spot(a.get(1).unwrap_or(&"")).is_some_and(|l| {
@@ -200,6 +203,7 @@ impl Game {
                 "dry" => out += &format!("{:.0}%", self.dry(q.str("at")) * 100.0),
                 "water" => out += &format!("{:.0} 公斤", self.pot(q).0),
                 "heat" => out += &format!("{:.0} ℃", self.pot(q).1),
+                "glow" => out += &format!("{:.0} ℃", self.axle().map_or(0.0, |i| self.sim.parts[i].t)),
                 "soak" => out += &format!("{:.0}%", self.logs(q).iter().map(|l| l.1).next().unwrap_or(0.0) * 100.0),
                 "wet" => out += &format!("{:.0}%", self.damp(q) * 100.0),
                 _ => {
@@ -252,6 +256,32 @@ impl Game {
                 let out = self.people.npcs.iter().filter(|n| n.beast && vec2(n.pos.x, n.pos.z).distance(l.at) > l.r + 0.4);
                 out.map(|n| n.pos).min_by(near)
             }
+            "axle" => self.axle().map(|i| s.pos(i)),
+            "rime" => {
+                let i = self.axle()?;
+                let (c, ice) = (s.pos(i), s.lib().find("ice"));
+                // 先是还冻在灯轴上的，轮子上粘一小块也滚不圆，再是十八公斤以上、或者贴在轮子前面卡住它的；碎块推着走就开了
+                let all = |ok: &dyn Fn(usize) -> bool| {
+                    let v = (0..s.parts.len()).filter(|j| {
+                        s.parts[*j].alive
+                            && Some(s.parts[*j].mat) == ice
+                            && s.pos(*j).distance(c) < 2.4
+                            && ok(*j)
+                    });
+                    v.map(|j| s.pos(j)).min_by(near)
+                };
+                let held = all(&|j| s.parts[j].body == s.parts[i].body && s.parts[j].mass > 0.5);
+                let to = self.people.spot("snow_crate")?.at;
+                let to = (vec3(to.x, c.y, to.y) - c).normalize_or(Vec3::Z);
+                held.or_else(|| {
+                    all(&|j| {
+                        s.parts[j].mass > 18.0
+                            || s.parts[j].mass > 4.0
+                                && s.pos(j).distance(c) < 1.0
+                                && (s.pos(j) - c).dot(to) > 0.1
+                    })
+                })
+            }
             // 中间那段有电，说明东边接好了，坏在西边
             "dead" => {
                 let (e, w) = (self.people.spot("wire_e")?.at, self.people.spot("wire_w")?.at);
@@ -281,6 +311,22 @@ impl Game {
             // 能搬走的东西看它现在在哪，其余的看地点
             _ => self.thing(name, false).or_else(|| self.people.spot(name).filter(|l| !l.item || !s.awake_at(l.at)).map(|l| floor(l.at) + Vec3::Y * 1.3)).or_else(|| self.thing(name, true)),
         }
+    }
+    /// 最近的一根灯轴，说的是中间那根长铁
+    fn axle(&self) -> Option<usize> {
+        let (s, iron) = (&self.sim, self.sim.lib().find("iron"));
+        let ok = |i: &usize| {
+            let p = &s.parts[*i];
+            p.alive
+                && Some(p.mat) == iron
+                && p.mass > 100.0
+                && ["axle", "axle_ice"].contains(&s.ents[p.ent].name.as_str())
+        };
+        (0..s.parts.len()).filter(ok).min_by(|a, b| {
+            s.pos(*a)
+                .distance(self.me.pos)
+                .total_cmp(&s.pos(*b).distance(self.me.pos))
+        })
     }
     /// 一块搬得动、分量也够看的散铁
     fn scrap(&self, i: usize) -> bool {
