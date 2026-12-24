@@ -251,3 +251,88 @@ fn real_campfire() {
     }
     assert!(g.me.state.burn > 0.3, "站进营火里也不着 {:?}", g.me.state);
 }
+/// 实验场的冰块又大又沉，但底下是滑的：抓住往后退就跟着走，从后面也推得动。换成一样重的石头就拖不动
+#[test]
+fn ice_slides_when_dragged() {
+    let mut told = vec![];
+    for (name, burn) in [("ice_block", 0.0), ("ice_block", 1.5), ("stone", 0.0)] {
+        let mut g = Game::lab(false);
+        g.update(&Input::default(), DT);
+        let ice = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "ice_block").unwrap();
+        let mut i = ice;
+        if name == "stone" {
+            let (p, kg) = (g.sim.pos(ice), g.sim.parts[ice].mass);
+            let m = g.sim.lib().find("stone").unwrap();
+            g.sim.remove(ice);
+            i = g.sim.spawn_loose(m, kg, p, Vec3::ZERO, 18.0);
+        }
+        let stand = |g: &mut Game, i: usize, far: f32| {
+            let p = g.sim.pos(i);
+            g.me.pos = vec3(p.x, g.sim.ground(p.x, p.z + far) + 0.95, p.z + far);
+            g.me.vel = Vec3::ZERO;
+            g.cam.third = false;
+            for _ in 0..20 {
+                let to = g.sim.pos(i) - g.me.eye();
+                (g.me.yaw, g.me.pitch) = ((-to.x).atan2(-to.z), (to.y / to.length()).asin());
+                g.update(&Input::default(), DT);
+            }
+        };
+        let run = |g: &mut Game, s: f32, i: Input| (0..(s / DT) as usize).for_each(|_| g.update(&i, DT));
+        stand(&mut g, i, 1.9);
+        if burn > 0.0 {
+            g.me.tool = 2;
+            run(&mut g, burn, Input { lmb: true, ..Default::default() });
+            g.me.tool = 0;
+        }
+        let kg = g.sim.parts[i].mass;
+        run(&mut g, 1.0, Input::default());
+        let still = g.sim.pos(i);
+        run(&mut g, 2.0, Input::default());
+        let drift = still.distance(g.sim.pos(i));
+        g.update(&Input { lmb: true, lmb_down: true, ..Default::default() }, DT);
+        assert_eq!(g.held_part(), Some(i), "{name} 没抓住");
+        let from = g.sim.pos(i);
+        run(&mut g, 2.5, Input { fwd: -1.0, ..Default::default() });
+        let (pulled, held) = (g.sim.pos(i).distance(from), g.held_part().is_some());
+        if held {
+            g.update(&Input { lmb_down: true, ..Default::default() }, DT);
+        }
+        run(&mut g, 3.0, Input::default());
+        stand(&mut g, i, 1.6);
+        let from = g.sim.pos(i);
+        run(&mut g, 3.0, Input { fwd: 1.0, ..Default::default() });
+        let pushed = g.sim.pos(i).distance(from);
+        println!("{name} 烧 {burn} 秒 {kg:.0} 公斤：自己滑 {drift:.2} 拖 2.5 秒 {pulled:.2} 米，还抓着 {held}，推 3 秒 {pushed:.2} 米");
+        told.push((drift, pulled, held, pushed));
+    }
+    for t in &told[..2] {
+        assert!(t.0 < 0.05 && t.1 > 1.0 && t.2 && t.3 > 1.5, "{told:?}");
+    }
+    assert!(told[2].1 < 0.3 && !told[2].2, "{told:?}");
+}
+/// 平着推冰：地面三角形之间、区块之间的接缝都不挡它，也不会把它颠坏。实验场的冰往东半米就是区块边界
+#[test]
+fn seams_do_not_catch() {
+    for burn in [0, 60, 90, 120, 150] {
+        for to in [Vec3::Z, Vec3::X, Vec3::NEG_Z] {
+            let mut g = Game::lab(false);
+            g.update(&Input::default(), DT);
+            let s = &mut g.sim;
+            let i = (0..s.parts.len()).find(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "ice_block").unwrap();
+            for _ in 0..burn {
+                if let Some((Some(_), at, _)) = s.ray(s.pos(i) + vec3(0.0, 0.0, 2.0), Vec3::NEG_Z, 3.0) {
+                    s.tool_fire(at, DT);
+                }
+                s.step();
+            }
+            s.run(1.0);
+            let (b, from, hp) = (s.parts[i].body, s.pos(i), s.parts[i].hp);
+            for _ in 0..120 {
+                s.phys.bodies[b].apply_impulse(to * 500.0 * DT, true);
+                s.step();
+            }
+            let far = (s.pos(i) - from).dot(to);
+            assert!(s.parts[i].alive && s.parts[i].hp == hp && far > 0.55, "烧 {burn} 步朝 {to}：走了 {far:.2} 米，还剩 {} / {hp}", s.parts[i].hp);
+        }
+    }
+}

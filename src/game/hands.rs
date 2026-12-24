@@ -11,7 +11,7 @@ use super::player::Held;
 use super::{Game, Input};
 
 /// 比这轻的端得起来（公斤），再重只能拖。木箱约 115
-const LIGHT: f32 = 130.0;
+pub(super) const LIGHT: f32 = 130.0;
 /// 端着东西时，东西表面和身体中轴之间留多少：身体半径加一点空
 const GAP: f32 = 0.42;
 
@@ -62,7 +62,7 @@ impl Game {
         to.y = to.y.max(self.sim.field.ground(to.x, to.z) + low);
         let d = to - at;
         // 被门框、树枝挂住了：手边有空位就直接拿过来
-        let stuck = if d.length() > 1.2 { h.stuck + DT } else { 0.0 };
+        let stuck = if d.length() > if m < LIGHT { 1.2 } else { 0.7 } { h.stuck + DT } else { 0.0 };
         if stuck > 0.35 && m < LIGHT && self.fits(i, d) {
             let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
             let p = b.translation() + d;
@@ -81,6 +81,12 @@ impl Game {
         // 猛一转身时东西跟得慢，等一会儿再算脱手
         if h.stuck > 0.8 && d.length() > if h.long.is_some() { 4.5 } else { 3.2 } {
             self.me.held = None;
+            return;
+        }
+        // 使足了劲也不动，就松手说一声
+        if m >= LIGHT && h.stuck > 1.5 && self.sim.phys.bodies[self.sim.parts[i].body].linvel().length() < 0.05 {
+            self.me.held = None;
+            self.say("太沉了，拖不动");
             return;
         }
         let part = &self.sim.parts[i];

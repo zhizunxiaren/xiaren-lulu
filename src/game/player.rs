@@ -266,6 +266,12 @@ impl Player {
             self.vel -= u * self.vel.dot(u).max(0.0) * tight;
             slip -= u * slip.dot(u).max(0.0) * tight;
         }
+        if let Some((out, over, v)) = self.tow(sim) {
+            // 拖着重东西走不快：手抓着它，离远了就只能跟着它的速度
+            let tight = (over / 0.4).clamp(0.0, 1.0);
+            self.vel -= out * (self.vel.dot(out) - v.max(0.0)).max(0.0) * tight;
+            slip -= out * slip.dot(out).max(0.0) * tight;
+        }
         if swim {
             let up = if i.jump { 2.0 } else { (deep - 1.15) * 2.5 };
             self.vel.y += (up - self.vel.y) * (1.0 - (-dt * 5.0).exp());
@@ -384,6 +390,15 @@ impl Player {
             self.grounded = true;
         }
         landed
+    }
+    /// 正拖着重东西：从它指向人的方向、手臂多伸出去了多少、它朝人这边走得多快
+    fn tow(&self, sim: &Sim) -> Option<(Vec3, f32, f32)> {
+        let h = self.held.as_ref().filter(|h| sim.parts[h.part].alive && sim.body_mass(h.part) >= super::hands::LIGHT)?;
+        let d = self.pos - sim.pose(h.part).transform_point(h.local);
+        let out = vec3(d.x, 0.0, d.z);
+        let u = out.normalize_or_zero();
+        let v = sim.phys.bodies.get(sim.parts[h.part].body)?.linvel().dot(u);
+        Some((u, out.length() - h.dist - 0.6, v))
     }
     /// 沿 d 滑出 far 米，一路上脚下都有地面，也不是深水。崖边、板头、屋顶边掉头不能滑
     fn firm(&self, sim: &Sim, d: Vec3, far: f32) -> bool {

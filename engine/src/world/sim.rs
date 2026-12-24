@@ -11,6 +11,7 @@ use rapier3d::prelude::*;
 
 use crate::world::field::*;
 use crate::world::lump::Lump;
+use crate::world::stream::Seams;
 use crate::world::terrain::Terrain;
 use crate::content::geom::{self, Hull, Shape as Geo};
 use crate::content::lang::{Built, Fill, JointKind, Program};
@@ -232,6 +233,10 @@ pub fn groups(m: u32, f: u32) -> InteractionGroups {
 
 /// 醒着的刚体到了这么多，才值得几个核一起算
 const CROWD: usize = 64;
+/// 两样东西碰在一起有多涩：一般取平均；只要有一边是冰这样滑的，就按滑的算
+pub(crate) fn slick(friction: f32) -> CoefficientCombineRule {
+    if friction < 0.2 { CoefficientCombineRule::Min } else { CoefficientCombineRule::Average }
+}
 impl Sim {
     pub fn empty(pg: Arc<Program>) -> Sim {
         Sim::on(pg, "")
@@ -563,6 +568,7 @@ impl Sim {
             .position(p.local)
             .mass(p.mass.max(0.01))
             .friction(m.friction)
+            .friction_combine_rule(slick(m.friction))
             .restitution(m.bounce)
             .collision_groups(g)
             .user_data(i as u128);
@@ -684,7 +690,7 @@ impl Sim {
         self.buoyancy();
         let few = self.phys.active_bodies().take(CROWD).count() < CROWD;
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
-        time("·物理", || self.phys.step());
+        time("·物理", || self.phys.step_with_events(&Seams, &()));
         time("·绳布", || self.sway());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());

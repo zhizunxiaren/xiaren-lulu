@@ -187,7 +187,9 @@ impl Sim {
             }
             // 高的、长的东西开始歪的时候也很慢，不能拦着它倒
             let afloat = b.parts.iter().any(|i| self.parts[*i].float > 0.0);
-            let still = v.length() + w.length() * b.size.min(1.0) < 0.35;
+            // 冰是滑的，慢慢滑也是真在滑，靠它自己的摩擦停下
+            let slides = b.parts.iter().all(|i| self.pg.lib.get(self.parts[*i].mat).friction < 0.2);
+            let still = v.length() + w.length() * b.size.min(1.0) < if slides { 0.03 } else { 0.35 };
             b.slow = if still && !afloat { b.slow.saturating_add(1) } else { 0 };
             let hinged = self.phys.impulse_joints.attached_joints(*h).next().is_some();
             // 挤在碎堆里原地晃的，每一秒看一次挪了多远，连着两秒几乎没挪窝就让它停
@@ -201,7 +203,7 @@ impl Sim {
             // 平地上慢慢滚的有滚动阻力，不会没完没了地滚；稍有坡度重力就压过它
             // 被绳子拽着的不算自己在滚
             let towed = std::mem::take(&mut b.towed);
-            if !towed && !afloat && !hinged && b.size < 1.6 && v.length() < 0.9 && v.y.abs() < 0.04 {
+            if !towed && !slides && !afloat && !hinged && b.size < 1.6 && v.length() < 0.9 && v.y.abs() < 0.04 {
                 rb.set_linvel(v * 0.985, false);
                 rb.set_angvel(w * 0.985, false);
             }

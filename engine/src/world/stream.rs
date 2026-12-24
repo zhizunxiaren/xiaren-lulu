@@ -23,6 +23,39 @@ use crate::world::sim::*;
 use crate::world::store;
 use crate::world::terrain::{tile_of, Plant, Terrain, Tid, FORMS};
 
+/// 地面由三角形拼成，冰面由长条拼成，拼缝会被当成一堵墙或一道坎，滑过去的东西就卡在缝上。
+/// 地面上的接触一律用那块三角形自己的朝向；冰面条的侧面不挡已经在冰上的东西
+pub(crate) struct Seams;
+impl PhysicsHooks for Seams {
+    fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
+        let ModifiableContacts::Rigid(m) = &mut c.contacts else { return };
+        for (h, tri, sign) in [(c.collider1, m.manifold.subshape1, 1.0), (c.collider2, m.manifold.subshape2, -1.0)] {
+            let Some(k) = c.colliders.get(h).filter(|k| k.active_hooks().contains(ActiveHooks::MODIFY_SOLVER_CONTACTS)) else { continue };
+            if let Some(b) = k.shape().as_cuboid() {
+                // 贴着上沿的才算接缝，从水里撞上冰边的照样挡住
+                let top = k.translation().y + b.half_extents.y;
+                if m.normal.y.abs() < 0.95 {
+                    m.solver_contacts.retain(|s| s.anchor1.y < top - 0.03);
+                }
+                continue;
+            }
+            // 很薄的一边擦着地面时，碰撞库偶尔会多算出一个不在那件东西身上的点，陷进地里老深，不能当真
+            let other = if h == c.collider1 { c.collider2 } else { c.collider1 };
+            if let Some(o) = c.colliders.get(other).map(|o| o.compute_aabb().loosened(0.01)) {
+                m.solver_contacts.retain(|s| o.contains_local_point(if sign > 0.0 { s.anchor2 } else { s.anchor1 }));
+            }
+            let Some(n) = k.shape().as_heightfield().and_then(|f| f.triangle_at_id(tri)).and_then(|t| t.normal()) else { continue };
+            let n = n * n.y.signum() * sign;
+            if n.dot(*m.normal) < 0.98 {
+                *m.normal = n;
+                for s in m.solver_contacts.iter_mut() {
+                    s.dist = (s.anchor2 - s.anchor1).dot(n);
+                }
+            }
+        }
+    }
+}
+
 /// 真实物体、真实草木离中心最多几个区块
 const NEAR: i32 = 5;
 const GREEN: i32 = 3;
@@ -484,6 +517,7 @@ impl Sim {
         let c = ColliderBuilder::heightfield(hs, vec3(TILE, 1.0, TILE))
             .translation(at)
             .friction(0.8)
+            .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
             .collision_groups(groups(G_TERRAIN, u32::MAX))
             .user_data(u128::MAX);
         let h = self.phys.insert_collider(c, None);
@@ -585,6 +619,8 @@ impl Sim {
                     let c = ColliderBuilder::cuboid((k - a) as f32 * CELL / 2.0, 0.05, CELL / 2.0)
                         .translation(vec3((p.x + q.x) / 2.0, top(row[a]) - 0.05, p.y))
                         .friction(0.06)
+                        .friction_combine_rule(CoefficientCombineRule::Min)
+                        .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
                         .collision_groups(groups(G_TERRAIN, u32::MAX))
                         .user_data(u128::MAX);
                     made.push(c);
