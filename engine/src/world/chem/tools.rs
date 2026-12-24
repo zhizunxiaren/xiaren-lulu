@@ -11,7 +11,7 @@ impl Sim {
     pub fn tool_fire(&mut self, at: Vec3, dt: f32) {
         let r = 0.45;
         self.soft_fire(at, dt);
-        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+        for i in self.reached(at, r) {
             if self.parts[i].t < 1300.0 {
                 let a = self.parts[i].area.min(0.8);
                 let kw = if icy(self.lib().get(self.parts[i].mat)) { FLAME } else { 5000.0 * a };
@@ -80,7 +80,7 @@ impl Sim {
             kg = 0.0;
         }
         let r = 0.45;
-        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+        for i in self.reached(at, r) {
             let m = pg.lib.get(self.parts[i].mat);
             let p = &mut self.parts[i];
             if p.mix.is_some() {
@@ -133,7 +133,7 @@ impl Sim {
         self.soft_cold(at, dt);
         let pg = self.pg.clone();
         let r = 0.6;
-        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+        for i in self.reached(at, r) {
             if self.parts[i].t > -60.0 {
                 let a = self.parts[i].area.min(1.0);
                 self.quench(i);

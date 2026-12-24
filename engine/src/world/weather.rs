@@ -45,6 +45,10 @@ impl Weather {
     }
 }
 
+/// 淋雨最多淋得多湿（公斤）
+pub(crate) fn rain_cap(absorb: f32, mass: f32, area: f32) -> f32 {
+    (absorb * mass).min(area) * 0.7
+}
 impl Sim {
     pub fn set_sky(&mut self, s: Sky, hold: bool) {
         self.sky.sky = s;
@@ -147,7 +151,7 @@ impl Sim {
                 continue;
             }
             let p = &mut self.parts[i];
-            let cap = (absorb * p.mass).min(p.area) * 0.7;
+            let cap = rain_cap(absorb, p.mass, p.area);
             p.wet = (p.wet + r * p.area * 0.02 * secs).min(cap.max(p.wet));
             if burning && self.rng.f() < r * secs * 0.03 {
                 self.parts[i].burning = false;

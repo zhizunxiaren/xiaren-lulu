@@ -25,6 +25,15 @@ struct Fate {
     need: f32,
     got: f32,
     most: f32,
+    /// 还含多少水、烤掉了多少（自己晾干的不算）；自己晾干得多快（公斤每秒）；烤到比四周热 0、10……80 度要多少 kW，更热就开了
+    wet: f32,
+    baked: f32,
+    base: f32,
+    /// 湿着的时候热容多大（kJ/K），原来比四周热多少度，已经又吸了多少热（kJ）
+    hold: f32,
+    over: f32,
+    warm: f32,
+    toast: [f32; 9],
     seen: f64,
     /// 旁边的火给的热，和自己散掉的热（kW）
     gain: f32,
@@ -42,6 +51,24 @@ impl Fate {
     /// 把吸的热算到这一刻
     fn soak_heat(&mut self, now: f64) {
         let mut dt = (now - self.seen).max(0.0) as f32;
+        // 先把水烤干，才热得上去
+        if self.wet > 0.0 {
+            if self.gain > 0.0 {
+                let (rate, lag) = self.drying();
+                let lag = lag.min(dt);
+                self.warm += self.gain * lag;
+                dt -= lag;
+                let t = (self.wet / rate).min(dt);
+                self.wet -= rate * t;
+                self.baked += (rate - self.base) * t;
+                dt -= t;
+            }
+            self.seen = self.seen.max(now);
+            if self.wet > 1e-4 {
+                return;
+            }
+            self.wet = 0.0;
+        }
         // 越热散得越快：到燃点以前按温度成比例散热，到了以后散得一样快
         if self.need.is_finite() && self.got < self.need {
             let first = self.reach_need().min(dt);
@@ -55,6 +82,23 @@ impl Fate {
         self.got = (self.got + (self.gain - self.lose) * dt).max(0.0);
         self.most = self.most.max(self.got);
         self.seen = self.seen.max(now);
+    }
+    /// 照现在这样烤，每秒干掉多少公斤水：热到散掉的和水汽带走的正好抵上。还要几秒才热到那样
+    fn drying(&self) -> (f32, f32) {
+        let k = self.toast.partition_point(|q| *q < self.gain);
+        let at = |k: usize| self.base * steaming(10.0 * k as f32);
+        let rate = match k {
+            0 => self.base,
+            9 => at(8) + (self.gain - self.toast[8]) / 2257.0,
+            _ => at(k - 1) + (at(k) - at(k - 1)) * (self.gain - self.toast[k - 1]) / (self.toast[k] - self.toast[k - 1]),
+        };
+        let over = match k {
+            0 => 0.0,
+            9 => 80.0,
+            _ => 10.0 * (k as f32 - 1.0 + (self.gain - self.toast[k - 1]) / (self.toast[k] - self.toast[k - 1])),
+        };
+        let lag = (self.hold * (over - self.over) - self.warm).max(0.0) / self.gain.max(1e-6);
+        (rate.max(self.base), lag)
     }
     /// 每秒向稳定状态靠近多少，稳定时存着多少热
     fn warming(&self) -> (f32, f32) {
@@ -73,7 +117,13 @@ impl Fate {
         if self.lit < NEVER || self.need.is_infinite() || self.gain <= self.lose || self.most >= self.need {
             return NEVER;
         }
-        self.seen + self.reach_need() as f64
+        let dry = if self.wet > 0.0 {
+            let (rate, lag) = self.drying();
+            self.wet / rate + lag
+        } else {
+            0.0
+        };
+        self.seen + (dry + self.reach_need()) as f64
     }
 }
 
@@ -143,6 +193,7 @@ impl Sim {
             let mut f = Fate {
                 i, from, span, air, open: rained && !covered(k) && self.open_sky(top), shut: shut(k), need: f32::INFINITY, got: 0.0, most: 0.0, seen: from,
                 gain: 0.0, lose: 0.0, lit: NEVER, out: NEVER, gone: false, spent: false, near: vec![], warms: vec![],
+                wet: 0.0, baked: 0.0, base: 0.0, hold: 1.0, over: 0.0, warm: 0.0, toast: [0.0; 9],
             };
             if p.mix.is_some() {
                 return f;
@@ -152,7 +203,13 @@ impl Sim {
             let at = rx.map_or(300.0, |r| if r.air > 0.0 { r.at * 0.78 } else { r.at });
             f.lose = radiate(at, air).max(0.0) * p.area * p.scale * p.scale * SPEED * 0.5;
             if rx.is_some() {
-                f.need = (self.capacity(i) * (at - p.t)).max(0.0) + p.wet * 2257.0 + 0.01;
+                f.need = (self.capacity(i) * (at - p.t)).max(0.0) + 0.01;
+                let area = p.area * p.scale * p.scale;
+                (f.wet, f.base, f.hold, f.over) = (p.wet, DRY * area, self.capacity(i), p.t - air);
+                f.toast = std::array::from_fn(|k| {
+                    let over = 10.0 * k as f32;
+                    radiate(air + over, air) * area * SPEED + f.base * (steaming(over) - 1.0) * 2257.0
+                });
             }
             if p.burning {
                 self.kindled(&mut f, from);
@@ -259,13 +316,15 @@ impl Sim {
     }
     /// 着火的部件够得着谁，份额和 spread 一样
     fn surround(&self, all: &mut [Fate], k: usize) {
-        let area = self.parts[all[k].i].area;
-        let (a, (r, up)) = (all[k].span, reach(area));
+        let (i, a) = (all[k].i, all[k].span);
+        let (r, up) = reach(self.parts[i].area);
+        let r = r + GLARE.0 + self.lean().length();
         let (lo, hi) = (a.0 - vec3(r, 0.15, r), a.1 + vec3(r, up, r));
         let near = |f: &Fate| f.span.0.cmple(hi).all() && lo.cmple(f.span.1).all() && f.from < all[k].out;
         all[k].near = (0..all.len())
             .filter(|j| *j != k && near(&all[*j]))
-            .map(|j| (j, warmth(a, area, all[j].span, self.parts[all[j].i].area)))
+            .map(|j| (j, self.warmth(i, a, all[j].i, all[j].span)))
+            .map(|(j, w)| (j, w.0 + w.1))
             .filter(|x| x.1 > 0.0)
             .collect();
     }
@@ -365,10 +424,11 @@ impl Sim {
             return 0.0;
         }
         let (a, (r, up)) = (all[k].span, reach(p.area));
+        let r = r + GLARE.0 + self.lean().length();
         let (lo, hi) = (a.0 - vec3(r, 0.15, r), a.1 + vec3(r, up, r));
         let hot = |f: &Fate| { let q = &self.parts[f.i]; q.alive && q.mix.is_none() && q.t > p.t * 0.5 };
         let near = all.iter().enumerate().filter(|(j, f)| *j != k && hot(f) && f.span.0.cmple(hi).all() && lo.cmple(f.span.1).all());
-        let own: f32 = near.map(|(_, f)| warmth(a, p.area, f.span, self.parts[f.i].area)).sum();
+        let own: f32 = near.map(|(_, f)| self.warmth(all[k].i, a, f.i, f.span)).map(|w| w.0 + w.1).sum();
         0.6 * own / (own + p.area * 0.6)
     }
     /// 没在烧的：冷热回到当地气温，冰块化掉
@@ -383,6 +443,11 @@ impl Sim {
             let p = &mut self.parts[i];
             p.t += up;
             p.mass -= x.min(p.mass * 0.5);
+            return;
+        }
+        // 还湿着、火还在旁边烤：保持现在的温度
+        if f.wet > 0.0 && f.gain > 0.0 && f.lit == NEVER {
+            self.parts[i].t = (f.air + f.over + f.warm / f.hold).min(100.0);
             return;
         }
         let start = if f.lit < NEVER { f.out } else { f.from };
@@ -421,7 +486,6 @@ impl Sim {
         }
         if f.got > 0.0 {
             t = (t + f.got / c).min(t.max(600.0));
-            self.parts[i].wet = (self.parts[i].wet - f.got / 2257.0).max(0.0);
         }
         self.parts[i].t = t;
     }
@@ -434,6 +498,7 @@ impl Sim {
         let deep = pool.map_or(0.0, |c| ((c.0 - lo.y) / (hi.y - lo.y).max(1e-3)).clamp(0.01, 1.0));
         let rains: Vec<_> = self.sky.spells.iter().filter(|r| f.open && r.1 > f.from).copied().collect();
         let p = &mut self.parts[f.i];
+        p.wet = (p.wet - f.baked).max(0.0);
         if let (Some(x), Some(w)) = (&mut p.mix, pg.lib.find("water")) {
             if x.open {
                 let room = (0.5 - x.level(&pg.lib)).max(0.0) * std::f32::consts::PI * x.r * x.r * x.h * pg.lib.get(w).density;
@@ -445,7 +510,7 @@ impl Sim {
             return;
         }
         let area = p.area * p.scale * p.scale;
-        let cap = (pg.lib.get(p.mat).absorb * p.mass).min(p.area * 0.5) * 0.7;
+        let cap = crate::world::weather::rain_cap(pg.lib.get(p.mat).absorb, p.mass, p.area);
         let dry = if f.air > 0.0 { DRY * area } else { 0.0 };
         let mut t = f.from;
         for (a, b, r) in rains {

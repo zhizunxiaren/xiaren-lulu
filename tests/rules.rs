@@ -465,11 +465,11 @@ fn far_grass_fire_burns_what_it_reaches() {
             burn(&mut s, at, far);
             wood(&s, name)
         };
-        let stay = go(false, 1.0);
-        let gone: Vec<f32> = [0.8, 1.0, 1.2, 1.5].iter().map(|w| go(true, *w)).collect();
-        eprintln!("{name} 原有 {whole}：守着剩 {stay:.0}，走开剩 {gone:.0?}");
-        assert!(stay < whole * 0.7 && gone.iter().filter(|g| **g < whole * 0.8).count() >= times, "{name}：守着剩 {stay}，走开剩 {gone:?}");
-        assert!(name != "house" || gone.iter().all(|g| (g - stay).abs() < whole * 0.15), "{name}：守着剩 {stay}，走开剩 {gone:?}，差得太多");
+        let [stay, gone] = [false, true].map(|far| [0.8, 1.0, 1.2, 1.5].map(|w| go(far, w)));
+        eprintln!("{name} 原有 {whole}：守着剩 {stay:.0?}，走开剩 {gone:.0?}");
+        assert!(stay.iter().filter(|s| **s < whole * 0.7).count() >= times, "{name}：守着剩 {stay:?}");
+        assert!(gone.iter().filter(|g| **g < whole * 0.8).count() >= times, "{name}：守着剩 {stay:?}，走开剩 {gone:?}");
+        assert!(name != "house" || gone.iter().all(|g| stay.iter().all(|s| (g - s).abs() < whole * 0.15)), "{name}：守着剩 {stay:?}，走开剩 {gone:?}，差得太多");
     }
     // 村里的房子，玩家从没动过，远远地也会着；再走开，烧剩的样子留得住
     let village = vec3(-13.0, 0.0, 7.0);
