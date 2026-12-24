@@ -226,7 +226,7 @@ impl Game {
             let (pos, yaw) = seen(k, n.pos, n.yaw);
             let feet = smith.map_or(pos - Vec3::Y * 0.87, |s| s.0);
             let yaw = smith.map_or(yaw, |s| s.1);
-            let still = n.vel.length() < 0.08 || smith.is_some();
+            let still = vec2(n.vel.x, n.vel.z).length() < 0.08 || smith.is_some();
             let vel = if still { Vec3::ZERO } else { vec3(n.vel.x, 0.0, n.vel.z) };
             if n.beast {
                 h.pace(vel, dt);

@@ -26,7 +26,7 @@ fn flat(a: Vec3, b: Vec3) -> f32 {
     vec2(a.x - b.x, a.z - b.z).length()
 }
 fn idle(n: &Npc) -> bool {
-    !n.beast && n.mood == Mood::Calm && n.vel.length() < 0.08 && super::player::plight(&n.body) == Plight::default()
+    !n.beast && n.mood == Mood::Calm && vec2(n.vel.x, n.vel.z).length() < 0.08 && super::player::plight(&n.body) == Plight::default()
 }
 impl Game {
     /// 第 k 个村民现在在做什么
@@ -75,7 +75,7 @@ impl Game {
             let on = beat(15.0) < 0.66;
             match n.name.as_str() {
                 "tiesheng" => {
-                    let top = self.anvil().filter(|a| (0.75..2.1).contains(&flat(*a, n.pos)));
+                    let top = self.anvil().filter(|a| (0.75..1.6).contains(&flat(*a, n.pos)));
                     if let Some(a) = top {
                         m.face = Some(toward(n.pos, a));
                         m.swing = on.then(|| ((t / BLOW).fract(), a));

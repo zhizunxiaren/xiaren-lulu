@@ -1,4 +1,4 @@
-//! 灯塔点亮以后的岛：家家门口挂上灯和小旗，海上重新有船来往。只画出来，不动世界。
+//! 灯塔点亮以后的岛：家家门口、水井、货摊和棚子都挂上灯和小旗，海上重新有船来往。只画出来，不动世界。
 //! 东西都挂在房子还在的门柱上，房子塌了、烧了就跟着没有。
 use engine::base::math::*;
 use engine::view::render::{Extra, FxInst, Light};
@@ -6,11 +6,13 @@ use engine::view::render::{Extra, FxInst, Light};
 use super::{Game, Mode};
 use crate::hero::{self, smooth};
 
+/// 挂灯的地方：什么东西上、柱子的半宽和半厚
+const POSTS: [(&str, f32, f32); 4] = [("house", 0.06, 0.07), ("well", 0.06, 0.06), ("stall", 0.05, 0.05), ("shed", 0.09, 0.09)];
 /// 每隔多少步重新找一遍门柱
 const LOOK: u64 = 45;
 #[derive(Default)]
 pub(super) struct Fete {
-    /// 一户门口两根柱子的顶，和朝外的方向
+    /// 一处两根柱子的顶，和朝外的方向
     doors: Vec<(Vec3, Vec3, Vec3)>,
     at: Option<u64>,
 }
@@ -38,15 +40,22 @@ impl Game {
         }
         self.fete.at = Some(self.sim.ticks);
         let mut posts: Vec<(usize, usize)> = vec![];
-        for (i, p) in self.sim.parts.iter().enumerate() {
-            // 门柱是房子里最细的那两根落地木柱
-            let thin = (p.size.x - 0.06).abs() < 0.005 && (p.size.z - 0.07).abs() < 0.005 && p.size.y > 0.9 || (p.size.x - 0.06).abs() < 0.005 && (p.size.y - 0.07).abs() < 0.005 && p.size.z > 0.9;
-            if p.alive && thin && p.char < 0.6 && !p.burning && self.sim.is_fixed(i) && self.sim.ents[p.ent].name == "house" {
+        for (i, p) in self.sim.parts.iter().enumerate().filter(|(_, p)| p.alive && p.char < 0.6 && !p.burning) {
+            // 认得出门柱、井架、棚柱的粗细；长的那一边是竖着的
+            let Some(w) = POSTS.iter().find(|w| w.0 == self.sim.ents[p.ent].name) else { continue };
+            let (thick, tall) = (p.size.y.min(p.size.z), p.size.y.max(p.size.z));
+            if (p.size.x - w.1).abs() < 0.005 && (thick - w.2).abs() < 0.005 && tall > 0.9 && self.sim.is_fixed(i) {
                 posts.push((p.ent, i));
             }
         }
         self.fete.doors.clear();
-        for w in posts.windows(2).filter(|w| w[0].0 == w[1].0) {
+        for w in posts.chunk_by(|a, b| a.0 == b.0) {
+            // 四根柱子的挑同一边的两根；缺了柱子就不挂
+            let w = match w {
+                [a, b] => [a, b],
+                [a, _, b, _] => [a, b],
+                _ => continue,
+            };
             let (a, b) = (self.sim.pos(w[0].1), self.sim.pos(w[1].1));
             let p = &self.sim.parts[w[0].1];
             let up = Vec3::Y * p.size.y.max(p.size.z);
@@ -99,8 +108,8 @@ impl Game {
         }
         let mut all: Vec<Vec3> = self.fete.doors.iter().map(|d| (d.0 + d.1) / 2.0 + d.2 * 1.3 - Vec3::Y * 0.4).filter(|p| p.distance(eye) < 45.0).collect();
         all.sort_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)));
-        // 一户一盏就够，最多照四户，不和火抢
-        out.extend(all.into_iter().take(4).map(|p| Light { p, r: 14.0, c: vec3(1.7, 0.95, 0.42) * 4.5 * lit }));
+        // 一户一盏就够，最多照六处，不和火抢
+        out.extend(all.into_iter().take(6).map(|p| Light { p, r: 14.0, c: vec3(1.7, 0.95, 0.42) * 4.5 * lit }));
         out.truncate(16);
     }
     /// 灯外面的一圈光晕

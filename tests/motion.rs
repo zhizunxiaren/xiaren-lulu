@@ -656,7 +656,7 @@ fn deeds_show_and_end() {
         let mut at = Vec3::ZERO;
         let (mut well, mut steps) = (vec![], 60);
         play(&mut h, &mut at, steps, |_| plain(None), |_, b, _| well = arms(b));
-        for d in [Deed::Pick, Deed::Bag, Deed::Lash, Deed::Eat, Deed::Drink, Deed::Rest] {
+        for d in [Deed::Pick, Deed::Bag, Deed::Lash, Deed::Eat, Deed::Drink, Deed::Rest, Deed::Talk, Deed::Wave] {
             h.beats.clear();
             let (mut far, mut deep, mut jump, mut last) = (0.0f32, 0.0f32, 0.0f32, None::<Vec3>);
             play(&mut h, &mut at, 90, |n| plain(Some((d, n as f32 / 89.0))), |_, b, _| {

@@ -1342,13 +1342,14 @@ pub fn bunting(a: Vec3, b: Vec3, time: f32, wind: f32, to: &mut Vec<Extra>) {
     let mut o = Body { out: vec![] };
     let q = Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X));
     let at = |k: f32| a.lerp(b, k) - Vec3::Y * (0.10 + 0.13 * (1.0 - (2.0 * k - 1.0).powi(2)));
-    for n in 0..6 {
-        let k = n as f32 / 6.0;
-        o.limb(at(k), at(k + 1.0 / 6.0), 0.006, 0.006, [0.72, 0.58, 0.36], PLASTIC);
+    let all = (a.distance(b) / 0.22).round().clamp(3.0, 20.0);
+    for n in 0..all as usize {
+        let k = n as f32 / all;
+        o.limb(at(k), at(k + 1.0 / all), 0.006, 0.006, [0.72, 0.58, 0.36], PLASTIC);
         let sway = (time * 2.6 + n as f32 * 1.3).sin() * (0.06 + 0.05 * wind.min(6.0));
         let t = q * Quat::from_rotation_x(sway);
         let c = [[0.85, 0.27, 0.20], [0.96, 0.78, 0.28], [0.20, 0.55, 0.62]][n % 3];
-        let m = at(k + 1.0 / 12.0);
+        let m = at(k + 0.5 / all);
         o.block(m - t * Vec3::Y * 0.045, t, vec3(0.062, 0.040, 0.006), c);
         o.block(m - t * Vec3::Y * 0.105, t, vec3(0.034, 0.024, 0.005), c);
     }
