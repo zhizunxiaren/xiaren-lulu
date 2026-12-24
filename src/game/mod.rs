@@ -6,6 +6,7 @@
 //! - hands.rs  抓、扔、锤子、法杖、放置
 //! - life.rs   受伤、歇息、昏倒和醒来
 //! - pack.rs   背包：收、取、放下
+//! - craft.rs  把两件东西绑成一件，挥动自己做的工具
 //! - rope.rs   绑绳子、解绳子
 //! - map.rs    地图、路碑和远距离移动
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
@@ -16,10 +17,12 @@
 //! - mood.rs   什么时候放什么音乐
 mod brief;
 pub mod camera;
+mod craft;
 mod cues;
 mod guide;
 mod hands;
 mod hud;
+mod journal;
 pub mod life;
 mod load;
 mod map;
@@ -84,6 +87,8 @@ pub struct Input {
     pub stow: bool,
     /// 打开、关上背包
     pub bag: bool,
+    /// 打开、合上见闻本
+    pub notes: bool,
     /// 系绳子、解绳子
     pub tie: bool,
     pub reset: bool,
@@ -160,6 +165,10 @@ pub struct Game {
     pub menu: bool,
     /// 正看着背包里
     pub packing: bool,
+    /// 打开的是见闻本，不是背包；看到第几页；上次看时发生过几件事、记了哪几条
+    pub reading: bool,
+    leaf: usize,
+    told: Option<(usize, Vec<String>)>,
     pub map: bool,
     /// 远距离移动后画面从黑里亮起来
     veil: f32,
@@ -242,6 +251,9 @@ impl Game {
             quit: false,
             menu: false,
             packing: false,
+            reading: false,
+            leaf: 0,
+            told: None,
             map: false,
             veil: 0.0,
             chart: vec![],
@@ -273,6 +285,7 @@ impl Game {
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
         self.menu = false;
+        self.told = None;
         self.packing = false;
         self.map = false;
         self.paused = false;
@@ -391,7 +404,7 @@ impl Game {
         time("·换世界", || self.arrive(dt));
         time("·换内容", || self.renew());
         self.time += dt;
-        self.me.swing += dt * 2.6;
+        self.me.swing += dt * 2.6 * self.brisk();
         self.me.zap -= dt;
         self.reset_ask -= dt;
         self.new_ask -= dt;
@@ -429,8 +442,9 @@ impl Game {
             self.map = !self.map && self.can_map();
             self.packing = false;
         }
-        if i.bag && !self.map && !self.fainted() && self.story.talk.is_none() {
-            self.packing = !self.packing;
+        if (i.bag || i.notes) && !self.map && !self.fainted() && self.story.talk.is_none() {
+            self.packing = !self.packing || self.reading != i.notes;
+            self.reading = i.notes;
             self.menu = false;
         }
         if i.next && !lab {
@@ -601,6 +615,7 @@ impl Game {
         }
         if !lab {
             time("·剧情", || self.tell(dt));
+            self.note_down();
         }
         let pg = self.sim.pg.clone();
         for e in pg.defs("experiment").filter(|_| lab) {
@@ -653,7 +668,8 @@ impl Game {
             time("·动物", || self.wild.populate(&mut self.sim, &keep));
             self.explore();
         }
-        let torch = self.me.tool == 2 && self.me.held.is_none();
+        // 火杖，或者手里举着烧着的木棍
+        let torch = self.me.held.as_ref().map_or(self.me.tool == 2, |h| self.sim.siblings(h.part).iter().any(|i| self.sim.parts[*i].burning));
         let still = vec2(self.me.vel.x, self.me.vel.z).length() < 2.0;
         time("·动物", || self.wild.step(&mut self.sim, torch, still));
         if let Some(d) = self.wild.bite.take() {

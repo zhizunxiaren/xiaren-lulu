@@ -24,6 +24,8 @@ const LEAP: f32 = 13.5;
 /// 砸到身上的东西慢过这么多不疼（米每秒），能量小过这么多也不疼（焦）
 const SLOW: f32 = 3.5;
 const TAP: f32 = 80.0;
+/// 前后隔不到这么多步的几下，算同一次塌落
+const HEAP: u64 = 120;
 
 /// 伤势以外，和歇息、昏倒有关的几个数
 #[derive(Default)]
@@ -40,6 +42,8 @@ pub struct Life {
     woke: f32,
     /// 刚砸过人的东西，一次撞击只算一回
     knocks: Vec<(usize, u64)>,
+    /// 这一阵塌落里最重的一下伤了多少，最近一下是哪一步
+    struck: (f32, u64),
 }
 impl Game {
     /// 倒在地上，什么都做不了
@@ -67,7 +71,13 @@ impl Game {
             self.say("摔伤了。太高的地方慢慢爬下来");
         }
         if let Some((e, push)) = self.struck() {
-            self.me.state.blow((e / 2500.0).min(0.7) * harm);
+            // 一堆东西一起塌下来，按其中最重的一下算，不一块块累加
+            let now = self.sim.ticks;
+            let (had, at) = self.me.life.struck;
+            let had = if now < at + HEAP { had } else { 0.0 };
+            let hit = (e / 2500.0).min(0.7);
+            self.me.state.blow((hit - had).max(0.0) * harm);
+            self.me.life.struck = (hit.max(had), now);
             self.fx.push += push;
             self.fx.shake = self.fx.shake.max(0.4);
             self.say("被砸中了！");
@@ -104,7 +114,7 @@ impl Game {
         self.me.life.knocks.push((key, now));
         Some((e, push.clamp_length_max(8.0)))
     }
-    /// 站着不动：火边、屋檐下、床上能歇着恢复。歇过的地方记下来
+    /// 站着不动：火边、屋檐下、床上能歇着恢复；野外铺一把干草也行。歇过的地方记下来
     pub(super) fn repose(&mut self) {
         let t = self.me.felt;
         let calm = self.me.grounded && !self.me.swim && self.me.held.is_none() && self.me.using <= 0.0;
@@ -124,9 +134,9 @@ impl Game {
         let me = self.me.pos;
         let fire = t.heat > 0.45;
         let roof = !self.sim.open_sky(me + Vec3::Y * 0.9);
-        let bed = roof && self.bed(me);
+        let bed = self.bed(me);
         let stalked = self.wild.stalks(vec2(me.x, me.z));
-        let ease = if stalked || !(fire || roof) { 0.0 } else if bed { 1.0 / 14.0 } else if fire { 1.0 / 22.0 } else { 1.0 / 60.0 };
+        let ease = if stalked || !(fire || roof || bed) { 0.0 } else if bed && roof { 1.0 / 14.0 } else if fire { 1.0 / 22.0 } else { 1.0 / 60.0 };
         let l = &mut self.me.life;
         l.ease = ease;
         if ease > 0.0 {

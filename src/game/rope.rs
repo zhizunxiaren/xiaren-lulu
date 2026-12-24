@@ -219,6 +219,15 @@ impl Game {
             return;
         }
         let s = self.sight();
+        // 手里拿着一件，对准另一件：把两件绑成一件
+        if let (Some(a), Some(b), None) = (self.held_part(), self.pointed(REACH).and_then(|a| a.part), s.strand) {
+            if self.bindable(a, b) {
+                return self.bind(a, b);
+            }
+        }
+        if let Some(p) = self.fibre().filter(|_| s.strand.is_none() && !self.rope.holding()) {
+            return self.spin(p);
+        }
         if let Some(why) = s.spot.filter(|_| s.strand.is_none()).and_then(|p| self.slippery(p.0?)) {
             self.cue(Cue::Blocked);
             return self.say(why);
@@ -296,6 +305,15 @@ impl Game {
                 Some(_) => "太远了，一根绳子最长 12 米".into(),
                 None => "对准另一样东西或地面，按 G 系上　按住左键拽着走　右键不系了".into(),
             });
+        }
+        if let (Some(a), Some(b)) = (self.held_part(), self.held_part().and_then(|_| self.pointed(REACH)?.part)) {
+            if self.bindable(a, b) {
+                let name = |i: usize| self.sim.ents[self.sim.parts[i].ent].title.clone();
+                return Some(format!("G　把{}和{}绑成一件", name(a), name(b)));
+            }
+        }
+        if self.fibre().is_some() && s.strand.is_none() {
+            return Some("G　搓成绳子".into());
         }
         s.strand.map(|_| "G　解开绳子".into())
     }

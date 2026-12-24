@@ -3,7 +3,7 @@ use engine::content::lang::{Error, Program, Schema};
 
 pub const SCHEMA: Schema = Schema {
     kinds: &[
-        ("place", &["at", "r", "way", "item"]),
+        ("place", &["at", "r", "way", "item", "lure", "den"]),
         ("npc", &["home", "work", "eve", "coat", "hair", "hat", "wear", "size", "beast", "lines", "sad"]),
         ("quest", &["who", "after", "hint", "when", "say", "done", "gift", "begin", "finish", "side", "at", "wait", "stock", "open", "guide", "early", "aside"]),
         (
@@ -11,6 +11,10 @@ pub const SCHEMA: Schema = Schema {
             &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
         ),
         ("experiment", &["hint", "when"]),
+        // 见闻本里的一条：on 是世界里发生的事，text 是记下的话
+        ("note", &["on", "text"]),
+        // 能穿戴的东西，和同名的 asset 是一回事。slot 是穿在哪，warm 多暖和（度），其余 0..1 是挡掉几成；climb 爬得省几成力，hold 多背多少公斤
+        ("gear", &["slot", "warm", "shock", "smoke", "fire", "climb", "hold"]),
     ],
     links: &[("home", "place"), ("work", "place"), ("eve", "place"), ("at", "place"), ("who", "npc"), ("after", "quest")],
 };
@@ -44,6 +48,8 @@ pub fn builtin() -> Vec<(String, String)> {
         ("reactions.lulu", include_str!("../content/reactions.lulu")),
         ("ores.lulu", include_str!("../content/ores.lulu")),
         ("wilds.lulu", include_str!("../content/wilds.lulu")),
+        ("places.lulu", include_str!("../content/places.lulu")),
+        ("notes.lulu", include_str!("../content/notes.lulu")),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .to_vec()

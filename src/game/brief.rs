@@ -217,6 +217,13 @@ impl Game {
         if let Some(i) = self.held_part() {
             v.push(format!("手里拿着：{}", s.describe(i).join("；")));
         }
+        let list = |v: &[engine::world::stream::pocket::Pocketed]| v.iter().map(|p| format!("{} {:.1} 公斤", p.title, p.kg)).collect::<Vec<_>>().join("，");
+        if !me.bag.items.is_empty() {
+            v.push(format!("背包里（{:.0} / {:.0} 公斤）：{}", me.bag.kg(), me.bag.holds(), list(&me.bag.items)));
+        }
+        if !me.bag.worn.is_empty() {
+            v.push(format!("身上穿戴：{}", list(&me.bag.worn)));
+        }
         if self.rope.holding() {
             v.push("手里攥着绳子".into());
         }

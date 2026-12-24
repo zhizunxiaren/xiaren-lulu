@@ -131,7 +131,7 @@ impl Sim {
     }
 
     // ───────────── 电 ─────────────
-    pub(super) fn conductive(&self, i: usize) -> bool {
+    pub(crate) fn conductive(&self, i: usize) -> bool {
         let p = &self.parts[i];
         match &p.mix {
             Some(x) => x.items.iter().any(|(m, k)| self.lib().get(*m).conducts && *k > 0.5),

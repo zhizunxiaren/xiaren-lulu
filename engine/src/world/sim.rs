@@ -356,7 +356,8 @@ impl Sim {
         };
         let y = g(at) + z;
         let pose = Pose::from_parts(vec3(at.x, y, at.y), turn);
-        if !self.sea || b.parts.iter().any(|p| p.anchor) {
+        // 抬高了放的是搁在别的东西上，按平的放
+        if !self.sea || z > 0.3 || b.parts.iter().any(|p| p.anchor) {
             return pose;
         }
         let r = b.parts.iter().map(|p| vec2(p.pos.x, p.pos.z).length() + 0.2).fold(0.2, f32::max);
@@ -678,7 +679,13 @@ impl Sim {
     }
     /// 射线命中：部件或地面
     pub fn ray(&self, o: Vec3, d: Vec3, max: f32) -> Option<(Option<usize>, Vec3, Vec3)> {
-        let (h, i) = self.phys.cast_ray_and_get_normal(&Ray::new(o, d), max, true, QueryFilter::default().groups(groups(u32::MAX, !G_PLAYER)))?;
+        self.ray_past(None, o, d, max)
+    }
+    /// 同上，但看穿 skip 这件东西：手里拿着的不挡准星
+    pub fn ray_past(&self, skip: Option<RigidBodyHandle>, o: Vec3, d: Vec3, max: f32) -> Option<(Option<usize>, Vec3, Vec3)> {
+        let mut q = QueryFilter::default().groups(groups(u32::MAX, !G_PLAYER));
+        q.exclude_rigid_body = skip;
+        let (h, i) = self.phys.cast_ray_and_get_normal(&Ray::new(o, d), max, true, q)?;
         let u = self.phys.colliders[h].user_data;
         Some(((u < NOT_PART).then_some(u as usize), o + d * i.time_of_impact, i.normal))
     }

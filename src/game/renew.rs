@@ -99,6 +99,7 @@ impl Game {
         let c = self.sim.renew(&mut d);
         let left = self.me.left.iter_mut().flat_map(|l| &mut l.items);
         self.me.bag.items.iter_mut().chain(&mut self.me.bag.worn).chain(left).for_each(|p| d.recast(&was, p));
+        self.me.bag.fit(&self.sim.pg);
         if self.sim.land != "lab" {
             let who = |g: &Game| g.people.npcs.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
             let was = who(self);

@@ -100,6 +100,10 @@ asset berry_bush "浆果丛" () {
   color([0.26, 0.38, 0.16]) leaf() anchor() translate([0, 0, 0.35]) scale([1, 1, 0.75]) sphere(0.6);
   color([0.62, 0.10, 0.12]) leaf() for (a = [0:72:288]) rotate(a) translate([0.50, 0, 0.45]) sphere(0.08);
 }
+// 散落的木棍、石块和石片：绑到一起就是工具
+asset stick "木棍" (l = 1.1) { color([0.46, 0.34, 0.22]) wood() translate([-l/2, 0, 0.026]) rotate([0, 90, 0]) cylinder(h = l, r = 0.026); }
+asset cobble "石块" () { stone() translate([0, 0, 0.055]) scale([1.35, 0.95, 0.8]) sphere(0.068); }
+asset flake "石片" () { color([0.34, 0.36, 0.38]) stone() translate([-0.09, -0.06, 0]) cube([0.18, 0.12, 0.013]); }
 asset red_rock "红砂岩" (r = rand(0.7, 2.2)) { color([0.62, 0.36, 0.22]) stone() anchor() translate([0, 0, r * 0.4]) scale([1.2, 0.9, 0.9]) sphere(r); }
 asset black_rock "火山岩" (r = rand(0.5, 1.5)) { color([0.16, 0.14, 0.14]) stone() anchor() translate([0, 0, r * 0.35]) scale([1.1, 1, 0.8]) sphere(r); }
 

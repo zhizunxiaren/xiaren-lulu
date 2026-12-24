@@ -207,6 +207,9 @@ impl Sim {
         let mut stretch = Vec3::ONE;
         // 用刃劈单独的一根木头：顺着木纹从头裂到尾
         let split = self.cleave && m.brk == Break::Splinter && m.absorb < 0.35 && thick > 0.035 && !p.bonds.iter().any(|b| !self.pg.lib.get(self.parts[b.0].mat).soft);
+        if split {
+            self.happened.insert("split".into());
+        }
         let rng = &mut self.rng;
         if split {
             let (a, b) = ((ax + 1) % 3, (ax + 2) % 3);

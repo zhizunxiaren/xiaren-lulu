@@ -55,6 +55,10 @@ impl Game {
             // 低头抬头都不穿进身体
             to += f * (GAP + b.x - (to - self.me.pos).dot(f)).max(0.0);
             low = low.max((b.y + 0.05) * k);
+        } else if h.wield.is_some() {
+            // 握在右手边
+            let f = vec3(-self.me.yaw.sin(), 0.0, -self.me.yaw.cos());
+            to = self.me.pos + f * 0.42 + self.me.right() * 0.30 + Vec3::Y * 0.12;
         } else if self.cam.third {
             // 稍低于准星，不挡视线
             to.y -= 0.22;
@@ -90,6 +94,7 @@ impl Game {
             self.say("太沉了，拖不动");
             return;
         }
+        let poise = self.poise();
         let part = &self.sim.parts[i];
         let b = &mut self.sim.phys.bodies[part.body];
         b.wake_up(true);
@@ -98,6 +103,15 @@ impl Game {
             b.set_linvel((d * 11.0).clamp_length_max((2.5 + h.age * 16.0).min(9.0)), true);
             let w = match h.long {
                 // 长条顺着视线端平，一头伸向前方，方便搭桥和进门
+                Some((l, _)) if h.wield.is_some() => {
+                    let a = b.rotation() * part.local.rotation * l;
+                    let w = a.any_orthonormal_vector();
+                    let turn = a.cross(poise);
+                    // 正好反着时随便挑一边转过来
+                    let turn = if a.dot(poise) < -0.95 { w } else { turn.normalize_or_zero() * a.angle_between(poise) };
+                    let quick = if self.me.swing < 1.0 { (26.0, 24.0) } else { (12.0, 9.0) };
+                    (turn * quick.0).clamp_length_max(quick.1)
+                }
                 Some((l, t)) => {
                     let f = vec3(-self.me.yaw.sin(), (self.me.pitch * 0.35).clamp(-0.3, 0.3), -self.me.yaw.cos()).normalize();
                     let r = b.rotation() * part.local.rotation;
@@ -158,6 +172,8 @@ impl Game {
                         b.set_linvel(dir * v + Vec3::Y * rise, true);
                         self.me.held = None;
                         self.me.hero.throw();
+                    } else if h.wield.is_some() {
+                        self.wield(i.lmb_down);
                     } else if i.lmb_down {
                         self.me.held = None;
                     }
@@ -247,7 +263,7 @@ impl Game {
             } else if self.eat() {
             } else if self.me.held.is_some() {
                 self.me.held = None;
-            } else if !self.take_out() {
+            } else if !self.take_out() && !self.drink() {
                 self.grab();
             }
         }
@@ -276,6 +292,22 @@ impl Game {
         self.fx.dust(a.at, 9);
         self.cue(Cue::Dig);
     }
+    /// 对着水面喝几口：喘匀了气，嗓子里的烟也压下去
+    fn drink(&mut self) -> bool {
+        let Some(a) = self.aim(2.6).filter(|a| a.part.is_none()) else { return false };
+        let f = &self.sim.field;
+        let Some((_, c)) = f.level(a.at.x, a.at.z).filter(|l| (l.0 - a.at.y).abs() < 0.1) else { return false };
+        let Some(m) = f.main_liquid(c).filter(|m| self.sim.lib().get(*m).name == "water") else { return false };
+        if f.t[c] > 55.0 {
+            self.say(format!("{}还烫嘴", self.sim.lib().get(m).title));
+            return true;
+        }
+        self.me.breath = 1.0;
+        self.me.state.choke *= 0.4;
+        self.do_now(Deed::Drink, 1.4);
+        self.say("喝了几口水，喘匀了气");
+        true
+    }
     /// 吃掉手里的烤肉
     fn eat(&mut self) -> bool {
         let Some(p) = self.me.held.as_ref().map(|h| h.part) else { return false };
@@ -298,8 +330,21 @@ impl Game {
             _ => false,
         }
     }
+    /// 准星指着什么。指在小东西旁边的地面上，也算指着它：薄石片、细木棍不用瞄得很准
+    pub(super) fn pointed(&self, max: f32) -> Option<Aim> {
+        let a = self.aim(max)?;
+        if a.part.is_some() {
+            return Some(a);
+        }
+        let small = |i: &usize| {
+            let p = &self.sim.parts[*i];
+            p.alive && Some(p.body) != self.sim.held && self.sim.surface_dist(*i, a.at) < 0.22 && !self.sim.is_fixed(*i) && self.sim.body_mass(*i) < 12.0
+        };
+        let near = (0..self.sim.parts.len()).filter(small).min_by(|x, y| self.sim.surface_dist(*x, a.at).total_cmp(&self.sim.surface_dist(*y, a.at)));
+        Some(Aim { part: near, ..a })
+    }
     fn grab(&mut self) {
-        let Some(Aim { part: Some(p), at, dist, .. }) = self.aim(4.2) else { return };
+        let Some(Aim { part: Some(p), at, dist, .. }) = self.pointed(4.2) else { return };
         if self.sim.is_fixed(p) {
             self.say("它是固定住的，砸断或烧断才拿得走");
             return;
@@ -322,13 +367,16 @@ impl Game {
             (l, t)
         });
         // 搬得动的端在手边，拖不动的保持原来的距离
-        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, stuck: 0.0, age: 0.0 };
+        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, wield: None, stuck: 0.0, age: 0.0 };
         if held.long.is_none() && self.sim.body_mass(p) < LIGHT {
             let (mid, half) = self.extent(p);
             held.local = self.sim.pose(p).inverse_transform_point(mid);
             held.bulk = Some(self.thick(half));
         }
-        if held.bulk.is_some() {
+        if let Some((h, grip, long, thin)) = self.graspable(p) {
+            // 有柄的握着柄，头朝外
+            held = Held { local: grip, long: Some((long, thin)), bulk: None, wield: Some(h), dist: 0.55, ..held };
+        } else if held.bulk.is_some() {
             held.dist = held.near();
         } else if held.long.is_some() {
             // 长条要伸得出去才能搭桥、接线
@@ -336,6 +384,7 @@ impl Game {
         }
         self.me.held = Some(held);
         self.me.tool = 0;
+        self.me.strike = false;
         self.cue(Cue::Grab);
     }
     /// 从身体这边看过去，物体的半厚和半高
@@ -397,7 +446,7 @@ impl Game {
         }
         let at = self.cam.origin(&self.me) + self.me.dir() * 0.9;
         let id = self.sim.spawn_loose(m, kg, at, Vec3::ZERO, t);
-        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), stuck: 0.0, age: 0.0 });
+        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), wield: None, stuck: 0.0, age: 0.0 });
         self.sim.held = Some(self.sim.parts[id].body);
         self.me.tool = 0;
         self.say(format!("取出{} {:.1} kg", pg.lib.get(m).title, kg));

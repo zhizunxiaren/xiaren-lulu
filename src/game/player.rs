@@ -2,6 +2,7 @@
 use engine::base::math::*;
 use engine::view::render::Extra;
 use engine::world::field::ICE_HOLD;
+use engine::world::heft::Heft;
 use engine::world::sim::*;
 use engine::world::touch::Touch;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
@@ -33,6 +34,8 @@ pub(crate) struct Held {
     pub long: Option<(Vec3, Vec3)>,
     /// 端在手边时的大小：朝前的半厚和半高。拖重物、端长条时没有
     pub bulk: Option<Vec2>,
+    /// 当工具握着：握的是哪一端由 local 决定，这里是多重多长多硬
+    pub wield: Option<Heft>,
     /// 被卡住多久了
     pub stuck: f32,
     /// 拿起来多久了：刚拿起时慢慢收到手边，坛子不会一拽就碎
@@ -195,7 +198,11 @@ impl Player {
     }
     /// 身上过了一步：着火、着凉、触电。电着了手里的东西会脱手
     pub fn suffer(&mut self, sim: &Sim) -> Option<Pang> {
-        let t = sim.touch(self.pos - Vec3::Y * 0.87, 1.7);
+        let mut t = sim.touch(self.pos - Vec3::Y * 0.87, 1.7);
+        if let Some(h) = self.held.as_ref().filter(|h| sim.parts[h.part].alive) {
+            t.shock = t.shock.max(sim.live_hand(h.part, self.pos - Vec3::Y * 0.87));
+        }
+        self.bag.guard.shield(&mut t);
         let pang = self.state.step(&t, sim.lib(), 1.7, DT);
         if self.life.down <= 0.0 {
             self.state.wound(&t, sim.lib(), 1.7, DT, self.harm);
@@ -245,7 +252,7 @@ impl Player {
         let can = i.jump && !self.grounded && !swim && !self.climb && self.held.is_none() && sim.happened.contains(GLIDE);
         self.glide = can && (self.glide && drop > 1.3 || self.vel.y < -1.5 && drop > 2.2);
         if self.climb {
-            self.breath -= self.tire * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
+            self.breath -= self.tire * (1.0 - self.bag.guard.climb) * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
         } else if self.grounded || swim {
             self.breath = (self.breath + dt / 2.5 * self.state.wind()).min(1.0);
         }
@@ -479,7 +486,7 @@ impl Player {
                 (p.translation, p.rotation, engine::content::geom::half_extents(&q.geo, q.size * q.scale))
             }),
             // 有柄、单手拿得动的
-            wield: self.held.as_ref().is_some_and(|h| sim.handle(h.part).is_some() && sim.body_mass(h.part) < 22.0),
+            wield: self.held.as_ref().is_some_and(|h| h.wield.is_some()),
             load: self.held.as_ref().map_or(rope.map_or(0.0, |r| r.1), |h| sim.body_mass(h.part)),
             target,
             glide: self.glide,

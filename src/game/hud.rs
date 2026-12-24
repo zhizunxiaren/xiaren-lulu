@@ -1,5 +1,5 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
-use super::{Game, Goal, Input, Mode, TOOLS};
+use super::{craft, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
 use crate::story::Stage;
@@ -63,6 +63,9 @@ impl Game {
         if self.me.held.is_some() {
             tip = "左键放下　右键扔出　F 收进背包　滚轮推远收近".into();
         }
+        if let Some(h) = self.me.held.as_ref().and_then(|h| h.wield) {
+            tip = format!("左键挥动　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));
+        }
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
         }
@@ -102,7 +105,7 @@ impl Game {
         }
         // 眼前物体
         if !self.menu && !self.packing && self.me.held.is_none() {
-            if let Some(a) = self.aim(6.0) {
+            if let Some(a) = self.pointed(6.0) {
                 let v = match a.part {
                     Some(p) => self.sim.describe(p),
                     None => self.ground_info(a.at),
@@ -221,7 +224,7 @@ impl Game {
         } else if self.menu {
             self.palette(u, input);
         } else if self.packing {
-            self.bag_page(u, input);
+            if self.reading { self.journal_page(u, input.wheel, input.lmb_down) } else { self.bag_page(u, input) }
         } else if self.help {
             self.help_box(u);
         } else if self.story.ending.is_some_and(|t| t > 9.0 && t < 900.0) {
@@ -569,10 +572,12 @@ impl Game {
             ("方向键", "不用鼠标也能转镜头"),
             ("-  =", "调鼠标灵敏度，设置里也能调"),
             ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
-            ("E", "和人说话，拿起东西，或从锅里取出一份"),
-            ("F", "把手里的，或对准的东西收进背包"),
+            ("E", "和人说话，拿起东西，从锅里取一份，对着水喝几口"),
+            ("F", "把手里的，或对准的东西收进背包。对着密草拔一把干草"),
             ("B", "打开背包，左键拿到手里，右键放到脚边"),
-            ("G", "系绳子：对准一处按一下，走到另一处再按一下。按住左键拽着走，对着绳子按 G 解开"),
+            ("N", "打开见闻本，看见过的反应都记在里面"),
+            ("G", "拿着一件、对准另一件，绑成一件。拿着干草或对着芦苇，搓成绳"),
+            ("空手按 G", "系绳子，再到另一处按一下系上。按住左键拽着走，对着绳子按 G 解开"),
             ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),
             ("J", "手上有好几件事时，换一个看"),
             ("M", "看地图，回到走到过的路碑"),
@@ -587,12 +592,12 @@ impl Game {
             ("F3  F4  F11", "换画质，看每段耗时，全屏"),
             ("Esc", "暂停，也能回主菜单"),
         ];
-        let (bw, bh) = (600.0, rows.len() as f32 * 29.0 + 118.0);
+        let (bw, bh) = (740.0, rows.len() as f32 * 27.0 + 114.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
         u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
         u.label(x + 28.0, y + 20.0, 24.0, [0.98, 0.76, 0.36, 1.0], "操作");
         for (k, (a, b)) in rows.iter().enumerate() {
-            let yy = y + 64.0 + k as f32 * 29.0;
+            let yy = y + 62.0 + k as f32 * 27.0;
             u.label(x + 28.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
             u.label(x + 150.0, yy, 16.0, [0.96, 0.95, 0.92, 1.0], b);
         }

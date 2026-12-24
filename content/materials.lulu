@@ -142,3 +142,6 @@ material niter "硝石矿" {
   color = [0.84, 0.82, 0.77]; density = 2100; cp = 0.95; k = 0.4;
   tough = 15; hard = 0.35; friction = 0.8; break = crumble; look = stone_look; crush = saltpeter;
 }
+material rubber "橡胶" {
+  color = [0.15, 0.16, 0.18]; density = 1100; cp = 1.9; k = 0.08; tough = 700; hard = 0.05; friction = 0.95; bounce = 0.4;
+}

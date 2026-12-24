@@ -330,7 +330,7 @@ impl Camera {
     }
     fn look_at(&self, me: &Player, sim: &Sim, max: f32) -> Option<Aim> {
         let (o, d) = (self.origin(me), me.dir());
-        let hit = sim.ray(o, d, max);
+        let hit = sim.ray_past(sim.held, o, d, max);
         let end = hit.map_or(max, |h| h.1.distance(o));
         let mut s = 0.2;
         while s < end {
