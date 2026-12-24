@@ -15,7 +15,7 @@ use crate::hero::{smooth, Act, Hero, Look};
 pub(super) const HEAD: Vec3 = vec3(-27.05, 2.43, 30.25);
 const OUT: Vec3 = vec3(-0.208, 0.0, 0.978);
 /// 跳板多长
-const PLANK: f32 = 2.6;
+const PLANK: f32 = 3.0;
 /// 从点亮灯塔后停的地方，绕过岛的西边，到栈桥外面等着
 const ROUTE: [Vec2; 8] = [vec2(2.0, -112.0), vec2(-22.0, -114.0), vec2(-62.0, -108.0), vec2(-100.0, -76.0), vec2(-112.0, -20.0), vec2(-104.0, 24.0), vec2(-80.0, 40.0), vec2(-52.0, 39.6)];
 const KNOTS: f32 = 5.2;
@@ -88,6 +88,9 @@ impl Game {
     }
     /// 船这一刻在哪、什么样子
     pub fn boat(&self) -> Option<Boat> {
+        if let Some(b) = self.answering() {
+            return Some(b);
+        }
         let lost = self.story.active.contains_key("q6");
         if self.mode != Mode::Island || !lost && self.story.ending.is_none() && self.harbor.t.is_none() {
             return None;

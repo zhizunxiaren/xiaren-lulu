@@ -178,6 +178,7 @@ impl Game {
         self.scene.faces.resize(self.people.npcs.len(), f32::NAN);
         let pg = self.sim.pg.clone();
         self.fleet(dt, &mut lamp);
+        self.load_up(dt, &mut lamp);
         let f = &self.sim.field;
         self.scene.crowd.clear();
         self.scene.torches.clear();

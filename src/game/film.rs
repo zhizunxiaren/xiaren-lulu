@@ -31,6 +31,10 @@ pub enum Reel {
     Bolt,
     /// 船长的船靠岸
     Ashore,
+    /// 桦溪的灯架装车
+    Frame,
+    /// 峰顶的烽火亮了，海上的船应声来取灯轴
+    Axle,
 }
 impl Reel {
     pub fn of(name: &str) -> Option<Reel> {
@@ -40,6 +44,8 @@ impl Reel {
             "cast" => Reel::Cast,
             "bolt" => Reel::Bolt,
             "ashore" => Reel::Ashore,
+            "frame" => Reel::Frame,
+            "axle" => Reel::Axle,
             _ => return None,
         })
     }
@@ -50,11 +56,13 @@ impl Reel {
             Reel::Cast => 3.9,
             Reel::Bolt => 3.0,
             Reel::Ashore => super::harbor::END,
+            Reel::Frame => 4.4,
+            Reel::Axle => 5.0,
         }
     }
     /// 在哪发生
     fn spot(self) -> &'static str {
-        ["gap", "bars", "anvil", "hayfield", "berth"][self as usize]
+        ["gap", "bars", "anvil", "hayfield", "berth", "birch_crate", "summit"][self as usize]
     }
 }
 /// 正在放的一段
@@ -68,6 +76,12 @@ pub(super) struct Play {
     side: f32,
     /// 开始时伤到几成
     hurt: f32,
+}
+impl Film {
+    /// 这一段放到第几秒；没在放就是 None
+    pub fn time(&self, reel: Reel) -> Option<f32> {
+        self.on.as_ref().filter(|p| p.reel == reel).map(|p| p.t)
+    }
 }
 #[derive(Default)]
 pub(super) struct Film {
@@ -99,6 +113,8 @@ fn sting(quest: &str) -> Sting {
         "s1" => Sting::Flock,
         "s2" => Sting::Soup,
         "o1" => Sting::Ashore,
+        "b2" => Sting::Frame,
+        "w5" => Sting::Axle,
         _ => Sting::Done,
     }
 }
@@ -125,7 +141,7 @@ impl Game {
             _ => Vec3::X,
         };
         let mut side = if to.dot(axis) > 0.0 { -1.0 } else { 1.0 };
-        if reel == Reel::Bridge || reel == Reel::Cast {
+        if matches!(reel, Reel::Bridge | Reel::Cast | Reel::Frame) {
             // 从镜头前后两个位置看中间和两边，数一数有几处被挡
             let shut = |s: f32| {
                 let wide = if reel == Reel::Cast { vec3(1.1, 0.0, 0.0) } else { vec3(0.0, 0.0, 6.0) };
@@ -180,6 +196,8 @@ impl Game {
                 self.veil = self.veil.max(if cut { 0.3 } else { 0.7 });
             } else if reel == Reel::Cast {
                 self.forge(was, t);
+            } else {
+                self.freight_cues(reel, was, t);
             }
         }
         mine
@@ -200,6 +218,8 @@ impl Game {
                 "q2" if self.people.linked("south", "village") => Reel::Bridge,
                 "q3" if self.people.linked("village", "mine") => Reel::Gate,
                 "q4" => Reel::Cast,
+                "b2" if self.stack("birch_crate").is_some() => Reel::Frame,
+                "w5" => Reel::Axle,
                 "o1" => {
                     self.moor();
                     Reel::Ashore
@@ -302,6 +322,23 @@ impl Game {
                 let drop = smooth(0.15, 1.1, t);
                 shot(above(e, 1.2), p + vec3(-1.0, 5.5 - 4.9 * drop, 0.8), 58.0 - 8.0 * k)
             }
+            // 绕着车慢慢转半圈，三根木料一根根放上去
+            Reel::Frame => {
+                let a = super::freight::CART + side * (1.15 - 0.45 * k);
+                let e = p + vec3(a.sin(), 0.0, a.cos()) * (5.4 - 0.6 * k) + Vec3::Y * (1.5 + 0.5 * k);
+                shot(above(e, 0.9), p + Vec3::Y * (0.95 + 0.1 * k), 46.0)
+            }
+            // 先看火，再越过火望到北边的海上，远远一点灯火在闪
+            Reel::Axle => {
+                use super::freight::SEEN;
+                if t < SEEN {
+                    let k = t / SEEN;
+                    return shot(above(p + vec3(3.4 - 0.5 * k, 1.5, 4.6 - 0.4 * k), 0.8), p + Vec3::Y * (0.9 + 0.3 * k), 50.0);
+                }
+                let k = smooth(SEEN, reel.time(), t);
+                let ship = self.boat().map_or(p - Vec3::Z * 300.0, |b| b.at + Vec3::Y * 4.0);
+                shot(above(p + vec3(1.2, 6.0, 7.0), 3.0), ship, 15.0 - 5.5 * k)
+            }
             // 先从岸边看船慢慢靠过来，停稳了再切到桥上，看船长走下跳板
             Reel::Ashore => {
                 use super::harbor::{HEAD, MOOR};
@@ -319,7 +356,12 @@ impl Game {
     pub(super) fn blink(&self) -> f32 {
         if let Some(p) = &self.film.on {
             let open = if p.reel == Reel::Bolt { 0.0 } else { 1.0 - smooth(0.0, 0.35, p.t) };
-            let cut = if p.reel == Reel::Ashore { 1.0 - ((p.t - super::harbor::MOOR - 0.2).abs() / 0.22).min(1.0) } else { 0.0 };
+            let change = match p.reel {
+                Reel::Ashore => super::harbor::MOOR + 0.2,
+                Reel::Axle => super::freight::SEEN,
+                _ => -9.0,
+            };
+            let cut = 1.0 - ((p.t - change).abs() / 0.22).min(1.0);
             return open.max(cut).max(smooth(-0.25, 0.0, p.t - p.reel.time()));
         }
         let near = |t: f32, at: f32| 1.0 - ((t - at).abs() / 0.22).min(1.0);

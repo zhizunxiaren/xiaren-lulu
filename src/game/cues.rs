@@ -36,6 +36,16 @@ pub(super) enum Cue {
     Travel,
 }
 impl Game {
+    /// 镜头跟前的一声碰响
+    pub(super) fn knock_near(&self, stuff: Stuff, size: f32, gain: f32, wait: f32) {
+        self.audio.knock(Knock { stuff, size, hard: 0.6, gain, pan: 0.0, far: 3.0, wait });
+    }
+    /// 远处海上的一声船钟
+    pub(super) fn far_bell(&self) {
+        for (freq, decay, gain) in [(784.0, 1.7, 0.050), (1866.0, 0.7, 0.014), (392.0, 2.0, 0.030)] {
+            self.audio.play(Voice { freq, noise: 0.0, decay, gain, pan: -0.15 });
+        }
+    }
     pub(super) fn cue(&self, c: Cue) {
         let au = &self.audio;
         let knock = |stuff, size, hard, gain, wait| au.knock(Knock { stuff, size, hard, gain, pan: 0.0, far: 0.6, wait });

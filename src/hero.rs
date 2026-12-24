@@ -6,6 +6,7 @@ pub mod ail;
 pub mod animal;
 pub mod boat;
 pub mod brick;
+pub mod cargo;
 pub mod deed;
 pub mod gait;
 use ail::Ail;

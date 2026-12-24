@@ -18,6 +18,7 @@
 //! - film.rs   几个大场面的镜头，随时能跳过
 //! - folk.rs   村民闲着时手上在做什么
 //! - clime.rs  桦溪和白牙山各自的光线、落叶、飘雪和音乐
+//! - freight.rs 各章交的货：装车、摆在装箱处、船来应一声
 //! - harbor.rs 船长的船：绕过岛来，靠上栈桥
 //! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
 mod brief;
@@ -26,6 +27,7 @@ mod craft;
 mod cues;
 mod fete;
 mod harbor;
+mod freight;
 mod clime;
 pub mod film;
 mod folk;
@@ -168,6 +170,7 @@ pub struct Game {
     film: film::Film,
     fete: fete::Fete,
     harbor: harbor::Harbor,
+    freight: freight::Freight,
     pub land: clime::Land,
     scene: Scene,
     // ── 界面 ──
@@ -261,6 +264,7 @@ impl Game {
             film: Default::default(),
             fete: Default::default(),
             harbor: Default::default(),
+            freight: Default::default(),
             land: Default::default(),
             scene: Scene::default(),
             settings: Default::default(),

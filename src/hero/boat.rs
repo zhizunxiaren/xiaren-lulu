@@ -72,7 +72,7 @@ impl Boat {
         let w = |x: f32, y: f32, z: f32| at + q * vec3(x, y, z);
         let dark = HULL.map(|c| c * 0.62);
         // ── 船身：越往下越窄，一层层叠上去 ──
-        for (y, half, wide, c) in [(-0.45, 0.45, 1.26, dark), (0.42, 0.44, 1.42, HULL), (1.28, 0.44, 1.52, HULL), (1.78, 0.07, 1.62, GOLD), (2.30, 0.45, 1.60, HULL)] {
+        for (y, half, wide, c) in [(-0.42, 0.42, 1.26, dark), (0.42, 0.44, 1.42, HULL), (1.28, 0.44, 1.52, HULL), (1.78, 0.07, 1.62, GOLD), (2.30, 0.45, 1.60, HULL)] {
             if y > 2.0 {
                 // 船舷，左边留个口子给跳板
                 b.put(0, w(wide - 0.05, y, 0.7), q, vec3(0.05, half, 3.9), c, WOOD, 2.0);
@@ -88,7 +88,7 @@ impl Boat {
                 b.put(0, at + q * ((a + tip) / 2.0), q * turn, vec3(0.06, half, a.distance(tip) / 2.0 + 0.03), c, WOOD, 2.0);
             }
         }
-        b.put(0, w(0.0, 0.35, -3.9), q, vec3(0.85, 1.2, 0.8), dark, WOOD, 2.0);
+        b.put(0, w(0.0, 0.35, -3.9), q, vec3(0.85, 1.17, 0.8), dark, WOOD, 2.0);
         // 船头柱、斜桅
         b.limb(w(0.0, -0.7, -5.55), w(0.0, 3.15, -6.45), 0.11, 0.10, RAIL, PLASTIC);
         b.limb(w(0.0, 2.6, -5.1), w(0.0, 3.75, -8.1), 0.085, 0.05, RAIL, PLASTIC);
