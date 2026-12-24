@@ -480,7 +480,7 @@ fn tid(b: &mut Bin, t: &mut Tid) {
     b.u(&mut z);
     *t = (x as i32, z as i32);
 }
-fn ghost(b: &mut Bin, g: &mut Ghost) {
+pub(super) fn ghost(b: &mut Bin, g: &mut Ghost) {
     let mut p = Pose::from_parts(g.pos, g.rot);
     b.pose(&mut p);
     (g.pos, g.rot) = (p.translation, p.rotation);
