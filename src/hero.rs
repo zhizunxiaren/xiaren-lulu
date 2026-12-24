@@ -1187,6 +1187,10 @@ impl Hero {
             }
         }
     }
+    /// 一开始就躺在地上，之后照 `Act::plight` 自己醒来
+    pub fn lay(&mut self) {
+        self.ail.lay();
+    }
     /// 四条腿的步子
     pub fn pace(&mut self, vel: Vec3, dt: f32) {
         self.time += dt;
@@ -1297,6 +1301,31 @@ pub fn sack(at: Vec3) -> Vec<Extra> {
     b.block(w(0.0, 0.40, 0.02), q, vec3(0.21, 0.05, 0.14), [0.30, 0.19, 0.11]);
     b.block(w(0.0, 0.16, 0.14), q, vec3(0.13, 0.10, 0.04), [0.30, 0.19, 0.11]);
     b.drum(w(0.0, 0.50, 0.0), q * Quat::from_rotation_z(TAU / 4.0), 0.07, 0.19, [0.62, 0.30, 0.24], 1.0);
+    b.out
+}
+/// 灯座：打了 n 锤的样子，t 是多热。at 是铁砧面的中心
+pub fn holder(at: Vec3, n: usize, t: f32) -> Vec<Extra> {
+    let mut b = Body { out: vec![] };
+    let (q, iron) = (Quat::IDENTITY, [0.24, 0.25, 0.28]);
+    let up = |y: f32| at + Vec3::Y * y;
+    match n {
+        0 => b.block(up(0.055), q, vec3(0.17, 0.055, 0.06), iron),
+        1 => b.block(up(0.045), Quat::from_rotation_y(0.12), vec3(0.15, 0.045, 0.085), iron),
+        2 => {
+            b.drum(up(0.03), q, 0.13, 0.03, iron, 1.0);
+            b.drum(up(0.09), q, 0.07, 0.04, iron, 0.8);
+        }
+        _ => {
+            b.drum(up(0.025), q, 0.15, 0.025, iron, 0.9);
+            b.drum(up(0.11), q, 0.045, 0.07, iron, 0.8);
+            b.drum(up(0.20), q, 0.10, 0.03, iron, 1.3);
+            for k in 0..4 {
+                let a = Quat::from_rotation_y(k as f32 * TAU / 4.0);
+                b.block(up(0.255) + a * vec3(0.105, 0.0, 0.0), a, vec3(0.016, 0.045, 0.022), iron);
+            }
+        }
+    }
+    b.out.iter_mut().for_each(|e| (e.t, e.look) = (t, 3));
     b.out
 }
 pub fn ship(at: Vec3, yaw: f32, time: f32) -> Vec<Extra> {

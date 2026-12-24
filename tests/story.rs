@@ -747,7 +747,9 @@ impl Bot {
         // 没动过的东西是重新摆的，位置允许差几厘米
         let mut left = b.0.clone();
         for x in &a.0 {
-            let near = left.iter().position(|y| x.0 == y.0 && (x.1 - y.1).abs() < 0.08 && (x.2 - y.2).abs() < 0.08);
+            // 几粒挤在一起时，各找离自己最近的那一粒
+            let off = |y: &(String, f32, f32)| (x.1 - y.1).abs().max((x.2 - y.2).abs());
+            let near = (0..left.len()).filter(|k| left[*k].0 == x.0 && off(&left[*k]) < 0.08).min_by(|a, b| off(&left[*a]).total_cmp(&off(&left[*b])));
             let Some(k) = near else {
                 let v: Vec<_> = b.0.iter().filter(|y| x.0 == y.0 && (x.1 - y.1).abs() + (x.2 - y.2).abs() < 1.0).collect();
                 return Err(format!("读回来少了零件：{x:?}，附近有 {v:?}"));

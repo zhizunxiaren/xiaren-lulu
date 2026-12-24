@@ -15,10 +15,12 @@
 //! - settings.rs 设置页，和难度改了什么
 //! - renew.rs  内容文件改了，世界原地更新
 //! - mood.rs   什么时候放什么音乐
+//! - film.rs   几个大场面的镜头，随时能跳过
 mod brief;
 pub mod camera;
 mod craft;
 mod cues;
+pub mod film;
 mod guide;
 mod hands;
 mod hud;
@@ -155,6 +157,7 @@ pub struct Game {
     pub fx: Effects,
     guide: guide::Guide,
     nerves: mood::Nerves,
+    film: film::Film,
     scene: Scene,
     // ── 界面 ──
     pub settings: settings::Settings,
@@ -244,6 +247,7 @@ impl Game {
             fx: Effects::new(),
             guide: Default::default(),
             nerves: Default::default(),
+            film: Default::default(),
             scene: Scene::default(),
             settings: Default::default(),
             page: Default::default(),
@@ -281,6 +285,7 @@ impl Game {
         self.guide = Default::default();
         self.rope = Default::default();
         self.nerves = Default::default();
+        self.film = Default::default();
         self.apply_settings();
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
@@ -422,7 +427,9 @@ impl Game {
             return self.backdrop(dt);
         }
         if i.esc {
-            if self.map {
+            if self.film.on.take().is_some() {
+                self.veil = self.veil.max(0.3);
+            } else if self.map {
                 self.map = false;
             } else if self.menu || self.packing {
                 (self.menu, self.packing) = (false, false);
@@ -503,9 +510,12 @@ impl Game {
             self.menu = false;
         }
         let idle = Input::default();
+        // 放镜头时人站着不动，按键只用来跳过
+        let i = if self.play_on(i, dt) { &idle } else { i };
         // 说话时站着不动，E 或左键看下一句
         let talking = self.story.talk.as_ref().map(|t| t.npc);
-        let ended = self.story.ending.is_some_and(|t| t > 9.0 && t < 900.0);
+        let ended = self.story.ending.is_some_and(|t| t > film::CARD && t < 900.0);
+        self.skip_ending(i);
         if ended && (i.take || i.lmb_down) {
             self.story.ending = Some(1000.0);
             self.story.tools[6] = true;
@@ -525,6 +535,7 @@ impl Game {
             self.me.yaw += a * k;
             self.me.pitch += (-0.14 - self.me.pitch) * k;
         }
+        self.direct();
         let i = if self.menu || self.packing || self.map || self.fainted() || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
         let held = Input { run: self.running(i), look: i.look * vec2(1.0, if self.settings.invert { -1.0 } else { 1.0 }), ..i.clone() };
         let i = &held;
@@ -593,13 +604,14 @@ impl Game {
         self.jot();
         let act = self.act();
         let f = &self.sim.field;
-        self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
+        self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third && self.cine().is_none());
         self.sim.show = self.me.held.as_ref().zip(self.me.hero.hilt).and_then(|(h, (at, q))| Some((self.sim.parts[h.part].body, self.sim.hilt(h.part, at, q)?)));
         self.draw_rope();
         time("·人偶", || self.bodies(dt));
         let eye = (!self.cam.third).then(|| self.me.eye());
         scene::aura(&mut self.fx, &self.me.body, (self.me.hero.ail.now, self.me.hero.ail.soot, self.me.hero.mouth.0), self.me.vel, dt, eye, &mut self.scene.torches);
-        let (eye, right) = (self.me.eye(), self.me.right());
+        // 镜头切到别处时，在镜头那里听、那里看
+        let (eye, right) = self.cine().map_or((self.me.eye(), self.me.right()), |c| (c.eye, c.dir.cross(Vec3::Y).normalize_or(Vec3::X)));
         self.fx.consume(&mut self.sim, &self.audio, eye, right);
         let (l, loud) = time("·粒子", || self.fx.update(&self.sim, fdt, self.time, eye));
         self.scene.lights = l;
@@ -609,6 +621,7 @@ impl Game {
             self.scene.lights.truncate(16);
         }
         self.torchlight();
+        self.glow();
         self.shelter();
         time("·听", || self.listen(eye, right, loud, jet));
         for s in std::mem::take(&mut self.sim.log) {
@@ -626,7 +639,8 @@ impl Game {
                 self.cue(Cue::Done);
             }
         }
-        if let Some(c) = &mut self.cheer {
+        // 放镜头时看不见字，等放完再算时间
+        if let Some(c) = self.cheer.as_mut().filter(|_| self.film.on.is_none()) {
             c.1 += dt;
         }
         self.cheer.take_if(|c| c.1 > 4.0);
@@ -706,12 +720,18 @@ impl Game {
         self.me.walk(&mut self.sim, &self.people, i, shove, dt);
         self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
         let act = self.act();
+        self.me.hero.ail.haste = self.me.pace > 0.5;
         self.me.hero.update(&act, dt);
         self.footfall();
     }
     fn act(&self) -> Act {
         let target = self.aim(12.0).map_or(self.cam.origin(&self.me) + self.me.dir() * 12.0, |a| a.at);
-        self.me.act(&self.sim, target)
+        let mut a = self.me.act(&self.sim, target);
+        // 刚开场，还躺着
+        if self.cam.asleep() {
+            a.plight.hurt = 1.0;
+        }
+        a
     }
     /// 准星指着的部件、地面或液面
     pub(crate) fn aim(&self, max: f32) -> Option<Aim> {
@@ -742,7 +762,10 @@ impl Game {
         self.since += dt;
         if self.cheer.is_none() && !self.story.cheer.is_empty() {
             self.cheer = Some((self.story.cheer.remove(0), 0.0));
-            self.cue(Cue::Done);
+            // 完成任务各有各的曲子，在 film.rs
+            if !self.cheer.as_ref().is_some_and(|c| c.0.starts_with("任务完成")) {
+                self.cue(Cue::Done);
+            }
         }
         if self.story.done.len() != done || self.since > 90.0 && self.story.talk.is_none() {
             time("·存档", || self.save_soon());
