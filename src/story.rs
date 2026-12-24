@@ -395,6 +395,21 @@ impl Story {
                         people.npcs[k].home = v[2].into();
                     }
                 }
+                // 做成的东西装车运走：收走这地方最合格的几块
+                "load" if v.len() == 5 => {
+                    if let (Some(s), mat) = (people.spot(v[1]).cloned(), sim.lib().find(v[2])) {
+                        let flat = |i: usize| vec2(sim.pos(i).x, sim.pos(i).z).distance(s.at);
+                        let good = |i: &usize| {
+                            let p = &sim.parts[*i];
+                            Some(p.mat) == mat && p.mass >= n(4) && p.char < 0.5 && !p.burning && !sim.is_fixed(*i) && flat(*i) < s.r
+                        };
+                        let mut all: Vec<usize> = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive).filter(good).collect();
+                        all.sort_by(|a, b| sim.parts[*a].char.total_cmp(&sim.parts[*b].char));
+                        for i in all.into_iter().take(n(3) as usize) {
+                            sim.remove(i);
+                        }
+                    }
+                }
                 "spawn" if v.len() == 4 => {
                     let p = vec3(n(2), sim.ground(n(2), -n(3)) + 0.25, -n(3));
                     let _ = sim.spawn_asset(v[1], p, 0.3);
@@ -431,7 +446,8 @@ impl Story {
     /// 带过来的人以后就住在这儿。住处不进存档，读档以后照任务再认一遍
     fn settle(&self, pg: &engine::content::lang::Program, people: &mut People) {
         for q in pg.defs("quest").filter(|q| matches!(self.stage(q), Stage::Done | Stage::Active)) {
-            for c in q.str("begin").split(';') {
+            let end = if self.stage(q) == Stage::Done { q.str("finish") } else { "" };
+            for c in q.str("begin").split(';').chain(end.split(';')) {
                 if let ["bring", who, to] = c.split_whitespace().collect::<Vec<_>>()[..] {
                     if let Some(n) = people.npcs.iter_mut().find(|n| n.name == who) {
                         n.home = to.into();

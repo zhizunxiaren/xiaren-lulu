@@ -43,7 +43,7 @@ land island {
     // ── 树木疏密：小岛自己的树写在 island.lulu 里 ──
     ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", 632, 325, 18],
     ["woods", -160, 470, 170, 1], ["woods", 230, 560, 120, 1], ["woods", -640, 200, 230, 0.9], ["woods", 40, 320, 60, 0.15], ["woods", -330, 440, 120, 0.8],
-    ["bare", 60, 388, 12], ["bare", 108, 380, 7], ["bare", 100, 380, 7], ["bare", 560, 150, 16], ["bare", -20, 655, 12]
+    ["bare", 60, 388, 12], ["bare", 108, 380, 7], ["bare", 100, 380, 7], ["bare", 116.5, 380.5, 9], ["bare", 560, 150, 16], ["bare", -20, 655, 12]
   ];
   // 资产、地貌、每百平方米几株、最低、最高、最陡、成片程度
   grow = [
@@ -130,7 +130,8 @@ place snow_home "雪翁的帐篷" { at = [-27, 658]; r = 2; }
 place ice_hole "冰面下的网" { at = [-84, 668]; r = 2.2; }
 place birch_dam "田东边的土坎" { at = [150, 409.5]; r = 4; }
 place birch_yard "桦溪的木工场" { at = [108, 380]; r = 8; }
-place birch_crate "装箱处" { at = [113, 377]; r = 2; }
+place birch_crate "装箱处" { at = [116.5, 380.5]; r = 2; }
+place snow_crate "雪线营地的装箱处" { at = [-12, 648]; r = 3; }
 place birch_ring "木工场的火堆" { at = [110.6, 380.2]; r = 1.4; }
 place birch_grove "木工场边的草坡" { at = [100, 376]; r = 13; }
 place sand_bar "东北角的沙堤" { at = [62, 54]; r = 4; }
@@ -150,7 +151,7 @@ npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; c
   lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"]; }
 npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none"; wear = "braid apron robe blush";
   lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"]; }
-npc captain "船长" { home = "reef_camp"; size = 1.05; coat = [0.14, 0.18, 0.28]; hair = [0.42, 0.40, 0.38]; hat = "cap"; wear = "beard button long";
+npc captain "船长" { home = "reef_camp"; size = 1.06; coat = [0.40, 0.12, 0.14]; hair = [0.52, 0.50, 0.48]; hat = "tricorn"; wear = "whisker greatcoat tan";
   lines = ["风不对，浪也不对。等看得见灯，船才敢动。", "你师父在我船上坐过三天，把一张图纸看了三天。", "欠人的命，得一样一样还。"]; }
 npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band"; wear = "long poncho robe tan";
   lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"]; }
@@ -201,7 +202,7 @@ quest b2 "顺风的火" { who = "huabo"; after = "b1"; at = "birch_grove"; wait 
     "=> 对准火苗按住左键，把火浇灭：{fire} | 先浇挡在木料前面的草，湿草烧不过来。再一处一处灭：{fire}。来不及就按 1，把木料抱到东边去"];
   hint = "别让火烧到木工场的木料。可以浇水、放寒气，也可以先把木料搬到火够不着的地方。";
   when = "calm(birch_grove) & stuff(birch_yard, wood, 3, 25, 2)";
-  done = ["保住了！这几根木料，现在比我的命还金贵。", "灯架我今晚就动手，做好了让船来取。"]; finish = ""; }
+  done = ["保住了！这几根木料，现在比我的命还金贵。", "灯架我今晚就动手，做好了让船来取。"]; finish = "load birch_yard wood 3 25"; }
 quest w2 "守夜的火" { who = "huaniang"; side = 1; at = "birch_n";
   say = ["天一黑，林子里的狼就往村里凑，昨晚叼走了两只鸡。", "狼最怕火。村北和村南各有一个火堆，两边都点着，它们就不敢来了。"];
   stock = ["fire_ring 52 412", "fire_ring 66 362"];
@@ -271,7 +272,7 @@ scene island {
   for (i = [0:5]) for (k = [0:5]) at([122 + i * 3, 398 + k * 2.6 + i % 2]) sprout();
   // 木工场：三根湿透的大木料，两个火堆，几块柴
   at([106, 381], rot = 4) timber(); at([106.1, 380.1], rot = -3) timber(); at([105.9, 379.2], rot = 2) timber();
-  at([110.6, 380.2]) log_fire(); at([106.4, 385.2]) log_fire(); at([115.2, 386.4], rot = 70) hay(); at([114.0, 385.6], rot = 20) crate(s = 0.6);
+  at([110.6, 380.2]) log_fire(); at([106.4, 385.2]) log_fire(); at([109, 388], rot = 70) hay(); at([110.2, 388.6], rot = 20) crate(s = 0.6);
   at([112, 377], rot = 15) shed(w = 4, d = 3);
   // ── 赤砂驿 ──
   at([556, 141]) way_stone(); at([552, 157], rot = 10) house(tint = [0.72, 0.56, 0.38], roof = [0.56, 0.36, 0.24]);

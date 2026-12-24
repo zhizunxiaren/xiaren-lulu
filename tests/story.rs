@@ -1526,7 +1526,9 @@ fn lost_things(q: &str) {
             let one = b.g.sim.pg.clone().build(&name, 1).unwrap().parts.len();
             let want = one * stock.iter().filter(|l| l.split(' ').next() == Some(&name)).count();
             eprintln!("{q} {name} {how}：原来 {} 件，剩 {}，补了 {new}，一份 {want}", had.len(), lost.len());
-            if how != "压住" {
+            // 补齐以后这一步当场做完、东西装车运走了，也算补上了
+            let loaded = b.g.story.done.iter().any(|d| d == q);
+            if how != "压住" && !loaded {
                 if new * 2 < want { bad.push(format!("{q} {name} {how}：没补回来")); }
             }
             if new > want * 2 { bad.push(format!("{q} {name} {how}：越补越多，{new} 件")); }
