@@ -13,7 +13,7 @@ mod dsp;
 mod music;
 mod nature;
 mod struck;
-pub use music::Tune;
+pub use music::{Sting, Tune};
 pub use nature::{Ambient, Src};
 pub use struck::{Crunch, Knock, Rumble, Stuff};
 
@@ -67,7 +67,7 @@ struct Shared {
     rumbles: Vec<Rumble>,
     around: Ambient,
     tune: Tune,
-    done: bool,
+    sting: Option<Sting>,
     volume: Volume,
 }
 pub struct Audio {
@@ -183,8 +183,8 @@ impl Synth {
             }
             self.around = s.around;
             self.music.switch(s.tune);
-            if std::mem::take(&mut s.done) {
-                self.music.done();
+            if let Some(k) = s.sting.take() {
+                self.music.sting(k);
             }
             self.level[0].to = s.volume.music * s.volume.all;
             self.level[1].to = s.volume.sound * s.volume.all;
@@ -346,8 +346,12 @@ impl Audio {
     }
     /// 放一小段完成曲，正在放的音乐会自己让开
     pub fn done(&self) {
+        self.sting(Sting::Done);
+    }
+    /// 大场面和各个任务自己的那一句，正在放的音乐会让开
+    pub fn sting(&self, k: Sting) {
         if let Ok(mut s) = self.shared.lock() {
-            s.done = true;
+            s.sting = Some(k);
         }
     }
     pub fn volume(&self, v: Volume) {
@@ -407,6 +411,24 @@ mod tests {
         // 闷哼在音高的整数倍上有能量，气声没有
         let ratio = |v: &[f32]| tone(v, 450.0) / tone(v, 525.0);
         assert!(ratio(&hum) > 4.0, "听不出音高 {}", ratio(&hum));
+    }
+    /// 每一句短曲都听得见、不爆音、自己会停，句句不同
+    #[test]
+    fn stings_sound_and_stop() {
+        let mut seen: Vec<Vec<f32>> = vec![];
+        for k in Sting::ALL {
+            let a = Audio::new(false);
+            a.sting(k);
+            let v = hear(&a, 12.0);
+            let peak = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let (on, off) = (loud(&v[..96000]), loud(&v[528000..]));
+            println!("{k:?} 前两秒 {:.1} 分贝，最响 {peak:.2}，最后一秒 {off:.5}", 20.0 * on.log10());
+            assert!(on > 0.008 && peak < 0.8, "{k:?} 太轻或者爆音");
+            assert!(off < 0.002, "{k:?} 停不下来");
+            let shape: Vec<f32> = v[..144000].chunks(4800).map(loud).collect();
+            assert!(seen.iter().all(|o| o.iter().zip(&shape).any(|(a, b)| (a - b).abs() > 0.004)), "{k:?} 和别的一样");
+            seen.push(shape);
+        }
     }
     fn all(v: &[[f32; 2]]) -> (f32, f32, f32) {
         let sum = |i: usize| (v.iter().map(|x| x[i] * x[i]).sum::<f32>() / v.len() as f32).sqrt();

@@ -26,6 +26,8 @@ pub(super) enum Cue {
     Grab,
     /// 砍断绳子、撕开布
     Snap,
+    /// 铁生打灯座的第几锤
+    Clang(usize),
     /// 从路碑走到了另一处
     Travel,
 }
@@ -59,6 +61,13 @@ impl Game {
                 crunch(850.0, 900.0, 0.24, 0.34);
             }
             Cue::Grab => knock(Stuff::Brick, 0.16, 0.5, 0.16, 0.0),
+            // 红铁软，一锤比一锤硬，声音也一锤比一锤亮
+            Cue::Clang(n) => {
+                let k = n as f32;
+                knock(Stuff::Metal, 0.62 - 0.12 * k, 0.75 + 0.1 * k, 0.55, 0.0);
+                knock(Stuff::Metal, 0.30, 1.0, 0.16, 0.012);
+                crunch(4200.0, 500.0, 0.25, 0.16);
+            }
             // 三个越来越高的音，像石碑醒过来
             Cue::Travel => {
                 for (i, freq) in [293.7, 440.0, 587.3].into_iter().enumerate() {
