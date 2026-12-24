@@ -207,7 +207,9 @@ impl Game {
                 }
                 match self.aim(3.4) {
                     Some(Aim { part: Some(p), at, .. }) => {
-                        self.sim.tool_hit(p, at, dir);
+                        let mat = self.sim.parts[p].mat;
+                        let hit = self.sim.tool_hit(p, at, dir);
+                        self.after_blow(mat, hit);
                         self.fx.shake = self.fx.shake.max(0.16);
                     }
                     _ => self.cue(Cue::Miss),

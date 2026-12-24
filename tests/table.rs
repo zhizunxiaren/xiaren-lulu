@@ -173,7 +173,8 @@ fn seen(pg: &Arc<engine::content::lang::Program>, name: &str, how: usize) -> See
         let p = i.map_or(vec3(0.0, g, 0.0), |i| s.pos(i));
         match how {
             0 if k % 30 == 0 && k < 600 && v.len() == 1 => {
-                s.tool_hit(v[0], p + Vec3::Y * 0.1, -Vec3::Y);
+                // 表里写的是铁头的锤子；随身的旧锤敲不动铜和铁矿
+                s.wield(&engine::world::heft::Heft { hard: 1.0, ..engine::world::heft::Heft::HAMMER }, v[0], p + Vec3::Y * 0.1, -Vec3::Y);
                 o.hits += 1;
             }
             1 if k < 600 => s.tool_fire(p, DT),

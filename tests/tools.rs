@@ -174,3 +174,23 @@ fn drink_from_the_sea() {
     press(&mut g, Input { take: true, ..Default::default() });
     assert!(g.me.breath > 0.9 && g.said("喝了"), "{:?}", g.target());
 }
+/// 随身的旧锤敲得动木头、冰和软矿石，敲不动铜和铁矿，自己做的铁锤可以
+#[test]
+fn old_hammer_has_limits() {
+    let bite = |asset: &str, h: Heft| {
+        let g = Game::new(true);
+        let mut s = g.sim;
+        let first = s.parts.len();
+        s.spawn_asset(asset, vec3(0.0, 30.0, 0.0), 0.0).unwrap();
+        let i = (first..s.parts.len()).max_by(|a, b| s.lib().get(s.parts[*a].mat).hard.total_cmp(&s.lib().get(s.parts[*b].mat).hard)).unwrap();
+        let at = s.pos(i);
+        s.wield(&h, i, at, Vec3::X).bite
+    };
+    let old = Heft::HAMMER;
+    assert!(bite("crate", old) > 0.9);
+    assert!(bite("iron_lump", old) < 0.05 && bite("copper_vein", old) < 0.1 && bite("iron_vein", old) < 0.05);
+    // 细铁条一砸就弯，头软也行
+    assert!(bite("iron_bar", old) > 0.5);
+    let made = Heft { hard: 1.0, ..old };
+    assert!(bite("iron_lump", made) > 0.9 && bite("iron_vein", made) > 0.9);
+}

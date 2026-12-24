@@ -3,7 +3,7 @@
 use engine::base::math::*;
 use engine::content::geom::half_extents;
 use engine::content::matter::Phase;
-use engine::world::heft::Heft;
+use engine::world::heft::{Heft, Struck};
 use rapier3d::prelude::{Pose, RigidBodyHandle};
 
 use super::camera::Aim;
@@ -97,17 +97,22 @@ impl Game {
             }
         }
         let Some(Aim { part: Some(p), at, .. }) = self.aim(reach) else { return self.cue(Cue::Miss) };
-        let ore = self.sim.lib().get(self.sim.parts[p].mat).name.clone();
+        let mat = self.sim.parts[p].mat;
         let hit = self.sim.strike(with, p, at, dir);
         self.fx.shake = self.fx.shake.max(0.16 * force.min(1.6));
-        let title = self.sim.lib().get(self.sim.parts[p].mat).title.clone();
+        self.after_blow(mat, hit);
+    }
+    /// 敲完说一声：敲不动，还是自己碎了
+    pub(super) fn after_blow(&mut self, mat: engine::content::matter::MatId, hit: Struck) {
+        let m = self.sim.lib().get(mat);
+        let (name, title) = (m.name.clone(), m.title.clone());
         if hit.bite > 0.3 {
-            self.sim.event(&format!("mine_{ore}"));
+            self.sim.event(&format!("mine_{name}"));
         }
         if hit.broke {
             self.say("磕碎了，换个更硬的头");
-        } else if hit.bite < 0.25 && hit.e > 0.0 {
-            self.say(format!("敲不动{title}，这个头太软"));
+        } else if hit.bite < 0.25 {
+            self.say(format!("敲不动{title}，这个头太软。绑个更硬的试试"));
         }
     }
     /// 这两样东西是不是能绑到一起的散件

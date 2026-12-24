@@ -18,8 +18,8 @@ pub struct Heft {
     pub edge: f32,
 }
 impl Heft {
-    /// 玩家随身的铁锤
-    pub const HAMMER: Heft = Heft { kg: 3.0, reach: 0.8, hard: 1.0, edge: 0.0 };
+    /// 玩家随身的旧锤。锤头磨圆了，木头、冰、砖和软石头都行，敲不动铜和铁矿石：那要自己做更好的
+    pub const HAMMER: Heft = Heft { kg: 3.0, reach: 0.8, hard: 0.45, edge: 0.0 };
     /// 抡一下头上有多少能量 J。轻的没分量，太重的抡不动，柄越长头越快
     pub fn blow(&self) -> f32 {
         let weight = 2.0 * self.kg / (self.kg + 3.0) * (20.0 / self.kg.max(20.0));
@@ -44,6 +44,12 @@ impl Sim {
     fn half(&self, i: usize) -> Vec3 {
         let p = &self.parts[i];
         half_extents(&p.geo, p.size * p.scale)
+    }
+    /// 细长的条：两个方向都细，另一个方向长得多
+    fn is_bar(&self, i: usize) -> bool {
+        let mut v = self.half(i).to_array();
+        v.sort_by(f32::total_cmp);
+        v[1] <= FIST && v[2] >= v[1] * 5.0
     }
     /// 手里这件东西的柄：最长的那根细长条，长边是第几个轴
     fn haft(&self, ids: &[usize]) -> Option<(usize, usize)> {
@@ -150,7 +156,9 @@ impl Sim {
         // 比它软得多就完全使不上劲；粉末、草和布谁都打得动
         let bite = {
             let x = ((h.hard / hard - 0.6) / 0.4).clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
+            let x = x * x * (3.0 - 2.0 * x);
+            // 细长的金属条是砸弯砸断的，不靠头有多硬
+            if brk == Break::Ductile && self.is_bar(i) { x.max(0.6 * (h.hard / 0.45).min(1.0)) } else { x }
         };
         let cut = match brk {
             Break::Splinter => 1.0 + 1.5 * h.edge,

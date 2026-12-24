@@ -195,9 +195,9 @@ impl Sim {
             }
         }
     }
-    /// 用随身的铁锤砸
-    pub fn tool_hit(&mut self, i: usize, at: Vec3, dir: Vec3) {
-        self.wield(&crate::world::heft::Heft::HAMMER, i, at, dir);
+    /// 用随身的旧锤砸
+    pub fn tool_hit(&mut self, i: usize, at: Vec3, dir: Vec3) -> crate::world::heft::Struck {
+        self.wield(&crate::world::heft::Heft::HAMMER, i, at, dir)
     }
     /// 砸开一小片冰面，返回有没有冰
     pub fn crack(&mut self, at: Vec3, r: f32) -> bool {

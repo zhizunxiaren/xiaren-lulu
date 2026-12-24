@@ -105,7 +105,8 @@ impl Game {
         u.rect(x0, y0, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
         u.label(x0 + 20.0, y0 + 14.0, 20.0, gold, "背包");
         let (kg, max) = (self.me.bag.kg(), self.me.bag.holds());
-        let s = format!("{kg:.0} / {max:.0} 公斤");
+        // 空的加起来是负零，加 0 才不会写成 -0
+        let s = format!("{:.0} / {max:.0} 公斤", kg + 0.0);
         let tw = u.width(&s, 15.0);
         u.label(x0 + bw - tw - 20.0, y0 + 17.0, 15.0, if kg > max { [0.95, 0.5, 0.3, 1.0] } else { ink }, &s);
         u.rect(x0 + 80.0, y0 + 24.0, bw - tw - 120.0, 5.0, 2.5, [1.0, 1.0, 1.0, 0.14]);

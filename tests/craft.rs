@@ -125,7 +125,8 @@ fn veins_need_a_hard_enough_head() {
         ("copper_vein", "copper", "copper", [true, true]),
         ("iron_vein", "iron_ore", "rust", [false, true]),
     ] {
-        let r = [&wood, &STONE, &COPPER, &Heft::HAMMER].map(|h| mine(vein, ore, powder, h));
+        let iron = Heft { hard: 1.0, ..Heft::HAMMER };
+        let r = [&wood, &STONE, &COPPER, &iron].map(|h| mine(vein, ore, powder, h));
         eprintln!("{vein}：木 {:.1?}，石 {:.1?}，铜 {:.1?}，铁 {:.1?}", r[0], r[1], r[2], r[3]);
         let got = |r: (f32, f32)| r.0 > r.1 * 0.5;
         assert!(got(r[1]) == ok[0] && got(r[2]) == ok[1] && got(r[3]), "{vein}");
