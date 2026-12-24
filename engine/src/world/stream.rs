@@ -116,6 +116,8 @@ pub struct Stream {
     green: Set<Tid>,
     /// 等着放出来的区块；true 表示草木
     queue: Vec<(Tid, bool)>,
+    /// 排队的区块里，这些是因为换了内容要重新摆的
+    mend: Set<Tid>,
     /// 摆放编号对应现在的哪个物体
     src: Map<u64, usize>,
     /// 动过的摆放，不再照原样重摆
@@ -175,6 +177,7 @@ impl Stream {
             live: Set::default(),
             green: Set::default(),
             queue: vec![],
+            mend: Set::default(),
             src: Map::default(),
             gone: Set::default(),
             asleep: Map::default(),
@@ -434,6 +437,7 @@ impl Sim {
         self.stream.live.retain(|t| ring(*t, c) <= NEAR);
         self.stream.green.retain(|t| ring(*t, c) <= GREEN);
         self.stream.queue.retain(|(t, green)| ring(*t, c) <= if *green { GREEN } else { NEAR });
+        self.stream.mend.retain(|t| ring(*t, c) <= NEAR);
         self.sweep();
         let terrain = self.stream.terrain.clone();
         let old: Vec<Tid> = if first && self.stream.grounds.is_empty() { vec![] } else { self.field.tiles().collect() };
@@ -650,10 +654,15 @@ impl Sim {
                 }
             }
         } else {
+            let mend = self.stream.mend.remove(&t);
             for i in self.stream.plan.get(&t).cloned().unwrap_or_default() {
                 let id = self.stream.placed[i].0;
                 if !self.stream.gone.contains(&id) && !self.stream.src.contains_key(&id) {
-                    self.raise(i);
+                    if mend {
+                        self.reset(i);
+                    } else {
+                        self.raise(i);
+                    }
                 }
             }
             self.rouse(&[t], vec![], vec![]);
