@@ -44,6 +44,8 @@ pub struct Field {
     water: Option<usize>,
     /// 每个区块还要保持活动多少步
     pub awake: Vec<u8>,
+    /// 离开期间水该流、还没补上的秒数
+    owed: f32,
     /// 每次重建地形都不同，画面据此决定是否整张重传
     pub id: u32,
     tick: u32,
@@ -74,6 +76,11 @@ pub(crate) fn frozen(air: f32, water: f32) -> f32 {
     if air < -2.0 { water.min(0.3) } else { 0.0 }
 }
 
+/// 补流水时每一步多流几遍，最多补多少秒
+const CATCH: usize = 4;
+const OWED: f32 = 300.0;
+/// 冷风每平方米每度从水面带走多少热（kW）
+const FROST: f32 = 2.0;
 /// 冰下的水停在冰点附近，不会跟着空气一直冷下去
 pub(crate) fn settled(air: f32, water: f32) -> f32 {
     if water > 0.005 { air.max(-0.6) } else { air }
@@ -125,6 +132,7 @@ impl Field {
             bound: terrain.bound(),
             water: None,
             awake: vec![AWAKE; NB * NB],
+            owed: 0.0,
             id: 0,
             tick: 0,
         };
@@ -346,11 +354,20 @@ impl Field {
         let k = |t: f32| (t + 273.0).max(0.0).powi(4);
         let up = 0.02 * (t - air) + 5.67e-11 * (k(t) - k(air));
         let under = if self.ice[i] > 0.0 && air > 0.0 { (if d - self.ice[i] > 0.05 { UNDER } else { 0.1 }) + SIDE * self.bare_side(i) } else { 0.0 };
-        (up - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
+        // 冷风刮着的水面结冰：头一层结得快，冰越厚隔得越严，越结越慢
+        let frost = if self.freezing(i) { FROST * (t.max(0.0) - self.air[i]) / (1.0 + self.ice[i] / 0.05) } else { 0.0 };
+        (up + frost - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
+    }
+    /// 冷的地方，水还没冻到该有的厚度；和 frozen 说的是同一回事
+    fn freezing(&self, i: usize) -> bool {
+        self.liq[self.water.unwrap_or(0)][i] > 0.01 && self.ice[i] < frozen(self.air[i], self.depth(i)) - 1e-4
     }
     /// 离开了 secs 秒的区块一次补上：冰化掉或冻上、温度回到当地气温、水膜和湿土变干、油烧完。
     /// 和每步计算用同样的规律，只是一步跨过一段平稳的变化
     pub(crate) fn lapse(&mut self, lib: &Matter, c: Tid, secs: f32) {
+        if self.running(c) {
+            self.owed = self.owed.max(secs.min(OWED));
+        }
         // 冰从边上往里化，要一段一段算，先化的让出水面，后面的才挨得着
         let mut last = secs;
         while last > THAW && self.cells(c).any(|i| self.ice[i] > 0.0 && self.air[i] > 0.0) {
@@ -393,7 +410,8 @@ impl Field {
             let deep = w.map_or(0.0, |w| self.liq[w][i]);
             let (t, air, q) = (self.t[i], settled(self.air[i], self.depth(i)), self.loss(i));
             let melting = deep > 0.0 && self.ice[i] > 0.0 && q < 0.0;
-            if left <= 0.0 || !melting && (t - air).abs() <= 0.5 {
+            let icing = self.freezing(i);
+            if left <= 0.0 || !melting && !icing && (t - air).abs() <= 0.5 {
                 return;
             }
             let latent = w.map_or(0.0, |w| lib.get(self.kinds[w]).latent) * 1000.0 * AREA;
@@ -405,7 +423,7 @@ impl Field {
                 continue;
             }
             if deep > 0.0 && q > 0.0 && t <= 0.0 && room > 1e-5 {
-                let x = (q * left / latent).min(room);
+                let x = (q * left / latent).min(room).min(0.01);
                 left -= x * latent / q;
                 self.ice[i] += x;
                 continue;
@@ -484,6 +502,9 @@ impl Field {
         if d < 0.006 {
             return d > 0.0 || self.damp[i] > 0.0 || self.ice[i] != 0.0;
         }
+        if self.freezing(i) {
+            return true;
+        }
         let (x, z) = (i % N, i / N);
         let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
         !edge && self.ice[i] < ICE_HOLD && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| {
@@ -507,6 +528,7 @@ impl Field {
         let cells = self.due(dt);
         let stir = self.stirring(&cells);
         self.sweep(cells, stir, lib, dt, rng);
+        self.catch_up(lib, dt);
     }
     /// 和 step 一样，只是不挑，每格都算。慢，只用来核对 step 有没有漏掉哪一格
     pub fn step_every(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
@@ -529,6 +551,77 @@ impl Field {
         }
         cells
     }
+    /// 一格的液体向更低的邻格流一步。返回流走多深
+    fn pour(&mut self, lib: &Matter, i: usize, stir: &mut [bool]) -> f32 {
+        let (nk, mut gone) = (self.kinds.len(), 0.0);
+        if self.depth(i) <= 0.005 || self.ice[i] >= ICE_HOLD {
+            return gone;
+        }
+        for j in [i - 1, i + 1, i - N, i + N] {
+            if self.ice[j] >= ICE_HOLD {
+                continue;
+            }
+            let (a, b) = (self.depth(i), self.depth(j));
+            let diff = self.h[i] + a - self.h[j] - b;
+            if diff > 0.002 && a > 0.005 {
+                let mv = (diff * 0.22).min((a - 0.004) * 0.25);
+                gone += mv;
+                let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
+                for k in 0..nk {
+                    let q = self.liq[k][i] / a * mv;
+                    self.liq[k][i] -= q;
+                    self.liq[k][j] += q;
+                }
+                // 流走多少就带走多少热，地皮那份热留在原地
+                let w = mv / a * (ca - BED);
+                self.t[j] = (self.t[j] * cb + self.t[i] * w) / (cb + w);
+                self.damp[j] = 1.0;
+                // 自己低了，四邻可能流过来；流进去的那格也在四邻里
+                around(i, stir);
+                if mv > 4e-5 {
+                    self.wake(i);
+                    self.wake(j);
+                }
+            }
+        }
+        gone
+    }
+    /// 离开时水还在流的，回来以后每一步多流几遍，追上欠的时间。流平了就不再追
+    fn catch_up(&mut self, lib: &Matter, dt: f32) {
+        if self.owed <= 0.0 {
+            return;
+        }
+        // 第一遍看所有醒着的块，后面几遍只管水在动的和它四周的
+        let mut hot: Vec<bool> = self.awake.iter().map(|a| *a > 0).collect();
+        for _ in 0..CATCH {
+            self.owed -= dt;
+            let cells: Vec<usize> = (0..NB * NB).filter(|b| hot[*b]).flat_map(Self::block).collect();
+            let mut stir = self.stirring(&cells);
+            hot.fill(false);
+            for i in cells {
+                let (x, z) = (i % N, i / N);
+                if stir[i] && x > 0 && z > 0 && x < N - 1 && z < N - 1 && self.pour(lib, i, &mut stir) > 4e-5 {
+                    let (bx, bz) = (x / B, z / B);
+                    for z in bz.saturating_sub(1)..(bz + 2).min(NB) {
+                        hot[z * NB + bx.saturating_sub(1)..z * NB + (bx + 2).min(NB)].fill(true);
+                    }
+                }
+            }
+            if !hot.contains(&true) {
+                self.owed = 0.0;
+                return;
+            }
+        }
+    }
+    /// 这个区块里有水正往低处流
+    fn running(&self, c: Tid) -> bool {
+        self.cells(c).any(|i| {
+            let d = self.depth(i);
+            let (x, z) = (i % N, i / N);
+            d > 0.02 && self.ice[i] < ICE_HOLD && x > 0 && z > 0 && x < N - 1 && z < N - 1
+                && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| self.ice[j] < ICE_HOLD && self.h[i] + d - self.h[j] - self.depth(j) > 0.03)
+        })
+    }
     /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
     fn sweep(&mut self, cells: Vec<usize>, mut stir: Vec<bool>, lib: &Matter, dt: f32, rng: &mut Rng) {
         let nk = self.kinds.len();
@@ -540,33 +633,8 @@ impl Field {
             let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
             let d = self.depth(i);
             // 流动：向更低的邻格按液面差输送，留一层薄膜
-            if d > 0.005 && !edge && self.ice[i] < ICE_HOLD {
-                for j in [i - 1, i + 1, i - N, i + N] {
-                    if self.ice[j] >= ICE_HOLD {
-                        continue;
-                    }
-                    let (a, b) = (self.depth(i), self.depth(j));
-                    let diff = self.h[i] + a - self.h[j] - b;
-                    if diff > 0.002 && a > 0.005 {
-                        let mv = (diff * 0.22).min((a - 0.004) * 0.25);
-                        let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
-                        for k in 0..nk {
-                            let q = self.liq[k][i] / a * mv;
-                            self.liq[k][i] -= q;
-                            self.liq[k][j] += q;
-                        }
-                        // 流走多少就带走多少热，地皮那份热留在原地
-                        let w = mv / a * (ca - BED);
-                        self.t[j] = (self.t[j] * cb + self.t[i] * w) / (cb + w);
-                        self.damp[j] = 1.0;
-                        // 自己低了，四邻可能流过来；流进去的那格也在四邻里
-                        around(i, &mut stir);
-                        if mv > 4e-5 {
-                            self.wake(i);
-                            self.wake(j);
-                        }
-                    }
-                }
+            if !edge {
+                self.pour(lib, i, &mut stir);
             }
             // 薄水膜蒸发、散热
             if d > 0.0 && d < 0.006 {
@@ -585,9 +653,10 @@ impl Field {
                 self.ice[i] = 0.0;
             }
             let air = settled(self.air[i], d);
-            if (self.t[i] - air).abs() > 0.5 {
+            let icing = self.freezing(i);
+            if icing || (self.t[i] - air).abs() > 0.5 {
                 let (c, loss) = (self.capacity(i, lib), self.loss(i));
-                let q = (loss * dt).abs().min((self.t[i] - air).abs() * c * 0.5);
+                let q = (loss * dt).abs().min(if icing { f32::MAX } else { (self.t[i] - air).abs() * c * 0.5 });
                 self.heat(lib, i, -q * loss.signum());
                 if d > 0.0 {
                     around(i, &mut stir);
