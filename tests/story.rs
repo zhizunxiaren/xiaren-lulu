@@ -1074,6 +1074,160 @@ fn chapter_by_prompts() {
     b.note(format!("整章用时 {:.0} 秒", b.g.story.played));
     assert!(b.g.story.played < 1500.0, "整章照着提示做要 {:.0} 秒", b.g.story.played);
 }
+/// 灯塔亮了以后
+fn after_light(name: &str, done: &[&str]) -> Bot {
+    let mut b = Bot::at(name, "zz");
+    b.g.story.done.extend(done.iter().map(|d| d.to_string()));
+    b.g.story.tools = [true, true, true, true, true, true, false];
+    b
+}
+/// 桦溪的木工场，前面的都做完了，直接接下一个
+fn yard_work(name: &str, q: &str, f: impl FnOnce(&mut Bot) -> R) {
+    let mut done = vec!["o1", "o2", "w1"];
+    if q == "b2" {
+        done.push("b1");
+    }
+    let mut b = after_light(name, &done);
+    b.put(113.0, 392.0);
+    b.wait(0.5);
+    if q == "b2" {
+        b.parch();
+    }
+    let r = b.talk("huabo").and_then(|_| f(&mut b)).and_then(|_| b.until(q, 30.0));
+    run(&mut b, name, r);
+    b.note(format!("用时 {:.0} 秒", b.g.story.played));
+}
+impl Bot {
+    fn timbers(&self) -> Vec<usize> {
+        let s = &self.g.sim;
+        (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "timber").collect()
+    }
+    /// 上一个任务里已经烤干了
+    fn parch(&mut self) {
+        for i in self.timbers() {
+            let p = &mut self.g.sim.parts[i];
+            p.mass -= p.wet * 0.9;
+            p.wet *= 0.1;
+        }
+    }
+    fn moist(&self, i: usize) -> f32 {
+        self.g.sim.parts[i].wet / self.g.sim.parts[i].mass
+    }
+}
+/// 点着两个火堆，木料搁在旁边一步远，干一根挪走一根
+#[test]
+fn b1_by_the_fire() {
+    yard_work("b1_ring", "b1", |b| {
+        let mut wet = b.timbers();
+        // 每处：火堆在哪，木料搁在它北边还是南边
+        let mut lay = Vec::new();
+        for (x, y, way) in [(110.6, 380.2, 1.0f32), (110.6, 380.2, -1.0), (106.4, 385.2, 1.0)] {
+            let i = wet.remove(0);
+            for _ in 0..4 {
+                b.grab(i)?;
+                b.stand(x, y + way * 2.8);
+                b.drop_at(vec3(x, b.g.sim.ground(x, -y) + 0.2, -y - way * 0.95));
+                if (0.8..1.35).contains(&b.g.sim.pos(i).with_y(0.0).distance(vec3(x, 0.0, -y))) {
+                    break;
+                }
+            }
+            lay.push(i);
+        }
+        for (x, y) in [(110.6, 380.2), (106.4, 385.2)] {
+            // 火堆烤人，隔四步点，点着就退开
+            b.stand(x + 4.0, y);
+            b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
+        }
+        b.tool(0);
+        for n in 0..3 {
+            b.stand(113.0, 387.0);
+            let mut dry = None;
+            for _ in 0..600 {
+                dry = lay.iter().position(|i| b.moist(*i) < 0.035);
+                if dry.is_some() {
+                    break;
+                }
+                b.wait(0.2);
+            }
+            let i = lay.remove(dry.ok_or_else(|| format!("没烘干：{:?}", lay.iter().map(|i| b.moist(*i)).collect::<Vec<_>>()))?);
+            b.note(format!("第 {} 根干了", n + 1));
+            b.grab(i)?;
+            b.stand(105.0, 378.6);
+            b.drop_at(vec3(105.0, b.g.sim.ground(105.0, -376.6) + 0.3, -376.6 + n as f32 * 0.6));
+        }
+        Ok(())
+    });
+}
+/// 寒气压灭
+#[test]
+fn b2_cold() {
+    yard_work("b2_cold", "b2", |b| {
+        b.stand(100.0, 380.0);
+        b.tool(4);
+        b.led("b2", 200)
+    });
+}
+/// 先把木料搬到火够不着的地方，再回头照提示灭火
+#[test]
+fn b2_haul() {
+    yard_work("b2_haul", "b2", |b| {
+        for (k, i) in b.timbers().into_iter().enumerate() {
+            b.grab(i)?;
+            b.stand(110.2, 377.0 - k as f32 * 0.8);
+            b.drop_at(vec3(111.4, b.g.sim.ground(111.4, -377.0) + 0.3, -377.0 + k as f32 * 0.8));
+        }
+        b.led("b2", 400)?;
+        match b.timbers().iter().any(|i| b.g.sim.parts[*i].char > 0.01) {
+            true => Err("搬走的木料还是烧着了".into()),
+            false => Ok(()),
+        }
+    });
+}
+/// 什么也不管，木料就烧了，这一步不会自己过去；重新烤三根还能接上
+#[test]
+fn b2_nothing_burns_it() {
+    let mut b = after_light("b2_none", &["o1", "o2", "w1", "b1"]);
+    b.put(113.0, 392.0);
+    b.wait(0.5);
+    b.parch();
+    b.talk("huabo").unwrap();
+    b.put(112.0, 398.0);
+    b.wait(150.0);
+    let char = b.timbers().iter().map(|i| b.g.sim.parts[*i].char).fold(0.0f32, f32::max);
+    b.note(format!("木料还剩 {} 根，最焦 {char:.2}", b.timbers().len()));
+    assert!(!b.g.story.done.iter().any(|d| d == "b2"), "什么都没做就过了");
+    let r = b.led("b2", 400);
+    run(&mut b, "烧了以后重来", r);
+}
+/// 在木工场昏倒一次，醒来在灯塔，照着提示走回去仍然做得完
+fn faint_at_yard(q: &str) {
+    yard_work(&format!("faint_{q}"), q, |b| {
+        b.wait(6.0);
+        b.g.me.state.hurt = 1.0;
+        b.wait(6.0);
+        if b.g.fainted() || !b.g.story.active.contains_key(q) {
+            return Err("醒来以后任务没了".into());
+        }
+        b.led(q, 400)
+    });
+}
+#[test]
+fn faint_b1() {
+    faint_at_yard("b1");
+}
+#[test]
+fn faint_b2() {
+    faint_at_yard("b2");
+}
+/// 第二章只看提示：船靠岸、见船长、引水、烤木料、护住木料
+#[test]
+fn chapter_two_by_prompts() {
+    let mut b = after_light("two", &[]);
+    b.put(1.0, 62.0);
+    let r = b.led("b2", 500);
+    run(&mut b, "第二章照着提示做", r);
+    b.note(format!("第二章用时 {:.0} 秒", b.g.story.played));
+}
 /// 开头十分钟：捡干草引火，火边歇好伤，收一件外套穿上，绑一把石斧放倒大树过河，每样只靠提示学会
 #[test]
 fn opening_teaches() {
@@ -1377,7 +1531,7 @@ macro_rules! lost {
         }
     )* };
 }
-lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" }
+lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" lost_b1 "b1" lost_b2 "b2" }
 impl Bot {
     /// 按 J 直到看着这个任务
     fn pick(&mut self, title: &str) {
@@ -1448,6 +1602,10 @@ impl Bot {
         }
         if has("按 E") {
             let n = self.g.people.npcs.iter().find(|n| s.contains(&n.title)).unwrap().name.clone();
+            let p = self.g.people.npc(&n).unwrap().pos;
+            if self.dist(p.x, -p.z) > 75.0 {
+                self.go(p, 4.0)?;
+            }
             return self.talk(&n);
         }
         if let (true, Some(n)) = (has("拿出") || has("按 5，"), key) {
@@ -1460,6 +1618,11 @@ impl Bot {
             for d in [0.6, 0.3, 0.0, -0.3, -0.6] {
                 self.spray(3, p + Vec3::X * d, 0.7);
             }
+            return Ok(());
+        }
+        if has("对准湿木料按住左键烤") {
+            let p = at.unwrap();
+            self.spray(2, p, 0.5);
             return Ok(());
         }
         // 路上教的几样

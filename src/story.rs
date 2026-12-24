@@ -190,6 +190,14 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
             let c = w.field.around(s.at, s.r);
             c.iter().filter(|i| w.field.ice[**i] < 0.02).count() * 10 >= c.len() * 9
         }
+        "stuff" => {
+            let (mat, wet) = (a.get(1).and_then(|m| w.lib().find(m)), if a.len() > 4 { num(4) } else { 1.0 });
+            let good = |i: &usize| {
+                let p = &w.parts[*i];
+                Some(p.mat) == mat && p.mass >= num(3) && p.wet <= wet * p.mass && p.char < 0.5 && !p.burning && !w.is_fixed(*i) && Some(p.body) != w.held && flat(w.pos(*i)) < s.r
+            };
+            ids().filter(good).count() >= num(2) as usize
+        }
         "flock" => {
             let mut n = people.npcs.iter().filter(|n| n.beast).peekable();
             n.peek().is_some() && n.all(|n| flat(n.pos) < s.r + 0.4)
@@ -211,7 +219,7 @@ impl Story {
             Stage::Done
         } else if self.active.contains_key(&q.name) {
             Stage::Active
-        } else if a.is_empty() || self.done.iter().any(|d| d == a) || self.early.contains(&q.name) {
+        } else if (a.is_empty() || self.done.iter().any(|d| d == a) || self.early.contains(&q.name)) && q.lines("also").iter().all(|a| self.done.contains(a)) {
             Stage::Open
         } else {
             Stage::Locked
@@ -378,6 +386,15 @@ impl Story {
                         p.eve = if v[2] == "yard" { v[2].into() } else { "fire_square".into() };
                     }
                 }
+                // 把人直接带到一个地方，以后就在那儿待着
+                "bring" if v.len() == 3 => {
+                    if let (Some(k), Some(s)) = (people.npcs.iter().position(|p| p.name == v[1]), people.spot(v[2]).cloned()) {
+                        let at = s.at + vec2(1.2, 0.6);
+                        people.place_npc(sim, k, vec3(at.x, sim.ground(at.x, at.y) + 0.92, at.y));
+                        (people.npcs[k].work, people.npcs[k].eve) = (v[2].into(), v[2].into());
+                        people.npcs[k].home = v[2].into();
+                    }
+                }
                 "spawn" if v.len() == 4 => {
                     let p = vec3(n(2), sim.ground(n(2), -n(3)) + 0.25, -n(3));
                     let _ = sim.spawn_asset(v[1], p, 0.3);
@@ -385,6 +402,14 @@ impl Story {
                 "strike" => {
                     let p = vec3(n(1), sim.ground(n(1), -n(2)) + 0.6, -n(2));
                     sim.thunder(p, true);
+                    // 这一刻刚摆出来的东西，按位置找的那张表里还没有，补着点上
+                    for i in 0..sim.parts.len() {
+                        if sim.parts[i].alive && !sim.parts[i].burning && sim.pos(i).distance(p) < 0.7 {
+                            let a = sim.parts[i].area.min(1.5);
+                            sim.heat_part(i, 900.0 * a);
+                            sim.ignite_part(i);
+                        }
+                    }
                 }
                 "say" if v.len() >= 3 => {
                     if let Some(p) = people.npcs.iter_mut().find(|p| p.name == v[1]) {
@@ -403,6 +428,18 @@ impl Story {
     pub fn renew(&mut self, people: &People) {
         self.talk = self.talk.take().and_then(|t| Some(Talk { npc: people.npcs.iter().position(|n| n.name == t.name)?, ..t }));
     }
+    /// 带过来的人以后就住在这儿。住处不进存档，读档以后照任务再认一遍
+    fn settle(&self, pg: &engine::content::lang::Program, people: &mut People) {
+        for q in pg.defs("quest").filter(|q| matches!(self.stage(q), Stage::Done | Stage::Active)) {
+            for c in q.str("begin").split(';') {
+                if let ["bring", who, to] = c.split_whitespace().collect::<Vec<_>>()[..] {
+                    if let Some(n) = people.npcs.iter_mut().find(|n| n.name == who) {
+                        n.home = to.into();
+                    }
+                }
+            }
+        }
+    }
     /// 每帧推进：检查条件、完成任务
     pub fn update(&mut self, sim: &mut Sim, people: &mut People, dt: f32) {
         self.played += dt;
@@ -419,6 +456,7 @@ impl Story {
         let refill = self.supply > 20.0;
         if refill {
             self.supply = 0.0;
+            self.settle(&pg, people);
         }
         for q in pg.defs("quest") {
             let Some(t) = self.active.get_mut(&q.name) else { continue };

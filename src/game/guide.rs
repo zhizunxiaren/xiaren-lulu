@@ -24,9 +24,10 @@
 //! 说法里的 {名字} 换成方向和距离，{@名字} 只标在画面上，不写进句子。名字可以是物体（最近的一件）、地点，或者
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
+//!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
-//! {dry} {water} {heat} {wet} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成。
+//! {dry} {water} {heat} {wet} {soak} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成。
 use std::collections::HashMap;
 
 use engine::base::math::*;
@@ -108,7 +109,7 @@ impl Game {
         let Some((q, stage)) = self.story.focus(&self.sim).map(|(q, s)| (q.name.clone(), s)) else { return String::new() };
         let Some(q) = pg.def("quest", &q) else { return String::new() };
         if stage != Stage::Active {
-            if q.str("after").is_empty() && q.num("side", 0.0) == 0.0 && !self.guide.moved() && self.facing().is_none() {
+            if self.story.done.is_empty() && q.str("after").is_empty() && q.num("side", 0.0) == 0.0 && !self.guide.moved() && self.facing().is_none() {
                 return "按 W A S D 走动，移动鼠标看看四周".into();
             }
             for (k, l) in q.lines("before").iter().enumerate() {
@@ -199,6 +200,7 @@ impl Game {
                 "dry" => out += &format!("{:.0}%", self.dry(q.str("at")) * 100.0),
                 "water" => out += &format!("{:.0} 公斤", self.pot(q).0),
                 "heat" => out += &format!("{:.0} ℃", self.pot(q).1),
+                "soak" => out += &format!("{:.0}%", self.logs(q).iter().map(|l| l.1).next().unwrap_or(0.0) * 100.0),
                 "wet" => out += &format!("{:.0}%", self.damp(q) * 100.0),
                 _ => {
                     let (quiet, name) = key.strip_prefix('@').map_or((false, key), |k| (true, k));
@@ -231,6 +233,13 @@ impl Game {
                 let part = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].burning).map(|i| s.pos(i));
                 let part = part.filter(|p| vec2(p.x, p.z).distance(l.at) < l.r + 1.5);
                 part.chain(cells(&|c| s.field.fire[c] > 0.0, 1.5).map(floor)).min_by(near)
+            }
+            // 任务地点还湿着的、正烧着的大木料
+            "damp" => self.logs(q).first().map(|l| s.pos(l.0)),
+            "blaze" => {
+                let l = spot?;
+                let ok = |i: &usize| self.timber(*i) && s.parts[*i].burning && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r + 4.0;
+                (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
             }
             "lump" | "glow" => {
                 let l = spot?;
@@ -326,6 +335,21 @@ impl Game {
         let wet = (0..self.sim.parts.len()).filter(near).map(|i| self.sim.parts[i].wet).fold(f32::MAX, f32::min);
         self.guide.soak = if wet < 1e5 { self.guide.soak.max(wet) } else { 0.0 };
         if self.guide.soak > 0.01 { 1.0 - wet / self.guide.soak } else { 1.0 }
+    }
+    /// 做料用得上的整块木头
+    fn timber(&self, i: usize) -> bool {
+        let p = &self.sim.parts[i];
+        p.alive && p.mass > 40.0 && !self.sim.is_fixed(i) && Some(p.mat) == self.sim.lib().find("wood")
+    }
+    /// 任务地点还不够干的大木料和各自的含水几成，近的在前
+    fn logs(&self, q: &Def) -> Vec<(usize, f32)> {
+        let Some(l) = self.people.spot(q.str("at")) else { return vec![] };
+        let s = &self.sim;
+        let far = |i: usize| s.pos(i).distance(self.me.pos);
+        let ok = |i: &usize| self.timber(*i) && !s.parts[*i].burning && s.parts[*i].wet > 0.04 * s.parts[*i].mass && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r + 6.0;
+        let mut v: Vec<(usize, f32)> = (0..s.parts.len()).filter(ok).map(|i| (i, s.parts[i].wet / s.parts[i].mass)).collect();
+        v.sort_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+        v
     }
     fn off(&self, p: Vec2) -> f32 {
         p.distance(vec2(self.me.pos.x, self.me.pos.z))

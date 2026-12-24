@@ -43,7 +43,7 @@ land island {
     // ── 树木疏密：小岛自己的树写在 island.lulu 里 ──
     ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", 632, 325, 18],
     ["woods", -160, 470, 170, 1], ["woods", 230, 560, 120, 1], ["woods", -640, 200, 230, 0.9], ["woods", 40, 320, 60, 0.15], ["woods", -330, 440, 120, 0.8],
-    ["bare", 60, 388, 12], ["bare", 560, 150, 16], ["bare", -20, 655, 12]
+    ["bare", 60, 388, 12], ["bare", 108, 380, 7], ["bare", 100, 380, 7], ["bare", 560, 150, 16], ["bare", -20, 655, 12]
   ];
   // 资产、地貌、每百平方米几株、最低、最高、最陡、成片程度
   grow = [
@@ -129,6 +129,13 @@ place snow "雪线营地" { at = [-20, 651]; r = 6; way = 1; }
 place snow_home "雪翁的帐篷" { at = [-27, 658]; r = 2; }
 place ice_hole "冰面下的网" { at = [-84, 668]; r = 2.2; }
 place birch_dam "田东边的土坎" { at = [150, 409.5]; r = 4; }
+place birch_yard "桦溪的木工场" { at = [108, 380]; r = 8; }
+place birch_crate "装箱处" { at = [113, 377]; r = 2; }
+place birch_ring "木工场的火堆" { at = [110.6, 380.2]; r = 1.4; }
+place birch_grove "木工场边的草坡" { at = [100, 376]; r = 13; }
+place sand_bar "东北角的沙堤" { at = [62, 54]; r = 4; }
+place north_road "北岸的路" { at = [120, 180]; r = 5; }
+place reef_camp "礁屿上的火堆" { at = [-431, -421]; r = 2; }
 place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
 place rock_fall "塌方的石头" { at = [630.6, 288]; r = 3; }
 place summit "白牙峰顶" { at = [40, 797]; r = 4; way = 1; }
@@ -143,6 +150,8 @@ npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; c
   lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"]; }
 npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none"; wear = "braid apron robe blush";
   lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"]; }
+npc captain "船长" { home = "reef_camp"; size = 1.05; coat = [0.14, 0.18, 0.28]; hair = [0.42, 0.40, 0.38]; hat = "cap"; wear = "beard button long";
+  lines = ["风不对，浪也不对。等看得见灯，船才敢动。", "你师父在我船上坐过三天，把一张图纸看了三天。", "欠人的命，得一样一样还。"]; }
 npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band"; wear = "long poncho robe tan";
   lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"]; }
 npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "fur"; wear = "beard fur";
@@ -151,8 +160,10 @@ npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0
   lines = ["沼泽看着浅，脚下全是空的。", "芦苇一点就着，雾天也一样。"]; }
 
 // ───────── 岛外的支线 ─────────
-quest w1 "干渴的田" { who = "huabo"; side = 1; at = "birch_field";
+quest w1 "干渴的田" { who = "huabo"; at = "birch_field";
   say = ["外面来的？稀客。我是桦伯。", "两个月没下雨了，田都裂了。湖水就在东边，偏偏隔着一道土坎。", "你要是能让水流进田里，桦溪一村人都记着你。"];
+  before = ["!north(95, 60) => 桦溪在北岸。先去村子东北角的沙堤，从那儿能一直走过去：{sand_bar}",
+    "!north(175, 120) => 上了北岸，顺着路一直往北走：{north_road}"];
   guide = ["has(water) & !near(birch_field, 9) => 去东边的田里：{birch_field}",
     "has(water) & !tool(water) => 按 4 拿出水{@birch_field}",
     "has(water) & !near(parched, 5) => 走到还干着的地方：{parched}",
@@ -163,6 +174,34 @@ quest w1 "干渴的田" { who = "huabo"; side = 1; at = "birch_field";
   hint = "让桦溪的田湿透。可以用锤子右键在东边的土坎上挖一条沟，让湖水自己流过来，也可以自己浇。";
   when = "wet(birch_field, 0.4)";
   done = ["水来了！听见没有，田在喝水！", "这条沟以后就叫学徒渠。"]; finish = ""; }
+quest b1 "干透的木料" { who = "huabo"; after = "w1"; also = ["o2"]; at = "birch_yard";
+  say = ["船长要造大灯？那灯架得用我的木料，别处找不出这么粗的。", "坏就坏在前阵子它们滚进了溪里，三根都泡透了。湿木头架不住大灯，一晒就歪。", "弄干三根，搁在木工场就行。火杖烤也好，搁在火堆边烘也好，可千万别点着了！"];
+  stock = ["timber 106 381", "timber 106.1 380.1", "timber 105.9 379.2", "fire_ring 110.6 380.2", "fire_ring 106.4 385.2"];
+  guide = ["any(blaze) & near(birch_yard, 14) & !tool(water) & has(water) => 木料着了！按 4 拿出水{@blaze}",
+    "any(blaze) & near(birch_yard, 14) => 木料着了！对准它按住左键浇水，浇灭了再重新烤{@blaze}",
+    "!near(birch_yard, 12) => 去田西南边的木工场，三根湿木料堆在那儿：{birch_yard}",
+    "hold(timber) & burning(birch_ring) => 把木料搁在火堆旁一步远的地方，太近会着。{drop}放下{@birch_ring}",
+    "hold(timber) => 木料可以搁回木工场的空地上，{drop}放下{@birch_yard}",
+    "!any(damp) => 木料都干了，桦伯看一眼就成{@birch_yard}",
+    "!tool(fire) => 按 3 拿出火杖，隔几步慢慢烤木料{@damp}",
+    "!near(damp, 5) => 走到还湿着的木料跟前：{damp}",
+    "=> 对准湿木料按住左键烤。冒完水汽就赶紧松手，再烤就着了（含水 {soak}，要 4% 以下）{@damp} | 对准湿木料按住左键烤，一根八秒左右就够，干了马上换下一根（含水 {soak}，要 4% 以下）{@damp}。点着旁边的火堆，把木料搁在一步远的地方烘也行"];
+  hint = "让木工场上有三根干透的大木料。可以用火杖慢慢烤，也可以点着火堆，搁在旁边烘。别处找来干的粗木头也算。干透的木头一烤就着，别烤过头。";
+  when = "stuff(birch_yard, wood, 3, 25, 0.04)";
+  done = ["敲着当当响，这才叫木料！", "雪翁年轻那会儿，和你师父抬过一根铁轴，就藏在白牙山里。灯架有了，下一样该找他要。"]; finish = ""; }
+quest b2 "顺风的火" { who = "huabo"; after = "b1"; at = "birch_grove"; wait = 5;
+  say = ["天阴下来了，风往这边刮。桦娘偏又把几捆草料卸在了木料边上。", "干木料挨着干草，这种时候我最怕……你听，打雷了！"];
+  begin = "sky cloudy; spawn hay 100 380; spawn hay 101.6 380.2; spawn hay 103.2 380; spawn hay 104.2 380.2; strike 90 372; strike 92 368; strike 99.7 380; say huabo 草坡着火了，别让它烧到木料！";
+  stock = ["timber 107.6 376.4", "timber 108.6 375.6", "timber 109.6 376.2"];
+  guide = ["!near(birch_grove, 22) => 木工场西边的草坡着火了，快过去：{birch_grove}",
+    "!any(fire) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃。烧掉的，桦伯会从屋后再搬几根来{@birch_yard}",
+    "hold(timber) => 把木料搬到东边，离烧着的草料五步以外，{drop}放下{@birch_ring} | 往东走几步再放，别搁进火塘里",
+    "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",
+    "!near(fire, 6) => 走近还在烧的地方，站在上风头：{fire}",
+    "=> 对准火苗按住左键，把火浇灭：{fire} | 先浇挡在木料前面的草，湿草烧不过来。再一处一处灭：{fire}。来不及就按 1，把木料抱到东边去"];
+  hint = "别让火烧到木工场的木料。可以浇水、放寒气，也可以先把木料搬到火够不着的地方。";
+  when = "calm(birch_grove) & stuff(birch_yard, wood, 3, 25, 2)";
+  done = ["保住了！这几根木料，现在比我的命还金贵。", "灯架我今晚就动手，做好了让船来取。"]; finish = ""; }
 quest w2 "守夜的火" { who = "huaniang"; side = 1; at = "birch_n";
   say = ["天一黑，林子里的狼就往村里凑，昨晚叼走了两只鸡。", "狼最怕火。村北和村南各有一个火堆，两边都点着，它们就不敢来了。"];
   stock = ["fire_ring 52 412", "fire_ring 66 362"];
@@ -230,6 +269,10 @@ scene island {
   at([52, 412]) fire_ring(); at([66, 362]) fire_ring();
   at([110, 398], rot = 10) shed(w = 3, d = 2.4); at([111, 397.6]) crate(s = 0.6);
   for (i = [0:5]) for (k = [0:5]) at([122 + i * 3, 398 + k * 2.6 + i % 2]) sprout();
+  // 木工场：三根湿透的大木料，两个火堆，几块柴
+  at([106, 381], rot = 4) timber(); at([106.1, 380.1], rot = -3) timber(); at([105.9, 379.2], rot = 2) timber();
+  at([110.6, 380.2]) fire_ring(); at([106.4, 385.2]) fire_ring(); at([115.2, 386.4], rot = 70) hay(); at([114.0, 385.6], rot = 20) crate(s = 0.6);
+  at([112, 377], rot = 15) shed(w = 4, d = 3);
   // ── 赤砂驿 ──
   at([556, 141]) way_stone(); at([552, 157], rot = 10) house(tint = [0.72, 0.56, 0.38], roof = [0.56, 0.36, 0.24]);
   at([566, 158], rot = -6) shed(w = 6, tint = [0.62, 0.40, 0.26]);
@@ -248,6 +291,7 @@ scene island {
   // ── 没有人住的地方 ──
   at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
 }
+asset timber "大木料" (wet = 5.5) { color([0.66, 0.54, 0.38]) soaked(wet) wood() translate([-1.0, -0.11, 0]) cube([2.0, 0.22, 0.22]); }
 asset way_stone "路碑" () {
   stone() anchor() translate([-0.42, -0.42, -0.2]) cube([0.84, 0.84, 0.45]);
   color([0.56, 0.60, 0.62]) stone() anchor() translate([0, 0, 0.25]) cylinder(h = 1.7, r1 = 0.30, r2 = 0.20);
