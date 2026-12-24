@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use engine::base::math::*;
 use engine::content::lang::Program;
+use engine::view::audio::Sting;
 use engine::world::sim::Sim;
 
 use super::{Game, Mode};
@@ -142,8 +143,10 @@ impl Game {
             _ => Mode::Island,
         };
         if goal == Goal::New {
-            // 先绕着主角看一圈，再落到背后；同时有人招呼
+            // 人躺在沙滩上醒来，镜头绕一圈落到背后；同时有人招呼
             self.cam.open(true);
+            self.me.hero.lay();
+            self.audio.sting(Sting::Wake);
             self.aim_camera();
         }
         if let Some(p) = w.me {

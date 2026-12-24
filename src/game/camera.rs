@@ -114,12 +114,20 @@ impl Camera {
         self.intro = if on { 0.0 } else { 1.0 };
         self.shot = None;
     }
+    /// 开场走到几成；不在开场时是 None
+    pub fn waking(&self) -> Option<f32> {
+        (self.intro < 1.0 && self.third).then_some(self.intro)
+    }
+    /// 开场还躺着没起来
+    pub fn asleep(&self) -> bool {
+        self.waking().is_some_and(|k| k < 0.24)
+    }
     /// 横着走时镜头慢慢转过去跟在身后；手动转镜头、拿东西、用工具时不插手
     pub fn trail(&mut self, me: &mut Player, sim: &Sim, i: &Input, dt: f32) {
         self.looked = if i.look.length() > 1e-4 { 0.0 } else { self.looked + dt };
-        // 开场镜头约五秒；玩家一动手就赶紧收回来
+        // 开场镜头五秒多；玩家一动手就赶紧收回来
         let hurry = i.look.length() > 1e-4 || i.fwd != 0.0 || i.side != 0.0 || i.jump || i.lmb || i.take;
-        self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.0 }).min(1.0);
+        self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.4 }).min(1.0);
         let busy = !self.third || !self.auto || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
         let v = (me.pace / 6.0).clamp(0.0, 1.0);
         let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * TURN };
@@ -199,12 +207,15 @@ impl Camera {
         self.at = o - d * self.boom;
         self.at.y = self.at.y.max(sim.field.ground(self.at.x, self.at.z) + 0.25);
         self.shot = (self.intro < 1.0).then(|| {
-            // 从脸前绕到背后，最后正好接上平时的镜头
-            let k = self.intro * self.intro * (3.0 - 2.0 * self.intro);
+            // 先看着人躺在沙滩上，等人起来，从脸前绕到背后，最后正好接上平时的镜头
+            let s = ((self.intro - 0.18) / 0.82).max(0.0);
+            let k = s * s * (3.0 - 2.0 * s);
+            let up = ((self.intro - 0.22) / 0.34).clamp(0.0, 1.0);
+            let low = 1.0 - up * up * (3.0 - 2.0 * up);
             let turn = Quat::from_rotation_y((1.0 - k) * 2.7);
             let v = turn * d;
-            let c = head + turn * r * self.side * k + Vec3::Y * (self.lift * k - 0.15 * (1.0 - k));
-            let l = self.boom + (2.3 - self.boom) * (1.0 - k);
+            let c = head + turn * r * self.side * k + Vec3::Y * (self.lift * k - 0.15 * (1.0 - k) - 1.05 * low);
+            let l = self.boom + (2.3 + 0.7 * low - self.boom) * (1.0 - k);
             let l = (Camera::clear(sim, c, -v, l + 0.2) - 0.2).max(0.3).min(l);
             let mut eye = c - v * l;
             eye.y = eye.y.max(sim.field.ground(eye.x, eye.z) + 0.15);

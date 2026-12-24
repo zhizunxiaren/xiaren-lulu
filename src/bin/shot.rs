@@ -17,6 +17,7 @@
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
 //! `craft 材料 柄半长` 手里拿上一件绑好的锤子，`chop` 挥一下
 //! `pour 材料 东 北 公斤 温度` 在地上倒一摊，`heat 温度` 把身边锅里的东西一下子烧热
+//! `roll bridge|gate|cast|bolt` 放一段场面，`sting 名字` 只响那一句
 //! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
@@ -24,7 +25,7 @@ use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
 use engine::base::math::*;
 use engine::base::meter::{self, Meter};
-use engine::view::audio::{Tape, Tune, Volume};
+use engine::view::audio::{Sting, Tape, Tune, Volume};
 use engine::view::render::{all, instance, shot_format, Renderer};
 use engine::world::sim::Fx;
 use engine::world::soft::{Sheet, Strand};
@@ -255,6 +256,10 @@ fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input
         s.sort_by(|a, b| b.1.total_cmp(&a.1));
         println!("  最慢 {ms:.1} 第 {t} 帧：{}", s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
     }
+}
+/// 短曲的名字和 Sting 里的一样，不分大小写
+fn sting(name: &str) -> Sting {
+    Sting::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(name)).expect("没有这句短曲")
 }
 fn main() {
     let script = std::env::args().nth(1).expect("缺少脚本");
@@ -494,6 +499,11 @@ fn main() {
                 g.sim.happened.insert(lulu::story::GLIDE.into());
                 g.me.pos.y += n(1);
             }
+            "roll" => {
+                g.roll(lulu::game::film::Reel::of(v[1]).unwrap());
+                g.audio.sting(sting(v[1]));
+            }
+            "sting" => g.audio.sting(sting(v[1])),
             "ending" => g.story.ending = Some(n(1)),
             "rain" => {
                 g.sim.sky.cloud = n(1);

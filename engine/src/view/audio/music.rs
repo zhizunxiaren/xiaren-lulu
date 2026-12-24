@@ -253,6 +253,109 @@ const ENDING: Score = Score {
     fade: (1.2, 4.0),
     gain: 0.90,
 };
+/// 只响一次的短句：大场面和做完的任务。旋律都从平静探索的那一句里来，雷击除外
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sting {
+    /// 平常的完成
+    Done,
+    /// 在沙滩上醒来
+    Wake,
+    /// 营火着了
+    Fire,
+    /// 桥通了
+    Bridge,
+    /// 矿口开了
+    Gate,
+    /// 灯座铸成，前面留出三锤的位置
+    Cast,
+    /// 雷劈下来
+    Bolt,
+    /// 草垛的火灭了
+    Quench,
+    /// 灯塔亮了，接着就是结局的曲子
+    Light,
+    /// 羊都回来了
+    Flock,
+    /// 汤热了
+    Soup,
+}
+impl Sting {
+    pub const ALL: [Sting; 11] = [Sting::Done, Sting::Wake, Sting::Fire, Sting::Bridge, Sting::Gate, Sting::Cast, Sting::Bolt, Sting::Quench, Sting::Light, Sting::Flock, Sting::Soup];
+    /// 谱子：乐器、多响，后面是“第几秒 几秒长 音名”。最后是音乐让开几秒
+    fn score(self) -> (&'static [(Tool, f32, &'static str)], f32) {
+        match self {
+            Sting::Done => (&[
+                (Thumb, 0.20, "0 .5 D5 .105 .5 F#5 .21 .5 A5 .315 .5 D6"),
+                (Chime, 0.17, "0.44 1 F#5 .452 1 A5 .464 1 D6"),
+                (Strings, 0.085, "0.36 .9 D3 .36 .9 D4 .36 .9 F#4 .36 .9 A4"),
+                (Bass, 0.20, "0.44 1.2 D3"),
+            ], 2.2),
+            Sting::Wake => (&[
+                (Pad, 0.085, "0 4.6 D3 .3 4.4 A3 .8 3.9 E4 1.6 3.2 F#4"),
+                (Chime, 0.20, "1.1 1 A4 1.9 1 D5 2.7 1.5 F#5 4.2 1 E5 4.7 1 D5"),
+                (Strings, 0.080, "2.4 2.8 D4 2.4 2.8 F#4 2.7 2.6 A4"),
+                (Thumb, 0.15, "3.4 .5 D4 3.8 .5 A4"),
+            ], 5.4),
+            Sting::Fire => (&[
+                (Thumb, 0.18, "0 .5 D5 .2 .5 E5 .4 .5 F#5 .8 .6 A5"),
+                (Strings, 0.070, "0.3 1.6 D4 .5 1.5 F#4 .7 1.3 A4"),
+                (Bass, 0.17, "0.3 1.2 D3"),
+            ], 2.4),
+            Sting::Bridge => (&[
+                (Thumb, 0.13, "0 .4 D4 .2 .4 A4 .4 .4 D5 .6 .4 F#5 1.6 .4 G4 1.8 .4 B4 2 .4 D5 2.2 .4 G5"),
+                (Flute, 0.14, "0.8 .75 A5 1.6 .75 B5 2.4 1.5 D6"),
+                (Strings, 0.080, "0 1.6 D4 0 1.6 F#4 1.6 .9 G4 1.6 .9 B4 2.4 1.6 F#4 2.4 1.6 A4 2.4 1.6 D5"),
+                (Bass, 0.20, "0 1.4 D3 1.6 .7 G2 2.4 1.6 D3"),
+                (Drum, 0.24, "0 .5 A1 1.6 .5 A1 2.4 .5 A1"),
+            ], 4.2),
+            Sting::Gate => (&[
+                (Drum, 0.38, "0 .5 A1 .9 .5 A1 1.8 .5 A1"),
+                (Horn, 0.17, "0.1 .75 B3 .9 .85 F#4 1.8 1.7 B4"),
+                (Strings, 0.085, "0 1.8 B3 0 1.8 D4 1.8 2 E4 1.8 2 F#4 1.8 2 B4"),
+                (Bass, 0.22, "0 1.6 B2 1.8 1.8 G2"),
+                (Chime, 0.11, "2.4 1 F#5 2.65 1 B5 2.9 1.2 C#6"),
+            ], 4.4),
+            Sting::Cast => (&[
+                (Bass, 0.17, "0.55 .6 D3 1.25 .6 D3 1.95 .6 A2"),
+                (Horn, 0.15, "0.55 .55 D4 1.25 .55 F#4 1.95 .5 A4 2.45 1.5 D5"),
+                (Strings, 0.085, "2.45 1.6 D4 2.45 1.6 F#4 2.45 1.6 A4"),
+                (Chime, 0.15, "2.45 1 D6 2.6 1 F#6 2.75 1.2 A6"),
+                (Bass, 0.20, "2.45 1.5 D3"),
+            ], 4.4),
+            Sting::Bolt => (&[
+                (Drum, 0.42, "0 .5 G1 .55 .5 A1 1 .5 A1 1.4 .5 A1 1.75 .5 A1 2.05 .5 B1 2.3 .5 B1 2.5 .5 C2"),
+                (Strings, 0.10, "0 2.8 C4 0 2.8 Db4 .5 2.3 F#4 1.2 1.7 G4"),
+                (Horn, 0.17, "0.5 .4 C4 1 .4 Eb4 1.5 1.3 F#4"),
+                (Pulse, 0.24, "0.55 .2 C3 .8 .2 C3 1.05 .2 C3 1.3 .2 C3 1.55 .2 C3 1.8 .2 C3 2.05 .2 Db3 2.3 .2 Db3 2.55 .2 Db3"),
+            ], 3.0),
+            Sting::Quench => (&[
+                (Pad, 0.060, "0 2.6 G3 0 2.6 B3 0 2.6 D4"),
+                (Flute, 0.13, "0.2 .6 B5 .8 .6 A5 1.4 1.4 F#5"),
+                (Strings, 0.065, "1.4 1.6 D4 1.4 1.6 F#4 1.4 1.6 A4"),
+                (Bass, 0.17, "0 1.2 G2 1.4 1.4 D3"),
+            ], 3.2),
+            Sting::Light => (&[
+                (Strings, 0.10, "0 1.1 E4 0 1.1 A4 0 1.1 D5 .9 2.4 F#4 .9 2.4 A4 .9 2.4 D5"),
+                (Thumb, 0.15, "0.1 .3 A3 .2 .3 D4 .3 .3 E4 .4 .3 A4 .5 .3 D5 .6 .3 E5 .7 .3 A5"),
+                (Chime, 0.18, "0.9 1.4 D6 1.02 1.4 F#6 1.14 1.6 A6"),
+                (Horn, 0.17, "0.9 1.8 D4 .9 1.8 A4"),
+                (Drum, 0.42, "0.9 .5 A1"),
+                (Bass, 0.24, "0 .8 A2 .9 2 D3"),
+            ], 2.9),
+            Sting::Flock => (&[
+                (Thumb, 0.18, "0 .3 F#5 .15 .3 A5 .3 .3 F#5 .6 .3 F#5 .75 .3 A5 .9 .3 F#5 1.2 .3 F#5 1.35 .3 A5 1.5 .8 D6"),
+                (Bass, 0.17, "0 .4 D3 .6 .4 A2 1.2 1 D3"),
+                (Chime, 0.09, "1.5 1 D5 1.52 1 F#5"),
+            ], 2.6),
+            Sting::Soup => (&[
+                (Flute, 0.12, "0 .3 D5 .3 .3 E5 .6 .3 F#5 .9 1.1 B5"),
+                (Thumb, 0.13, "0 .4 G4 .3 .4 B4 .6 .4 D5 .9 .4 F#4 1.2 .4 B4 1.5 .4 D5"),
+                (Pad, 0.050, "0 2 G3 0 2 B3 0 2 D4"),
+                (Bass, 0.16, "0 .8 G2 .9 1 G2"),
+            ], 2.6),
+        }
+    }
+}
 /// 分解和弦的几种走法，一小节八个，数字是第几个声部，9 是不弹
 const ROLLS: [[usize; 8]; 5] = [[0, 2, 3, 1, 2, 3, 1, 2], [0, 1, 2, 3, 9, 2, 1, 2], [0, 9, 2, 1, 3, 9, 2, 9], [3, 2, 1, 0, 9, 1, 2, 3], [0, 2, 9, 3, 1, 9, 2, 3]];
 
@@ -489,23 +592,21 @@ impl Music {
         }
         self.now = to;
     }
-    /// 任务完成：上行的一串，最后落在明亮的和弦上
-    pub fn done(&mut self) {
+    /// 放一句短曲，原来那句没放完就换掉
+    pub fn sting(&mut self, k: Sting) {
         self.sting.clear();
-        let mut add = |tool, n: f32, wait: f32, len, gain, pan| {
-            self.sting.push(Tone { tool, f: hz(n), t: -wait, len, gain, pan, phase: [0.0, 0.37], lp: Default::default() })
-        };
-        for (i, n) in [62.0, 66.0, 69.0, 74.0].into_iter().enumerate() {
-            add(Thumb, n + 12.0, i as f32 * 0.105, 0.5, 0.20, -0.3 + 0.2 * i as f32);
+        let (score, quiet) = k.score();
+        for (tool, gain, line) in score {
+            let mut w = line.split_whitespace();
+            let mut n = 0;
+            while let (Some(at), Some(len), Some(note)) = (w.next(), w.next(), w.next()) {
+                let (Ok(at), Ok(len), Some(f)) = (at.parse::<f32>(), len.parse::<f32>(), pitch(note)) else { continue };
+                let pan = if matches!(tool, Bass | Drum | Pulse) { 0.0 } else { [-0.3, 0.1, 0.3, -0.1][n % 4] };
+                self.sting.push(Tone { tool: *tool, f: hz(f), t: -at, len, gain: *gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+                n += 1;
+            }
         }
-        for (i, n) in [78.0, 81.0, 86.0].into_iter().enumerate() {
-            add(Chime, n, 0.44 + 0.012 * i as f32, 1.0, 0.17, [-0.3, 0.0, 0.3][i]);
-        }
-        for n in [50.0, 62.0, 66.0, 69.0] {
-            add(Strings, n, 0.36, 0.9, 0.085, 0.0);
-        }
-        add(Bass, 50.0, 0.44, 1.2, 0.20, 0.0);
-        self.quiet = 2.2;
+        self.quiet = quiet;
     }
     /// 每 256 个采样调用一次：排下一小节，收掉响完的音
     pub fn tick(&mut self, secs: f32, rng: &mut Rng) {

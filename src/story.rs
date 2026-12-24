@@ -146,11 +146,13 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
         "lit" => {
             let g = w.ground(s.at.x, s.at.y);
             // 灯塔要是塌了，在原地生一堆火也算数
+            // 风车每隔一会儿供一次电，一次管 0.6 秒；比这长的是法杖打上去的，只是闪一下
+            let fed = |k: f32| k > 0.0 && k <= 0.61;
             let fallen = !ids().any(|i| w.parts[i].lamp && flat(w.pos(i)) < s.r && w.pos(i).y > g + 4.2);
             ids().any(|i| {
                 let p = &w.parts[i];
                 let q = w.pos(i);
-                flat(q) < s.r && (p.lamp && p.power > 0.0 || p.burning && (fallen || q.y > g + 4.2))
+                flat(q) < s.r && (p.lamp && fed(p.power) || p.burning && (fallen || q.y > g + 4.2))
             })
         }
         "wet" => {
