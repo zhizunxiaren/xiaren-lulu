@@ -22,8 +22,13 @@ impl Sim {
                 Some(i) if !self.is_fixed(i) => 1.0 / self.phys.bodies[self.parts[i].body].mass().max(0.01),
                 _ => 0.0,
             };
+            let spot = c.find_deepest_contact().and_then(|(m, p)| Some((m.data.normal, self.phys.colliders.get(c.collider1)?.position().transform_point(p.local_p1))));
             let speed = |i: Option<usize>| i.map_or(0.0, |i| {
                 let h = self.parts[i].body;
+                // 圆的贴着地滚，滚得快不等于撞得重，只看碰到的那一点朝那一面压过去有多快
+                if let (Geo::Sph, [_], Some((n, at)), Some(p)) = (&self.parts[i].geo, self.siblings(i), spot, self.pace.get(&h)) {
+                    return (p.1 + p.2.cross(at - self.pos(i))).dot(n).abs();
+                }
                 let now = self.phys.bodies.get(h).map_or(0.0, |b| b.linvel().length());
                 self.pace.get(&h).map_or(0.0, |p| p.0).max(now)
             });
@@ -57,7 +62,7 @@ impl Sim {
                 .unwrap_or(self.pos(i));
             // 朝着人飞过来、砸在人身上的；人自己撞上去、推着走的不算
             let man = [c.collider1, c.collider2].into_iter().filter_map(|h| self.phys.colliders.get(h)).find(|c| c.user_data >= NOT_PART && c.collision_groups().memberships.bits() & G_PLAYER != 0);
-            if let (Some(m), Some((_, v))) = (man, self.pace.get(&self.parts[i].body)) {
+            if let (Some(m), Some((_, v, _))) = (man, self.pace.get(&self.parts[i].body)) {
                 let mid = m.translation();
                 let to = (vec3(mid.x, at.y.clamp(mid.y - 0.5, mid.y + 0.5), mid.z) - at).normalize_or_zero();
                 let (v, kg) = (v.dot(to), self.body_mass(i));

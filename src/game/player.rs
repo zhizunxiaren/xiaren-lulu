@@ -1,5 +1,6 @@
 //! 玩家的身体：位置、移动、手里的东西和正在用的工具。不管镜头、声音和界面。
 use engine::base::math::*;
+use engine::content::geom::Shape;
 use engine::view::render::Extra;
 use engine::world::field::ICE_HOLD;
 use engine::world::heft::Heft;
@@ -7,7 +8,7 @@ use engine::world::sim::*;
 use engine::world::touch::Touch;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::shape::Capsule;
-use rapier3d::prelude::{Pose, QueryFilter};
+use rapier3d::prelude::{Pose, QueryFilter, RigidBodyHandle};
 
 use super::life::Life;
 use super::Input;
@@ -25,6 +26,26 @@ const SPRINT: f32 = 1.4;
 /// 比这快时往回跑，要先刹住再转身；刹步每秒减多少速度
 const RUSH: f32 = 5.0;
 const BRAKE: f32 = 45.0;
+
+/// 推东西使得出的最大力气（牛）
+const SHOVE: f32 = 1500.0;
+/// 圆的不用抬也不用蹭着地，弯腰拿全身去顶，使得上的劲更大
+const ROLL: f32 = 2.2;
+/// 比这轻的不算推，走过去一碰就让开；公斤
+const SLIGHT: f32 = 25.0;
+/// 正对着顶住这么久才算推，蹭一下不算；秒
+const LEAN: f32 = 0.3;
+/// 顶着东西时的样子
+#[derive(Default)]
+struct Lean {
+    /// 顶着哪个刚体，顶了多久
+    body: Option<RigidBodyHandle>,
+    age: f32,
+    /// 手上现在使的力气（牛），慢慢加上去，慢慢收
+    force: f32,
+    /// 使足了劲还是没动，有多久了
+    stall: f32,
+}
 
 pub(crate) struct Held {
     pub part: usize,
@@ -102,6 +123,7 @@ pub struct Player {
     pub(crate) leash: Option<(Vec3, f32, f32)>,
     /// 正推着哪个部件，使几成劲
     pub push: Option<(usize, Push)>,
+    lean: Lean,
     /// 想走却一点没动，有多久了
     jam: f32,
     pub hero: Hero,
@@ -147,6 +169,7 @@ impl Player {
             held: None,
             leash: None,
             push: None,
+            lean: Lean::default(),
             jam: 0.0,
             hero: Hero::new(),
             body: vec![],
@@ -256,7 +279,7 @@ impl Player {
         self.glide = can && (self.glide && drop > 1.3 || self.vel.y < -1.5 && drop > 2.2);
         if self.climb {
             self.breath -= self.tire * (1.0 - self.bag.guard.climb) * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
-        } else if self.grounded || swim {
+        } else if (self.grounded || swim) && self.push.is_none() {
             self.breath = (self.breath + dt / 2.5 * self.state.wind()).min(1.0);
         }
         // 站稳了一直跑，两三秒后放开步子；停下、拐急弯就从头来
@@ -310,6 +333,10 @@ impl Player {
             let tight = (over / 0.4).clamp(0.0, 1.0);
             self.vel -= out * (self.vel.dot(out) - v.max(0.0)).max(0.0) * tight;
             slip -= out * slip.dot(out).max(0.0) * tight;
+        }
+        if self.lean(sim, want, swim, dt) {
+            // 推着东西走：跟在它后头，不从旁边滑过去
+            slip = Vec3::ZERO;
         }
         if swim {
             let up = if i.jump { 2.0 } else { (deep - 1.15) * 2.5 };
@@ -378,6 +405,9 @@ impl Player {
                 continue;
             }
             done.push((h, stand));
+            if !stand && self.push.is_some() && self.lean.body == Some(h) {
+                continue;
+            }
             if stand {
                 // 站在上面就是压上体重
                 b.apply_impulse_at_point(Vec3::NEG_Y * 420.0 * dt, self.pos - Vec3::Y * 0.85, true);
@@ -432,6 +462,113 @@ impl Player {
             self.grounded = true;
         }
         landed
+    }
+    /// 使足了劲顶了一秒还是推不动，只在满一秒的那一帧是真
+    pub(super) fn beaten(&self, dt: f32) -> bool {
+        self.lean.stall >= 1.0 && self.lean.stall - dt < 1.0
+    }
+    /// 正对着沉东西往前走就是推。推着的时候把人的速度改成跟着它走，返回 true
+    fn lean(&mut self, sim: &mut Sim, want: Vec3, swim: bool, dt: f32) -> bool {
+        let able = self.grounded && !swim && !self.climb && self.held.is_none() && self.leash.is_none() && want.length() > 0.5 && self.jump > 0.0;
+        let to = want.normalize_or_zero();
+        let Some((part, at, out, gap)) = able.then(|| self.facing(sim, to)).flatten() else {
+            // 松开以后劲慢慢收，画面上不会一帧有一帧无
+            self.lean.force *= (-12.0 * dt).exp();
+            self.lean.age = 0.0;
+            match &mut self.push {
+                Some((_, p)) if self.lean.force > 60.0 => p.hard = (self.lean.force / SHOVE).min(1.0),
+                _ => (self.push, self.lean) = (None, Lean::default()),
+            }
+            return false;
+        };
+        let h = sim.parts[part].body;
+        if self.lean.body != Some(h) {
+            self.lean = Lean { body: Some(h), ..Default::default() };
+            self.push = None;
+        }
+        self.lean.age += dt;
+        if self.lean.age < LEAN {
+            return false;
+        }
+        let kg = sim.body_mass(part);
+        let round = self.rolls(sim, part);
+        let (lo, hi) = sim.siblings(part).iter().map(|i| sim.part_aabb(*i)).fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let b = &mut sim.phys.bodies[h];
+        // 越重越慢；推着推着没力气了，也慢下来
+        let pace = (1.9 * (110.0 / kg).powf(0.35)).clamp(0.45, 2.2) * want.length();
+        let v = b.linvel().dot(to);
+        let all = SHOVE * if round { ROLL } else { 1.0 };
+        let most = all * if self.breath < 0.08 { 0.45 } else { 1.0 };
+        let short = pace - v;
+        // 一点点加劲，直到它动起来；它自己滚快了就不推
+        let l = &mut self.lean;
+        l.force = (l.force + (short * kg * 5.0).clamp(-all * 6.0, all * 2.5) * dt).clamp(0.0, most);
+        let f = (l.force + short * kg * 4.0).clamp(0.0, most);
+        // 圆的往高处推，一推就滚；方的压低了推，不会翻
+        let mid = b.center_of_mass();
+        let y = if round { (hi.y - 0.1).min(self.pos.y + 0.35).max(mid.y) } else { (mid.y - 0.12).max(lo.y + 0.05).min(self.pos.y + 0.3) };
+        b.apply_impulse_at_point(to * f * dt, vec3(mid.x, y, mid.z), true);
+        // 手扶着两边：不让它往旁边溜、原地打转
+        let side = b.linvel() - to * v;
+        let grip = (1.0 - (-6.0 * dt).exp()) * kg;
+        b.apply_impulse((-vec3(side.x, 0.0, side.z) * grip).clamp_length_max(250.0 * dt), true);
+        let spin = b.angvel();
+        b.set_angvel(vec3(spin.x, spin.y * (-5.0 * dt).exp(), spin.z), true);
+        let hard = (l.force.max(f * 0.5) / most).min(1.0);
+        l.stall = if hard > 0.95 && v.abs() < 0.05 { l.stall + dt } else { 0.0 };
+        let was = self.push.map_or(0.0, |p| p.1.hard);
+        self.push = Some((part, Push { hard: was + (hard - was) * (1.0 - (-10.0 * dt).exp()), at, out }));
+        self.breath = (self.breath - self.tire * hard * hard * dt / if self.fed > 0.0 { 24.0 } else { 12.0 }).max(0.0);
+        // 人离它一臂以内跟着走；圆的容易偏，脚下慢慢挪到正后面
+        let follow = v.clamp(0.0, pace * 1.2) + ((gap - 0.03) * 6.0).clamp(0.0, 1.0);
+        let off = vec3(mid.x - self.pos.x, 0.0, mid.z - self.pos.z);
+        let off = if round { off - to * off.dot(to) } else { Vec3::ZERO };
+        let go = to * follow + (off * 4.0).clamp_length_max(0.8);
+        (self.vel.x, self.vel.z) = (go.x, go.z);
+        true
+    }
+    /// 正前方一步以内顶着的沉东西：部件、手该放的地方、那一面朝人的方向、还差多远贴上
+    fn facing(&self, sim: &Sim, to: Vec3) -> Option<(usize, Vec3, Vec3, f32)> {
+        // 已经在推的，离开一点也还算
+        let on = self.push.is_some();
+        let reach = if on { 0.45 } else { 0.12 };
+        let side = vec3(-to.z, 0.0, to.x);
+        let mut best: Option<(usize, Vec3, Vec3, f32)> = None;
+        let mut met = 0;
+        for x in [0.0, -0.16, 0.16] {
+            for y in [0.25, -0.1, -0.4] {
+                let Some((Some(i), at, n)) = sim.ray(self.pos + side * x + Vec3::Y * y, to, 0.32 + reach) else { continue };
+                if !sim.parts[i].alive || sim.is_fixed(i) || best.is_some_and(|b| sim.parts[b.0].body != sim.parts[i].body) {
+                    continue;
+                }
+                let out = vec3(n.x, 0.0, n.z).normalize_or_zero();
+                // 只有正对着才算，斜着蹭过去不算
+                if out.dot(-to) < if on { 0.55 } else { 0.8 } {
+                    continue;
+                }
+                met += 1;
+                let gap = (at - self.pos).dot(to) - 0.32;
+                if best.is_none_or(|b| gap < b.3 - 0.02) {
+                    best = Some((i, at, out, gap));
+                }
+            }
+        }
+        let b = best.filter(|_| met >= 2)?;
+        let h = sim.parts[b.0].body;
+        // 门这类装在轴上的照旧一碰就开
+        let loose = sim.phys.impulse_joints.attached_joints(h).next().is_none();
+        (loose && sim.body_mass(b.0) >= SLIGHT).then_some(b)
+    }
+    /// 圆的，能滚：球，或者躺倒的桶
+    fn rolls(&self, sim: &Sim, part: usize) -> bool {
+        let all = sim.siblings(part);
+        let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+        for i in all {
+            let (a, b) = sim.part_aabb(*i);
+            (lo, hi) = (lo.min(a), hi.max(b));
+        }
+        let ball = all.iter().any(|i| matches!(sim.parts[*i].geo, Shape::Sph));
+        ball && all.len() == 1
     }
     /// 正拖着重东西：从它指向人的方向、手臂多伸出去了多少、它朝人这边走得多快
     fn tow(&self, sim: &Sim) -> Option<(Vec3, f32, f32)> {
