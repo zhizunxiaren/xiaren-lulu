@@ -42,6 +42,7 @@ pub fn builtin() -> Vec<(String, String)> {
         ("lab.lulu", include_str!("../content/lab.lulu")),
         ("materials.lulu", include_str!("../content/materials.lulu")),
         ("reactions.lulu", include_str!("../content/reactions.lulu")),
+        ("ores.lulu", include_str!("../content/ores.lulu")),
         ("wilds.lulu", include_str!("../content/wilds.lulu")),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))

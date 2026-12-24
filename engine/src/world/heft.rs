@@ -148,8 +148,11 @@ impl Sim {
         let mat = self.parts[i].mat;
         let m = self.lib().get(mat);
         let (hard, brk) = (m.hard.max(0.02), m.brk);
-        // 差一点硬度就几乎使不上劲；粉末、草和布谁都打得动
-        let bite = (h.hard / hard).min(1.0).powi(4);
+        // 比它软得多就完全使不上劲；粉末、草和布谁都打得动
+        let bite = {
+            let x = ((h.hard / hard - 0.6) / 0.4).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
         let cut = match brk {
             Break::Splinter => 1.0 + 1.5 * h.edge,
             // 铁条比木头和砖难砸得多，力道加倍才不至于砸半天
@@ -164,9 +167,10 @@ impl Sim {
             self.phys.bodies[self.parts[i].body].apply_impulse_at_point(dir * push, at, true);
         }
         self.chop = Some(self.pos(i) - self.focus);
+        self.cleave = h.edge > 0.4;
         self.damage(i, e, at);
         self.rebuild();
-        self.chop = None;
+        (self.chop, self.cleave) = (None, false);
         Struck { e, bite, broke: false }
     }
 }
