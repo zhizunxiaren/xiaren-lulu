@@ -379,10 +379,10 @@ impl Sim {
             self.recentre(c);
         }
         if !self.stream.queue.is_empty() {
-            // 平时一步只放一个区块；脚边的立刻放。刚挪过窗口的这一步已经够忙，远的等下一步
+            // 平时一步只放一个区块；脚边的立刻放
             let q = &mut self.stream.queue;
             q.sort_by_key(|(t, green)| (ring(*t, c), *green));
-            let n = q.iter().take_while(|(t, _)| ring(*t, c) <= 1).count().max(stay as usize);
+            let n = q.iter().take_while(|(t, _)| ring(*t, c) <= 1).count().max(1);
             for (t, green) in self.stream.queue.drain(..n).collect::<Vec<_>>() {
                 self.wake_tile(t, green);
             }
