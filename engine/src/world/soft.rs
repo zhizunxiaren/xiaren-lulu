@@ -353,6 +353,10 @@ impl Sim {
 
     // ───────────── 内部 ─────────────
     fn now(&self, s: &Soft) -> Vec<Vec3> {
+        // 缠在手里那件工具上的绳圈跟着它画
+        if s.wound() && self.show.is_some_and(|h| s.pins.iter().any(|p| p.part.is_some_and(|i| self.parts[i].body == h.0))) {
+            return s.pins.iter().map(|p| self.seen(p.part.unwrap()).transform_point(p.at)).collect();
+        }
         s.old.iter().zip(&s.pts).map(|(a, b)| a.lerp(*b, self.blend.clamp(0.0, 1.0))).collect()
     }
     fn tint(&self, s: &Soft) -> [f32; 3] {

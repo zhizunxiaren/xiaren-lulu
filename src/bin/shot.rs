@@ -15,6 +15,7 @@
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
 //! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
+//! `craft 材料 柄半长` 手里拿上一件绑好的锤子，`chop` 挥一下
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
@@ -359,6 +360,7 @@ fn main() {
                     swing: 1.0,
                     held: None,
                     grip: None,
+                    wield: false,
                     load: 0.0,
                     target: feet,
                     glide: false,
@@ -522,6 +524,20 @@ fn main() {
             "spawn" => {
                 g.sim.spawn_asset(v[1], vec3(n(2), g.sim.field.ground(n(2), -n(3)) + n(4), -n(3)), 0.0).unwrap();
             }
+            // 手里拿上一件自己绑的工具
+            "craft" => {
+                let at = g.me.pos + g.me.dir() * 1.2;
+                let mut lump = |mat: &str, he: Vec3, at: Vec3| {
+                    let m = g.sim.lib().find(mat).unwrap();
+                    let kg = g.sim.lib().get(m).density * he.element_product() * 8.0;
+                    g.sim.spawn_piece(m, engine::content::geom::Shape::Box, he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, 18.0)
+                };
+                let a = lump("wood", vec3(n(2).max(0.3), 0.02, 0.02), at);
+                let b = lump(v[1], vec3(0.07, 0.055, 0.085), at + vec3(n(2).max(0.3) - 0.08, 0.09, 0.0));
+                g.sim.lash(a, b).unwrap();
+                g.take_hold(a, at, 1.2);
+            }
+            "chop" => g.me.swing = 0.0,
             "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),
             "ail" => {
                 let p = plight(&v[1..]);

@@ -568,6 +568,7 @@ impl Game {
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
+        self.sim.show = self.me.held.as_ref().zip(self.me.hero.hilt).and_then(|(h, (at, q))| Some((self.sim.parts[h.part].body, self.sim.hilt(h.part, at, q)?)));
         self.draw_rope();
         time("·人偶", || self.bodies(dt));
         let eye = (!self.cam.third).then(|| self.me.eye());

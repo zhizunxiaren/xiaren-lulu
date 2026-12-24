@@ -243,6 +243,7 @@ impl Game {
                 swing: 1.0,
                 held: None,
                 grip: None,
+                wield: false,
                 load: 0.0,
                 target: Vec3::ZERO,
                 glide: false,

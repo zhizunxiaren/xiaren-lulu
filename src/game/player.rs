@@ -478,6 +478,8 @@ impl Player {
                 let (p, q) = (sim.seen(h.part), &sim.parts[h.part]);
                 (p.translation, p.rotation, engine::content::geom::half_extents(&q.geo, q.size * q.scale))
             }),
+            // 有柄、单手拿得动的
+            wield: self.held.as_ref().is_some_and(|h| sim.handle(h.part).is_some() && sim.body_mass(h.part) < 22.0),
             load: self.held.as_ref().map_or(rope.map_or(0.0, |r| r.1), |h| sim.body_mass(h.part)),
             target,
             glide: self.glide,

@@ -4,6 +4,7 @@ use crate::base::math::*;
 use crate::content::geom::{half_extents, Hull};
 use crate::content::matter::{Break, Phase};
 use crate::world::sim::*;
+use rapier3d::prelude::Pose;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Heft {
@@ -53,6 +54,29 @@ impl Sim {
             (thick <= FIST && he[k] >= thick * SLIM && he[k] > 0.1).then_some((*i, k, he[k]))
         });
         v.max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0))).map(|v| (v.0, v.1))
+    }
+    /// 柄是哪个部件、从握的一端指向头的方向（部件自己的坐标）、半长
+    pub fn handle(&self, i: usize) -> Option<(usize, Vec3, f32)> {
+        if !self.parts.get(i).is_some_and(|p| p.alive) {
+            return None;
+        }
+        let ids: Vec<usize> = self.siblings(i).iter().copied().filter(|j| self.parts[*j].mix.is_none()).collect();
+        let (h, k) = self.haft(&ids)?;
+        let at = self.pose(h).inverse_transform_point(self.pos(self.head(i).0))[k];
+        Some((h, Vec3::AXES[k] * if at < 0.0 { -1.0 } else { 1.0 }, self.half(h)[k]))
+    }
+    /// 这件东西的柄握在 at（+Y 指向头，-Z 是砸下去的方向）时，整个刚体该在哪。没有柄就是 None
+    pub fn hilt(&self, i: usize, at: Vec3, rot: Quat) -> Option<Pose> {
+        let (h, to, half) = self.handle(i)?;
+        let head = self.pose(h).inverse_transform_point(self.pos(self.head(i).0));
+        // 头偏向柄的哪一边，那一边就朝前
+        let front = head - to * head.dot(to);
+        let front = if front.length() > 0.01 { front.normalize() } else { to.any_orthonormal_vector() };
+        let own = Quat::from_mat3(&Mat3::from_cols(to.cross(-front), to, -front)).normalize();
+        let turn = rot * own.inverse();
+        // 握在离末端一拳多的地方
+        let fist = to * (0.2f32.min(half * 0.6) - half);
+        Some(Pose::from_parts(at - turn * fist, turn) * self.parts[h].local.inverse())
     }
     /// 哪个部件是打人打东西的那个头，和 `Heft`
     fn head(&self, i: usize) -> (usize, Heft) {
