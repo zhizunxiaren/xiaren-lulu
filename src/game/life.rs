@@ -2,8 +2,6 @@
 //! 昏倒只丢下背包，走过的路、做过的事都还在。
 use engine::base::math::*;
 use engine::world::sim::*;
-use rapier3d::parry::shape::Capsule;
-use rapier3d::prelude::{Pose, QueryFilter};
 
 use super::cues::Cue;
 use super::{load, Game, Mode};
@@ -21,9 +19,12 @@ const HOURS: f32 = 1.0;
 const SORE: f32 = 0.4;
 /// 落地快过这么多才会摔伤（米每秒），从五米高处跳下约 13.5
 const LEAP: f32 = 13.5;
-/// 砸到身上的东西慢过这么多不疼（米每秒），能量小过这么多也不疼（焦）
-const SLOW: f32 = 3.5;
+/// 人有多重（公斤），和世界里算的一样
+const KG: f32 = 70.0;
+/// 砸到身上比这轻的不疼（焦）
 const TAP: f32 = 80.0;
+/// 气浪这么重就伤到九成以上（焦）
+const BLAST: f32 = 12000.0;
 /// 前后隔不到这么多步的几下，算同一次塌落
 const HEAP: u64 = 120;
 
@@ -40,8 +41,6 @@ pub struct Life {
     pub down: f32,
     /// 醒来还不到这么久，免得一醒来又倒在同一处
     woke: f32,
-    /// 刚砸过人的东西，一次撞击只算一回
-    knocks: Vec<(usize, u64)>,
     /// 这一阵塌落里最重的一下伤了多少，最近一下是哪一步
     struck: (f32, u64),
 }
@@ -50,69 +49,37 @@ impl Game {
     pub fn fainted(&self) -> bool {
         self.me.life.down > 0.0
     }
-    /// 世界走完一步之后：炸、砸、摔这些一下子的伤。before 是这一步之前有多少件热闹
-    pub(super) fn bruise(&mut self, before: usize) {
+    /// 世界走完一步之后：炸、砸、摔这些一下子的伤。挨了多重由世界来算，这里只管伤到几成
+    pub(super) fn bruise(&mut self) {
+        let v = std::mem::take(&mut self.me.fall);
         if self.mode == Mode::Title || self.fainted() {
             return;
         }
         let harm = self.me.harm;
-        let me = self.me.pos;
-        let from = before.min(self.sim.fx.len());
-        let boom = self.sim.fx[from..].iter().filter_map(|f| match f {
-            Fx::Boom { p, r } => Some(1.0 - p.distance(me) / (r * 1.3)),
-            _ => None,
-        });
-        let boom = boom.fold(0.0, f32::max) * 0.95;
-        self.me.state.blow(boom * harm);
-        let fall = ((std::mem::take(&mut self.me.fall) - LEAP) / 9.0).max(0.0);
+        let t = self.me.felt;
+        self.me.state.blow((t.blast / BLAST).min(0.95) * harm);
+        // 落在水里、草垛上轻得多，换算成硬地上的速度
+        let e = self.sim.landing(self.me.pos - Vec3::Y * 0.87, v);
+        let fall = ((2.0 * e / KG).sqrt() - LEAP) / 9.0;
         if fall > 0.0 {
             self.me.state.blow(fall * harm);
             self.fx.shake = self.fx.shake.max(0.4);
             self.say("摔伤了。太高的地方慢慢爬下来");
         }
-        if let Some((e, push)) = self.struck() {
+        if t.hit > TAP {
             // 一堆东西一起塌下来，按其中最重的一下算，不一块块累加
             let now = self.sim.ticks;
             let (had, at) = self.me.life.struck;
             let had = if now < at + HEAP { had } else { 0.0 };
-            let hit = (e / 2500.0).min(0.7);
+            let hit = (t.hit / 2000.0).min(0.7);
             self.me.state.blow((hit - had).max(0.0) * harm);
             self.me.life.struck = (hit.max(had), now);
-            self.fx.push += push;
-            self.fx.shake = self.fx.shake.max(0.4);
             self.say("被砸中了！");
         }
-    }
-    /// 飞来、滚来、倒下来的东西撞到身上：多大的劲，把人推多快
-    fn struck(&mut self) -> Option<(f32, Vec3)> {
-        let now = self.sim.ticks;
-        self.me.life.knocks.retain(|k| now < k.1 + 60);
-        let sim = &self.sim;
-        let mut q = QueryFilter::only_dynamic().groups(groups(G_PLAYER, G_SOLID));
-        if let Some(h) = sim.held {
-            q = q.exclude_rigid_body(h);
+        if t.hit > TAP || t.blast > TAP {
+            self.fx.push += (t.push + Vec3::Y).clamp_length_max(8.0);
+            self.fx.shake = self.fx.shake.max(0.4);
         }
-        let mut hit: Option<(f32, Vec3, usize)> = None;
-        for (_, c) in sim.phys.intersect_shape(Pose::from_translation(self.me.pos), &Capsule::new_y(0.55, 0.33), q) {
-            let Some(i) = Some(c.user_data).filter(|u| *u < NOT_PART).map(|u| u as usize) else { continue };
-            let b = &sim.phys.bodies[sim.parts[i].body];
-            // 正在按到它的那一点上的速度算，倒下来的树梢比树根快
-            let v = b.velocity_at_point(self.me.pos);
-            let to = (self.me.pos - c.position().translation).normalize_or_zero();
-            let fast = (v - self.me.vel).length();
-            if v.length() < SLOW || fast < SLOW || v.dot(to) < 0.3 * v.length() {
-                continue;
-            }
-            let kg = b.mass().min(300.0);
-            let e = 0.5 * kg * fast * fast;
-            let key = sim.parts[i].ent;
-            if e > TAP && hit.is_none_or(|h| e > h.0) && !self.me.life.knocks.iter().any(|k| k.0 == key) {
-                hit = Some((e, v * (kg / (kg + 75.0)) + Vec3::Y, key));
-            }
-        }
-        let (e, push, key) = hit?;
-        self.me.life.knocks.push((key, now));
-        Some((e, push.clamp_length_max(8.0)))
     }
     /// 站着不动：火边、屋檐下、床上能歇着恢复；野外铺一把干草也行。歇过的地方记下来
     pub(super) fn repose(&mut self) {

@@ -114,6 +114,38 @@ fn blows_and_blasts() {
     }
     assert!(most > 0.2, "三米外的火药桶只伤到 {most}");
 }
+/// 同一下只算一次：石头压在身上不会接着伤人，一次爆炸也只伤一回
+#[test]
+fn one_blow_counts_once() {
+    let mut g = island("once");
+    put(&mut g, 4.0, -50.0);
+    tick(&mut g, &Input::default(), 0.5);
+    let stone = g.sim.lib().find("stone").unwrap();
+    let rises = |g: &mut Game, s: f32| {
+        let (mut n, mut last) = (0, g.me.state.hurt);
+        for _ in 0..(s * 60.0) as usize {
+            g.update(&Input::default(), 1.0 / 60.0);
+            n += (g.me.state.hurt > last + 0.01) as i32;
+            last = g.me.state.hurt;
+        }
+        n
+    };
+    // 从头顶落下来，砸完还靠在身上
+    let at = g.me.pos + Vec3::Y * 4.0;
+    g.sim.spawn_loose(stone, 20.0, at, vec3(0.0, -6.0, 0.0), 15.0);
+    assert_eq!(rises(&mut g, 3.0), 1, "一块石头算了好几下");
+    g.me.state = Body::default();
+    let p = g.me.pos + vec3(4.5, 0.0, 0.0);
+    g.sim.spawn_asset("powder_keg", p.with_y(g.sim.ground(p.x, p.z)), 0.0).unwrap();
+    let mut n = 0;
+    for _ in 0..300 {
+        g.sim.tool_fire(p, DT);
+        let was = g.me.state.hurt;
+        g.update(&Input::default(), 1.0 / 60.0);
+        n += (g.me.state.hurt > was + 0.05) as i32;
+    }
+    assert_eq!(n, 1, "一次爆炸算了 {n} 下");
+}
 /// 撑不住就倒下，在歇过的地方醒来；背包留在原地，走回去能捡回来，存档也记得
 #[test]
 fn faint_wake_and_get_the_bag_back() {
