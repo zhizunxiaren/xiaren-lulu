@@ -1114,26 +1114,33 @@ impl Bot {
         self.g.sim.parts[i].wet / self.g.sim.parts[i].mass
     }
 }
-/// 点着两个火堆，木料搁在旁边一步远，干一根挪走一根
+/// 点着两个火堆，木料搁在旁边一步远；干一根挪走一根，空出来的地方烘最后一根
 #[test]
 fn b1_by_the_fire() {
     yard_work("b1_ring", "b1", |b| {
-        let mut wet = b.timbers();
-        // 每处：火堆在哪，木料搁在它北边还是南边
-        let mut lay = Vec::new();
-        for (x, y, way) in [(110.6, 380.2, 1.0f32), (110.6, 380.2, -1.0), (106.4, 385.2, 1.0)] {
-            let i = wet.remove(0);
-            for _ in 0..4 {
+        let lay = |b: &mut Bot, i: usize, (x, y): (f32, f32)| -> R {
+            for k in 0..5 {
                 b.grab(i)?;
-                b.stand(x, y + way * 2.8);
-                b.drop_at(vec3(x, b.g.sim.ground(x, -y) + 0.2, -y - way * 0.95));
-                if (0.8..1.35).contains(&b.g.sim.pos(i).with_y(0.0).distance(vec3(x, 0.0, -y))) {
+                b.stand(x + 2.0, y + 2.0);
+                // 手里的东西停得比准星近一点，没搁到位就再往里放一些
+                let r = 0.7 - 0.08 * k as f32;
+                b.drop_at(vec3(x + r, b.g.sim.ground(x, -y) + 0.2, -y - r));
+                if (0.75..1.15).contains(&b.g.sim.pos(i).with_y(0.0).distance(vec3(x, 0.0, -y))) {
                     break;
                 }
             }
-            lay.push(i);
+            b.note(format!("离火堆 {:.2} 米", b.g.sim.pos(i).with_y(0.0).distance(vec3(x, 0.0, -y))));
+            Ok(())
+        };
+        let fires = [(110.6, 380.2), (106.4, 385.2)];
+        let mut wet = b.timbers();
+        let mut drying = Vec::new();
+        for f in fires {
+            let i = wet.remove(0);
+            lay(b, i, f)?;
+            drying.push((i, f));
         }
-        for (x, y) in [(110.6, 380.2), (106.4, 385.2)] {
+        for (x, y) in fires {
             // 火堆烤人，隔四步点，点着就退开
             b.stand(x + 4.0, y);
             b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
@@ -1143,17 +1150,21 @@ fn b1_by_the_fire() {
             b.stand(113.0, 387.0);
             let mut dry = None;
             for _ in 0..600 {
-                dry = lay.iter().position(|i| b.moist(*i) < 0.035);
+                dry = drying.iter().position(|d| b.moist(d.0) < 0.035);
                 if dry.is_some() {
                     break;
                 }
                 b.wait(0.2);
             }
-            let i = lay.remove(dry.ok_or_else(|| format!("没烘干：{:?}", lay.iter().map(|i| b.moist(*i)).collect::<Vec<_>>()))?);
-            b.note(format!("第 {} 根干了", n + 1));
+            let (i, f) = drying.remove(dry.ok_or_else(|| format!("没烘干：{:?}", drying.iter().map(|d| b.moist(d.0)).collect::<Vec<_>>()))?);
+            b.note(format!("第 {} 根干了，剩下的含水 {:.2?}", n + 1, drying.iter().map(|d| b.moist(d.0)).collect::<Vec<_>>()));
             b.grab(i)?;
             b.stand(105.0, 378.6);
             b.drop_at(vec3(105.0, b.g.sim.ground(105.0, -376.6) + 0.3, -376.6 + n as f32 * 0.6));
+            if let Some(i) = wet.pop() {
+                lay(b, i, f)?;
+                drying.push((i, f));
+            }
         }
         Ok(())
     });

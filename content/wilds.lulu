@@ -176,7 +176,7 @@ quest w1 "干渴的田" { who = "huabo"; at = "birch_field";
   done = ["水来了！听见没有，田在喝水！", "这条沟以后就叫学徒渠。"]; finish = ""; }
 quest b1 "干透的木料" { who = "huabo"; after = "w1"; also = ["o2"]; at = "birch_yard";
   say = ["船长要造大灯？那灯架得用我的木料，别处找不出这么粗的。", "坏就坏在前阵子它们滚进了溪里，三根都泡透了。湿木头架不住大灯，一晒就歪。", "弄干三根，搁在木工场就行。火杖烤也好，搁在火堆边烘也好，可千万别点着了！"];
-  stock = ["timber 106 381", "timber 106.1 380.1", "timber 105.9 379.2", "fire_ring 110.6 380.2", "fire_ring 106.4 385.2"];
+  stock = ["timber 106 381", "timber 106.1 380.1", "timber 105.9 379.2", "log_fire 110.6 380.2", "log_fire 106.4 385.2"];
   guide = ["any(blaze) & near(birch_yard, 14) & !tool(water) & has(water) => 木料着了！按 4 拿出水{@blaze}",
     "any(blaze) & near(birch_yard, 14) => 木料着了！对准它按住左键浇水，浇灭了再重新烤{@blaze}",
     "!near(birch_yard, 12) => 去田西南边的木工场，三根湿木料堆在那儿：{birch_yard}",
@@ -271,7 +271,7 @@ scene island {
   for (i = [0:5]) for (k = [0:5]) at([122 + i * 3, 398 + k * 2.6 + i % 2]) sprout();
   // 木工场：三根湿透的大木料，两个火堆，几块柴
   at([106, 381], rot = 4) timber(); at([106.1, 380.1], rot = -3) timber(); at([105.9, 379.2], rot = 2) timber();
-  at([110.6, 380.2]) fire_ring(); at([106.4, 385.2]) fire_ring(); at([115.2, 386.4], rot = 70) hay(); at([114.0, 385.6], rot = 20) crate(s = 0.6);
+  at([110.6, 380.2]) log_fire(); at([106.4, 385.2]) log_fire(); at([115.2, 386.4], rot = 70) hay(); at([114.0, 385.6], rot = 20) crate(s = 0.6);
   at([112, 377], rot = 15) shed(w = 4, d = 3);
   // ── 赤砂驿 ──
   at([556, 141]) way_stone(); at([552, 157], rot = 10) house(tint = [0.72, 0.56, 0.38], roof = [0.56, 0.36, 0.24]);
@@ -290,6 +290,11 @@ scene island {
   at([-545, 242]) stele();
   // ── 没有人住的地方 ──
   at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
+}
+// 烘东西的火堆：柴多，围的石头矮，挡不住火光
+asset log_fire "火堆" () {
+  stone() for (a = [0:45:315]) rotate(a) anchor() translate([0.62, 0, 0.01]) sphere(0.10);
+  wood() for (i = [0:4]) rotate(45 + i * 90) translate([-0.42, -0.055, 0.01 + i * 0.105]) cube([0.84, 0.11, 0.105]);
 }
 asset timber "大木料" (wet = 5.5) { color([0.66, 0.54, 0.38]) soaked(wet) wood() translate([-1.0, -0.11, 0]) cube([2.0, 0.22, 0.22]); }
 asset way_stone "路碑" () {
