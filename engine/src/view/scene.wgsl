@@ -541,12 +541,23 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let steep = smoothstep(0.80, 0.62, n0.y + (a - 0.5) * 0.15);
   var rock = vec3f(0.30, 0.27, 0.23);
   if (steep > 0.0) {
-    // 岩壁：斜着的岩层一层深一层浅，竖着的裂缝把它切成大块
-    let w = noise(p * 0.22) * 4.0 + noise(p * 0.9) * 0.9 + noise(p * 3.1) * 0.35;
-    let y = p.y * 0.9 + p.x * 0.12 + w; let band = h31(vec3f(floor(y), 3.0, 8.0)); let lip = smoothstep(0.0, 0.30, fract(y));
-    let split = smoothstep(0.012, 0.045, abs(noise(vec3f(p.x * 0.55, p.y * 0.10 + floor(y) * 3.7, p.z * 0.55)) - 0.5));
-    rock = mix(vec3f(0.215, 0.195, 0.175), vec3f(0.385, 0.35, 0.295), 0.65 * band + 0.35 * a) * (0.86 + 0.28 * b) * mix(0.80, 1.0, lip) * mix(0.86, 1.0, split);
-    n = normalize(n - vec3f(0.0, (1.0 - lip) * 0.35 * steep, 0.0));
+    // 岩壁：远看是斜着的岩层，一层深一层浅；走近了层理淡下去，断成一截一截，看到的是大块的石面、裂缝和麻点
+    let far = smoothstep(18.0, 110.0, distance(p, G.cam.xyz));
+    let w = noise(p * 0.06) * 3.0 + noise(p * 0.45) * 0.55;
+    let y = p.y * 0.62 + p.x * 0.10 + p.z * 0.04 + w; let row = floor(y);
+    let band = h31(vec3f(row, 3.0, 8.0));
+    let broken = smoothstep(0.42, 0.62, noise(vec3f(p.x * 0.33, row * 2.7, p.z * 0.33)));
+    let lip = mix(1.0, smoothstep(0.0, 0.22, fract(y)), broken * mix(0.45, 1.0, far));
+    // 竖着的裂缝只在一部分石块上有，宽窄不一
+    let split = smoothstep(0.004, 0.030, abs(noise(vec3f(p.x * 0.50, p.y * 0.16 + row * 3.7, p.z * 0.50)) - 0.5) + 0.05 * (1.0 - broken));
+    // 每一块石面深浅不同，边缘是碎的
+    let q3 = p * 0.85 + (vec3f(noise(p * 1.9), noise(p * 1.9 + 17.0), noise(p * 1.9 + 31.0)) - 0.5) * 0.4;
+    let slab = h31(floor(q3));
+    let tone = mix(0.20 * slab + 0.22 * band + 0.58 * a, 0.62 * band + 0.38 * a, far);
+    let pit = mix((0.80 + 0.40 * b) * (0.88 + 0.24 * g), 0.86 + 0.28 * b, far);
+    rock = mix(vec3f(0.215, 0.195, 0.175), vec3f(0.385, 0.35, 0.295), tone) * pit * mix(0.80, 1.0, lip) * mix(0.84, 1.0, split);
+    let tilt = (vec3f(h31(floor(q3) + 5.0), 0.5, h31(floor(q3) + 9.0)) - 0.5) * 0.45 * (1.0 - far);
+    n = normalize(n + tilt * steep - vec3f(0.0, (1.0 - lip) * 0.35 * steep, 0.0));
   }
   var c = mix(dirt, vec3f(0.115, 0.095, 0.06) * (0.7 + 0.6 * a), z.w);
   // 沙漠：风吹出的细纹
@@ -602,19 +613,26 @@ fn far_at(p: vec2f) -> vec4f {
   o.clip = G.vp * vec4f(o.p, 1.0);
   return o;
 }
+// 远处的水面：看不见底，主要是天的倒影。d 是水深
+fn open_sea(p: vec3f, d: f32) -> vec3f {
+  let far = distance(p, G.cam.xyz);
+  let w = p2(p.xz, G.cam.w) / (1.0 + far * 0.06);
+  // 细浪远了看不清，换成大片的涌浪和风吹过的暗纹，水面才不会糊成一片天色
+  let big = noise(vec3f(p.x * 0.050, p.z * 0.12, G.cam.w * 0.10)) - 0.5; let gust = noise(vec3f(p.xz * 0.011, 5.0)) - 0.5;
+  let k = smoothstep(40.0, 260.0, far);
+  let n = normalize(vec3f(w.x + big * 0.10 * k, 1.0, w.y + big * 0.16 * k));
+  var s: Surf; s.alb = mix(vec3f(0.0085, 0.044, 0.051), vec3f(0.05, 0.085, 0.075), smoothstep(2.2, 0.0, d)); s.rough = 0.06;
+  return fog(light(p, n, s) * (1.0 + (big * 0.35 + gust * 0.40) * k * (1.0 + 1.6 * G.sunc.w)), p);
+}
 @fragment fn fs_far(o: RO) -> @location(0) vec4f {
   let l = o.p.xz - G.org.xy;
   if (all(l > vec2f(1.0)) && all(l < vec2f(SIZE - 1.0))) { discard; }
   let dist = distance(o.p, G.cam.xyz);
   if (o.d > 0.0) {
-    // 水面：看不见底，主要是天的倒影
-    let v = normalize(G.cam.xyz - o.p);
-    let w = p2(o.p.xz, G.cam.w) / (1.0 + dist * 0.06);
-    let n = normalize(vec3f(w.x, 1.0, w.y));
-    let shore = smoothstep(2.2, 0.0, o.d);
-    var s: Surf; s.alb = mix(vec3f(0.0085, 0.044, 0.051), vec3f(0.05, 0.085, 0.075), shore); s.rough = 0.06;
     let cold = smoothstep(0.3, 0.6, o.z.x);
-    s.alb = mix(s.alb, vec3f(0.66, 0.78, 0.86), cold); s.rough = mix(s.rough, 0.3, cold);
+    if (cold <= 0.0) { return vec4f(open_sea(o.p, o.d), 1.0); }
+    let n = vec3f(0.0, 1.0, 0.0);
+    var s: Surf; s.alb = mix(vec3f(0.0085, 0.044, 0.051), vec3f(0.66, 0.78, 0.86), cold); s.rough = mix(0.06, 0.3, cold);
     return vec4f(fog(light(o.p, n, s), o.p), 1.0);
   }
   let k = soil(o.p, normalize(o.n), vec4f(o.s.xy, 0.0, 0.0), o.z, 18.0 - 30.0 * o.z.x, mix(0.45, 0.07, smoothstep(90.0, 400.0, dist)));
@@ -668,7 +686,12 @@ struct FO { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
   o.clip = vec4f(p * 2.0 - 1.0, 1.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o;
 }
 fn unproject(uv: vec2f, z: f32) -> vec3f { let q = G.ivp * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0); return q.xyz / q.w; }
-@fragment fn fs_sky(o: FO) -> @location(0) vec4f { return vec4f(sky(normalize(unproject(o.uv, 1.0) - G.cam.xyz)), 1.0); }
+@fragment fn fs_sky(o: FO) -> @location(0) vec4f {
+  let d = normalize(unproject(o.uv, 1.0) - G.cam.xyz);
+  // 海岛外面，地图画完了海还没完：接着画到天边，海和天之间有一条线
+  if (G.wind.z > 0.5 && d.y < -0.002 && G.cam.y > 0.5) { return vec4f(open_sea(G.cam.xyz - d * G.cam.y / d.y, 3.4), 1.0); }
+  return vec4f(sky(d), 1.0);
+}
 
 // ───────── 液面 ─────────
 struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32 };

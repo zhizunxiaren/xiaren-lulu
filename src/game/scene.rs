@@ -633,6 +633,16 @@ impl Game {
             let k = if let Some(b) = self.answering() { b.lit * 1.3 } else if self.story.ending.is_some() { 1.0 } else { 0.5 + 0.5 * (self.time * 1.7).sin() };
             let far = p.distance(self.cam.at);
             out.push(FxInst { ps: [p.x, p.y, p.z, 0.35 + far * 0.012], c: [4.0, 2.2, 0.8, 0.9 * k * (0.15 + 0.85 * self.dusk())], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            // 灯在水面的倒影：朝看的人拉成断断续续的一条
+            if self.answering().is_some() {
+                let to = (self.view().eye - p).with_y(0.0).normalize_or(Vec3::Z);
+                for n in 0..16 {
+                    let n = n as f32;
+                    let on = 0.55 + 0.45 * (self.time * 3.1 + n * 2.3).sin();
+                    let q = p.with_y(0.4) + to * (5.0 + n * 3.6) + Vec3::Y.cross(to) * (self.time * 1.3 + n * 1.9).sin() * 1.2;
+                    out.push(FxInst { ps: [q.x, q.y, q.z, 2.6 - n * 0.09], c: [4.0, 2.2, 0.8, 0.55 * k * on * (1.0 - n / 17.0) * (0.10 + 0.90 * self.dusk())], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+                }
+            }
         }
         let mut lit: Vec<Vec3> = (0..self.sim.parts.len()).filter(|i| self.sim.parts[*i].alive && self.sim.parts[*i].lamp && self.sim.parts[*i].power > 0.0).map(|i| self.sim.pos(i)).collect();
         // 点亮以后老灯会守着它：用火点亮的，烧完了灯也不再灭
