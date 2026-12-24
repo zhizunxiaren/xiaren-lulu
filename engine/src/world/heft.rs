@@ -40,6 +40,10 @@ pub struct Struck {
 /// 能一把握住的粗细（半径，米），和细长到几倍才算柄
 const FIST: f32 = 0.05;
 const SLIM: f32 = 3.0;
+/// 韧性（J/kg，材料表的 tough）低于这个就算脆
+const FIRM: f32 = 15.0;
+/// 地面当多韧的东西算
+const GROUND: f32 = 60.0;
 
 impl Sim {
     fn half(&self, i: usize) -> Vec3 {
@@ -128,6 +132,30 @@ impl Sim {
         let sharp = keen.map(|w| 180.0 - face[w[0].2].dot(face[w[1].2]).clamp(-1.0, 1.0).acos().to_degrees()).fold(180.0, f32::min);
         thin.max(((90.0 - sharp) / 60.0).clamp(0.0, 1.0))
     }
+    /// 硬度 hard 的东西碰上 i，使上几成劲 0..1。敲、撞、摔、砸都用这一条，只看材料表和形状：
+    /// 比它软得多就使不上劲；一样硬或更硬就全使上。粉末、草和布谁都打得动
+    pub(crate) fn bite(&self, hard: f32, i: usize) -> f32 {
+        let (p, m) = (&self.parts[i], self.lib().get(self.parts[i].mat));
+        // 烧红的铁软了，旧锤也打得动，趁热打铁就是这个道理
+        let red = if m.brk == Break::Ductile && p.t > 400.0 { temper(p.t, m.hard) } else { 1.0 };
+        // 玻璃、冰虽硬却脆，木头也磕得裂
+        let frail = (m.tough / FIRM).min(1.0);
+        let x = ((hard / (m.hard * red * frail).max(0.02) - 0.6) / 0.4).clamp(0.0, 1.0);
+        let x = x * x * (3.0 - 2.0 * x);
+        // 细长的金属条是砸弯砸断的，不靠对方有多硬
+        if m.brk == Break::Ductile && self.is_bar(i) { x.max(0.6 * (hard / 0.45).min(1.0)) } else { x }
+    }
+    /// a 和 b 撞上，撞击的能量各自吃进几成。None 是地面：有土有石，跟谁都互相吃得动。
+    /// 韧的变形小，能量多半归脆的那边；对方比自己软得多，就只是弹开，自己不伤
+    pub(crate) fn clash(&self, a: Option<usize>, b: Option<usize>) -> (f32, f32) {
+        let m = |i: Option<usize>| i.map(|i| self.lib().get(self.parts[i].mat));
+        let tough = |i| m(i).map_or(GROUND, |m| m.tough);
+        let on = |i: Option<usize>, by: Option<usize>| {
+            let bite = i.zip(m(by)).map_or(1.0, |(i, by)| self.bite(by.hard, i));
+            bite * tough(by) / (tough(i) + tough(by))
+        };
+        (on(a, b), on(b, a))
+    }
     /// 拿着 with 这件东西打 i 的 at 处。软的头敲不动硬的东西，还会把自己磕碎；有刃的劈木头、割草格外快
     pub fn strike(&mut self, with: usize, i: usize, at: Vec3, dir: Vec3) -> Struck {
         if !self.parts[with].alive || !self.parts[i].alive || self.parts[with].body == self.parts[i].body {
@@ -153,17 +181,8 @@ impl Sim {
         }
         let mat = self.parts[i].mat;
         let m = self.lib().get(mat);
-        // 烧红的铁软了，旧锤也打得动，趁热打铁就是这个道理
-        let red = if m.brk == Break::Ductile && self.parts[i].t > 400.0 { temper(self.parts[i].t, m.hard) } else { 1.0 };
-        let (hard, brk) = ((m.hard * red).max(0.02), m.brk);
-        // 比它软得多就完全使不上劲；粉末、草和布谁都打得动
-        let bite = {
-            let x = ((h.hard / hard - 0.6) / 0.4).clamp(0.0, 1.0);
-            let x = x * x * (3.0 - 2.0 * x);
-            // 细长的金属条是砸弯砸断的，不靠头有多硬
-            if brk == Break::Ductile && self.is_bar(i) { x.max(0.6 * (h.hard / 0.45).min(1.0)) } else { x }
-        };
-        let cut = match brk {
+        let bite = self.bite(h.hard, i);
+        let cut = match m.brk {
             Break::Splinter => 1.0 + 1.5 * h.edge,
             // 铁条比木头和砖难砸得多，力道加倍才不至于砸半天
             Break::Ductile => 2.0,

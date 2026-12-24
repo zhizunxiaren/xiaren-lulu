@@ -8,12 +8,14 @@ pub(super) struct Target {
     pub hdr: wgpu::TextureView,
     pub ao: wgpu::TextureView,
     pub shaft: wgpu::TextureView,
+    pub haze: wgpu::TextureView,
     pub ldr: wgpu::TextureView,
     pub bloom: Vec<wgpu::TextureView>,
     pub depth_bg: wgpu::BindGroup,
     pub hdr_bg: wgpu::BindGroup,
     pub ao_bg: wgpu::BindGroup,
     pub shaft_bg: wgpu::BindGroup,
+    pub haze_bg: wgpu::BindGroup,
     pub ldr_bg: wgpu::BindGroup,
     pub tone_bg: wgpu::BindGroup,
     pub bloom_bg: Vec<wgpu::BindGroup>,
@@ -33,6 +35,9 @@ pub(super) struct Pipes {
     pub water: wgpu::RenderPipeline,
     pub glass: wgpu::RenderPipeline,
     pub fx: wgpu::RenderPipeline,
+    /// 一半大小的烟和火，和贴回来的一步
+    pub haze: wgpu::RenderPipeline,
+    pub haze_up: wgpu::RenderPipeline,
     pub ao: wgpu::RenderPipeline,
     pub ao_apply: wgpu::RenderPipeline,
     pub first: wgpu::RenderPipeline,
@@ -310,6 +315,8 @@ impl Renderer {
             water: pipe(&scene, &l_soft, "vs_water", Some(("fs_water", HDR, Some(over))), &[], Z::Read, false, false),
             glass: pipe(&scene, &l_main, "vs_part", Some(("fs_glass", HDR, Some(over))), &geo, Z::Read, true, false),
             fx: pipe(&scene, &l_soft, "vs_fx", Some(("fs_fx", HDR, Some(over))), &quads, Z::Read, false, true),
+            haze: pipe(&scene, &l_soft, "vs_fx", Some(("fs_haze", HDR, Some(over))), &quads, Z::Off, false, true),
+            haze_up: pipe(&post, &l_ao, "vs", Some(("haze_up", HDR, Some(over))), &[], Z::Off, false, false),
             ao: pipe(&post, &l_ao, "vs", Some(("ao", rg8, None)), &[], Z::Off, false, false),
             ao_apply: pipe(&post, &l_post, "vs", Some(("ao_apply", HDR, Some(mul))), &[], Z::Off, false, false),
             first: pipe(&post, &l_post, "vs", Some(("first", HDR, None)), &[], Z::Off, false, false),
@@ -376,6 +383,7 @@ impl Renderer {
             ticks: 0,
             inst: buf(MAX_INST * 80, U::VERTEX),
             fx: buf(MAX_FX * 64, U::VERTEX),
+            thick: false,
             uib: buf(MAX_UI * 64, U::VERTEX),
             hulls: buf((HULL_VERTS + SOFT_VERTS) * 36, U::VERTEX),
             hull_at: 0,
@@ -444,6 +452,7 @@ impl Renderer {
         let hdr = t(w, h, HDR);
         let ao = t(w / 2, h / 2, wgpu::TextureFormat::Rg8Unorm);
         let shaft = t(w / 4, h / 4, HDR);
+        let haze = t(w.div_ceil(2), h.div_ceil(2), HDR);
         let ldr = t(w, h, LDR);
         let bloom: Vec<_> = (0..BLOOM).map(|i| t(w >> (i + 1), h >> (i + 1), HDR)).collect();
         self.target = Some(Target {
@@ -457,6 +466,7 @@ impl Renderer {
             hdr_bg: self.bind_tex(&hdr, &hdr),
             ao_bg: self.bind_tex(&ao, &ao),
             shaft_bg: self.bind_tex(&shaft, &shaft),
+            haze_bg: self.bind_tex(&haze, &haze),
             ldr_bg: self.bind_tex(&ldr, &ldr),
             tone_bg: self.bind_tex(&hdr, &bloom[0]),
             bloom_bg: bloom.iter().map(|b| self.bind_tex(b, b)).collect(),
@@ -464,6 +474,7 @@ impl Renderer {
             hdr,
             ao,
             shaft,
+            haze,
             ldr,
             bloom,
         });

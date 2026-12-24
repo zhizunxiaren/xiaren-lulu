@@ -166,3 +166,43 @@ fn smelting_and_setting_show() {
     assert!(set > 60 && after == 0, "{set} {after}");
     assert!(s.parts.iter().any(|p| p.alive && s.lib().get(p.mat).name == "iron"), "没有凝成铁");
 }
+
+/// 灭了火的木头：里头还烫的冒烟带火星，凉下来的、泼湿了的干干净净；越接近着火点越明显
+#[test]
+fn smouldering_shows_until_it_is_out() {
+    let burnt = |t: f32, wet: f32| watch("crate", 2, move |p| (p.t, p.char, p.wet, p.burning) = (t, 0.5, wet, false)).0;
+    let (hot, warm, out) = (burnt(270.0, 0.0), burnt(200.0, 0.0), burnt(140.0, 0.0));
+    let fresh = watch("crate", 2, |p| p.t = 270.0).0;
+    println!("快复燃 {hot:.1}，闷着 {warm:.1}，灭透 {out:.1}；没烧过的同样热 {fresh:.1}");
+    assert!(hot > warm && warm > 0.5 && out == 0.0 && hot > fresh * 1.3);
+}
+/// 圆的滚着响，方的蹭着响，停着的不响
+#[test]
+fn moving_heavy_things_are_heard() {
+    let run = |name: &str, spin: bool, v: f32| {
+        let pg = Game::lab(false).sim.pg.clone();
+        let mut s = Sim::empty(pg);
+        let e = s.spawn_asset(name, vec3(0.0, s.ground(0.0, 0.0) + 0.02, 0.0), 0.0).unwrap();
+        let body = s.parts.iter().find(|p| p.ent == e).unwrap().body;
+        let (mut fx, eye) = (Effects::new(), vec3(0.0, 1.7, 3.0));
+        (0..60).for_each(|_| s.step());
+        let (mut drag, mut roll) = (0.0f32, 0.0f32);
+        for k in 0..60 {
+            let r = 0.32;
+            let b = &mut s.phys.bodies[body];
+            if v > 0.0 {
+                let y = b.linvel().y;
+                b.set_linvel(vec3(v, y, 0.0), true);
+                b.set_angvel(if spin { vec3(0.0, 0.0, -v / r) } else { Vec3::ZERO }, true);
+            }
+            s.step();
+            fx.update(&s, DT, k as f32 * DT, eye);
+            (drag, roll) = (drag.max(fx.drag.0), roll.max(fx.roll.0));
+        }
+        println!("{name} 每秒 {v} 米：蹭 {drag:.2} 滚 {roll:.2}");
+        (drag, roll)
+    };
+    let (still, ball, box_) = (run("crate", false, 0.0), run("iron_ball", true, 1.5), run("crate", false, 1.2));
+    assert!(still == (0.0, 0.0) && ball.1 > 0.1 && box_.0 > 0.1);
+    assert!(box_.0 > box_.1 * 2.0 && ball.1 > ball.0);
+}

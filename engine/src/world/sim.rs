@@ -199,13 +199,15 @@ pub struct Sim {
     pub focus: Vec3,
     /// 玩家手里的刚体：小心拿着，不会磕坏，碰到别的东西也轻
     pub held: Option<RigidBodyHandle>,
+    /// 手里的东西正握着当工具用
+    pub wielded: bool,
     /// 画面上把这个刚体摆在别处：手里挥着的工具跟着手走。只给画面用，不进存档
     pub show: Option<(RigidBodyHandle, Pose)>,
     bodies: Map<RigidBodyHandle, Body>,
     /// 这一步开始时，正在动的刚体各在哪；只给画面用，不进存档
     was: Map<RigidBodyHandle, Pose>,
-    /// 上一步开始时在动的刚体有多快（最快的一点，米/秒），整个往哪动，怎么转
-    pace: Map<RigidBodyHandle, (f32, Vec3, Vec3)>,
+    /// 上一步开始时在动的刚体往哪动、怎么转
+    pace: Map<RigidBodyHandle, (Vec3, Vec3)>,
     /// 画面走到这一步的几成了：0 还在上一步，1 就是现在
     pub blend: f32,
     dirty: Set<RigidBodyHandle>,
@@ -290,6 +292,7 @@ impl Sim {
             time: 0.0,
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
+            wielded: false,
             show: None,
             was: Map::default(),
             pace: Map::default(),
@@ -614,7 +617,7 @@ impl Sim {
     }
     /// 这一步开始时这个刚体在哪、多快。没在动的没有
     pub(crate) fn sped(&self, h: RigidBodyHandle) -> Option<(Pose, Vec3)> {
-        self.was.get(&h).copied().zip(self.pace.get(&h).map(|p| p.1))
+        self.was.get(&h).copied().zip(self.pace.get(&h).map(|p| p.0))
     }
     pub fn pos(&self, i: usize) -> Vec3 {
         self.pose(i).translation
@@ -713,7 +716,7 @@ impl Sim {
         self.was.clear();
         self.was.extend(self.phys.active_bodies().map(|(h, b)| (h, *b.position())));
         self.pace.clear();
-        self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, (b.linvel().length() + b.angvel().length() * self.bodies.get(&h).map_or(1.0, |b| b.size), b.linvel(), b.angvel()))));
+        self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, (b.linvel(), b.angvel()))));
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();

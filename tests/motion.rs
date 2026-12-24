@@ -3,7 +3,7 @@ use engine::base::math::*;
 use engine::view::render::Extra;
 use lulu::game::{Game, Input};
 use lulu::hero::brick::{BOOT, HATS, PALM, SOLE, WEAR};
-use lulu::hero::{Act, Beat, Deed, Hero, Look, Plight};
+use lulu::hero::{Act, Beat, Deed, Hero, Look, Plight, Push};
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -736,4 +736,60 @@ fn own_tool_swings_like_the_hammer() {
     // 朝下砸的那一面在前面
     let (_, q) = mine[59].1.unwrap();
     assert!((q * Vec3::NEG_Z).dot(Vec3::NEG_Z) > 0.3);
+}
+
+/// 推东西：两只手掌贴在那一面上，越使劲身子越往前倾；推不动时脚一下下往后滑，声音跟着；松手后恢复原样
+#[test]
+fn pushing_leans_and_slips() {
+    let palms = |b: &[Extra]| b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos).collect::<Vec<_>>();
+    // 头比腰靠前多少
+    let ahead = |b: &[Extra]| part(b, BELT).pos.z - b.iter().max_by(|a, b| a.pos.y.total_cmp(&b.pos.y)).unwrap().pos.z;
+    let face = -0.34;
+    let run = |hard: f32, v: f32, tall: f32, tool: usize| {
+        let (mut h, mut feet) = (Hero::new(), Vec3::ZERO);
+        let (mut slid, mut slips, mut last) = (0.0f32, 0, None::<[Vec3; 2]>);
+        let mut body = vec![];
+        for k in 0..180 {
+            feet.z -= v * DT;
+            let push = Some(Push { hard, at: vec3(feet.x, tall, feet.z + face), out: Vec3::Z });
+            let a = Act { tool, push, ..act(feet, vec3(0.0, 0.0, -v)) };
+            h.update(&a, DT);
+            body = h.build(&a, |_, _| 0.0, false);
+            assert!(body.iter().all(|e| e.pos.is_finite() && e.rot.is_finite()), "身体算坏了");
+            slips += h.beats.drain(..).filter(|b| matches!(b, Beat::Slip { .. })).count();
+            let f = h.gait.feet;
+            if let (Some(l), true) = (last, k > 60) {
+                (0..2).filter(|i| f[*i].down).for_each(|i| slid += (f[i].at.z - l[i].z).max(0.0));
+            }
+            last = Some([f[0].at, f[1].at]);
+        }
+        for p in palms(&body) {
+            let gap = (p.z - (feet.z + face)).abs();
+            assert!(gap < 0.09, "使 {hard} 成劲、高 {tall}：手离那一面 {gap:.2} 米");
+        }
+        // 第一人称身子不弯，手也得按在上面
+        let a = Act { tool, push: Some(Push { hard, at: vec3(feet.x, tall, feet.z + face), out: Vec3::Z }), ..act(feet, vec3(0.0, 0.0, -v)) };
+        for p in palms(&h.build(&a, |_, _| 0.0, true)) {
+            let gap = (p - vec3(p.x, tall.min(p.y), feet.z + face)).length();
+            assert!(gap < 0.12 && p.y < tall + 0.10, "第一人称使 {hard} 成劲、高 {tall}：手在 {p}");
+        }
+        (h, feet, ahead(&body), slid, slips)
+    };
+    let (_, _, light, s0, n0) = run(0.3, 1.4, 1.2, 0);
+    let (_, _, heavy, _, _) = run(0.8, 0.6, 1.2, 1);
+    let (mut h, feet, stuck, slid, slips) = run(1.0, 0.0, 1.2, 1);
+    run(0.6, 1.0, 0.5, 2);
+    println!("往前倾：轻 {light:.2} 重 {heavy:.2} 推不动 {stuck:.2} 米；推不动时两秒滑了 {slid:.2} 米，{slips} 下");
+    assert!(heavy > light + 0.03 && stuck > heavy, "看不出越来越使劲");
+    assert!(n0 == 0 && s0 < 0.02, "推得动时脚不该打滑");
+    assert!(slips >= 3 && slid > 0.3, "推不动时看不出打滑");
+    let a = act(feet, Vec3::ZERO);
+    for _ in 0..120 {
+        h.update(&a, DT);
+        h.build(&a, |_, _| 0.0, false);
+    }
+    let mut calm = Hero::new();
+    (0..300).for_each(|_| calm.update(&a, DT));
+    let (b, c) = (palms(&h.build(&a, |_, _| 0.0, false)), palms(&calm.build(&a, |_, _| 0.0, false)));
+    assert!(b.iter().zip(&c).all(|(p, q)| (p.y - q.y).abs() < 0.08), "松手后胳膊没放下来");
 }

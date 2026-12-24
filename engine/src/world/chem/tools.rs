@@ -146,7 +146,9 @@ impl Sim {
         }
         for i in self.field.around(vec2(at.x, at.z), 1.5) {
             let d = self.field.pos(i).distance(vec2(at.x, at.z));
-            if d < 1.5 && self.field.t[i] > -40.0 {
+            // 水面冻厚了就不再往下降温，寒气都花在结冰上
+            let floor = if self.field.ice[i] > 0.0 { -15.0 } else { -40.0 };
+            if d < 1.5 && self.field.t[i] > floor {
                 self.field.fire[i] = 0.0;
                 // 寒气对水面的功率特别大，几秒内就能冻出承重冰层
                 self.field.heat(&pg.lib, i, -9000.0 * (1.2 - d / 1.5) * dt);

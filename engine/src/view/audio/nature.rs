@@ -34,6 +34,9 @@ pub struct Ambient {
     /// 带电的东西嗡嗡响；热东西沾水、酸冒泡滋滋响
     pub buzz: Src,
     pub fizz: Src,
+    /// 重东西在地上拖着走、滚着走
+    pub drag: Src,
+    pub roll: Src,
     /// 白天的鸟、海鸥、夜里的虫、猫头鹰、沼泽的蛙
     pub birds: f32,
     pub gulls: f32,
@@ -42,11 +45,11 @@ pub struct Ambient {
     pub frogs: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 25] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, birds, gulls, crickets, owls, frogs } = self;
+    fn list(&mut self) -> [&mut f32; 29] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
-            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan,
+            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan,
         ]
     }
     /// 朝目标走一小步
@@ -182,6 +185,9 @@ pub(super) struct Nature {
     /// 电的嗡嗡声：相位和闷声滤波；滋滋声的滤波和起伏
     volt: (f32, Soft),
     fry: (Soft, f32),
+    /// 拖动：两道滤波，时紧时松；滚动：闷响和一下下的颠
+    rub: ([Soft; 2], Glide),
+    trundle: ([Soft; 2], Glide),
 }
 impl Nature {
     pub fn new() -> Nature {
@@ -207,6 +213,8 @@ impl Nature {
             bugs: [[0.0, 0.0, 0.0], [0.0, 0.5, 0.3]],
             volt: (0.0, Soft::default()),
             fry: (Soft::default(), 0.0),
+            rub: ([Soft::default(); 2], Glide { now: 0.5, to: 0.5 }),
+            trundle: ([Soft::default(); 2], Glide { now: 0.5, to: 0.5 }),
         }
     }
     /// 每 256 个采样调用一次：跟上周围的变化，决定谁该叫了
@@ -214,7 +222,7 @@ impl Nature {
         self.now.follow(to, (secs / 0.7).min(1.0));
         // 火和法杖要跟得快
         let k = (secs / 0.09).min(1.0);
-        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain)] {
+        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain), (&mut self.now.drag.gain, to.drag.gain), (&mut self.now.roll.gain, to.roll.gain)] {
             *a += (b - *a) * k;
         }
         for i in 0..3 {
@@ -362,6 +370,30 @@ impl Nature {
             }
             let s = (n[1] - self.fry.0.go(n[1], 3400.0, dt)) * self.fry.1 * a.fizz.gain * 0.22;
             let p = spread(a.fizz.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+        }
+        // ── 拖着走：粗糙的摩擦，一会儿紧一会儿松 ──
+        if a.drag.gain > 1e-3 {
+            let (f, g) = &mut self.rub;
+            if rng.f() < 26.0 * dt {
+                g.to = rng.r(0.15, 1.0);
+            }
+            g.now += (g.to - g.now) * (dt * 70.0).min(1.0);
+            let x = f[0].go(n[1], 1100.0, dt);
+            let s = (x - f[1].go(x, 210.0, dt)) * g.now * a.drag.gain * 0.62;
+            let p = spread(a.drag.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+        }
+        // ── 滚着走：低低的隆隆声，压过不平的地方颠一下 ──
+        if a.roll.gain > 1e-3 {
+            let (f, g) = &mut self.trundle;
+            if rng.f() < 9.0 * dt {
+                g.to = rng.r(0.25, 1.0).powi(2) + 0.2;
+            }
+            g.now += (g.to - g.now) * (dt * 28.0).min(1.0);
+            let x = f[0].go(n[0], 190.0, dt);
+            let s = f[1].go(x, 150.0, dt) * g.now * a.roll.gain * 3.4;
+            let p = spread(a.roll.pan);
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
         }
         // ── 虫：左右两群，快慢略微不同 ──

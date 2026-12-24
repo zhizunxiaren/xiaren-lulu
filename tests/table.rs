@@ -1,6 +1,8 @@
 //! 材料检查表：每种固体和液体，还有软绳软布，挨个试砸、火、水、寒气、电，每一格都要和表里写的一样。
 //! 表同时写成 docs/材料表.md。改了表以后：LULU_TABLE=1 cargo test --release --test table
 use engine::{base::math::*, content::matter::*, world::sim::*, world::soft::Knot};
+use engine::content::geom::Shape;
+use rapier3d::prelude::Pose;
 use std::sync::Arc;
 use Kind::*;
 
@@ -409,10 +411,56 @@ fn pairs_work_as_written() {
     eprintln!("冰块在 18 度里两分钟：{all:.1} -> {left:.1} 公斤");
     assert!(left < all * 0.8 && left > all * 0.1);
 }
+/// 会互相撞的材料：成块的固体，布和草叶不算
+fn firm(lib: &Matter) -> Vec<MatId> {
+    (0..lib.mats.len() as u16).map(MatId).filter(|m| { let m = lib.get(*m); m.phase == Phase::Solid && !m.soft && m.tough > 0.0 && !["rope", "straw", "cloth"].contains(&m.name.as_str()) }).collect()
+}
+/// 两块一样大的迎面撞上，返回各自掉了几成耐久
+fn crash(pg: &Arc<engine::content::lang::Program>, a: MatId, b: MatId, speed: f32) -> [f32; 2] {
+    let mut s = world(pg);
+    // 刚摆好的世界头一会儿不算撞击
+    s.run(0.8);
+    let he = Vec3::splat(0.1);
+    let mut make = |m: MatId, x: f32| {
+        let at = Pose::from_translation(vec3(x, 30.0, 0.0));
+        s.spawn_piece(m, Shape::Box, he, at, pg.lib.get(m).density * 0.008, vec3(-x.signum() * speed / 2.0, 0.0, 0.0), if pg.lib.get(m).name == "ice" { -4.0 } else { 18.0 })
+    };
+    let v = [make(a, -0.25), make(b, 0.25)];
+    for _ in 0..30 {
+        s.step();
+    }
+    v.map(|i| { let p = &s.parts[i]; if p.alive { (1.0 - p.hp / p.hp0).clamp(0.0, 0.99) } else { 1.0 } })
+}
+/// 每两种固体对撞一遍。规律只有一条，新加的材料自动算进来：
+/// 软的伤不了比自己硬得多的；一样的两块伤得一样；脆的（玻璃、冰）谁都磕得裂
+fn crashes(pg: &Arc<engine::content::lang::Program>) -> String {
+    let lib = &pg.lib;
+    let mats = firm(lib);
+    let name = |m: MatId| lib.get(m).title.clone();
+    let mut d = format!("\n## 两块撞到一起\n\n一样大的两块（20 厘米见方）以每秒 {CRASH:.0} 米对撞，左边那块怎么样。规律只有一条：比对方软得多就伤不了对方，谁脆谁先裂；数值都来自材料表的密度、硬度和韧性。\n\n| 左边 \\ 撞上 | {} |\n| --- |{}\n", mats.iter().map(|m| name(*m)).collect::<Vec<_>>().join(" | "), " --- |".repeat(mats.len()));
+    for a in &mats {
+        let mut row = vec![];
+        for b in &mats {
+            let (x, y) = (lib.get(*a), lib.get(*b));
+            let [lost, other] = crash(pg, *a, *b, CRASH);
+            if y.hard < x.hard * 0.6 && x.tough >= 15.0 {
+                assert!(lost == 0.0, "{} 比 {} 硬得多，却伤了 {lost}", x.title, y.title);
+            }
+            if a == b {
+                assert!((lost - other).abs() < 0.05, "一样的 {}，一边伤 {lost} 一边伤 {other}", x.title);
+            }
+            row.push(if lost >= 1.0 { "碎" } else if lost > 0.0 { "伤" } else { "没事" });
+        }
+        d += &format!("| {} | {} |\n", name(*a), row.join(" | "));
+    }
+    d
+}
+const CRASH: f32 = 15.0;
 /// 表写成文件，给人看的和检查的是同一份
 #[test]
 fn doc_is_up_to_date() {
-    let lib = lulu::content::compile(&lulu::content::builtin()).unwrap().lib;
+    let pg = Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap());
+    let lib = &pg.lib;
     let mut d = String::from("# 材料表\n\n每种材料碰到五种手段会怎样。每一格都有自动检查：真的在游戏里砸一遍、烧一遍、泼一遍、冻一遍、电一遍，结果和这里写的不一样就不能交付。\n\n这份文件由 `tests/table.rs` 生成，要改请改那里。\n");
     let mut part = |title: &str, rows: Vec<(String, &[(Kind, &str); 5])>| {
         d += &format!("\n## {title}\n\n| 材料 | {} |\n| --- |{}\n", HOW.join(" | "), " --- |".repeat(5));
@@ -427,6 +475,7 @@ fn doc_is_up_to_date() {
     part("拴着的绳子和张开的布", SOFT.iter().map(|r| (if r.0 == "rope" { "绳子" } else { "布" }.to_string(), &r.1)).collect());
     d += "\n## 碰到一起\n\n| 搭配 | 结果 |\n| --- | --- |\n";
     MIXED.iter().for_each(|(a, b)| d += &format!("| {a} | {b} |\n"));
+    d += &crashes(&pg);
     d += "\n## 和真实世界不一样的地方\n\n- 盐和硝石泡在水里不会溶化，以后再做。\n- 石头和砖烧红了也不会化成岩浆。\n- 铝粉单独烧只发红，不会自己着，要配上铁锈才行。\n- 粉末堆砸不散，也不会被风吹走。\n- 木头、石头碎到很小以后，再受力就成了木屑和灰，不再留在地上。\n";
     let path = "docs/材料表.md";
     if std::env::var("LULU_TABLE").is_ok() {

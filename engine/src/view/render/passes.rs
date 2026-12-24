@@ -11,6 +11,8 @@ pub(super) struct Scene<'a> {
     /// 附近会投影子的树林
     pub groves: Seen,
     pub nfx: usize,
+    /// 排在前面这么多个粒子画在一半大的画布上
+    pub haze: usize,
     pub nui: usize,
 }
 type Pass<'a> = wgpu::RenderPass<'a>;
@@ -40,7 +42,7 @@ impl Rec<'_> {
             view,
             depth_slice: None,
             resolve_target: None,
-            ops: ops(o.clear.then_some(wgpu::Color::BLACK)),
+            ops: ops(o.clear.then_some(wgpu::Color::TRANSPARENT)),
         });
         self.enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(name),
@@ -203,7 +205,7 @@ impl Renderer {
                     self.draw_parts(ps, &s.parts, &s.parts.glass, true, true);
                 }),
                 ("粒子", &|ps| {
-                    if s.nfx > 0 {
+                    if s.nfx > 0 && s.haze == 0 {
                         on(ps, &self.p.fx);
                         ps.set_vertex_buffer(0, self.fx.slice(..));
                         ps.draw(0..4, 0..s.nfx as u32);
@@ -211,6 +213,21 @@ impl Renderer {
                 }),
             ],
         );
+        if s.haze > 0 {
+            // 烟和火一层叠一层铺满画面：先画在一半大的画布上，再照深度贴回来。火星、雨点很小，仍画在原来的画布上
+            let mut ps = r.pass("粒子", Onto { color: Some(&t.haze), depth: None, clear: true, read: false });
+            on(&mut ps, &self.p.haze);
+            ps.set_vertex_buffer(0, self.fx.slice(..));
+            ps.draw(0..4, 0..s.haze as u32);
+            drop(ps);
+            self.full(r, "粒子", &t.hdr, false, &self.p.haze_up, &t.haze_bg, Some(&t.depth_bg));
+            if s.nfx > s.haze {
+                let mut ps = r.pass("粒子", Onto { color: Some(&t.hdr), depth: Some(&t.depth), clear: false, read: true });
+                on(&mut ps, &self.p.fx);
+                ps.set_vertex_buffer(0, self.fx.slice(..));
+                ps.draw(0..4, s.haze as u32..s.nfx as u32);
+            }
+        }
     }
     /// 整个画面的后期处理和界面
     fn finish(&self, r: &mut Rec, s: &Scene, out: &wgpu::TextureView) {
