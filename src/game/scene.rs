@@ -278,6 +278,7 @@ impl Game {
                 glide: false,
                 climb: false,
                 brake: None,
+                push: None,
                 plight: super::player::plight(&n.body),
                 deed: m.deed,
                 push: None,

@@ -405,6 +405,7 @@ fn main() {
                     glide: false,
                     climb: false,
                     brake: None,
+                    push: None,
                     plight: g.me.hero.ail.force.unwrap_or_default(),
                     deed: None,
                     push: None,
