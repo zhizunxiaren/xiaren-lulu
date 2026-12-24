@@ -6,6 +6,7 @@ use std::time::Instant;
 use lulu::game::{settings, Game, Input, Mode, QUIET, TOOLS};
 use engine::base::math::*;
 use engine::base::meter::time;
+use engine::base::detail::{Detail, Load};
 use engine::base::pace::Pace;
 use engine::view::render::{instance, Panel, Renderer, Ui};
 use winit::application::ApplicationHandler;
@@ -43,15 +44,13 @@ struct App {
     left: Instant,
     /// 显示器多大，鼠标每动一下都要用，不必每次去问系统
     screen: Vec2,
-    /// 屏幕每秒换几次画面；显卡吃紧了多少秒
+    /// 屏幕每秒换几次画面
     hz: f32,
-    tight: f32,
     pace: Pace,
     /// 平均帧时间与模拟时间（毫秒）
     frame: f32,
     sim: f32,
-    slow_for: f32,
-    auto: f32,
+    auto: Detail,
     age: f32,
     panel: Panel,
 }
@@ -122,31 +121,21 @@ impl App {
         }
         let Some(r) = &mut self.r else { return };
         let quality = self.game.settings.quality;
-        // 自动画质：显卡跟不上时降低内部分辨率，界面保持清晰
-        if quality == 0 && self.age > 4.0 && self.frame > 21.0 && self.sim < self.frame * 0.5 {
-            self.slow_for += dt;
-            if self.slow_for > 1.2 && self.auto > 0.5 {
-                self.auto = (self.auto - 0.12).max(0.5);
-                self.slow_for = 0.0;
+        if quality == 0 && self.age > 4.0 {
+            let was = self.auto.scale;
+            let gpu = r.timed().then(|| r.gpu.now());
+            self.auto.step(dt, &Load { gpu, frame: self.frame, sim: self.sim, beat: 1000.0 / self.hz });
+            if self.auto.scale != was {
+                self.panel.say(&format!("  自动画质 {:.0}% 换到 {:.0}%：显卡 {:.1} 毫秒", was * 100.0, self.auto.scale * 100.0, gpu.unwrap_or(0.0)));
             }
-        } else {
-            self.slow_for = 0.0;
         }
-        // 显卡画一张的时间快赶上屏幕换一次的时间了，就少画几个点，不等它掉帧
-        let beat = 1000.0 / self.hz;
-        let gpu = r.gpu.now();
-        self.tight = if gpu > beat * 0.75 { self.tight + dt } else { 0.0 };
-        if quality == 0 && self.tight > 1.0 && self.auto > 0.6 {
-            self.auto = (self.auto * (beat * 0.65 / gpu).sqrt()).max(0.6);
-            self.tight = 0.0;
-        }
-        r.scale = if quality == 0 { self.auto } else { QUALITY[quality] };
+        r.scale = if quality == 0 { self.auto.scale } else { QUALITY[quality] };
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
             self.sim,
             settings::QUALITY[quality],
-            if quality == 0 && self.auto < 1.0 { format!(" {:.0}%", self.auto * 100.0) } else { String::new() },
+            if quality == 0 && self.auto.scale < 1.0 { format!(" {:.0}%", self.auto.scale * 100.0) } else { String::new() },
             r.adapter
         );
         let (Some(s), Some(cfg), Some(win)) = (&self.surface, &self.cfg, &self.win) else { return };
@@ -339,7 +328,7 @@ impl ApplicationHandler for App {
                     KeyCode::F5 => i.reload = true,
                     KeyCode::F3 => {
                         self.game.next_quality();
-                        self.auto = 1.0;
+                        self.auto = Detail::default();
                     }
                     KeyCode::F4 => self.panel.on = !self.panel.on,
                     KeyCode::F11 => {
@@ -425,12 +414,10 @@ fn main() {
         left: Instant::now(),
         screen: vec2(1920.0, 1080.0),
         hz: 60.0,
-        tight: 0.0,
         pace: Pace::default(),
         frame: 16.0,
         sim: 1.0,
-        slow_for: 0.0,
-        auto: 1.0,
+        auto: Detail::default(),
         age: 0.0,
         panel: Panel::new("lulu-speed.log", concat!("灰湾岛 ", env!("CARGO_PKG_VERSION"), " 耗时记录")),
     };
