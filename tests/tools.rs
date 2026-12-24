@@ -104,7 +104,9 @@ fn swing_what_you_made() {
     let all = from..g.sim.parts.len();
     let was = hp(&g, all.clone());
     for _ in 0..6 {
-        let at = g.me.pos + vec3(0.0, -0.4, -2.0);
+        // 和人一样，朝箱子还没碎的那一块砸，不去追崩下来的碎木片
+        let eye = g.me.pos;
+        let at = all.clone().filter(|i| g.sim.parts[*i].alive).map(|i| g.sim.pos(i)).min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))).expect("箱子没了");
         look(&mut g, at);
         press(&mut g, Input { lmb_down: true, ..Default::default() });
         tick(&mut g, &Input::default(), 0.6);
