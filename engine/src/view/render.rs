@@ -197,7 +197,10 @@ pub struct Renderer {
     pub gpu: Meter,
     /// 每几帧量一次显卡，0 不量
     pub every: u32,
+    /// 画到第几次了
     turn: u32,
+    /// 刚读回来的：第几次画，显卡一共忙了多少毫秒。由看耗时的人收走
+    took: Vec<(u32, f32)>,
     /// 只做处理器这边的活，不让显卡画。量帧间隔时用
     pub dry: bool,
 }
@@ -219,7 +222,14 @@ impl Renderer {
             self.make_target(w, h);
         }
         if let Some(c) = &mut self.clock {
-            c.collect().iter().for_each(|l| self.gpu.frame(l));
+            // 没人收的时候别越攒越多
+            if self.took.len() > 4000 {
+                self.took.clear();
+            }
+            for (turn, l) in c.collect() {
+                self.gpu.frame(&l);
+                self.took.push((turn, l.iter().map(|s| s.1).sum()));
+            }
         }
         let (f, mut g) = frame(sim, view, lights, self.tier(), w, h);
         g.up.w = self.dim.clamp(0.0, 1.0);

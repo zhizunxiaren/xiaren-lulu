@@ -12,6 +12,8 @@ const RING: usize = 4;
 struct Slot {
     buf: wgpu::Buffer,
     names: Vec<&'static str>,
+    /// 量的是第几次画
+    turn: u32,
     /// 0 空着，1 等显卡，2 可以读，3 读不了
     state: Arc<AtomicU8>,
 }
@@ -37,7 +39,7 @@ impl Clock {
         Some(Clock {
             set: dev.create_query_set(&wgpu::QuerySetDescriptor { label: Some("计时"), ty: wgpu::QueryType::Timestamp, count: MAX * 2 }),
             resolve: buf(U::QUERY_RESOLVE | U::COPY_SRC),
-            slots: (0..RING).map(|_| Slot { buf: buf(U::COPY_DST | U::MAP_READ), names: vec![], state: Default::default() }).collect(),
+            slots: (0..RING).map(|_| Slot { buf: buf(U::COPY_DST | U::MAP_READ), names: vec![], turn: 0, state: Default::default() }).collect(),
             tick,
         })
     }
@@ -61,17 +63,17 @@ impl Clock {
         }
     }
     /// 提交以后调用，和 copy 用的是同一个缓冲
-    pub fn sent(&mut self, mut names: Vec<&'static str>) {
+    pub fn sent(&mut self, turn: u32, mut names: Vec<&'static str>) {
         names.truncate(MAX as usize);
         if let Some(s) = self.slots.iter_mut().find(|s| s.state.load(Ordering::Acquire) == 0) {
-            s.names = names;
+            (s.names, s.turn) = (names, turn);
             s.state.store(1, Ordering::Release);
             let st = s.state.clone();
             s.buf.map_async(wgpu::MapMode::Read, .., move |r| st.store(if r.is_ok() { 2 } else { 3 }, Ordering::Release));
         }
     }
-    /// 收走已经读回来的帧
-    pub fn collect(&mut self) -> Vec<Spans> {
+    /// 收走已经读回来的帧，各是第几次画
+    pub fn collect(&mut self) -> Vec<(u32, Spans)> {
         let mut out = vec![];
         for s in &mut self.slots {
             let st = s.state.load(Ordering::Acquire);
@@ -87,7 +89,7 @@ impl Clock {
                         let ms = t[1].saturating_sub(t[0]) as f32 * self.tick;
                         add(&mut l, name, if ms < 5000.0 { ms } else { 0.0 });
                     }
-                    out.push(l);
+                    out.push((s.turn, l));
                 }
                 s.buf.unmap();
             }
