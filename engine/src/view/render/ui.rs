@@ -1,10 +1,16 @@
 //! 界面的绘制列表和文字图集。
 use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver};
 
 use bytemuck::{Pod, Zeroable};
 
 use super::ATLAS;
 use crate::base::math::*;
+use crate::view::icon;
+use crate::world::stream::Ghost;
+
+/// 图标图集每边放几张
+pub(super) const TRAY: u32 = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -74,10 +80,68 @@ impl Text {
         s.chars().map(|c| self.glyph(c, px.round() as u32).adv).sum()
     }
 }
+/// 画好的图标。放不下时换掉最久没用的
+#[derive(Default)]
+pub struct Icons {
+    /// 外形的指纹、上次用到是第几次
+    have: Vec<(u64, u64)>,
+    clock: u64,
+    /// 正在另一个线程里画的一张。画一张要几毫秒，不占画面的时间
+    busy: Option<(u64, Receiver<Vec<u8>>)>,
+    /// 等着传进图集：第几格、像素
+    pub(super) uploads: Vec<(u32, Vec<u8>)>,
+}
+/// 外形一样，图标就一样
+fn key(all: &[Ghost]) -> u64 {
+    let mut key = 0xcbf29ce484222325u64;
+    let mut add = |v: u32| key = (key ^ v as u64).wrapping_mul(0x100000001b3).rotate_left(23);
+    for g in all {
+        for v in [g.pos, g.size, Vec3::from_array(g.color), vec3(g.taper, g.char, 0.0)] {
+            v.to_array().iter().for_each(|x| add(x.to_bits()));
+        }
+        g.rot.to_array().iter().for_each(|x| add(x.to_bits()));
+        add(g.kind as u32 | g.look << 8);
+    }
+    key
+}
+impl Icons {
+    /// 在第几格。还没画好就先没有，过几帧再来
+    fn find(&mut self, all: &[Ghost]) -> Option<usize> {
+        if let Some((k, d)) = self.busy.as_ref().and_then(|b| Some((b.0, b.1.try_recv().ok()?))) {
+            self.busy = None;
+            let i = if self.have.len() < (TRAY * TRAY) as usize {
+                self.have.push((0, 0));
+                self.have.len() - 1
+            } else {
+                (0..self.have.len()).min_by_key(|i| self.have[*i].1)?
+            };
+            self.have[i] = (k, self.clock);
+            self.uploads.push((i as u32, d));
+        }
+        self.clock += 1;
+        let key = key(all);
+        if let Some(i) = self.have.iter().position(|h| h.0 == key) {
+            self.have[i].1 = self.clock;
+            return Some(i);
+        }
+        if self.busy.is_none() {
+            let (to, from) = channel();
+            let all = all.to_vec();
+            let job = move || to.send(icon::paint(&all)).unwrap_or(());
+            // 开不了线程就当场画
+            if std::thread::Builder::new().name("icon".into()).spawn(job.clone()).is_err() {
+                job();
+            }
+            self.busy = Some((key, from));
+        }
+        None
+    }
+}
 /// 界面绘制列表
 pub struct Ui {
     pub q: Vec<UiInst>,
     pub text: Text,
+    pub icons: Icons,
     pub size: Vec2,
     pub scale: f32,
 }
@@ -87,6 +151,7 @@ impl Ui {
         Ui {
             q: vec![],
             text: Text { fonts: vec![], glyphs: HashMap::new(), cur: (1, 1, 0), uploads: vec![] },
+            icons: Icons::default(),
             size: Vec2::ONE,
             scale: 1.0,
         }
@@ -94,6 +159,13 @@ impl Ui {
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: [f32; 4]) {
         let s = self.scale;
         self.q.push(UiInst { r: [x * s, y * s, w * s, h * s], uv: [0.0; 4], c, k: [r * s, 0.0, 0.0, 0.0] });
+    }
+    /// 一件东西的小图标，边长 w。外形取自 `Pocketed::ghosts`，画过的会记住
+    pub fn icon(&mut self, x: f32, y: f32, w: f32, all: &[Ghost]) {
+        let Some(i) = self.icons.find(all) else { return };
+        let (s, k) = (self.scale, 1.0 / TRAY as f32);
+        let (u, v) = ((i as u32 % TRAY) as f32 * k, (i as u32 / TRAY) as f32 * k);
+        self.q.push(UiInst { r: [x * s, y * s, w * s, w * s], uv: [u, v, u + k, v + k], c: [1.0; 4], k: [0.0, 2.0, 0.0, 0.0] });
     }
     pub fn label(&mut self, x: f32, y: f32, px: f32, c: [f32; 4], s: &str) -> f32 {
         let k = self.scale;

@@ -15,6 +15,7 @@
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
 //! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
+//! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -25,6 +26,53 @@ use engine::view::render::{all, instance, shot_format, Renderer};
 use engine::world::sim::Fx;
 use engine::world::soft::{Sheet, Strand};
 
+/// 每样能收进背包的东西画一张图标，加上绑好的石锤，拼成一张大图。side 是图标显示多大
+fn tray(path: &str, side: usize) {
+    use engine::view::icon::{paint, SIDE};
+    let pg = std::sync::Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap());
+    let mut all = vec![];
+    let mut slow = 0.0f32;
+    for (k, name) in pg.order.iter().map(|n| n.as_str()).chain(["石锤", "铁锤", "绑着的木板"]).enumerate() {
+        let mut s = engine::world::sim::Sim::vacant(pg.clone(), "island");
+        let at = vec3(0.0, 30.0, 0.0);
+        let make = |s: &mut engine::world::sim::Sim, n: &str, p: Vec3| {
+            let first = s.parts.len();
+            s.spawn_asset(n, p, 0.4).map(|_| first).map_err(|e| e.to_string())
+        };
+        let i = if name.is_ascii() { make(&mut s, name, at) } else {
+            let mut lump = |mat: &str, he: Vec3, at: Vec3| {
+                let m = s.lib().find(mat).unwrap();
+                let kg = s.lib().get(m).density * he.element_product() * 8.0;
+                s.spawn_piece(m, engine::content::geom::Shape::Box, he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, 18.0)
+            };
+            let (a, b) = match name {
+                "绑着的木板" => (lump("wood", vec3(0.6, 0.02, 0.09), at), lump("wood", vec3(0.09, 0.02, 0.6), at + Vec3::Y * 0.05)),
+                _ => (lump("wood", vec3(0.5, 0.022, 0.022), at), lump(if name == "石锤" { "stone" } else { "iron" }, vec3(0.07, 0.06, 0.09), at + vec3(0.42, 0.1, 0.0))),
+            };
+            s.lash(a, b).map_err(String::from)
+        };
+        let Ok(i) = i else { continue };
+        let Ok(p) = s.pocket(i) else { continue };
+        let t = std::time::Instant::now();
+        let d = paint(&p.ghosts);
+        slow = slow.max(t.elapsed().as_secs_f32() * 1000.0);
+        println!("{k} {name} {} {} 件 {:.2} 毫秒", p.title, p.ghosts.len(), t.elapsed().as_secs_f32() * 1000.0);
+        all.push(d);
+    }
+    println!("最慢 {slow:.2} 毫秒");
+    let (cols, step) = (12, side + 8);
+    let (w, h) = (cols * step, all.len().div_ceil(cols) * step);
+    let mut out = [34u8, 36, 40, 255].repeat(w * h);
+    for (k, d) in all.iter().enumerate() {
+        for y in 0..side {
+            for x in 0..side {
+                let (o, i) = ((((k / cols) * step + y + 4) * w + (k % cols) * step + x + 4) * 4, (y * SIDE / side * SIDE + x * SIDE / side) * 4);
+                (0..3).for_each(|c| out[o + c] = (d[i + c] as f32 + out[o + c] as f32 * (1.0 - d[i + 3] as f32 / 255.0)) as u8);
+            }
+        }
+    }
+    Renderer::png(path, &out, w as u32, h as u32);
+}
 /// 连拍：一格一格攒着，最后拼成一张
 struct Film {
     path: String,
@@ -470,6 +518,7 @@ fn main() {
             "spawn" => {
                 g.sim.spawn_asset(v[1], vec3(n(2), g.sim.field.ground(n(2), -n(3)) + n(4), -n(3)), 0.0).unwrap();
             }
+            "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),
             "ail" => {
                 let p = plight(&v[1..]);
                 g.me.hero.ail.force = p;
