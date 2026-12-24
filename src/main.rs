@@ -330,6 +330,7 @@ impl ApplicationHandler for App {
                     KeyCode::KeyH => i.hide = true,
                     KeyCode::Tab => i.tab = true,
                     KeyCode::F1 => i.help = true,
+                    KeyCode::F2 => i.brief = true,
                     KeyCode::F5 => i.reload = true,
                     KeyCode::F3 => {
                         self.game.next_quality();
