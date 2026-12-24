@@ -75,7 +75,7 @@ fn talks_with_hands() {
     g.me.pos = at + vec3(-yaw.sin(), 0.1, -yaw.cos()) * 1.5;
     g.me.yaw = yaw + std::f32::consts::PI;
     run(&mut g, 0.2);
-    g.update(&Input { use_: true, ..Default::default() }, HZ);
+    g.update(&Input { take: true, ..Default::default() }, HZ);
     run(&mut g, 0.4);
     assert_eq!(g.story.talk.as_ref().map(|t| t.npc), Some(k), "没有说上话");
     let m = g.manner(k);

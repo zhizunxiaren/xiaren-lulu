@@ -670,7 +670,9 @@ fn deeds_show_and_end() {
             let heard = h.beats.iter().filter(|b| matches!(b, Beat::Chore { deed, .. } if *deed == d)).count();
             println!("工具 {tool} {d:?}：手挪了 {far:.2} 米，出声 {heard} 次，最低 {deep:.3} 米，腰一帧最多挪 {jump:.3} 米");
             assert!(far > 0.15, "{d:?}：看不出动作");
-            assert!(heard > 0, "{d:?}：听不见");
+            // 打手势、招手不出声，别的都要听得见
+            let mute = matches!(d, Deed::Talk | Deed::Wave);
+            assert_eq!(heard == 0, mute, "{d:?}：该出声的没出声，或者不该出声的出了声");
             assert!(deep > -0.10, "{d:?}：身子穿进地里");
             assert!(jump < 0.05, "{d:?}：身子突然跳一下");
             let (mut now, mut well) = (vec![], vec![]);

@@ -280,10 +280,22 @@ impl Bot {
         }
         self.wait(0.8);
     }
+    /// 截图时把桥通、矿口打开的镜头从头放一遍，看这种做法挡不挡镜头
+    fn film(&mut self, q: &str) {
+        use lulu::game::film::Reel;
+        let Some(reel) = [("q2", Reel::Bridge), ("q3", Reel::Gate)].into_iter().find(|r| r.0 == q).filter(|_| self.eyes.is_some()) else { return };
+        self.g.roll(reel.1);
+        for _ in 0..3 {
+            self.wait(1.0);
+            self.pic();
+        }
+        self.wait(2.0);
+    }
     fn until(&mut self, q: &str, s: f32) -> R {
         for _ in 0..(s * 4.0) as usize {
             if self.g.story.done.iter().any(|d| d == q) {
                 self.note(format!("完成 {q}"));
+                self.film(q);
                 return Ok(());
             }
             self.wait(0.25);
