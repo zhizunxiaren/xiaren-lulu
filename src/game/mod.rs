@@ -14,6 +14,7 @@
 //! - settings.rs 设置页，和难度改了什么
 //! - renew.rs  内容文件改了，世界原地更新
 //! - mood.rs   什么时候放什么音乐
+mod brief;
 pub mod camera;
 mod cues;
 mod guide;
@@ -96,6 +97,8 @@ pub struct Input {
     pub map: bool,
     /// 换一个任务看
     pub next: bool,
+    /// 把现场写成一份文字
+    pub brief: bool,
     /// 切换第一、第三人称
     pub camera: bool,
     /// 暂停菜单
@@ -141,6 +144,7 @@ pub struct Game {
     coming: Option<load::Coming>,
     /// 盯着内容文件的人，和他送来的新内容
     news: renew::News,
+    diary: brief::Diary,
     // ── 给人看和听的 ──
     pub audio: Audio,
     pub fx: Effects,
@@ -224,6 +228,7 @@ impl Game {
             desk: Default::default(),
             coming: None,
             news: Default::default(),
+            diary: Default::default(),
             audio: Audio::new(sound),
             fx: Effects::new(),
             guide: Default::default(),
@@ -270,6 +275,7 @@ impl Game {
         self.map = false;
         self.paused = false;
         self.toasts.clear();
+        self.diary = Default::default();
         self.cheer = None;
         self.since = 0.0;
         self.time = 0.0;
@@ -367,6 +373,7 @@ impl Game {
     }
     pub fn say(&mut self, s: impl Into<String>) {
         let s = s.into();
+        self.diary.note(self.sim.time, s.clone());
         if let Some(t) = self.toasts.iter_mut().find(|t| t.text == s && t.age < 5.0) {
             t.n += 1;
             t.age = t.age.min(0.4);
@@ -388,6 +395,7 @@ impl Game {
         self.new_ask -= dt;
         self.veil -= dt * 1.6;
         self.toasts.iter_mut().for_each(|t| t.age += dt);
+        self.ask_brief(i);
         self.toasts.retain(|t| t.age < 6.0);
         if i.esc && self.page.open {
             self.page.open = false;
@@ -565,6 +573,7 @@ impl Game {
             self.check_held();
         }
         self.between(fdt);
+        self.jot();
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third);
