@@ -133,6 +133,10 @@ pub enum Deed {
     Drink,
     /// 坐下歇着，火边或床上
     Rest,
+    /// 说话时打手势
+    Talk,
+    /// 举起手来招呼人
+    Wave,
 }
 /// 动作里值得出声、扬尘的瞬间
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1132,6 +1136,18 @@ impl Hero {
                 let rest = chest(side * 0.055 + vec3(0.0, -0.08, -0.34));
                 (busy || !tooled).then(|| rest.lerp(near(w(side * 0.055 + vec3(0.0, 0.10, -0.50))) + chest(side * 0.055) - chest(Vec3::ZERO), dip).lerp(mouth, self.doing.sip()))
             }
+            // 说到要紧处抬抬手，另一只手偶尔跟着
+            Deed::Talk => {
+                let t = self.time * 5.2 + s;
+                let lift = (k * TAU * if s > 0.0 { 1.0 } else { 2.0 }).sin().max(0.0) * if busy { 1.0 } else { 0.55 };
+                let up = chest(side * (0.20 + 0.06 * t.sin()) + vec3(0.0, -0.06 + 0.05 * (t * 0.8).cos(), -0.27));
+                Some(hand.lerp(up, lift))
+            }
+            Deed::Wave if busy => {
+                let up = smooth(0.0, 0.18, k) * (1.0 - smooth(0.84, 1.0, k));
+                let high = chest(side * (0.34 + 0.11 * (self.time * 9.0).sin()) + vec3(0.0, 0.52, -0.06));
+                Some(hand.lerp(high, up))
+            }
             _ => None,
         };
         let hand = to.map_or(hand, |t| hand.lerp(t, job.on));
@@ -1186,6 +1202,10 @@ impl Hero {
                 b.put(2, p(0.38), q, vec3(0.036, 0.050, 0.036), GEMS[self.tool - 2].0, 0, 3.0);
             }
         }
+    }
+    /// 上一帧抡到几成
+    pub fn last_swing(&self) -> f32 {
+        self.swing
     }
     /// 一开始就躺在地上，之后照 `Act::plight` 自己醒来
     pub fn lay(&mut self) {
@@ -1302,6 +1322,38 @@ pub fn sack(at: Vec3) -> Vec<Extra> {
     b.block(w(0.0, 0.16, 0.14), q, vec3(0.13, 0.10, 0.04), [0.30, 0.19, 0.11]);
     b.drum(w(0.0, 0.50, 0.0), q * Quat::from_rotation_z(TAU / 4.0), 0.07, 0.19, [0.62, 0.30, 0.24], 1.0);
     b.out
+}
+/// 挂在门柱上的灯笼：p 是柱顶，out 朝外，lit 是亮到几成
+pub fn lantern(p: Vec3, out: Vec3, lit: f32, to: &mut Vec<Extra>) {
+    let mut b = Body { out: vec![] };
+    let q = Quat::from_rotation_arc(Vec3::Z, out);
+    let iron = [0.20, 0.19, 0.20];
+    let at = p + out * 0.24 - Vec3::Y * 0.52;
+    b.limb(p + out * 0.05 - Vec3::Y * 0.24, at + Vec3::Y * 0.26, 0.014, 0.014, iron, PLASTIC);
+    b.limb(at + Vec3::Y * 0.26, at + Vec3::Y * 0.12, 0.007, 0.007, iron, PLASTIC);
+    b.block(at + Vec3::Y * 0.115, q, vec3(0.085, 0.018, 0.085), iron);
+    b.block(at - Vec3::Y * 0.105, q, vec3(0.075, 0.014, 0.075), iron);
+    b.block(at, q, vec3(0.058, 0.095, 0.058), [1.0, 0.74, 0.36]);
+    b.out.last_mut().unwrap().glow = 0.9 * lit;
+    to.extend(b.out);
+}
+/// 门上一串小旗，风大时飘起来
+pub fn bunting(a: Vec3, b: Vec3, time: f32, wind: f32, to: &mut Vec<Extra>) {
+    let mut o = Body { out: vec![] };
+    let q = Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X));
+    let at = |k: f32| a.lerp(b, k) - Vec3::Y * (0.10 + 0.13 * (1.0 - (2.0 * k - 1.0).powi(2)));
+    let all = (a.distance(b) / 0.22).round().clamp(3.0, 20.0);
+    for n in 0..all as usize {
+        let k = n as f32 / all;
+        o.limb(at(k), at(k + 1.0 / all), 0.006, 0.006, [0.72, 0.58, 0.36], PLASTIC);
+        let sway = (time * 2.6 + n as f32 * 1.3).sin() * (0.06 + 0.05 * wind.min(6.0));
+        let t = q * Quat::from_rotation_x(sway);
+        let c = [[0.85, 0.27, 0.20], [0.96, 0.78, 0.28], [0.20, 0.55, 0.62]][n % 3];
+        let m = at(k + 0.5 / all);
+        o.block(m - t * Vec3::Y * 0.045, t, vec3(0.062, 0.040, 0.006), c);
+        o.block(m - t * Vec3::Y * 0.105, t, vec3(0.034, 0.024, 0.005), c);
+    }
+    to.extend(o.out);
 }
 /// 灯座：打了 n 锤的样子，t 是多热。at 是铁砧面的中心
 pub fn holder(at: Vec3, n: usize, t: f32) -> Vec<Extra> {

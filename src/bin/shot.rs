@@ -601,7 +601,7 @@ fn main() {
             "deed" => {
                 use hero::Deed::*;
                 g.me.hero.doing.force = v.get(1).map(|w| {
-                    let all = [("pick", Pick), ("bag", Bag), ("lash", Lash), ("eat", Eat), ("drink", Drink), ("rest", Rest)];
+                    let all = [("pick", Pick), ("bag", Bag), ("lash", Lash), ("eat", Eat), ("drink", Drink), ("rest", Rest), ("talk", Talk), ("wave", Wave)];
                     (all.iter().find(|d| d.0 == *w).unwrap_or_else(|| panic!("没有这件事：{w}")).1, n(2).max(0.2))
                 });
             }
@@ -751,6 +751,48 @@ fn main() {
             "splash" => {
                 let y = g.sim.field.level(n(1), -n(2)).map_or(0.0, |l| l.0);
                 g.sim.fx.push(Fx::Splash { p: vec3(n(1), y, -n(2)), v: n(3) });
+            }
+            // 摆成修好的样子再拍：mend bridge 用木板搭好桥，mend gate 拆掉矿口的铁栅
+            "mend" => {
+                let own = |g: &Game, i: usize, n: &str| g.sim.parts[i].alive && g.sim.ents[g.sim.parts[i].ent].name == n;
+                if v[1] == "bridge" {
+                    let wood = g.sim.lib().find("wood").unwrap();
+                    let at = g.people.spot("gap").unwrap().at;
+                    let top = (0..g.sim.parts.len()).filter(|i| own(&g, *i, "broken_bridge") && g.sim.parts[*i].size.min_element() < 0.04).map(|i| g.sim.pos(i).y).fold(-9.0, f32::max);
+                    for k in 0..5 {
+                        let at = vec3(at.x + (k as f32 - 2.0) * 0.33, top + 0.09, at.y);
+                        g.sim.spawn_piece(wood, engine::content::geom::Shape::Box, vec3(0.15, 0.04, 2.9), rapier3d::prelude::Pose::from_translation(at), 20.0, Vec3::ZERO, 18.0);
+                    }
+                } else {
+                    let iron = g.sim.lib().find("iron").unwrap();
+                    let bars: Vec<usize> = (0..g.sim.parts.len()).filter(|i| own(&g, *i, "mine_gate") && g.sim.parts[*i].mat == iron).collect();
+                    bars.into_iter().for_each(|i| g.sim.remove(i));
+                }
+            }
+            // 等到一个村民手上有活、已经做了一会儿：busy 名字 最多几秒
+            "busy" => {
+                let k = g.people.npcs.iter().position(|p| p.name == v[1]).unwrap_or_else(|| panic!("没有叫 {} 的村民", v[1]));
+                let mut on = 0;
+                for _ in 0..(n(2) * 60.0) as usize {
+                    go(&mut g, &idle, 1.0 / 59.0);
+                    let m = g.manner(k);
+                    on = if m.deed.is_some() || m.swing.is_some() { on + 1 } else { 0 };
+                    if on > 70 {
+                        break;
+                    }
+                }
+                println!("{} 等到了：{}", v[1], on > 70);
+            }
+            // 门口的灯挂在哪
+            "lanterns" => g.lanterns().iter().for_each(|p| println!("灯在东 {:.1} 北 {:.1} 高 {:.1}", p.x, -p.z, p.y - g.sim.ground(p.x, p.z))),
+            // 凑近看一个村民：watch 名字 距离 从哪边看（度，0 是从南边）
+            "watch" => {
+                let p = g.people.npcs.iter().find(|p| p.name == v[1]).unwrap_or_else(|| panic!("没有叫 {} 的村民", v[1])).pos;
+                let a = n(3).to_radians();
+                let at = p + vec3(a.sin() * n(2), 0.5, a.cos() * n(2));
+                g.cam.shot = Some((at, (p - at).normalize()));
+                let k = g.people.npcs.iter().position(|p| p.name == v[1]).unwrap();
+                println!("{} 在东 {:.1} 北 {:.1}，{:?}", v[1], p.x, -p.z, g.manner(k));
             }
             // 固定机位：eye 东 北 离地高 看向东 看向北 看向离地高
             "eye" => {

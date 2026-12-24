@@ -5,7 +5,7 @@ use super::*;
 const CLING: f32 = 7.0;
 /// 沾在部件上、还没反应完的液体
 pub(crate) struct Smear {
-    part: usize,
+    pub(super) part: usize,
     with: MatId,
     /// 反应编号，还剩多少公斤反应物，每秒反应多少
     r: usize,
@@ -102,13 +102,21 @@ impl Sim {
         self.resize(j);
         true
     }
-    pub(crate) fn pending_spill(&mut self, i: usize) {
-        self.spill(i);
+    /// 容器壁在 hole 处破了：内容物从破口淌到外面，留在原处又会被锅收回去
+    pub(crate) fn leak(&mut self, i: usize, hole: Vec3) {
+        let p = self.pos(i);
+        let side = (hole - p) * vec3(1.0, 0.0, 1.0);
+        let d = side.length();
+        let out = self.parts[i].mix.as_ref().filter(|x| x.open && d > x.r * 0.5).map_or(Vec3::ZERO, |x| side / d * (x.r + 0.35));
+        self.spill_at(i, p + out);
     }
     /// 容器破裂或倾倒：内容物全部流出
     pub fn spill(&mut self, i: usize) {
+        self.spill_at(i, self.pos(i));
+    }
+    fn spill_at(&mut self, i: usize, p: Vec3) {
         let Some(mut x) = self.parts[i].mix.take() else { return };
-        let (p, t) = (self.pos(i), self.parts[i].t);
+        let t = self.parts[i].t;
         let open = x.open;
         if open && !x.items.is_empty() {
             // 敞口容器倒空后还能继续用

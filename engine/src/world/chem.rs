@@ -4,6 +4,7 @@ mod air;
 mod cast;
 pub(crate) mod flow;
 mod kiln;
+mod haste;
 mod lapse;
 mod melt;
 mod tools;
@@ -241,29 +242,35 @@ impl Sim {
                 continue;
             }
             self.conduct(a, b, ct);
-            let Some(&r) = lib.pair.get(&(self.parts[a].mat, self.parts[b].mat)) else { continue };
-            let rx = &lib.reactions[r];
-            if self.parts[a].t.max(self.parts[b].t) < rx.at {
-                continue;
-            }
-            let ka = rx.input.iter().find(|x| x.0 == self.parts[a].mat).unwrap().1;
-            let kb = 1.0 - ka;
-            let ar = self.parts[a].area.min(self.parts[b].area);
-            let x = (rx.rate * ar * ct * 4.0).min(self.parts[a].mass / ka).min(self.parts[b].mass / kb);
-            self.parts[a].mass -= x * ka;
-            self.parts[b].mass -= x * kb;
-            let at = (self.pos(a) + self.pos(b)) / 2.0;
-            let t = self.parts[a].t.max(self.parts[b].t);
-            let t = (t + x * rx.heat / (self.capacity(a) + self.capacity(b))).min(rx.flame.max(t));
-            self.parts[a].t = t;
-            self.parts[b].t = t;
-            for (o, w) in &rx.out {
-                self.emit(*o, x * w, at, t);
-            }
-            self.react_event(r, at);
-            self.shrunk(a);
-            self.shrunk(b);
+            self.mingle(a, b, ct);
         }
+    }
+    /// 两个部件的材料互相反应。返回有没有在反应
+    fn mingle(&mut self, a: usize, b: usize, ct: f32) -> bool {
+        let pg = self.pg.clone();
+        let Some(&r) = pg.lib.pair.get(&(self.parts[a].mat, self.parts[b].mat)) else { return false };
+        let rx = &pg.lib.reactions[r];
+        if self.parts[a].t.max(self.parts[b].t) < rx.at {
+            return false;
+        }
+        let ka = rx.input.iter().find(|x| x.0 == self.parts[a].mat).unwrap().1;
+        let kb = 1.0 - ka;
+        let ar = self.parts[a].area.min(self.parts[b].area);
+        let x = (rx.rate * ar * ct * 4.0).min(self.parts[a].mass / ka).min(self.parts[b].mass / kb);
+        self.parts[a].mass -= x * ka;
+        self.parts[b].mass -= x * kb;
+        let at = (self.pos(a) + self.pos(b)) / 2.0;
+        let t = self.parts[a].t.max(self.parts[b].t);
+        let t = (t + x * rx.heat / (self.capacity(a) + self.capacity(b))).min(rx.flame.max(t));
+        self.parts[a].t = t;
+        self.parts[b].t = t;
+        for (o, w) in &rx.out {
+            self.emit(*o, x * w, at, t);
+        }
+        self.react_event(r, at);
+        self.shrunk(a);
+        self.shrunk(b);
+        true
     }
     fn conduct(&mut self, a: usize, b: usize, ct: f32) {
         let d = self.parts[a].t - self.parts[b].t;

@@ -317,7 +317,7 @@ impl Sim {
         }
     }
     // ───────────── 爆炸 ─────────────
-    pub(super) fn explode_pending(&mut self) {
+    pub(crate) fn explode_pending(&mut self) {
         for (p, e) in std::mem::take(&mut self.pending) {
             self.explode(p, e);
         }

@@ -206,6 +206,7 @@ pub(super) fn ailment(fx: &mut Effects, au: &Audio, b: Beat, (mouth, ahead): (Ve
                 crunch(1300.0, 1500.0, 0.18, 0.10);
             }
             (Deed::Rest, _) => breath(330.0, 170.0, 0.85, 0.25, 0.15, 0.0, 0.10),
+            (Deed::Talk | Deed::Wave, _) => {}
         },
         _ => {}
     }

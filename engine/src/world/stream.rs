@@ -438,6 +438,11 @@ impl Sim {
         self.stream.green.retain(|t| ring(*t, c) <= GREEN);
         self.stream.queue.retain(|(t, green)| ring(*t, c) <= if *green { GREEN } else { NEAR });
         self.stream.mend.retain(|t| ring(*t, c) <= NEAR);
+        let going = |i: &usize| {
+            let (q, p) = (&self.parts[*i], self.pos(*i));
+            q.alive && Some(q.body) != self.held && !self.stream.live.contains(&tile_of(p.x, p.z))
+        };
+        self.hasten((0..self.parts.len()).filter(going).collect());
         self.sweep();
         let terrain = self.stream.terrain.clone();
         let old: Vec<Tid> = if first && self.stream.grounds.is_empty() { vec![] } else { self.field.tiles().collect() };
