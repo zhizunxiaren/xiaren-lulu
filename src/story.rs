@@ -73,7 +73,19 @@ pub(crate) fn call(s: &str) -> (&str, Vec<&str>) {
     (f.trim(), rest.trim_end_matches(')').split(',').map(|x| x.trim()).collect())
 }
 
-/// 任务要用的东西被毁掉、玩家又不在旁边时，悄悄补一份，免得走进死胡同
+/// 一个人搬不动的重量，公斤
+const HEAVY: f32 = 150.0;
+/// 上面紧压着搬不动的东西，抽不出来
+fn buried(w: &Sim, i: usize) -> bool {
+    let (lo, hi) = w.part_aabb(i);
+    let c = (lo + hi) / 2.0;
+    let on = |j: usize| {
+        let (a, b) = w.part_aabb(j);
+        w.parts[j].alive && w.parts[j].body != w.parts[i].body && w.body_mass(j) > HEAVY && a.y > c.y - 0.1 && b.y > hi.y && a.x < c.x && b.x > c.x && a.z < c.z && b.z > c.z
+    };
+    w.near(vec3(c.x, hi.y, c.z), vec3(c.x, hi.y + 0.2, c.z)).into_iter().any(on)
+}
+/// 任务要用的东西被毁掉、压住、玩家又不在旁边时，悄悄补一份，免得走进死胡同
 fn restock(w: &mut Sim, list: &[String]) {
     for l in list {
         let v: Vec<&str> = l.split_whitespace().collect();
@@ -83,14 +95,24 @@ fn restock(w: &mut Sim, list: &[String]) {
         if vec2(w.focus.x, w.focus.z).distance(vec2(x, -y)) < 14.0 || !w.awake_at(vec2(x, -y)) {
             continue;
         }
-        // 沉到深水里的捞不上来，也算没了
-        let sunk = |i: usize| w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.depth(c) > 2.0 && w.pos(i).y < w.field.h[c] + 1.0);
-        let left = w.parts.iter().enumerate().filter(|(i, p)| p.alive && w.ents[p.ent].name == name && p.char < 0.5 && p.hp > 0.0 && !sunk(*i)).count();
+        // 沉在或漂在深水里的捞不上来，也算没了
+        let sea = |i: usize| w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.depth(c) > 2.0 && w.pos(i).y < w.field.h[c] + w.field.depth(c) + 0.7);
+        // 岛上别处的同样东西不算：可能隔着河，过不去
+        let here = |i: usize| vec2(w.pos(i).x, w.pos(i).z).distance(vec2(x, -y)) < 24.0;
+        let good = |i: usize, p: &Part| p.alive && w.ents[p.ent].name == name && p.level == 0 && p.char < 0.5 && p.hp > 0.0 && here(i);
+        let left = w.parts.iter().enumerate().filter(|(i, p)| good(*i, p) && !sea(*i) && !buried(w, *i)).count();
         let one = b.parts.len();
         let made = one * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
         // 少了大半件就补一件
         if left * 2 + one < made * 2 {
-            let p = vec3(x, w.ground(x, -y) + 0.1, -y);
+            // 原来的地方被压住了，就摆在旁边
+            let ring = (0..8).map(|k| Vec2::from_angle(k as f32 * 0.785) * 2.2);
+            let free = |d: &Vec2| {
+                let p = vec3(x + d.x, w.ground(x + d.x, -y + d.y) + 0.5, -y + d.y);
+                !w.near(p - Vec3::splat(0.45), p + Vec3::splat(0.45)).into_iter().any(|i| !w.is_fixed(i) && w.body_mass(i) > HEAVY)
+            };
+            let Some(d) = std::iter::once(Vec2::ZERO).chain(ring).find(free) else { continue };
+            let p = vec3(x + d.x, w.ground(x + d.x, -y + d.y) + 0.1, -y + d.y);
             let _ = w.spawn_asset(name, p, 0.4);
         }
     }

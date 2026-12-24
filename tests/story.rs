@@ -1065,6 +1065,15 @@ fn guide_leads() {
     from_the_top("guide", None, false);
     from_the_top("guide_ice", None, true);
 }
+/// 整章从醒来到点亮灯塔，中间只看提示，不问人；没有哪句话要盯着看太久
+#[test]
+fn chapter_by_prompts() {
+    let mut b = Bot::new("chapter");
+    let r = b.led("q6", 900);
+    run(&mut b, "整章照着提示做", r);
+    b.note(format!("整章用时 {:.0} 秒", b.g.story.played));
+    assert!(b.g.story.played < 1500.0, "整章照着提示做要 {:.0} 秒", b.g.story.played);
+}
 /// 开头十分钟：捡干草引火，火边歇好伤，收一件外套穿上，绑一把石斧放倒大树过河，每样只靠提示学会
 #[test]
 fn opening_teaches() {
@@ -1241,6 +1250,134 @@ fn every_step_resumes() {
         }
     }
 }
+/// 每一步昏倒一次：任务还在，醒来有提示，照着提示仍然做得完
+fn faint_then_go_on(q: &str, who: &str) {
+    // 过了河的几步，桥得真的搭好，不然醒在南岸回不来
+    let over = q > "q2";
+    let mut b = Bot::at(&format!("faint_{q}"), if over { "q2" } else { q });
+    let r = (|| {
+        if over {
+            b.q2_plank()?;
+            for (k, d) in ["q1", "q2", "q3", "q4", "q5"].iter().enumerate() {
+                if *d < q && k > 1 {
+                    b.g.story.done.push(d.to_string());
+                }
+            }
+            b.g.story.active.clear();
+            b.g.story.tools = [true, true, true, true, true, q > "q5", false];
+            b.put(-2.0, -6.0);
+            b.wait(0.5);
+        }
+        b.talk(who)?;
+        b.wait(3.0);
+        b.g.me.state.hurt = 1.0;
+        b.wait(0.5);
+        if !b.g.fainted() {
+            return Err("没有昏倒".into());
+        }
+        b.wait(5.0);
+        if b.g.fainted() || !b.g.story.active.contains_key(q) && !b.g.story.done.iter().any(|d| d == q) {
+            return Err(format!("醒来以后任务没了，进行中 {:?}", b.g.story.active.keys()));
+        }
+        b.led(q, 220)
+    })();
+    run(&mut b, &format!("{q} 昏倒以后"), r);
+}
+macro_rules! faint {
+    ($($name:ident $q:literal $who:literal)*) => { $(
+        #[test]
+        fn $name() {
+            faint_then_go_on($q, $who);
+        }
+    )* };
+}
+faint! {
+    faint_q1 "q1" "ahe"
+    faint_q2 "q2" "song"
+    faint_q3 "q3" "haipo"
+    faint_q4 "q4" "tiesheng"
+    faint_q5 "q5" "xiaoman"
+    faint_q6 "q6" "laodeng"
+}
+/// 任务要用的东西烧光、收进背包、沉进海里、压在大石头底下，走开一会儿都补得回来，而且不会越补越多
+fn lost_things(q: &str) {
+    let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
+    let mut bad: Vec<String> = vec![];
+    let stock = pg.defs("quest").find(|x| x.name == q).unwrap().lines("stock");
+    let mut names: Vec<(String, f32, f32)> = vec![];
+    for l in &stock {
+        let v: Vec<&str> = l.split_whitespace().collect();
+        if !names.iter().any(|n| n.0 == v[0]) {
+            names.push((v[0].into(), v[1].parse().unwrap(), v[2].parse().unwrap()));
+        }
+    }
+    for (name, x, y) in names {
+        for how in ["毁掉", "背包", "沉海", "压住"] {
+            let mut b = Bot::at("lost", q);
+            b.g.story.active.insert(q.into(), 0.0);
+            b.put(x + 3.0, y);
+            b.wait(1.0);
+            let of = |b: &Bot| (0..b.g.sim.parts.len()).filter(|i| b.g.sim.parts[*i].alive && b.g.sim.ents[b.g.sim.parts[*i].ent].name == name).collect::<Vec<_>>();
+            let had = of(&b);
+            let deep = {
+                let f = &b.g.sim.field;
+                let v = f.around(vec2(x, -y), 90.0).into_iter().filter(|c| f.depth(*c) > 2.6);
+                v.min_by(|a, c| f.pos(*a).distance(vec2(x, -y)).total_cmp(&f.pos(*c).distance(vec2(x, -y)))).map(|c| vec3(f.pos(c).x, f.h[c] + 0.4, f.pos(c).y))
+            };
+            for i in had.clone() {
+                let p = b.g.sim.pos(i);
+                // 只动原来摆着的那几件
+                if !b.g.sim.parts[i].alive || vec2(p.x, p.z).distance(vec2(x, -y)) > 6.0 {
+                    continue;
+                }
+                match how {
+                    "毁掉" => b.g.sim.remove(i),
+                    "背包" => {
+                        if b.g.sim.pocket(i).is_err() {
+                            b.g.sim.remove(i);
+                        }
+                    }
+                    "沉海" => {
+                        let Some(d) = deep else { continue };
+                        let h = b.g.sim.parts[i].body;
+                        b.g.sim.phys.bodies[h].set_translation(d, true);
+                    }
+                    _ => {
+                        let stone = b.g.sim.lib().find("stone").unwrap();
+                        b.g.sim.spawn_loose(stone, 900.0, p + Vec3::Y * 1.0, Vec3::ZERO, 18.0);
+                    }
+                }
+            }
+            b.wait(3.0);
+            let lost = of(&b);
+            // 走到十几米外等一会儿，再回来看
+            b.put(x + 9.0, y + if q == "q2" { -14.0 } else { 14.0 });
+            b.wait(if matches!(how, "毁掉" | "背包") { 24.0 } else { 44.0 });
+            let whole = |i: &usize| {
+                let p = b.g.sim.pos(*i);
+                b.g.sim.parts[*i].level == 0 && !lost.contains(i) && vec2(p.x, p.z).distance(vec2(x, -y)) < 5.0
+            };
+            let new = of(&b).into_iter().filter(whole).count();
+            let one = b.g.sim.pg.clone().build(&name, 1).unwrap().parts.len();
+            let want = one * stock.iter().filter(|l| l.split(' ').next() == Some(&name)).count();
+            eprintln!("{q} {name} {how}：原来 {} 件，剩 {}，补了 {new}，一份 {want}", had.len(), lost.len());
+            if how != "压住" {
+                if new * 2 < want { bad.push(format!("{q} {name} {how}：没补回来")); }
+            }
+            if new > want * 2 { bad.push(format!("{q} {name} {how}：越补越多，{new} 件")); }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+macro_rules! lost {
+    ($($name:ident $q:literal)*) => { $(
+        #[test]
+        fn $name() {
+            lost_things($q);
+        }
+    )* };
+}
+lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" }
 impl Bot {
     /// 按 J 直到看着这个任务
     fn pick(&mut self, title: &str) {
@@ -1260,6 +1397,9 @@ impl Bot {
                 return Ok(());
             }
             self.wait(0.25);
+            if self.g.story.done.iter().any(|d| d == q) {
+                return Ok(());
+            }
             let s = self.g.guide().to_string();
             if s.is_empty() {
                 return Err(format!("没有提示，已完成 {:?}，前面说过 {seen:#?}", self.g.story.done));
@@ -1311,6 +1451,14 @@ impl Bot {
         }
         if let (true, Some(n)) = (has("拿出") || has("按 5，"), key) {
             self.tool(n as usize - 1);
+            return Ok(());
+        }
+        if has("从这一头扫到那一头") {
+            let p = at.unwrap();
+            self.walk(p.x, -p.z - 2.4, 0.4)?;
+            for d in [0.6, 0.3, 0.0, -0.3, -0.6] {
+                self.spray(3, p + Vec3::X * d, 0.7);
+            }
             return Ok(());
         }
         // 路上教的几样
@@ -1920,6 +2068,37 @@ impl Bot {
         self.drop_at(p);
         self.until("q4", 6.0)
     }
+    /// 往两处断口轮流泼水，水把铜缆连起来
+    fn q6_water(&mut self) -> R {
+        self.talk("laodeng")?;
+        self.wait(24.0);
+        self.walk(11.5, 64.6, 0.4)?;
+        for k in 0..6 {
+            let x = [12.8, 10.2][k % 2];
+            // 从缺口一头扫到另一头
+            for d in [0.6, 0.3, 0.0, -0.3, -0.6] {
+                let g = self.ground(x + d, 67.0) - Vec3::Y * 0.9;
+                self.spray(3, g, 0.7);
+            }
+            let on = self.g.sim.parts.iter().any(|p| p.alive && p.lamp && p.power > 0.0);
+            let f = &self.g.sim.field;
+            let c = |x: f32| f.cell(x, -67.0).map(|c| (f.depth(c), f.damp[c]));
+            self.note(format!("泼第 {} 下，灯 {on}，东 {:?} 西 {:?}", k + 1, c(12.8), c(10.2)));
+            if self.g.story.done.iter().any(|d| d == "q6") {
+                break;
+            }
+        }
+        self.pic();
+        self.until("q6", 8.0)
+    }
+    /// 站在断开的铜缆边拿出水，后面照提示泼
+    fn q6_led_water(&mut self) -> R {
+        self.talk("laodeng")?;
+        self.wait(24.0);
+        self.walk(11.5, 63.6, 0.4)?;
+        self.tool(3);
+        self.led("q6", 12)
+    }
     /// 去铁匠铺拿铁条，后面照提示把电接上
     fn q6_led_wire(&mut self) -> R {
         self.talk("laodeng")?;
@@ -1993,7 +2172,7 @@ fn song_gets_across() {
         assert!(home.is_some(), "办法 {way}：两分钟还没过河，停在 {:?}", b.g.people.npc("song").unwrap().pos);
     }
 }
-solve! { q3_frozen "q3" q4_charcoal "q4" q6_led_wire "q6" }
+solve! { q6_water "q6" q6_led_water "q6" q3_frozen "q3" q4_charcoal "q4" q6_led_wire "q6" }
 #[test]
 fn q4_bars() {
     let mut b = Bot::at("q4_bars", "q3");

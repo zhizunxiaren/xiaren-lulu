@@ -63,6 +63,7 @@ quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
     "north(-31, -44) => 你过来了，但老松还过不来。对准水面按住左键，冻出两步宽的一条冰，一直连到对岸：{bank_s} | 按住左键把脚前没冻实的水面再喷一会儿，走几步冻几步，一直连到对岸：{bank_s}",
     "hold(plank) & !near(gap, 4.6) => 抱着木板走上断桥的桥头：{gap}",
     "hold(plank) => 正对着对面的桥头，按左键放下，让木板搭过缺口",
+    "!hold() & laid(plank, gap, 2.6) & !tool(cold) => 木板放下去了。踩着它走到对岸试试：{bank_n} | 过不去，就是木板没搭住两头。按 1，对准木板按左键抱起来，再搭一次：{plank}",
     "made() & tall(tall_pine) & !near(tall_pine, 3) => 拿着石斧去放倒岸边的大松树，倒在水上就是桥：{tall_pine}",
     "made() & tall(tall_pine) => 站在树的南边，对准树根按左键一直砍，让它朝河那边倒{@tall_pine}",
     "hold(stick) & cord() & near(flake, 14) & tall(tall_pine) => 拿着木棍，对准石片按 G，绑成一把石斧：{flake}",
@@ -102,6 +103,7 @@ quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
     "hold(rust_pile) => 把铁锈放到铝粉堆上，两样要挨着：{aluminum_pile}",
     "near(glow, 9) & !tool(water) => 刚炼出的铁通红滚烫，抱着会把人烫昏。先按 4 拿出水{@glow}",
     "near(glow, 9) => 对准烧红的铁按住左键浇水，浇到凉了再抱{@glow}",
+    "!hold() & laid(ship_anchor, anvil, 2.5) => 放下了。让铁生看看这块铁{@anvil} | 离铁砧还远。按 1，对准旧船锚按左键抱起来，再往铁砧边挪一挪：{ship_anchor}",
     "!hold() & near(ship_anchor, 4) => 按 1，对准旧船锚按左键抱起来：{ship_anchor}",
     "!hold() & near(lump, 7) => 这块铁能用。按 1，对准它按左键抱起来：{lump}",
     "near(rust_pile, 8) & any(aluminum_pile) => 铝粉堆和铁锈堆放到一起，按 3 点着就能炼出铁。先抱起铝粉：{aluminum_pile} | 按 1，对准铝粉堆按左键抱起来，放到铁锈堆上。点着以后退开几步，火比炉子还烫：{aluminum_pile}",
@@ -139,13 +141,16 @@ quest q6 "点亮灯塔" { who = "laodeng"; after = "q5"; at = "beacon";
     "hold(iron_bar) & !near(wire_w, 3.4) => 接上一处了，还差一处：{wire_w}",
     "hold(iron_bar) => 站在断口南边，让铁条横着搭在两头的铜缆上，{drop}放下{@wire_w}",
     "pack(铁条) & near(wire_w, 14) => 按 B 打开背包，左键点铁条，拿到手里{@wire_w}",
+    "tool(water) & lamp() & near(wire_w, 14) => 通电了！抬头看塔顶{@beacon}",
+    "tool(water) & near(dead, 6) => 水也导电。按住左键，在断口的地上从这一头扫到那一头，让水把两截铜缆连起来{@dead}",
     "near(iron_bar, 5) & near(forge, 9) => 按 1，对准铁条按左键抱起来，按 F 能收进背包，再拿另一根：{iron_bar}",
     "laid(iron_bar, wire_e, 1) & !laid(iron_bar, wire_w, 1) => 还差一根铁条，铁匠铺的铁砧边还有：{anvil}",
     "lamp() & laid(iron_bar, wire_e, 1) & laid(iron_bar, wire_w, 1) => 通电了！抬头看塔顶{@beacon}",
     "laid(iron_bar, wire_e, 1) & laid(iron_bar, wire_w, 1) & near(wire_w, 12) => 铁条都放上了，灯还没亮：这一处没搭牢，两头都要碰到铜缆。按 1，把铁条抱起来重新摆正{@dead}",
-    "tool(zap) & near(wire_w, 9) => 拿电打一下铜缆，塔顶的灯会闪：灯没坏，缺的是中间断开的两处。用两根铁条接上{@wire_w}",
-    "=> 在塔顶生一堆大火最省事。先去抱一捆干草：{hay} | 灯塔西边的地上就有一捆干草：{hay}。也可以用铁条接上塔东边断开的铜缆"];
-  hint = "让灯塔亮起来。用铁条接上断开的铜缆，或者把能烧的东西搬上塔顶点着。";
+    "tool(zap) & near(wire_w, 9) => 拿电打一下铜缆，塔顶的灯会闪：灯没坏，缺的是中间断开的两处。用两根铁条接上，或者按 4 往断口的地上泼水，水也导电{@wire_w}",
+    "!near(beacon, 34) => 灯塔在岛的北头。那里有能烧的干草，也有断开的铜缆等着接：{beacon}",
+    "=> 在塔顶生一堆大火最省事。先去抱一捆干草：{hay} | 灯塔西边的地上就有一捆干草：{hay}。也可以用铁条或者水，把塔东边断开的铜缆连起来"];
+  hint = "让灯塔亮起来。把断开的铜缆连起来，铁和水都能导电；或者把能烧的东西搬上塔顶点着。";
   when = "lit(beacon)";
   done = ["亮了！亮了！看，船在转向！", "四十年来，这是我见过最亮的一次。", "你师父要是在船上，一定认得出这是谁干的。"];
   finish = "end"; }
