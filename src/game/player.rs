@@ -13,7 +13,7 @@ use super::life::Life;
 use super::Input;
 use crate::bag::{Bag, Left};
 use crate::body::{Body, Pang};
-use crate::hero::{Act, Deed, Hero, Plight};
+use crate::hero::{Act, Deed, Hero, Plight, Push};
 use crate::people::People;
 use crate::story::GLIDE;
 
@@ -83,6 +83,8 @@ pub struct Player {
     pub left: Vec<Left>,
     /// 手上正做的事：什么事、做了多久、一共要多久（秒）
     pub deed: Option<(Deed, f32, f32)>,
+    /// 正推着哪一件，怎么推
+    pub push: Option<(usize, Push)>,
     /// 背着多少土（立方米）
     pub soil: f32,
     /// 当前工具
@@ -135,6 +137,7 @@ impl Player {
             bag: Bag::default(),
             left: vec![],
             deed: None,
+            push: None,
             soil: 0.0,
             tool: 0,
             using: 0.0,
@@ -494,6 +497,7 @@ impl Player {
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
             plight: plight(&self.state),
             deed: self.deed.map(|(d, t, all)| (d, (t / all).min(1.0))),
+            push: self.push.map(|p| p.1),
         }
     }
 }

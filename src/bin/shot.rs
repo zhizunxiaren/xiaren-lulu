@@ -353,6 +353,34 @@ fn main() {
                 let dist = if v.len() > 4 { n(4) } else { 3.4 };
                 film = Some(Film { path: v[1].into(), every: n(2).max(1.0) as usize, angle: n(3), dist, tick: 0, tiles: vec![] });
             }
+            // 推东西的样子：shove 图片 角度 距离。每排一种：轻的走着推、重的慢慢推、推不动、推矮的
+            "shove" => {
+                let g = &mut g;
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
+                let start = g.me.pos;
+                for (hard, speed, tall) in [(0.35, 1.5, 0.5), (0.8, 0.7, 0.75), (1.0, 0.0, 0.75), (0.6, 1.0, 0.25)] {
+                    let mut h = hero::Hero::new();
+                    let (mut feet, y) = (start - Vec3::Y * 0.87, start.y - 0.87);
+                    h.yaw = 0.0;
+                    for k in 0..150 {
+                        feet.z -= speed / 60.0;
+                        let face = feet + vec3(0.0, 0.0, -0.33);
+                        let at = vec3(face.x, y + (tall * 2.0f32).min(1.25), face.z);
+                        let push = (k > 20).then_some(hero::Push { hard, at, out: Vec3::Z });
+                        let act = hero::Act { feet, vel: vec3(0.0, 0.0, -speed), look_yaw: 0.0, push, ..g.me.act(&g.sim, feet) };
+                        h.update(&act, 1.0 / 60.0);
+                        if k == 25 || k >= 60 && k % 13 == 0 {
+                            g.me.body = h.build(&act, |_, _| y, false);
+                            let m = face + vec3(0.0, tall, -tall);
+                            g.me.body.push(engine::view::render::Extra { kind: 0, pos: vec3(m.x, y + tall, m.z), rot: Quat::IDENTITY, size: Vec3::splat(tall), color: [0.5, 0.36, 0.22], look: 0, glow: 0.0, t: 20.0, wet: 0.0, char: 0.0, taper: 1.0 });
+                            g.me.pos = feet + Vec3::Y * 0.87;
+                            f.frame(g, &mut r);
+                        }
+                    }
+                    g.me.pos = start;
+                }
+                f.save();
+            }
             "folk" => {
                 // 主角和内容里的每个人物，从同一个角度各拍一格
                 let g = &mut g;
@@ -379,6 +407,7 @@ fn main() {
                     brake: None,
                     plight: g.me.hero.ail.force.unwrap_or_default(),
                     deed: None,
+                    push: None,
                 };
                 let pg = g.sim.pg.clone();
                 let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));

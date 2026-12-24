@@ -146,6 +146,7 @@ fn act(feet: Vec3, vel: Vec3) -> Act {
         brake: None,
         plight: Plight::default(),
         deed: None,
+        push: None,
     }
 }
 #[test]

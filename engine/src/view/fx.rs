@@ -75,6 +75,9 @@ pub struct Effects {
     /// 带电的东西嗡嗡响、烫的东西和酸滋滋响：多响，在哪里
     pub hum: (f32, Vec3),
     pub fizz: (f32, Vec3),
+    /// 重东西在地上拖着走、滚着走：多响，在哪里
+    pub drag: (f32, Vec3),
+    pub roll: (f32, Vec3),
     /// 冒泡和蒸汽刚刚带来的滋滋声，慢慢落下去
     froth: (f32, Vec3),
     cries: Vec<(Vec3, Cry)>,
@@ -89,7 +92,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -643,6 +646,35 @@ impl Effects {
             self.froth = ((self.froth.0 + g).min(1.0), p);
         }
     }
+    /// 贴着别的东西动的重物：接触点在蹭就是拖，不蹭就是滚
+    fn trundle(&mut self, sim: &Sim, eye: Vec3) {
+        (self.drag, self.roll) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
+        let mut moving = HashMap::new();
+        for p in sim.parts.iter().filter(|p| p.alive) {
+            let Some(b) = sim.phys.bodies.get(p.body).filter(|b| b.is_dynamic() && !b.is_sleeping() && b.mass() > 4.0) else { continue };
+            let (v, c) = (b.linvel(), b.center_of_mass());
+            if v.length() > 0.12 && c.distance(eye) < 26.0 {
+                moving.insert(p.body, (v, b.angvel(), c, b.mass()));
+            }
+        }
+        if moving.is_empty() {
+            return;
+        }
+        for c in sim.phys.contact_pairs().filter(|c| c.has_any_active_contact()) {
+            for h in [c.collider1, c.collider2] {
+                let Some(b) = sim.phys.colliders.get(h).and_then(|k| k.parent()) else { continue };
+                // 每件只算一次
+                let Some((v, w, c, kg)) = moving.remove(&b) else { continue };
+                let low = sim.phys.colliders[h].compute_aabb().mins.y;
+                let slip = v + w.cross(Vec3::NEG_Y * (c.y - low).max(0.02));
+                let (slip, go) = (vec2(slip.x, slip.z).length(), vec2(v.x, v.z).length());
+                let g = (kg / 120.0).powf(0.35).clamp(0.3, 1.5) / (1.0 + c.distance_squared(eye) * 0.02);
+                let (rub, roll) = (smooth(0.08, 1.4, slip) * g, smooth(0.10, 2.2, go - slip) * g);
+                self.drag = (self.drag.0 + rub, self.drag.1 + (c - eye) * rub);
+                self.roll = (self.roll.0 + roll, self.roll.1 + (c - eye) * roll);
+            }
+        }
+    }
     /// 推进粒子，并按燃烧状态补充火焰；返回本帧的光源
     pub fn update(&mut self, sim: &Sim, dt: f32, time: f32, eye: Vec3) -> (Vec<Light>, f32) {
         let mut fires: Vec<(Vec3, f32, Vec3)> = vec![];
@@ -652,6 +684,7 @@ impl Effects {
         let mut from = Vec3::ZERO;
         let lib = sim.lib();
         (self.hum, self.fizz) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
+        self.trundle(sim, eye);
         self.froth.0 *= (1.0 - 3.0 * dt).max(0.0);
         // 一帧里最多添这么多，大火时不会越积越多
         let mut left = if fast { 0 } else { 14 };
@@ -848,7 +881,7 @@ impl Effects {
             })
             .collect();
         self.blaze = eye + from / loud.max(1e-3);
-        for h in [&mut self.hum, &mut self.fizz] {
+        for h in [&mut self.hum, &mut self.fizz, &mut self.drag, &mut self.roll] {
             *h = ((h.0 * 0.6).min(1.0), eye + h.1 / h.0.max(1e-3));
         }
         if self.froth.0 > self.fizz.0 {

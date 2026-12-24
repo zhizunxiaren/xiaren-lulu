@@ -96,6 +96,18 @@ pub struct Act {
     pub plight: Plight,
     /// 手上正做着什么
     pub deed: Option<(Deed, f32)>,
+    /// 正推着的东西
+    pub push: Option<Push>,
+}
+/// 正推着的东西
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Push {
+    /// 使了几成劲 0..1。推不动时是 1
+    pub hard: f32,
+    /// 推的那一面上，离胸口最近的一点
+    pub at: Vec3,
+    /// 那一面朝人的水平方向，长度 1
+    pub out: Vec3,
 }
 impl Act {
     /// 自制工具照锤子那样拿，不算端着东西
@@ -155,6 +167,10 @@ pub enum Beat {
     Lift { load: f32 },
     /// 扔出去
     Toss { load: f32 },
+    /// 推不动，脚底蹬滑了一下
+    Slip { foot: usize },
+    /// 使劲推时憋着的一声
+    Strain { hard: f32 },
     /// 身上着了火叫一声；火灭了，嘶地冒一股白汽
     Ouch,
     Doused,
@@ -323,6 +339,12 @@ pub struct Hero {
     sore: f32,
     /// 手上做的事
     pub doing: Doing,
+    /// 在推东西的程度，正使着几成劲，上一次推的是哪一面
+    shove: f32,
+    hard: f32,
+    face: (Vec3, Vec3),
+    /// 使劲多久了，到点哼一声
+    strain: f32,
     /// 上一帧手里是哪样工具
     tool: usize,
     /// 吃的东西是什么颜色
@@ -443,6 +465,10 @@ impl Hero {
             sit: (0.0, 0.0),
             sore: 0.0,
             doing: Doing::new(),
+            shove: 0.0,
+            hard: 0.0,
+            face: (Vec3::ZERO, Vec3::Z),
+            strain: 0.0,
             tool: 0,
             food: [0.72, 0.45, 0.20],
         }
@@ -481,6 +507,22 @@ impl Hero {
         self.heave += dt;
         self.load = if holds { a.load.max(0.1) } else { 0.0 };
         let heavy = (self.load / 70.0).min(1.0).sqrt() * self.carry;
+        // 手上另有事、脚没着地时不算在推
+        let shoving = a.push.filter(|_| a.grounded && !a.swim && !a.climb && !aiming && !holds);
+        ease(&mut self.shove, shoving.is_some() as u32 as f32, if shoving.is_some() { 11.0 } else { 9.0 }, dt);
+        if let Some(p) = shoving {
+            // 刚碰到时直接贴上去，之后手跟着那一面走，换面时滑过去
+            let k = if self.shove < 0.15 { 1.0 } else { 1.0 - (-16.0 * dt).exp() };
+            self.face = (self.face.0.lerp(p.at, k), self.face.1.lerp(p.out, k).normalize_or(p.out));
+            ease(&mut self.hard, p.hard.clamp(0.0, 1.0), 7.0, dt);
+            self.strain += dt * self.hard;
+            if self.hard > 0.55 && self.strain > 1.5 {
+                self.strain = 0.0;
+                self.beats.push(Beat::Strain { hard: self.hard });
+            }
+        } else {
+            self.strain = 1.1;
+        }
         ease(&mut self.swim, a.swim as u32 as f32, 6.0, dt);
         let was = self.air;
         ease(&mut self.air, (!a.grounded && !a.swim) as u32 as f32, 13.0, dt);
@@ -501,7 +543,9 @@ impl Hero {
 
         // 用工具时面向准星，拿东西时面向东西，否则面向移动方向
         let to = a.held.map(|h| h - a.feet).filter(|d| vec2(d.x, d.z).length() > 0.5);
-        let want = if let (Some(d), false) = (to, aiming) {
+        let want = if let Some(p) = shoving {
+            Some(p.out.x.atan2(p.out.z))
+        } else if let (Some(d), false) = (to, aiming) {
             // 东西在身子侧后方时先跟着视线转
             let w = (-d.x).atan2(-d.z);
             Some(a.look_yaw + wrap(w - a.look_yaw).clamp(-0.6, 0.6))
@@ -619,7 +663,7 @@ impl Hero {
         let brace = (self.aim > 0.3 && a.tool > 0 && !holds) as u32 as f32 * (1.0 - v / 1.2).max(0.0);
         ease(&mut self.brace, brace, 14.0, dt);
         self.glance(a, gap, dt);
-        let work = if holds {
+        let work = if holds || shoving.is_some() {
             0.9
         } else if self.blow < 1.2 && a.tool == 1 {
             0.85
@@ -642,7 +686,9 @@ impl Hero {
             yaw: self.yaw + self.hips,
             size: self.look.size,
             brace: self.brace.max(self.stop * 0.8),
-            load: heavy,
+            load: heavy.max(self.shove * (0.55 + 1.2 * self.hard)),
+            slip: if shoving.is_some() { self.hard * smooth(0.45, 0.15, v) } else { 0.0 },
+            back: self.shove * (0.10 + 0.36 * self.hard),
             leap: self.leap,
             halt: slide,
             limp: self.limp,
@@ -677,7 +723,7 @@ impl Hero {
     }
     /// 两只手都占着，或者坐着躺着：工具先别在背包上
     fn stowed(&self) -> bool {
-        self.doing.both() || self.ail.down()
+        self.doing.both() || self.ail.down() || self.shove > 0.3
     }
     fn lower(&self) -> Lower {
         let (g, duty, sp) = (&self.gait, self.gait.duty, self.speed);
@@ -753,6 +799,16 @@ impl Hero {
             // 眼睛不跟着弯腰，身子也就不弯
             (job.lean, job.sink, job.bend) = (0.0, 0.0, 0.0);
         }
+        // 推东西：越使劲身子越平，屁股往后撤，脚蹬在后面；东西矮就弯下去够
+        let shove = self.shove * (1.0 - self.carry);
+        let reach = smooth(1.15, 0.45, self.face.0.y - a.feet.y);
+        // 使着大劲时身子微微打颤
+        let shake = (self.time * 31.0).sin() * 0.006 * shove * smooth(0.6, 1.0, self.hard);
+        if !first {
+            job.lean -= shove * (0.18 + 0.50 * self.hard + 0.42 * reach) + shake;
+            job.sink += shove * (0.01 + 0.05 * self.hard + 0.17 * reach);
+            job.nod -= shove * (0.10 + 0.22 * self.hard);
+        }
         let (sit, lie) = (job.sit.max(ail.sit), ail.lie);
         (self.limp, self.sit) = (ail.limp, (sit, lie));
         let sore = self.sore;
@@ -761,7 +817,7 @@ impl Hero {
         let hold = 1.0 - 0.7 * first as u32 as f32;
         let mut hip_y = HIP - coil - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.003 * still - ail.sink - job.sink - 0.040 * sore;
         let w = |l: Vec3| feet + base * l;
-        let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold + 0.20 * sit + 0.12 * job.bend);
+        let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold + 0.20 * sit + 0.12 * job.bend + shove * (0.10 + 0.22 * self.hard + 0.10 * reach) * hold);
         // 坐着、躺着时量屁股和头底下的地
         let flat = (a.feet.y - ground(a.feet.x, a.feet.z)).abs() < 0.16;
         let under = |z: f32| if flat { let p = w(vec3(0.0, 0.0, z)); (ground(p.x, p.z) - a.feet.y).clamp(-0.3, 0.3) } else { 0.0 };
@@ -888,7 +944,7 @@ impl Hero {
             let blink = if (self.time * 0.31).fract() < 0.03 && ail.wide < 0.5 { 0.15 } else { 1.0 + 0.45 * ail.wide - 0.45 * ail.frown * (1.0 - ail.wide) };
             let blink = mix(blink, 0.12, shut);
             // 抡锤、瞄准、搬重物时压低眉毛
-            let effort = if self.blow < 0.7 && a.tool == 1 { 1.0 } else { (self.aim * 0.7).max((self.load / 60.0).min(1.0) * self.carry) };
+            let effort = if self.blow < 0.7 && a.tool == 1 { 1.0 } else { (self.aim * 0.7).max((self.load / 60.0).min(1.0) * self.carry).max(shove * self.hard) };
             let effort = effort.max(ail.frown * 0.8);
             let mid = chest(vec3(0.0, 0.215, 0.0)) + hq * vec3(0.0, 0.152, -0.004);
             self.mouth = (feet + (mid + hq * vec3(0.0, -0.075, -0.19) - feet) * me.size, hq * Vec3::NEG_Z);
@@ -1001,6 +1057,13 @@ impl Hero {
                 let to = a.grip.and_then(|g| palm(g, shoulder(s), look, s)).unwrap_or(to);
                 hand = hand.lerp(to, self.carry);
             }
+            if shove > 0.0 {
+                // 手掌平贴在那一面上，比肩低一点；东西矮就按在上沿
+                let (at, out) = self.face;
+                let across = Vec3::Y.cross(out) * s * 0.17;
+                let y = at.y.min(shoulder(s).y - 0.10);
+                hand = hand.lerp(vec3(at.x, y, at.z) + across + out * 0.045, smooth(0.0, 0.9, shove));
+            }
             if self.toss < 0.45 {
                 // 两手往前一推，再垂下来
                 let k = smooth(0.0, 0.07, self.toss) * (1.0 - smooth(0.16, 0.45, self.toss));
@@ -1011,6 +1074,8 @@ impl Hero {
             // 有柄就夹住柄，没有就让夹口朝前
             let hold = if tooled && (s > 0.0 || hand.distance(hands[1] - d * 0.15) < 0.10) {
                 d
+            } else if shove > 0.4 {
+                Vec3::Y - self.face.1 * 0.3
             } else if a.glide {
                 base * Vec3::X
             } else {

@@ -280,6 +280,7 @@ impl Game {
                 brake: None,
                 plight: super::player::plight(&n.body),
                 deed: m.deed,
+                push: None,
             };
             // 锤子砸到铁砧上那一下
             if let Some((s, at)) = m.swing {
@@ -340,10 +341,11 @@ impl Game {
         let fire = (fire + own).min(1.0);
         let side = |(gain, at): (f32, Vec3)| Src { gain, pan: (at - eye).dot(right) / (at.distance(eye) + 1.0) };
         let (buzz, fizz) = (side(self.fx.hum), side(self.fx.fizz));
+        let (drag, roll) = (side(self.fx.drag), side(self.fx.roll));
         // 室内实验场没有野外
         if !sim.sea {
             let fire = Src { gain: fire, pan: 0.0 };
-            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
+            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, drag, roll, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
             return;
         }
         let way = |k: usize| Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
@@ -414,6 +416,8 @@ impl Game {
             jet: (jet == Some(1)) as u8 as f32,
             hiss: (jet == Some(2)) as u8 as f32,
             buzz,
+            drag,
+            roll,
             fizz,
             birds: day * dawn * green * wild * (1.0 - 0.6 * e.roof),
             gulls: day * sea.gain * (1.0 - ash) * (1.0 - snow * 0.5),
@@ -547,6 +551,15 @@ impl Game {
                     self.audio.puff(Puff { from: 260.0, to: 1000.0, time: 0.17, peak: 0.6, gain: 0.42, ..rub });
                     self.grunt(165.0, 0.17, 0.45, 0.13);
                 }
+                // 脚底蹬滑了：短短地搓一下，带起一点土
+                Beat::Slip { foot } => {
+                    self.audio.puff(Puff { from: 820.0, time: 0.15, gain: 0.10, ..rub });
+                    let part = self.sim.ray(feet + Vec3::Y * 0.45, Vec3::NEG_Y, 0.9).and_then(|h| h.0);
+                    if matches!(self.floor(part, feet), Floor::Grass | Floor::Dirt | Floor::Sand) {
+                        self.fx.dust(self.me.hero.gait.feet[foot].at, 2);
+                    }
+                }
+                Beat::Strain { hard } => self.grunt(150.0 - 20.0 * hard, 0.34 + 0.16 * hard, 0.5, 0.05 + 0.07 * hard),
                 Beat::Lift { load } => {
                     self.audio.puff(Puff { from: 1500.0, to: 900.0, gain: 0.05, ..rub });
                     if load > 12.0 {
