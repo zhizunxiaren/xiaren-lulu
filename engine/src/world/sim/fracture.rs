@@ -10,7 +10,7 @@ impl Sim {
         let p = &self.parts[i];
         self.lib().get(p.mat).tough * p.mass.clamp(0.3, 40.0)
     }
-    pub(crate) fn surface_dist(&self, i: usize, w: Vec3) -> f32 {
+    pub fn surface_dist(&self, i: usize, w: Vec3) -> f32 {
         let p = &self.parts[i];
         let l = self.pose(i).inverse_transform_point(w).abs() - geom::half_extents(&p.geo, p.size * p.scale);
         l.max(Vec3::ZERO).length() + l.max_element().min(0.0) * 0.01

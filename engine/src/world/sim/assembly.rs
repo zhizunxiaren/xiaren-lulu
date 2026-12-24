@@ -133,6 +133,29 @@ impl Sim {
             self.phys.remove_body(h);
         }
     }
+    /// 把刚体 b 并进 a：两件东西从此是一件。位置不变，动量合在一起
+    pub(crate) fn fuse(&mut self, a: RigidBodyHandle, b: RigidBodyHandle) {
+        self.hold(None);
+        let of = |s: &Sim, h: RigidBodyHandle| {
+            let r = &s.phys.bodies[h];
+            (*r.position(), r.linvel(), s.bodies[&h].parts.iter().map(|i| s.parts[*i].mass).sum::<f32>())
+        };
+        let ((pa, va, ma), (pb, vb, mb)) = (of(self, a), of(self, b));
+        let ids = self.bodies.remove(&b).map(|b| b.parts).unwrap_or_default();
+        for i in &ids {
+            let p = &mut self.parts[*i];
+            (p.local, p.body) = (pa.inverse() * pb * p.local, a);
+            self.collider(*i);
+        }
+        self.phys.remove_body(b);
+        let to = self.bodies.get_mut(&a).unwrap();
+        to.parts.extend(ids);
+        (to.size, to.slow) = (0.0, 0);
+        self.phys.bodies[a].set_linvel((va * ma + vb * mb) / (ma + mb).max(1e-6), true);
+        for k in 0..self.joints.len() {
+            self.update_joint(k);
+        }
+    }
     /// 承重判断：重心必须落在着地支点围成的范围里
     fn supported(&self, c: &[usize]) -> bool {
         let mut pts: Vec<Vec2> = vec![];

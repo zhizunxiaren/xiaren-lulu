@@ -195,20 +195,9 @@ impl Sim {
             }
         }
     }
-    /// 砸：返回是否命中部件
+    /// 用随身的铁锤砸
     pub fn tool_hit(&mut self, i: usize, at: Vec3, dir: Vec3) {
-        let mat = self.parts[i].mat;
-        self.fx.push(Fx::Hit { p: at, mat, e: 600.0 });
-        if !self.is_fixed(i) {
-            let m = self.body_mass(i);
-            self.phys.bodies[self.parts[i].body].apply_impulse_at_point(dir * (m * 2.5).min(130.0), at, true);
-        }
-        self.chop = Some(self.pos(i) - self.focus);
-        // 铁条比木头和砖难砸得多，抡锤子的力道加倍才不至于砸半天
-        let e = if self.lib().get(mat).brk == Break::Ductile { 2600.0 } else { 1300.0 };
-        self.damage(i, e, at);
-        self.rebuild();
-        self.chop = None;
+        self.wield(&crate::world::heft::Heft::HAMMER, i, at, dir);
     }
     /// 砸开一小片冰面，返回有没有冰
     pub fn crack(&mut self, at: Vec3, r: f32) -> bool {
