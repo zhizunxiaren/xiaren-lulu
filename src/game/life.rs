@@ -104,7 +104,7 @@ impl Game {
         self.me.life.knocks.push((key, now));
         Some((e, push.clamp_length_max(8.0)))
     }
-    /// 站着不动：火边、屋檐下、床上能歇着恢复。歇过的地方记下来
+    /// 站着不动：火边、屋檐下、床上能歇着恢复；野外铺一把干草也行。歇过的地方记下来
     pub(super) fn repose(&mut self) {
         let t = self.me.felt;
         let calm = self.me.grounded && !self.me.swim && self.me.held.is_none() && self.me.using <= 0.0;
@@ -124,9 +124,9 @@ impl Game {
         let me = self.me.pos;
         let fire = t.heat > 0.45;
         let roof = !self.sim.open_sky(me + Vec3::Y * 0.9);
-        let bed = roof && self.bed(me);
+        let bed = self.bed(me);
         let stalked = self.wild.stalks(vec2(me.x, me.z));
-        let ease = if stalked || !(fire || roof) { 0.0 } else if bed { 1.0 / 14.0 } else if fire { 1.0 / 22.0 } else { 1.0 / 60.0 };
+        let ease = if stalked || !(fire || roof || bed) { 0.0 } else if bed && roof { 1.0 / 14.0 } else if fire { 1.0 / 22.0 } else { 1.0 / 60.0 };
         let l = &mut self.me.life;
         l.ease = ease;
         if ease > 0.0 {

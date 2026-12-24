@@ -92,7 +92,7 @@ quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
 quest q5 "雷火" { who = "xiaoman"; after = "q4"; at = "hayfield"; wait = 8;
   say = ["你看海上那片云，要变天了，我的草垛还没盖好。", "这种天最怕干打雷，草垛一点就着……等等，你听！"];
   begin = "hour 17.4; sky cloudy; strike 45.2 -17.5; strike 46.1 -19.4; say xiaoman 雷劈中草垛了，快帮我灭火！";
-  guide = ["!late(8) => 听，要打雷了。往草垛场走：{hayfield}",
+  guide = ["!late(8) => 听，要打雷了。别站在草垛边上，先到牧场那头等着：{farm}",
     "!any(fire) => 火苗都灭了，等一会儿，看看还会不会复燃：{hayfield}",
     "!near(hayfield, 14) => 草垛着火了，快过去：{hayfield}",
     "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",

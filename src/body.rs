@@ -129,7 +129,7 @@ impl Body {
         let boil = if t.depth > 0.1 { (t.liquid_t.min(250.0) - 60.0).max(0.0) / 300.0 * (0.3 + deep) } else { 0.0 };
         let sour = if acid { 0.03 + deep * 0.12 } else { 0.0 };
         let cold = (self.cold - 0.6).max(0.0) / 0.4 / 80.0;
-        let smoke = (self.choke - 0.5).max(0.0) / 0.5 / 20.0;
+        let smoke = (self.choke - 0.6).max(0.0) / 0.4 / 30.0;
         self.blow((burn + melt + boil + sour + cold + smoke) * dt * harm);
         // 擦破点皮，过一会儿自己就好
         if self.hurt < SCRATCH && self.burn == 0.0 {
