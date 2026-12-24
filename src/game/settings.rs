@@ -23,13 +23,17 @@ impl Ease {
     }
     fn about(self) -> &'static str {
         [
-            "爬山省一半力气，狼不会来找你，提示更快说到细处",
+            "受伤和爬山费的力气都减半，狼不会来找你，提示更快说到细处",
             "爬山要留意体力，夜里的狼会扑人，举着火它就不敢过来",
-            "爬山更累，狼在夜里从更远处找来，火要离得很近才吓得住，提示来得慢",
+            "受伤更重，爬山更累，狼在夜里从更远处找来，火要离得很近才吓得住，提示来得慢",
         ][self as usize]
     }
     /// 攀爬时体力掉得多快
     pub(super) fn tire(self) -> f32 {
+        [0.5, 1.0, 1.4][self as usize]
+    }
+    /// 受伤有多重
+    pub(super) fn harm(self) -> f32 {
         [0.5, 1.0, 1.4][self as usize]
     }
     /// 狼夜里从多远找上人，举着火时离多远就逃（米）
@@ -147,6 +151,7 @@ impl Game {
         self.audio.volume(Volume { all: 1.0, music: self.settings.music, sound: self.settings.sound });
         let e = self.settings.ease;
         self.me.tire = e.tire();
+        self.me.harm = e.harm();
         (self.cam.zoom, self.cam.auto) = (self.settings.zoom, self.settings.follow);
         (self.wild.reach, self.wild.dread) = e.wolves();
     }

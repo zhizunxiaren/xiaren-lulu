@@ -461,7 +461,7 @@ fn land(g: &mut Game) -> usize {
 }
 /// 这一局的全部内容：存档，加上存档里不写的每件东西的位置和温度
 fn all_of(g: &mut Game) -> (Vec<u8>, String) {
-    let mut p = lulu::save::Player { pos: g.me.pos, yaw: g.me.yaw, pitch: g.me.pitch, tool: g.me.tool, state: g.me.state };
+    let mut p = lulu::save::Player { pos: g.me.pos, yaw: g.me.yaw, pitch: g.me.pitch, tool: g.me.tool, state: g.me.state, ..Default::default() };
     let d = lulu::save::pack(&mut g.sim, &mut g.people, &mut g.wild, &mut g.story, &mut p);
     let s = &g.sim;
     let parts = (0..s.parts.len()).map(|i| format!("{:?} {:?} {} {} {}\n", s.pose(i), s.parts[i].mat, s.parts[i].mass, s.parts[i].t, s.parts[i].alive)).collect();

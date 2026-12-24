@@ -178,6 +178,9 @@ impl Game {
         if let Some((p, yaw)) = ship {
             self.scene.crowd.extend(hero::ship(p, yaw, self.time));
         }
+        for l in self.me.left.iter().filter(|l| l.at.distance(eye) < 80.0) {
+            self.scene.crowd.extend(hero::sack(l.at));
+        }
         for b in &self.wild.beasts {
             let far = b.pos.distance(eye);
             if far > 190.0 || self.mode == Mode::Title {

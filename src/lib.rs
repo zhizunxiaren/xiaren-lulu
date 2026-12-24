@@ -8,6 +8,7 @@
 //! - `hero`    人形的动作和外观
 //! - `save`    存档
 //! - `game`    一局游戏：玩家、镜头、工具、画面、界面
+pub mod bag;
 pub mod body;
 pub mod content;
 pub mod game;

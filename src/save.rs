@@ -6,12 +6,15 @@ use engine::content::lang::Program;
 use engine::world::sim::Sim;
 use engine::world::store::{self, Bin};
 
+use crate::bag::{self, Bag, Left};
 use crate::body::Body;
 use crate::people::People;
 use crate::story::Story;
 use crate::wild::Wild;
 
-const MAGIC: u32 = 0x4c55_4c36;
+const MAGIC: u32 = 0x4c55_4c37;
+/// 0.9 的格式：没有伤势和背包
+const BAGLESS: u32 = 0x4c55_4c36;
 /// 0.6 到 0.8 的格式：没有身体状况
 const BODILESS: u32 = 0x4c55_4c35;
 /// 0.4 和 0.5 的格式：没有记房子塌到了哪一步
@@ -23,19 +26,28 @@ const OLD: u32 = 0x4c55_4c32;
 
 /// 是不是以前的版本留下的、现在仍能读的存档
 pub fn is_old(d: &[u8]) -> bool {
-    [OLD, UNTIMED, UNFALLEN, BODILESS].iter().any(|m| d.starts_with(&m.to_le_bytes()))
+    [OLD, UNTIMED, UNFALLEN, BODILESS, BAGLESS].iter().any(|m| d.starts_with(&m.to_le_bytes()))
 }
 
+#[derive(Default)]
 pub struct Player {
     pub pos: Vec3,
     pub yaw: f32,
     pub pitch: f32,
     pub tool: usize,
     pub state: Body,
+    /// 吃饱了还能顶多少秒
+    pub fed: f32,
+    /// 上次歇的地方
+    pub rest: Option<Vec3>,
+    pub bag: Bag,
+    /// 倒下时留在各处的背包
+    pub left: Vec<Left>,
 }
 
-fn frame(b: &mut Bin, x: &mut Body) {
-    x.kept().into_iter().for_each(|v| b.f(v));
+fn frame(b: &mut Bin, x: &mut Body, magic: u32) {
+    let n = if magic >= MAGIC { 5 } else if magic == BAGLESS { 4 } else { 0 };
+    x.kept().into_iter().take(n).for_each(|v| b.f(v));
 }
 fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, magic: u32) {
     let old = magic == OLD;
@@ -45,9 +57,7 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
     b.f(&mut pl.yaw);
     b.f(&mut pl.pitch);
     b.n(&mut pl.tool);
-    if magic >= MAGIC {
-        frame(b, &mut pl.state);
-    }
+    frame(b, &mut pl.state, magic);
     if old {
         store::old_world(b, s, &map);
     } else {
@@ -76,9 +86,7 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
         b.s(&mut work);
         b.s(&mut eve);
         let mut body = if b.write { pp.npcs[k].body } else { Body::default() };
-        if magic >= MAGIC {
-            frame(b, &mut body);
-        }
+        frame(b, &mut body, magic);
         if !b.write {
             if let Some(j) = pp.npcs.iter().position(|q| q.name == name) {
                 pp.place_npc(s, j, pos);
@@ -123,6 +131,20 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
         b.u(t);
     }
     wd.lost = lost.into_iter().collect();
+    if magic < MAGIC {
+        return;
+    }
+
+    // ── 背包，和倒下时留在外面的 ──
+    b.f(&mut pl.fed);
+    let mut known = pl.rest.is_some();
+    b.b(&mut known);
+    let mut rest = pl.rest.unwrap_or_default();
+    b.v3(&mut rest);
+    pl.rest = known.then_some(rest);
+    bag::keep(b, &mut pl.bag.items);
+    bag::keep(b, &mut pl.bag.worn);
+    bag::keep_left(b, &mut pl.left);
 }
 
 pub fn pack(s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player) -> Vec<u8> {
@@ -157,14 +179,14 @@ pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, St
     let mut m = 0;
     b.u(&mut m);
     let magic = m;
-    if ![MAGIC, BODILESS, UNFALLEN, UNTIMED, OLD].contains(&magic) {
+    if ![MAGIC, BAGLESS, BODILESS, UNFALLEN, UNTIMED, OLD].contains(&magic) {
         return Err("存档是旧版本或已损坏".into());
     }
     let mut s = Sim::vacant(pg, "island");
     let mut pp = People::new(&mut s);
     let mut wd = Wild::new(&s);
     let mut st = Story::new(false);
-    let mut pl = Player { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, tool: 0, state: Body::default() };
+    let mut pl = Player::default();
     walk(&mut b, &mut s, &mut pp, &mut wd, &mut st, &mut pl, magic);
     b.u(&mut m);
     if b.bad || m != magic {

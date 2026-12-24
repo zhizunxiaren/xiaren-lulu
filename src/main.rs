@@ -320,6 +320,8 @@ impl ApplicationHandler for App {
                 }
                 match c {
                     KeyCode::KeyE => i.take = true,
+                    KeyCode::KeyF => i.stow = true,
+                    KeyCode::KeyB => i.bag = true,
                     KeyCode::KeyG => i.tie = true,
                     KeyCode::KeyR => i.reset = true,
                     KeyCode::KeyT => i.later = true,

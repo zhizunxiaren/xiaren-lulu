@@ -35,26 +35,30 @@ impl Game {
     pub fn travel(&mut self, s: &Spot) {
         self.me.held = None;
         self.sim.held = None;
-        // 路上也要花时间，大约每小时六公里；离开的地方在这段时间里继续变化
+        // 路上也要花时间，大约每小时六公里
         let hours = self.me.pos.distance(vec3(s.at.x, 0.0, s.at.y)) / 6000.0;
-        self.sim.journey(vec3(s.at.x, 0.0, s.at.y), hours * 150.0);
+        self.put_down(s.at, hours);
+        self.cue(Cue::Travel);
+    }
+    /// 过了 hours 小时，人站在 to 旁边。离开的地方在这段时间里继续变化
+    pub(super) fn put_down(&mut self, to: Vec2, hours: f32) {
+        self.sim.journey(vec3(to.x, 0.0, to.y), hours * 150.0);
         // 站到最近的空地上
         let f = &self.sim.field;
-        let mut near = f.around(s.at, 9.0);
-        near.sort_by(|a, b| f.pos(*a).distance(s.at).total_cmp(&f.pos(*b).distance(s.at)));
+        let mut near = f.around(to, 9.0);
+        near.sort_by(|a, b| f.pos(*a).distance(to).total_cmp(&f.pos(*b).distance(to)));
         let hot = |g: &Game, p: Vec2, y: f32| g.sim.too_hot(vec3(p.x, y, p.y));
         let spot = near.into_iter().find_map(|c| {
             let (p, y) = (self.sim.field.pos(c), self.sim.stand(c)?);
             (y < self.sim.field.h[c] + 0.4 && !hot(self, p, y)).then_some(vec3(p.x, y + 0.95, p.y))
         });
-        self.me.pos = spot.unwrap_or(vec3(s.at.x, self.sim.ground(s.at.x, s.at.y) + 1.0, s.at.y));
+        self.me.pos = spot.unwrap_or(vec3(to.x, self.sim.ground(to.x, to.y) + 1.0, to.y));
         self.me.vel = Vec3::ZERO;
         self.sim.focus = self.me.pos;
         self.sim.hour = (self.sim.hour + hours) % 24.0;
         self.cam.pivot = self.me.pos.y;
         self.aim_camera();
         self.veil = 1.0;
-        self.cue(Cue::Travel);
     }
     fn chart(&mut self) -> &[Strip] {
         if self.chart.is_empty() {

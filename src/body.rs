@@ -1,5 +1,6 @@
 //! 身体状况：着火、湿透、发冷、触电、呛烟。主角、村民和动物用同一套规则，
-//! 只从 `Sim::touch` 得知身上受到了什么，结果影响走得多快、要不要逃。这里不算伤势。
+//! 只从 `Sim::touch` 得知身上受到了什么，结果影响走得多快、要不要逃。
+//! 伤势只有主角记（`wound`、`blow`、`mend`），动物有自己的一套。
 use engine::base::math::*;
 use engine::content::matter::Matter;
 use engine::world::sim::*;
@@ -18,6 +19,8 @@ const STUN: f32 = 0.7;
 const SPARED: f32 = 1.6;
 /// 走过身体的电超过这么多才会僵住（焦每步）。电池那点电（0.2）只是发麻，不管它
 const JOLT: f32 = 0.5;
+/// 比这轻的伤不用管
+const SCRATCH: f32 = 0.15;
 
 /// 这一刻值得告诉人的事
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +31,7 @@ pub enum Pang {
     Jolt,
     Choke,
 }
-/// 前六项都是 0..1，0 是没事
+/// 前七项都是 0..1，0 是没事
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Body {
     pub burn: f32,
@@ -37,6 +40,8 @@ pub struct Body {
     pub hot: f32,
     pub shock: f32,
     pub choke: f32,
+    /// 伤得多重。到 1 就撑不住了
+    pub hurt: f32,
     /// 挨着火多久了
     singe: f32,
     /// 还有多久不会再被电僵
@@ -114,6 +119,30 @@ impl Body {
         }
         pang
     }
+    /// 过去 dt 秒里受的伤。harm 是难度带来的倍数
+    pub fn wound(&mut self, t: &Touch, lib: &Matter, tall: f32, dt: f32, harm: f32) {
+        let deep = (t.depth / tall).clamp(0.0, 1.0);
+        let acid = t.liquid.is_some_and(|m| lib.find("acid") == Some(m)) && t.depth > 0.03;
+        // 一身火烧到自己灭，去掉小半条命；站在铁水里只有几秒
+        let burn = self.burn / 22.0 + (t.heat - 40.0).clamp(0.0, 60.0) / 400.0;
+        let melt = if t.depth > 0.03 && t.liquid_t > 250.0 { 0.35 } else { 0.0 };
+        let boil = if t.depth > 0.1 { (t.liquid_t.min(250.0) - 60.0).max(0.0) / 300.0 * (0.3 + deep) } else { 0.0 };
+        let sour = if acid { 0.03 + deep * 0.12 } else { 0.0 };
+        let cold = (self.cold - 0.6).max(0.0) / 0.4 / 80.0;
+        let smoke = (self.choke - 0.6).max(0.0) / 0.4 / 30.0;
+        self.blow((burn + melt + boil + sour + cold + smoke) * dt * harm);
+        // 擦破点皮，过一会儿自己就好
+        if self.hurt < SCRATCH && self.burn == 0.0 {
+            self.mend(dt / 300.0);
+        }
+    }
+    /// 一下子受的伤：摔、砸、咬、炸、电
+    pub fn blow(&mut self, k: f32) {
+        self.hurt = (self.hurt + k.max(0.0)).min(1.0);
+    }
+    pub fn mend(&mut self, k: f32) {
+        self.hurt = (self.hurt - k).max(0.0);
+    }
     /// 被水浇到
     pub fn douse(&mut self, dt: f32) {
         self.wet = (self.wet + dt * 1.6).min(1.0);
@@ -123,7 +152,7 @@ impl Body {
         if self.stiff() {
             return 0.0;
         }
-        1.0 - (self.cold - 0.35).max(0.0) * 0.45 - (self.choke - 0.35).max(0.0) * 0.45
+        1.0 - (self.hurt - 0.5).max(0.0) * 0.4 - (self.cold - 0.35).max(0.0) * 0.45 - (self.choke - 0.35).max(0.0) * 0.45
     }
     /// 电得动不了
     pub fn stiff(&self) -> bool {
@@ -134,8 +163,8 @@ impl Body {
         (1.0 - self.cold * 0.6) * (1.0 - self.choke * 0.9)
     }
     /// 存档里记的几项。正挨着火、正僵着这种一眨眼的事不记
-    pub fn kept(&mut self) -> [&mut f32; 4] {
-        [&mut self.burn, &mut self.wet, &mut self.cold, &mut self.choke]
+    pub fn kept(&mut self) -> [&mut f32; 5] {
+        [&mut self.burn, &mut self.wet, &mut self.cold, &mut self.choke, &mut self.hurt]
     }
 }
 /// at 附近能灭火的水：够没过小腿，又蹚得进去。离得最近的那一处
