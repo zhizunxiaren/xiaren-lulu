@@ -71,6 +71,8 @@ pub struct Screen {
     pub shown: u64,
     pub made: u64,
     pub hz: f32,
+    /// 最近一次换画面的时刻，按“拍”算。次数会骗人：程序独占屏幕时，系统只数程序交了几张
+    pub at: f64,
 }
 /// 问系统的合成器。只在 Windows 上有，问不到时是 None
 #[cfg(windows)]
@@ -86,7 +88,7 @@ pub fn screen() -> Option<Screen> {
     let mut ticks = 0i64;
     unsafe { QueryPerformanceFrequency(&mut ticks) };
     let period = long(12);
-    (period > 0).then(|| Screen { shown: long(36), made: long(56), hz: ticks as f32 / period as f32 })
+    (period > 0).then(|| Screen { shown: long(36), made: long(56), hz: ticks as f32 / period as f32, at: long(28) as f64 / period as f64 })
 }
 #[cfg(windows)]
 #[link(name = "dwmapi")]

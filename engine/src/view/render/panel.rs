@@ -24,11 +24,14 @@ pub struct Panel {
     cycles: Option<u64>,
     /// 屏幕换到第几次了；刚画完的一帧里它换了几次、合成器拼了几次
     screen: Option<Screen>,
-    turns: Option<(u64, u64)>,
+    turns: Option<Turns>,
     since: f32,
     age: f32,
     /// 刚画完的一帧跑了多少周期
     spent: Option<u64>,
+    /// 刚画完的是第几次画；这一段里每次画显卡忙了多久
+    turn: u32,
+    gpu: Vec<(u32, f32)>,
     /// 最近一段的帧耗时：中位数、最慢的百分之一
     last: (f32, f32),
     log: Option<Log>,
@@ -63,7 +66,19 @@ struct Took {
     spans: Spans,
     core: Core,
     /// 从上一帧等完屏幕到这一帧等完，屏幕换了几次、合成器拼了几次
-    turns: Option<(u64, u64)>,
+    turns: Option<Turns>,
+    /// 这是第几次画；等画布时排在前面的几张里，显卡画得最久的一张用了多少毫秒
+    turn: u32,
+    gpu: Option<f32>,
+}
+/// 两次等完屏幕之间，屏幕那一头走了多少
+#[derive(Clone, Copy)]
+struct Turns {
+    /// 系统数的：屏幕换了几次、合成器拼了几次
+    shown: u64,
+    made: u64,
+    /// 按换画面的时刻算，过了几拍
+    beats: f32,
 }
 impl Took {
     /// 除掉等屏幕，真正在忙的毫秒数
@@ -124,30 +139,48 @@ fn hitches(f: &[Took], usual: f32, start: f32) -> String {
     }
     out
 }
-/// 屏幕那一头是怎么走的：晚的那几帧发生在什么时候，是系统的合成器也漏了一次，还是只有这个程序没赶上。
-/// 时刻是给人看间隔匀不匀的：匀的是两个快慢不一样的钟在错开，不匀的是偶然被挡住
+/// 显卡用了一拍的这么多还没画完，下一张就多半赶不上了
+const HEAVY: f32 = 0.8;
+
+/// 不忙却晚的帧，晚在哪一头。先看显卡是不是超时了；不是的话，再看屏幕按时刻走了几拍。
+/// 系统数的次数只抄下来参考：程序独占屏幕时，它数的就是程序交了几张，永远对得上，看不出漏没漏
 fn screen(f: &[Took], usual: f32, start: f32, hz: f32) -> String {
-    let all: Vec<(u64, u64)> = f.iter().filter_map(|t| t.turns).collect();
-    let (shown, made) = all.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-    let mut out = if all.is_empty() { String::new() } else { format!("\n  屏幕每秒换 {hz:.2} 次；这一段换了 {shown} 次，系统合成 {made} 次，这个程序交了 {} 帧", f.len()) };
+    let all: Vec<Turns> = f.iter().filter_map(|t| t.turns).collect();
+    let mut out = String::new();
+    if !all.is_empty() {
+        let (shown, made) = all.iter().fold((0, 0), |a, b| (a.0 + b.shown, a.1 + b.made));
+        let beats: f32 = all.iter().map(|t| t.beats).sum();
+        let uneven = all.iter().filter(|t| (t.beats - t.beats.round()).abs() > 0.1).count();
+        out = format!("\n  屏幕每秒换 {hz:.2} 次；这一段按时刻走了 {beats:.0} 拍（不是整拍的 {uneven} 帧），系统数到换了 {shown} 次、合成 {made} 次，这个程序交了 {} 帧", f.len());
+    }
     let (mut at, mut when) = (start, vec![]);
+    let (mut heavy, mut top) = (0, 0.0f32);
     let (mut both, mut own, mut odd) = (0, 0, 0);
     for t in f {
         at += t.ms / 1000.0;
-        if late(t.ms, usual) && t.busy() <= SLOW {
-            when.push(format!("{at:.2}"));
-            match t.turns {
-                Some((n, m)) if n > 1 && m < n => both += 1,
-                Some((n, _)) if n > 1 => own += 1,
-                Some(_) => odd += 1,
-                None => {}
-            }
+        if !late(t.ms, usual) || t.busy() > SLOW {
+            continue;
+        }
+        if let Some(g) = t.gpu.filter(|g| *g > usual * HEAVY) {
+            heavy += 1;
+            top = top.max(g);
+            continue;
+        }
+        when.push(format!("{at:.2}"));
+        match t.turns {
+            Some(n) if n.beats > 1.5 && (n.made as f32) < n.beats - 0.5 => both += 1,
+            Some(n) if n.beats > 1.5 => own += 1,
+            Some(_) => odd += 1,
+            None => {}
         }
     }
+    if heavy > 0 {
+        out += &format!("\n  不忙却晚的帧里，显卡没画完的 {heavy} 帧，显卡最长 {top:.1} 毫秒");
+    }
     if !when.is_empty() {
-        out += &format!("\n  不忙却晚的帧在第 {} 秒", when.iter().take(12).cloned().collect::<Vec<_>>().join("、"));
+        out += &format!("\n  {}不忙却晚的帧在第 {} 秒", if heavy > 0 { "其余" } else { "" }, when.iter().take(12).cloned().collect::<Vec<_>>().join("、"));
         if both + own + odd > 0 {
-            out += &format!("：合成器也少拼一次的 {both}，合成器照常的 {own}，屏幕自己走慢的 {odd}");
+            out += &format!("：屏幕过了两拍、合成器也少拼的 {both}，屏幕过了两拍、合成器照常的 {own}，屏幕的时刻看不出来的 {odd}");
         }
     }
     out
@@ -184,7 +217,7 @@ fn rank(v: &[f32], k: f32) -> f32 {
 impl Panel {
     /// 写不了文件也照常运行
     pub fn new(path: &str, title: &str) -> Panel {
-        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), screen: os::screen(), turns: None, since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), log: Log::open(path) };
+        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), screen: os::screen(), turns: None, since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), turn: 0, gpu: vec![], log: Log::open(path) };
         p.say(&format!("{title}\n每 {EVERY:.0} 秒一段。每项是“平均/最长”，单位毫秒；名字前有点的，时间已算在外面那一段里"));
         p
     }
@@ -227,14 +260,20 @@ impl Panel {
         let id = os::core();
         let next = Core { id, moved: id != self.core.id, sprint: os::sprint() };
         let core = std::mem::replace(&mut self.now, std::mem::replace(&mut self.core, next));
-        self.frames.push(Took { ms: dt * 1000.0, cycles: self.spent.take(), spans, core, turns: self.turns.take() });
+        self.frames.push(Took { ms: dt * 1000.0, cycles: self.spent.take(), spans, core, turns: self.turns.take(), turn: std::mem::replace(&mut self.turn, r.turn), gpu: None });
         self.spent = was.zip(self.cycles).map(|(a, b)| b.saturating_sub(a));
         let was = std::mem::replace(&mut self.screen, os::screen());
-        self.turns = was.zip(self.screen).map(|(a, b)| (b.shown.saturating_sub(a.shown), b.made.saturating_sub(a.made)));
+        self.turns = was.zip(self.screen).map(|(a, b)| Turns { shown: b.shown.saturating_sub(a.shown), made: b.made.saturating_sub(a.made), beats: (b.at - a.at) as f32 });
+        self.gpu.append(&mut r.took);
         self.since += dt;
         self.age += dt;
         if self.since < EVERY {
             return;
+        }
+        // 最多有三张排着队，等画布等的是它们里最慢的一张
+        for t in &mut self.frames {
+            let near = self.gpu.iter().filter(|g| g.0 <= t.turn && g.0 + 2 >= t.turn);
+            t.gpu = near.map(|g| g.1).reduce(f32::max);
         }
         let mut f: Vec<f32> = self.frames.iter().map(|t| t.ms).collect();
         f.sort_by(f32::total_cmp);
@@ -260,6 +299,8 @@ impl Panel {
             screen(&self.frames, self.last.0, self.age - self.since, self.screen.map_or(0.0, |x| x.hz))
         ));
         self.frames.clear();
+        // 最后几张下一段还要用
+        self.gpu.drain(..self.gpu.len().saturating_sub(4));
         self.since = 0.0;
         self.cpu.clear();
         r.gpu.clear();
@@ -297,25 +338,36 @@ mod tests {
     }
     #[test]
     fn late_frames_name_the_culprit() {
-        let mut f: Vec<Took> = (0..99).map(|_| Took { ms: 7.0, cycles: Some(2000), spans: vec![("更新", 1.0), ("等画布", 5.0)], core: Core { id: Some(3), moved: false, sprint: 2.0 }, turns: None }).collect();
+        let mut f: Vec<Took> = (0..99).map(|_| Took { ms: 7.0, cycles: Some(2000), spans: vec![("更新", 1.0), ("等画布", 5.0)], core: Core { id: Some(3), moved: false, sprint: 2.0 }, turns: None, turn: 0, gpu: None }).collect();
         assert_eq!(tardy(&f, 7.0), "没有晚的帧");
-        f.push(Took { ms: 25.0, cycles: Some(3000), spans: vec![("更新", 20.0), ("·化学", 18.0), ("等画布", 5.0)], core: Core { id: Some(5), moved: true, sprint: 20.0 }, turns: None });
+        f.push(Took { ms: 25.0, cycles: Some(3000), spans: vec![("更新", 20.0), ("·化学", 18.0), ("等画布", 5.0)], core: Core { id: Some(5), moved: true, sprint: 20.0 }, turns: None, turn: 0, gpu: None });
         assert_eq!(tardy(&f, 7.0), "晚一拍的帧占 1.0%，平均忙在 ·化学 18.0  等画布 5.0；最慢 25.0，其中处理器真在跑的占 15%：·化学 18.0  等画布 5.0\n  处理器跑不到平时一半快的有 1 帧，其中刚换核的 1 帧；最慢那帧是平时的 10%，在 5 号核，刚换来");
     }
     #[test]
     fn hitches_are_listed() {
-        let f = |ms: f32, spans: &[(&'static str, f32)]| Took { ms, cycles: None, spans: spans.to_vec(), core: Core::default(), turns: None };
+        let f = |ms: f32, spans: &[(&'static str, f32)]| Took { ms, cycles: None, spans: spans.to_vec(), core: Core::default(), turns: None, turn: 0, gpu: None };
         let v = [f(7.0, &[("等画布", 6.0)]), f(14.0, &[("等画布", 13.0)]), f(1.0, &[]), f(500.0, &[("更新", 1.0), ("窗口消息", 480.0)])];
         assert_eq!(hitches(&v, 7.0, 60.0), "\n  停顿 1:00.52　500.0 毫秒：窗口消息 480.0  没量到的 19.0\n  不忙却晚了一拍的 1 帧，其中下一帧马上补回来的 1 帧");
         assert_eq!(hitches(&v[..1], 7.0, 0.0), "");
     }
     #[test]
     fn late_frames_say_who_was_late() {
-        let f = |ms: f32, wait: f32, turns| Took { ms, cycles: None, spans: vec![("等画布", wait)], core: Core::default(), turns };
-        let v = [f(7.0, 6.0, Some((1, 1))), f(14.0, 13.0, Some((2, 1))), f(14.0, 13.0, Some((2, 2))), f(14.0, 13.0, Some((1, 1))), f(30.0, 1.0, Some((4, 4)))];
+        let f = |ms: f32, wait: f32, turns: Option<(u64, u64, f32)>, gpu: f32| {
+            let turns = turns.map(|(shown, made, beats)| Turns { shown, made, beats });
+            Took { ms, cycles: None, spans: vec![("等画布", wait)], core: Core::default(), turns, turn: 0, gpu: Some(gpu) }
+        };
+        let v = [
+            f(7.0, 6.0, Some((1, 1, 1.0)), 2.0),
+            f(14.0, 13.0, Some((2, 1, 2.0)), 2.0),
+            // 系统只数到一次，时刻却过了两拍
+            f(14.0, 13.0, Some((1, 2, 2.0)), 2.0),
+            f(14.0, 13.0, Some((1, 1, 1.0)), 2.0),
+            f(14.0, 13.0, Some((1, 1, 2.0)), 9.0),
+            f(30.0, 1.0, Some((4, 4, 4.3)), 2.0),
+        ];
         let s = screen(&v, 7.0, 10.0, 143.98);
-        assert_eq!(s, "\n  屏幕每秒换 143.98 次；这一段换了 10 次，系统合成 9 次，这个程序交了 5 帧\n  不忙却晚的帧在第 10.02、10.03、10.05 秒：合成器也少拼一次的 1，合成器照常的 1，屏幕自己走慢的 1");
-        assert_eq!(screen(&[f(7.0, 6.0, None)], 7.0, 0.0, 0.0), "");
+        assert_eq!(s, "\n  屏幕每秒换 143.98 次；这一段按时刻走了 12 拍（不是整拍的 1 帧），系统数到换了 10 次、合成 10 次，这个程序交了 6 帧\n  不忙却晚的帧里，显卡没画完的 1 帧，显卡最长 9.0 毫秒\n  其余不忙却晚的帧在第 10.02、10.03、10.05 秒：屏幕过了两拍、合成器也少拼的 1，屏幕过了两拍、合成器照常的 1，屏幕的时刻看不出来的 1");
+        assert_eq!(screen(&[f(7.0, 6.0, None, 2.0)], 7.0, 0.0, 0.0), "");
     }
     #[test]
     fn log_is_whole_on_exit() {
