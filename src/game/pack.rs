@@ -36,8 +36,10 @@ impl Game {
         if let Err(e) = self.me.bag.takes(kg, half, t) {
             return self.say(e);
         }
+        let name = self.nickname(i);
         match self.sim.pocket(i) {
-            Ok(p) => {
+            Ok(mut p) => {
+                p.title = name.unwrap_or(p.title);
                 let pg = self.sim.pg.clone();
                 let gear = gear(&pg, &p).is_some();
                 self.say(if gear { format!("收好了：{}。按 B 打开背包，点它就穿戴上", p.title) } else { format!("收好了：{} {:.1} 公斤", p.title, p.kg) });
@@ -92,7 +94,7 @@ impl Game {
     }
     /// 背包：左键拿到手里，右键放到脚边
     pub(super) fn bag_page(&mut self, u: &mut Ui, input: &Input) {
-        let (cols, cw, ch) = (5usize, 132.0, 92.0);
+        let (cols, cw, ch) = (5usize, 132.0, 132.0);
         let n = self.me.bag.items.len();
         let rows = n.div_ceil(cols).max(1);
         let worn = self.me.bag.worn.len();
@@ -138,10 +140,14 @@ impl Game {
             u.rect(x + 3.0, y + 3.0, cw - 6.0, ch - 6.0, 8.0, if hot { [0.93, 0.70, 0.30, 0.95] } else { [1.0, 1.0, 1.0, 0.08] });
             let Some(p) = self.me.bag.items.get(k) else { break };
             let c = if hot { [0.1, 0.08, 0.05, 1.0] } else { ink };
-            for (j, l) in wrap(u, &p.title, 16.0, cw - 24.0).iter().take(2).enumerate() {
-                u.label(x + 13.0, y + 11.0 + j as f32 * 20.0, 16.0, c, l);
+            u.icon(x + cw / 2.0 - 32.0, y + 10.0, 64.0, &p.ghosts);
+            if let Some(l) = wrap(u, &p.title, 15.0, cw - 20.0).first() {
+                let tw = u.width(l, 15.0);
+                u.label(x + (cw - tw) / 2.0, y + 78.0, 15.0, c, l);
             }
-            u.label(x + 13.0, y + ch - 28.0, 13.0, if hot { c } else { dim }, &weight(p));
+            let s = weight(p);
+            let tw = u.width(&s, 13.0);
+            u.label(x + (cw - tw) / 2.0, y + ch - 30.0, 13.0, if hot { c } else { dim }, &s);
             if hot {
                 if let Some(d) = gear(&pg, p) {
                     u.label(x0 + 300.0, y0 + bh - 32.0, 14.0, gold, &format!("左键穿上：{}", virtue(&Guard::of(d))));

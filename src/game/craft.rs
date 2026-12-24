@@ -39,6 +39,17 @@ impl Game {
         let d2 = to.rotation * d;
         Some((self.sim.heft(i), to.transform_point(d * -(half - 0.12)), d2, d2.any_orthonormal_vector()))
     }
+    /// 自己做的工具按样子叫：绑着石头的是石锤，有刃的是石斧；光一根细长木头是木棍
+    pub(super) fn nickname(&self, i: usize) -> Option<String> {
+        let (haft, _, _) = self.sim.handle(i)?;
+        let title = |i: usize| self.sim.lib().get(self.sim.parts[i].mat).title.clone();
+        let rest = self.sim.siblings(i).iter().copied().filter(|j| *j != haft && self.sim.parts[*j].alive);
+        let head = rest.max_by(|a, b| self.sim.parts[*a].mass.total_cmp(&self.sim.parts[*b].mass));
+        match head {
+            Some(j) => self.sim.lashed(haft, j).map(|_| format!("{}{}", title(j).chars().next().unwrap_or('石'), if self.sim.heft(i).edge > 0.4 { "斧" } else { "锤" })),
+            None => (self.sim.body_mass(i) < HEAVY && title(haft) == "木头").then(|| "木棍".into()),
+        }
+    }
     /// 越重抡得越慢，1 是平常
     pub(super) fn brisk(&self) -> f32 {
         self.me.held.as_ref().and_then(|h| h.wield).map_or(1.0, |h| 1.0 / (1.0 + (h.kg - 3.0).max(0.0) / 14.0))

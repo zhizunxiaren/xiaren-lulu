@@ -164,12 +164,17 @@ impl Renderer {
             ..tex(ATLAS, ATLAS, wgpu::TextureFormat::R8Unorm)
         });
         let av = atlas.create_view(&Default::default());
+        let tray = dev.create_texture(&wgpu::TextureDescriptor {
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            ..tex(SIDE as u32 * ui::TRAY, SIDE as u32 * ui::TRAY, wgpu::TextureFormat::Rgba8Unorm)
+        });
+        let tv = tray.create_view(&Default::default());
         let atlas_bg = bind(
             &tex_l,
             vec![
                 wgpu::BindingResource::TextureView(&av),
                 wgpu::BindingResource::Sampler(&smp),
-                wgpu::BindingResource::TextureView(&av),
+                wgpu::BindingResource::TextureView(&tv),
             ],
         );
 
@@ -376,9 +381,10 @@ impl Renderer {
             hull_at: 0,
             hull_map: HashMap::new(),
             atlas,
+            tray,
             atlas_bg,
             target: None,
-            ui: Ui { q: vec![], text: Text::new(), size: Vec2::ONE, scale: 1.0 },
+            ui: Ui { q: vec![], text: Text::new(), icons: Default::default(), size: Vec2::ONE, scale: 1.0 },
             scale: 1.0,
             tier: None,
             clock: Clock::new(&dev, &queue),

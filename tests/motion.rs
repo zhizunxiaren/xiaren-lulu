@@ -138,6 +138,7 @@ fn act(feet: Vec3, vel: Vec3) -> Act {
         swing: 1.0,
         held: None,
         grip: None,
+        wield: false,
         load: 0.0,
         target: vec3(0.0, 1.4, -3.0),
         glide: false,
@@ -707,4 +708,29 @@ fn hurt_faint_and_wake() {
     play(&mut h, &mut at, 240, |_| hurt(0.2), |_, b, _| high = top(b));
     assert!(high > 1.4 && !h.ail.down() && h.beats.contains(&Beat::Wake), "醒来没站起来：{high:.2}");
     assert_eq!(h.ail.dim(), 0.0);
+}
+/// 自制工具像锤子一样单手拿着挥：柄一直在右手里，抡起来过头顶，砸下去朝前，重的抡得慢
+#[test]
+fn own_tool_swings_like_the_hammer() {
+    let run = |own: bool, rate: f32| {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        let thing = Some(vec3(0.0, 1.0, -1.0));
+        let a = |s: f32| Act { wield: own, tool: if own { 0 } else { 1 }, held: if own { thing } else { None }, load: 5.0, swing: (s * rate).min(1.0), ..act(Vec3::ZERO, Vec3::ZERO) };
+        play(&mut h, &mut at, 60, |_| a(9.0), |_, _, _| {});
+        let mut v = vec![];
+        play(&mut h, &mut at, 100, |n| a(n as f32 * DT), |h, _, _| v.push((h.tip, h.hilt)));
+        v
+    };
+    let (mine, iron, slow) = (run(true, 2.6), run(false, 2.6), run(true, 1.3));
+    assert!(iron.iter().all(|v| v.1.is_none()));
+    for (m, i) in mine.iter().zip(&iron) {
+        let (at, q) = m.1.expect("柄要一直握着");
+        assert!((at + q * Vec3::Y * 0.47).distance(m.0) < 1e-3 && m.0.distance(i.0) < 0.03, "{} {}", m.0, i.0);
+    }
+    let top = |v: &[(Vec3, Option<(Vec3, Quat)>)]| (0..v.len()).max_by(|a, b| v[*a].0.y.total_cmp(&v[*b].0.y)).unwrap();
+    assert!(mine[top(&mine)].0.y > 1.9);
+    assert!(top(&slow) > top(&mine) * 3 / 2, "{} {}", top(&slow), top(&mine));
+    // 朝下砸的那一面在前面
+    let (_, q) = mine[59].1.unwrap();
+    assert!((q * Vec3::NEG_Z).dot(Vec3::NEG_Z) > 0.3);
 }

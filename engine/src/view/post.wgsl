@@ -141,6 +141,7 @@ struct UO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1)
 }
 @fragment fn fs_ui(o: UO) -> @location(0) vec4f {
   var a = o.c.a;
+  if (o.hr.w > 1.5) { return textureSampleLevel(tex2, smp, o.uv, 0.0) * a; }
   if (o.hr.w > 0.5) { a *= textureSampleLevel(tex, smp, o.uv, 0.0).r; }
   else {
     let q = abs(o.q) - o.hr.xy + o.hr.z; let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - o.hr.z;

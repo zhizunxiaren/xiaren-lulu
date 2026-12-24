@@ -3,6 +3,7 @@ use engine::base::math::*;
 use engine::view::fx::Effects;
 use engine::world::sim::Sim;
 use lulu::game::Game;
+use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -107,4 +108,61 @@ fn burning_cloth_shows_flames() {
     assert!(calm == (0, 0.0), "好好的旗子也冒东西");
     assert!(one.0 > 8 && one.1 > 0.02, "旗子着火了看不见、听不见");
     assert!(many.0 > one.0 && many.0 < 420, "火苗没有封顶");
+}
+/// 绑好的石锤画在手里：手在柄上，石头在柄的那一头、偏向前面，绳圈跟着走；世界里的那份不动
+#[test]
+fn own_tool_is_drawn_in_the_hand() {
+    use engine::content::geom::Shape;
+    use rapier3d::prelude::Pose;
+    let mut s = Sim::empty(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()));
+    let mut lump = |mat: &str, he: Vec3, at: Vec3| {
+        let m = s.lib().find(mat).unwrap();
+        s.spawn_piece(m, Shape::Box, he, Pose::from_translation(at), 2.0, Vec3::ZERO, 18.0)
+    };
+    let a = lump("wood", vec3(0.5, 0.022, 0.022), vec3(0.0, 1.0, 0.0));
+    let b = lump("stone", vec3(0.07, 0.06, 0.09), vec3(-0.42, 1.102, 0.0));
+    s.lash(a, b).unwrap();
+    let was = (s.pos(a), s.pos(b));
+    for i in [a, b] {
+        let (hand, q) = (vec3(3.0, 1.2, 1.0), Quat::from_rotation_y(0.7));
+        s.show = Some((s.parts[i].body, s.hilt(i, hand, q).unwrap()));
+        let to = |i: usize| q.inverse() * (s.seen(i).translation - hand);
+        assert!((to(a) - vec3(0.0, 0.3, 0.0)).length() < 1e-3, "{}", to(a));
+        assert!(to(b).y > 0.6 && to(b).z < -0.05 && to(b).x.abs() < 0.01, "{}", to(b));
+        let rope = &s.strands()[0].pts;
+        assert!(rope.iter().all(|p| p.distance(s.seen(b).translation) < 0.25));
+    }
+    s.show = None;
+    assert!((s.seen(a).translation, s.seen(b).translation) == was);
+}
+/// 炉料炼着会迸火星，凉的不会；地上的铁水凝住那一刻也迸几点，之后就安静了
+#[test]
+fn smelting_and_setting_show() {
+    let pg = Game::lab(false).sim.pg.clone();
+    let eye = vec3(0.0, 1.7, 3.0);
+    let see = |s: &Sim, fx: &mut Effects, k: usize| {
+        fx.update(s, DT, k as f32 * DT, eye);
+        fx.instances(s, eye, (vec3(0.0, 0.4, 0.0) - eye).normalize()).iter().filter(|i| i.k[0] == 3.0).count()
+    };
+    // 不推进世界，只看锅里的样子
+    let pot = |t: f32| {
+        let mut s = Sim::empty(pg.clone());
+        s.spawn_asset("cauldron", Vec3::ZERO, 0.0).unwrap();
+        let (rust, iron) = (s.lib().find("rust").unwrap(), s.lib().find("iron").unwrap());
+        let i = s.parts.iter().position(|p| p.mix.is_some()).unwrap();
+        s.parts[i].mix.as_mut().unwrap().items = vec![(rust, 4.0), (iron, 2.0)];
+        s.parts[i].t = t;
+        let mut fx = Effects::new();
+        (0..240).map(|k| see(&s, &mut fx, k)).sum::<usize>()
+    };
+    let (cold, hot) = (pot(200.0), pot(1300.0));
+    assert!(cold == 0 && hot > 500, "{cold} {hot}");
+    let mut s = Sim::empty(pg.clone());
+    let m = s.lib().find("molten_iron").unwrap();
+    s.emit(m, 60.0, vec3(0.0, s.ground(0.0, 0.0) + 0.05, 0.0), 1650.0);
+    let mut fx = Effects::new();
+    let mut run = |n: usize| (0..n).map(|k| { s.step(); see(&s, &mut fx, k) }).sum::<usize>();
+    let (set, _, after) = (run(60), run(180), run(120));
+    assert!(set > 60 && after == 0, "{set} {after}");
+    assert!(s.parts.iter().any(|p| p.alive && s.lib().get(p.mat).name == "iron"), "没有凝成铁");
 }

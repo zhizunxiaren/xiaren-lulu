@@ -13,6 +13,7 @@ use rapier3d::glamx::glam::camera::rh::{proj::directx as proj, view::look_to_mat
 use wgpu::util::DeviceExt;
 
 use crate::view::vista::{Seen, Vista};
+use crate::view::icon::SIDE;
 use crate::world::field::{B, CELL, N, NB};
 use crate::content::geom::{Hull, Shape};
 use crate::base::math::*;
@@ -169,6 +170,8 @@ pub struct Renderer {
     hull_at: u32,
     hull_map: HashMap<usize, (Arc<Hull>, Range<u32>)>,
     atlas: wgpu::Texture,
+    /// 东西的小图标
+    tray: wgpu::Texture,
     atlas_bg: wgpu::BindGroup,
     target: Option<Target>,
     pub ui: Ui,
@@ -243,6 +246,20 @@ impl Renderer {
                 &b,
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: None },
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        for (i, b) in self.ui.icons.uploads.drain(..) {
+            let n = SIDE as u32;
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.tray,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: i % ui::TRAY * n, y: i / ui::TRAY * n, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &b,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: None },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
             );
         }
         self.turn += 1;

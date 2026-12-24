@@ -199,6 +199,8 @@ pub struct Sim {
     pub focus: Vec3,
     /// 玩家手里的刚体：小心拿着，不会磕坏，碰到别的东西也轻
     pub held: Option<RigidBodyHandle>,
+    /// 画面上把这个刚体摆在别处：手里挥着的工具跟着手走。只给画面用，不进存档
+    pub show: Option<(RigidBodyHandle, Pose)>,
     bodies: Map<RigidBodyHandle, Body>,
     /// 这一步开始时，正在动的刚体各在哪；只给画面用，不进存档
     was: Map<RigidBodyHandle, Pose>,
@@ -282,6 +284,7 @@ impl Sim {
             time: 0.0,
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
+            show: None,
             was: Map::default(),
             pace: Map::default(),
             blend: 1.0,
@@ -587,6 +590,9 @@ impl Sim {
     pub fn seen(&self, i: usize) -> Pose {
         let p = &self.parts[i];
         let Some(b) = self.phys.bodies.get(p.body) else { return p.local };
+        if let Some((_, at)) = self.show.filter(|s| s.0 == p.body) {
+            return at * p.local;
+        }
         let (to, was) = (b.position(), self.was.get(&p.body).filter(|_| self.blend < 1.0));
         match was {
             // 一步挪了一米多的是被搬过去的，不从半路划过去

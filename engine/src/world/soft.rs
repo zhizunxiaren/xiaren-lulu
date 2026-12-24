@@ -353,6 +353,10 @@ impl Sim {
 
     // ───────────── 内部 ─────────────
     fn now(&self, s: &Soft) -> Vec<Vec3> {
+        // 缠在手里那件工具上的绳圈跟着它画
+        if s.wound() && self.show.is_some_and(|h| s.pins.iter().any(|p| p.part.is_some_and(|i| self.parts[i].body == h.0))) {
+            return s.pins.iter().map(|p| self.seen(p.part.unwrap()).transform_point(p.at)).collect();
+        }
         s.old.iter().zip(&s.pts).map(|(a, b)| a.lerp(*b, self.blend.clamp(0.0, 1.0))).collect()
     }
     fn tint(&self, s: &Soft) -> [f32; 3] {
@@ -535,6 +539,20 @@ pub(crate) fn far_sheet(s: &SoftSpec, root: Pose, lib: &crate::content::matter::
     board(root.transform_point(s.at), root.rotation * s.u, root.rotation * s.v, s.r, s.color.unwrap_or(m.color), m.look as u32, 0.0)
 }
 impl Soft {
+    /// 绳子一段一段的外形，画图标用。最多四十来段
+    pub(crate) fn cords(&self, lib: &crate::content::matter::Matter) -> Vec<Ghost> {
+        if self.w != 1 {
+            return vec![];
+        }
+        let m = lib.get(self.mat);
+        let n = self.pts.len();
+        let by = n.div_ceil(48).max(1);
+        (0..n - 1).step_by(by).filter(|i| !self.gone.get(*i).is_some_and(|g| *g)).map(|i| {
+            let (a, b) = (self.pts[i], self.pts[(i + by).min(n - 1)]);
+            let rot = Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y));
+            Ghost { pos: (a + b) / 2.0, rot, size: vec3(self.r, a.distance(b) / 2.0, self.r), kind: 1, taper: 1.0, color: self.color.unwrap_or(m.color), look: m.look as u32, char: self.char[i], soft: false }
+        }).collect()
+    }
     pub(crate) fn ghost(&self, lib: &crate::content::matter::Matter) -> Option<Ghost> {
         if self.w == 1 || self.gone.iter().filter(|g| **g).count() * 2 > self.gone.len() {
             return None;

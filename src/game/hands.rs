@@ -357,7 +357,7 @@ impl Game {
         self.do_now(Deed::Pick, 0.5);
     }
     /// 握住 p，手抓在 at，离身体 dist 米
-    pub(super) fn take_hold(&mut self, p: usize, at: Vec3, dist: f32) {
+    pub fn take_hold(&mut self, p: usize, at: Vec3, dist: f32) {
         let mut local = self.sim.pose(p).inverse_transform_point(at);
         let long = self.long_axis(p).map(|(l, t, half)| {
             // 握住靠近自己的一头，另一头朝前

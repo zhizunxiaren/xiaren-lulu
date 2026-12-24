@@ -63,6 +63,7 @@ const SCARF: [f32; 3] = [0.78, 0.26, 0.16];
 /// 四根法杖头上的宝石：颜色、多亮
 const GEMS: [([f32; 3], f32); 4] = [([1.0, 0.42, 0.10], 0.9), ([0.20, 0.55, 0.95], 0.25), ([0.70, 0.92, 1.0], 0.4), ([0.55, 0.65, 1.0], 0.6)];
 /// 本帧的动作依据
+#[derive(Clone, Copy)]
 pub struct Act {
     /// 脚底位置
     pub feet: Vec3,
@@ -82,6 +83,8 @@ pub struct Act {
     pub grip: Option<(Vec3, Quat, Vec3)>,
     /// 手里的东西有多重（千克）
     pub load: f32,
+    /// 手里的东西当工具拿着：单手握住柄，像锤子那样按 swing 挥。东西画在 `Hero::hilt`
+    pub wield: bool,
     /// 工具瞄准点
     pub target: Vec3,
     /// 张着滑翔布、贴着石壁攀爬
@@ -93,6 +96,12 @@ pub struct Act {
     pub plight: Plight,
     /// 手上正做着什么
     pub deed: Option<(Deed, f32)>,
+}
+impl Act {
+    /// 自制工具照锤子那样拿，不算端着东西
+    fn own(&self) -> Act {
+        if self.wield { Act { tool: 1, held: None, grip: None, ..*self } } else { *self }
+    }
 }
 /// 身上的状况，都是 0..1，0 是没事
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -267,6 +276,10 @@ pub struct Hero {
     /// 从抡锤开始算起，和 Act::swing 同一把尺子，收势时会超过 1
     blow: f32,
     swing: f32,
+    /// 抡得多快，每秒走多少
+    rate: f32,
+    /// 手里那件自制工具的柄握在哪：+Y 指向头，-Z 是砸下去的方向。没握着就是 None
+    pub hilt: Option<(Vec3, Quat)>,
     using: bool,
     /// 抡锤和扔东西之前右手在哪（视线坐标）
     grip: (Vec3, Vec3),
@@ -402,6 +415,8 @@ impl Hero {
             skid: 0.0,
             blow: 9.0,
             swing: 1.0,
+            rate: 2.6,
+            hilt: None,
             using: false,
             grip: arc(9.0),
             from: arc(9.0),
@@ -443,6 +458,7 @@ impl Hero {
         self.drop.x.clamp(-0.05, 0.4)
     }
     pub fn update(&mut self, a: &Act, dt: f32) {
+        let a = &a.own();
         self.time += dt;
         let flat = vec3(a.vel.x, 0.0, a.vel.z);
         let v = flat.length();
@@ -579,9 +595,12 @@ impl Hero {
         if a.swing < self.swing - 0.2 {
             self.blow = 0.0;
             self.from = self.grip;
+        } else if a.swing > self.swing {
+            // 重的抡得慢，跟着 swing 的快慢走
+            self.rate = ((a.swing - self.swing) / dt.max(1e-4)).clamp(0.6, 2.6);
         }
         let old = self.blow;
-        self.blow += dt * 2.6;
+        self.blow += dt * self.rate;
         if old < 0.28 && self.blow >= 0.28 {
             self.beats.push(Beat::Swing);
         }
@@ -708,6 +727,9 @@ impl Hero {
     /// 拼出身体。first 为第一人称：不画头和躯干上半部
     pub fn build(&mut self, a: &Act, ground: impl Fn(f32, f32) -> f32, first: bool) -> Vec<Extra> {
         let mut b = Body { out: vec![] };
+        let own = a.wield;
+        let a = &a.own();
+        self.hilt = None;
         let me = self.look.clone();
         let (coat, trouser) = (me.coat, me.trouser);
         let base = Quat::from_rotation_y(self.yaw);
@@ -1009,18 +1031,25 @@ impl Hero {
             }
         }
 
-        self.stuff(&mut b, &job, tooled, hands, pack);
+        self.stuff(&mut b, &job, tooled, hands, pack, own);
+        if let (Some((at, q)), true, true) = (pack, self.stowed(), own) {
+            let q = q * Quat::from_rotation_z(-0.32);
+            self.hilt = Some((at + q * vec3(0.10, -0.34, 0.095), q));
+        }
         // ── 右手里的工具 ──
         self.tip = hands[1];
         if tooled {
             let hand = hands[1];
             let q = Quat::from_rotation_arc(Vec3::Y, d);
             let wood = [0.42, 0.27, 0.15];
-            if a.tool == 1 {
+            let side = (look * Vec3::X).cross(d).normalize_or(Vec3::Z);
+            let hq = Quat::from_mat3(&Mat3::from_cols(d.cross(side), d, side));
+            let hq = if hq.is_finite() { hq.normalize() } else { q };
+            if own {
+                self.hilt = Some((hand, hq));
+                self.tip = hand + d * 0.47;
+            } else if a.tool == 1 {
                 b.put(1, hand + d * 0.12, q, vec3(0.018, 0.36, 0.018), wood, PLASTIC, 1.0);
-                let side = d.cross(look * Vec3::X).normalize_or(Vec3::Z);
-                let hq = Quat::from_mat3(&Mat3::from_cols(side.cross(d).normalize_or(Vec3::X), d, side));
-                let hq = if hq.is_finite() { hq.normalize() } else { q };
                 b.put(0, hand + d * 0.47, hq, vec3(0.055, 0.055, 0.115), [0.42, 0.43, 0.45], 3, 2.0);
                 self.tip = hand + d * 0.47;
             } else {
@@ -1114,7 +1143,7 @@ impl Hero {
         hand.lerp(lap, if self.doing.what == Deed::Rest { job.sit } else { 0.0 })
     }
     /// 做事时手里冒出来的东西：绳圈、吃的、捧着的水；收起来的工具别在背包上
-    fn stuff(&self, b: &mut Body, job: &deed::Chore, tooled: bool, hands: [Vec3; 2], pack: Option<(Vec3, Quat)>) {
+    fn stuff(&self, b: &mut Body, job: &deed::Chore, tooled: bool, hands: [Vec3; 2], pack: Option<(Vec3, Quat)>, own: bool) {
         let (k, mid) = (self.doing.k, (hands[0] + hands[1]) / 2.0);
         let q = Quat::from_rotation_arc(Vec3::X, (hands[1] - hands[0]).normalize_or(Vec3::X));
         if job.on > 0.5 {
@@ -1147,7 +1176,7 @@ impl Hero {
                 _ => {}
             }
         }
-        if let (Some((at, q)), true, true) = (pack, self.stowed(), (1..=5).contains(&self.tool)) {
+        if let (Some((at, q)), true, true) = (pack, self.stowed(), !own && (1..=5).contains(&self.tool)) {
             let q = q * Quat::from_rotation_z(-0.32);
             let p = |y: f32| at + q * vec3(0.10, y, 0.095);
             b.put(1, p(0.02), q, vec3(0.017, 0.33, 0.017), [0.42, 0.27, 0.15], PLASTIC, 1.0);

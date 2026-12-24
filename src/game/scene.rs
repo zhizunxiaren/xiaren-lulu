@@ -243,6 +243,7 @@ impl Game {
                 swing: 1.0,
                 held: None,
                 grip: None,
+                wield: false,
                 load: 0.0,
                 target: Vec3::ZERO,
                 glide: false,
@@ -680,6 +681,11 @@ impl Game {
         let (view, l, fx) = self.render(r);
         let mut u = std::mem::replace(&mut r.ui, Ui::empty());
         self.ui(&mut u, input);
+        // 图标在另一个线程里画，等它们都画好再拍
+        while u.icons.waiting() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.ui(&mut u, input);
+        }
         r.ui = u;
         let d = r.shot(&self.sim, &view, &l, &fx, w, h);
         Renderer::png(path, &d, w, h);

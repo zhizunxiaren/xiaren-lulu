@@ -83,6 +83,8 @@ fn stick_and_stone_make_a_hammer() {
         let stone = if stick_first { b } else { a };
         let d = g.sim.pos(stone) - g.me.pos;
         assert!(d.length() < 1.6 && d.y > 0.3 && d.dot(g.me.dir().with_y(0.0)) > 0.1, "石头在 {d}");
+        press(&mut g, Input { stow: true, ..Default::default() });
+        assert!(g.me.bag.items.iter().any(|p| p.title == "石锤"), "{:?}", g.me.bag.items.iter().map(|p| &p.title).collect::<Vec<_>>());
     }
 }
 /// 抡到木箱上砸得坏，石头头敲不动铁；挥完手里的东西还在

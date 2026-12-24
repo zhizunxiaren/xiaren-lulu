@@ -81,6 +81,7 @@ impl Sim {
             ..Default::default()
         };
         out.fill(self.nap(&ids, None));
+        out.ghosts.extend(self.softs_on(&ids).iter().flat_map(|k| self.softs[*k].cords(self.lib())).map(|g| Ghost { pos: g.pos - out.mid, ..g }));
         // 摆放出来的东西被拿走了，走开再回来也不会又长出一个
         for i in &ids {
             if let Some(id) = self.ents[self.parts[*i].ent].src.take() {

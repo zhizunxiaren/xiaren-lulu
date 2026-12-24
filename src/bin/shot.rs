@@ -15,6 +15,10 @@
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
 //! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
+//! `craft 材料 柄半长` 手里拿上一件绑好的锤子，`chop` 挥一下
+//! `pour 材料 东 北 公斤 温度` 在地上倒一摊，`heat 温度` 把身边锅里的东西一下子烧热
+//! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
+//! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -25,6 +29,53 @@ use engine::view::render::{all, instance, shot_format, Renderer};
 use engine::world::sim::Fx;
 use engine::world::soft::{Sheet, Strand};
 
+/// 每样能收进背包的东西画一张图标，加上绑好的石锤，拼成一张大图。side 是图标显示多大
+fn tray(path: &str, side: usize) {
+    use engine::view::icon::{paint, SIDE};
+    let pg = std::sync::Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap());
+    let mut all = vec![];
+    let mut slow = 0.0f32;
+    for (k, name) in pg.order.iter().map(|n| n.as_str()).chain(["石锤", "铁锤", "绑着的木板"]).enumerate() {
+        let mut s = engine::world::sim::Sim::vacant(pg.clone(), "island");
+        let at = vec3(0.0, 30.0, 0.0);
+        let make = |s: &mut engine::world::sim::Sim, n: &str, p: Vec3| {
+            let first = s.parts.len();
+            s.spawn_asset(n, p, 0.4).map(|_| first).map_err(|e| e.to_string())
+        };
+        let i = if name.is_ascii() { make(&mut s, name, at) } else {
+            let mut lump = |mat: &str, he: Vec3, at: Vec3| {
+                let m = s.lib().find(mat).unwrap();
+                let kg = s.lib().get(m).density * he.element_product() * 8.0;
+                s.spawn_piece(m, engine::content::geom::Shape::Box, he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, 18.0)
+            };
+            let (a, b) = match name {
+                "绑着的木板" => (lump("wood", vec3(0.6, 0.02, 0.09), at), lump("wood", vec3(0.09, 0.02, 0.6), at + Vec3::Y * 0.05)),
+                _ => (lump("wood", vec3(0.5, 0.022, 0.022), at), lump(if name == "石锤" { "stone" } else { "iron" }, vec3(0.07, 0.06, 0.09), at + vec3(0.42, 0.1, 0.0))),
+            };
+            s.lash(a, b).map_err(String::from)
+        };
+        let Ok(i) = i else { continue };
+        let Ok(p) = s.pocket(i) else { continue };
+        let t = std::time::Instant::now();
+        let d = paint(&p.ghosts);
+        slow = slow.max(t.elapsed().as_secs_f32() * 1000.0);
+        println!("{k} {name} {} {} 件 {:.2} 毫秒", p.title, p.ghosts.len(), t.elapsed().as_secs_f32() * 1000.0);
+        all.push(d);
+    }
+    println!("最慢 {slow:.2} 毫秒");
+    let (cols, step) = (12, side + 8);
+    let (w, h) = (cols * step, all.len().div_ceil(cols) * step);
+    let mut out = [34u8, 36, 40, 255].repeat(w * h);
+    for (k, d) in all.iter().enumerate() {
+        for y in 0..side {
+            for x in 0..side {
+                let (o, i) = ((((k / cols) * step + y + 4) * w + (k % cols) * step + x + 4) * 4, (y * SIDE / side * SIDE + x * SIDE / side) * 4);
+                (0..3).for_each(|c| out[o + c] = (d[i + c] as f32 + out[o + c] as f32 * (1.0 - d[i + 3] as f32 / 255.0)) as u8);
+            }
+        }
+    }
+    Renderer::png(path, &out, w as u32, h as u32);
+}
 /// 连拍：一格一格攒着，最后拼成一张
 struct Film {
     path: String,
@@ -311,6 +362,7 @@ fn main() {
                     swing: 1.0,
                     held: None,
                     grip: None,
+                    wield: false,
                     load: 0.0,
                     target: feet,
                     glide: false,
@@ -475,6 +527,49 @@ fn main() {
             "spawn" => {
                 g.sim.spawn_asset(v[1], vec3(n(2), g.sim.field.ground(n(2), -n(3)) + n(4), -n(3)), 0.0).unwrap();
             }
+            // 手里拿上一件自己绑的工具
+            "craft" => {
+                let at = g.me.pos + g.me.dir() * 1.2;
+                let mut lump = |mat: &str, he: Vec3, at: Vec3| {
+                    let m = g.sim.lib().find(mat).unwrap();
+                    let kg = g.sim.lib().get(m).density * he.element_product() * 8.0;
+                    g.sim.spawn_piece(m, engine::content::geom::Shape::Box, he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, 18.0)
+                };
+                let a = lump("wood", vec3(n(2).max(0.3), 0.02, 0.02), at);
+                let b = lump(v[1], vec3(0.07, 0.055, 0.085), at + vec3(n(2).max(0.3) - 0.08, 0.09, 0.0));
+                g.sim.lash(a, b).unwrap();
+                g.take_hold(a, at, 1.2);
+            }
+            "chop" => g.me.swing = 0.0,
+            // 倒一摊烫的液体；把锅里、堆里的东西一下子烧到多热
+            "pour" => {
+                let m = g.sim.lib().find(v[1]).unwrap();
+                let at = vec3(n(2), g.sim.ground(n(2), -n(3)) + 0.05, -n(3));
+                g.sim.emit(m, n(4), at, n(5));
+            }
+            // 摆出采集来的东西：木棍、木柴、干草捆、绳卷
+            "goods" => {
+                let (e, z) = (n(1), -n(2));
+                let y = |g: &Game, x: f32| g.sim.ground(x, z);
+                let mut put = |mat: &str, geo, he: Vec3, x: f32, kg: f32| {
+                    let m = g.sim.lib().find(mat).unwrap();
+                    let at = vec3(x, y(&g, x) + he.y + 0.01, z);
+                    g.sim.spawn_piece(m, geo, he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, 18.0);
+                };
+                use engine::content::geom::Shape;
+                put("wood", Shape::Box, vec3(0.40, 0.022, 0.022), e, 0.6);
+                put("wood", Shape::Box, vec3(0.07, 0.07, 0.22), e + 0.7, 2.0);
+                put("straw", Shape::Box, vec3(0.20, 0.12, 0.14), e + 1.3, 1.5);
+                put("rope", Shape::Cyl(1.0), vec3(0.13, 0.045, 0.13), e + 1.85, 1.2);
+            }
+            "heat" => {
+                for i in 0..g.sim.parts.len() {
+                    if g.sim.parts[i].alive && g.sim.parts[i].mix.is_some() && g.sim.pos(i).distance(g.me.pos) < 5.0 {
+                        g.sim.parts[i].t = n(1);
+                    }
+                }
+            }
+            "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),
             "ail" => {
                 let p = plight(&v[1..]);
                 g.me.hero.ail.force = p;
