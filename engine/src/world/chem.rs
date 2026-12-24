@@ -1,7 +1,9 @@
 //! 化学：传热、燃烧、相变、反应、气体和电。
 //! 原则：质量和热量守恒；化学过程的时间整体加快 `SPEED` 倍，这是唯一的“游戏化”倍率。
 mod air;
+mod cast;
 mod flow;
+mod kiln;
 mod lapse;
 mod melt;
 mod tools;
@@ -297,6 +299,10 @@ impl Sim {
         if self.under(c) || !self.oxygen(c) {
             return;
         }
+        // 盖严了的木炭没有气，烫着也不着
+        if self.lib().get(p.mat).phase == Phase::Powder && self.smothered(i) {
+            return;
+        }
         self.parts[i].burning = true;
         self.react_event(r, c);
     }
@@ -371,6 +377,10 @@ impl Sim {
             self.parts[i].burning = false;
             return;
         }
+        if self.smothered(i) {
+            return self.char_slowly(i, r, area, ct);
+        }
+        let p = &self.parts[i];
         let x = (rx.rate * area * ct * self.draught(i)).min(p.mass);
         let heat = x * rx.heat;
         let c = self.capacity(i);

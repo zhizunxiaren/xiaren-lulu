@@ -569,6 +569,10 @@ impl Bot {
                 .filter(|i| s.pos(*i).distance(p) < 4.0 && s.ents[s.parts[*i].ent].name != "cauldron")
                 .max_by(|a, b| s.parts[*a].mass.total_cmp(&s.parts[*b].mass));
             let Some(i) = i else { return Err("没有炼出铁".into()) };
+            // 刚炼出来的铁上千度，抱着走半路就烫昏了，先用水浇凉
+            let at = self.g.sim.pos(i);
+            self.spray(3, at, 6.0);
+            self.note(format!("浇过水 {:.0} 度", self.g.sim.parts[i].t));
             self.iron_to_anvil(i)?;
             if self.until("q4", 4.0).is_ok() {
                 return Ok(());

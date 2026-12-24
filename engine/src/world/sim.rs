@@ -1,7 +1,7 @@
 //! 世界模拟：把资产实例化成“部件 + 连接”，用 Rapier 算碰撞，自己处理断裂、承重和浮力。
 //! 不依赖画面，可以直接在测试里运行。
 mod assembly;
-mod forces;
+pub(crate) mod forces;
 mod fracture;
 
 use std::collections::HashSet;
@@ -204,8 +204,8 @@ pub struct Sim {
     bodies: Map<RigidBodyHandle, Body>,
     /// 这一步开始时，正在动的刚体各在哪；只给画面用，不进存档
     was: Map<RigidBodyHandle, Pose>,
-    /// 上一步开始时在动的刚体有多快（最快的一点，米/秒）
-    pace: Map<RigidBodyHandle, f32>,
+    /// 上一步开始时在动的刚体有多快（最快的一点，米/秒），和整个往哪动
+    pace: Map<RigidBodyHandle, (f32, Vec3)>,
     /// 画面走到这一步的几成了：0 还在上一步，1 就是现在
     pub blend: f32,
     dirty: Set<RigidBodyHandle>,
@@ -223,6 +223,8 @@ pub struct Sim {
     blast: bool,
     /// 失去支撑、正在倒的结构：有哪些部件，从哪一步开始倒
     falling: Vec<(Vec<usize>, u64)>,
+    /// 烧着的部件是不是盖严了，和哪一步看的
+    pub(crate) shut: Map<usize, (bool, u64)>,
     pub(crate) aura: crate::world::touch::Aura,
     /// 绳子和布，见 soft.rs
     pub(crate) softs: Vec<crate::world::soft::Soft>,
@@ -299,6 +301,7 @@ impl Sim {
             cracking: vec![],
             blast: false,
             falling: vec![],
+            shut: Map::default(),
             aura: Default::default(),
             softs: vec![],
             soft_id: 1,
@@ -602,6 +605,10 @@ impl Sim {
             _ => *to * p.local,
         }
     }
+    /// 这一步开始时这个刚体在哪、多快。没在动的没有
+    pub(crate) fn sped(&self, h: RigidBodyHandle) -> Option<(Pose, Vec3)> {
+        self.was.get(&h).copied().zip(self.pace.get(&h).map(|p| p.1))
+    }
     pub fn pos(&self, i: usize) -> Vec3 {
         self.pose(i).translation
     }
@@ -693,7 +700,7 @@ impl Sim {
         self.was.clear();
         self.was.extend(self.phys.active_bodies().map(|(h, b)| (h, *b.position())));
         self.pace.clear();
-        self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, b.linvel().length() + b.angvel().length() * self.bodies.get(&h).map_or(1.0, |b| b.size))));
+        self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, (b.linvel().length() + b.angvel().length() * self.bodies.get(&h).map_or(1.0, |b| b.size), b.linvel()))));
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();

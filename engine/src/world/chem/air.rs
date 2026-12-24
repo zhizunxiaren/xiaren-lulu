@@ -1,5 +1,6 @@
 //! 地表上的反应、空气里的气体，以及电的传导。
 use super::*;
+use crate::base::table::Set;
 
 impl Sim {
     pub(crate) fn oxygen(&self, p: Vec3) -> bool {
@@ -16,6 +17,7 @@ impl Sim {
         let oil = lib.find("oil").and_then(|m| self.field.slot(m));
         // 铁水、玻璃液：到了凝固点以上都是红热的
         let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| lib.get(self.field.kinds[*k]).freeze > 400.0).collect();
+        let mut hot = Set::default();
         for i in self.field.live() {
             let p = self.field.pos(i);
             let at = vec3(p.x, self.field.h[i] + self.field.depth(i), p.y);
@@ -58,7 +60,7 @@ impl Sim {
                 if d > 0.0 {
                     flame += 60.0 * AREA * ct;
                     // 冷却凝固
-                    if self.field.t[i] < l.freeze {
+                    if self.field.t[i] < l.freeze && !self.cast(m, i, &mut hot) {
                         self.field.liq[m][i] = 0.0;
                         let kg = d * AREA * l.density;
                         let solid = l.freezes.unwrap();

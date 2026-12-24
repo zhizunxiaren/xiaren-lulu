@@ -1,0 +1,96 @@
+//! 砸到人、炸到人、摔下来有多重：引擎只说多少焦耳，伤成什么样由游戏定。
+use engine::base::math::*;
+use engine::world::sim::*;
+use rapier3d::prelude::*;
+use std::sync::Arc;
+
+fn lab() -> Sim {
+    let mut s = Sim::empty(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()));
+    s.sky.hold = true;
+    s.field.grass.fill(0.0);
+    // 刚摆好的世界头一会儿不算撞击
+    s.run(0.8);
+    s
+}
+/// 站着的人，脚在原点
+fn man(s: &mut Sim) -> RigidBodyHandle {
+    let h = s.phys.insert_body(RigidBodyBuilder::kinematic_position_based().translation(vec3(0.0, 0.87, 0.0)));
+    let c = ColliderBuilder::capsule_y(0.57, 0.3).collision_groups(groups(G_PLAYER, u32::MAX)).user_data(NOT_PART + 7);
+    s.phys.insert_collider(c, Some(h));
+    h
+}
+fn worst(s: &mut Sim, secs: f32) -> (f32, f32, Vec3) {
+    let mut w = (0.0f32, 0.0f32, Vec3::ZERO);
+    for _ in 0..(secs / DT) as usize {
+        s.step();
+        let t = s.touch(Vec3::ZERO, 1.7);
+        w = (w.0 + t.hit, w.1 + t.blast, w.2 + t.push);
+    }
+    w
+}
+/// 有碰撞体的（村民、动物）和没有的（玩家）都要算得出来，而且差不多
+#[test]
+fn thrown_and_falling_things_hit() {
+    for solid in [true, false] {
+        let mut s = lab();
+        if solid {
+            man(&mut s);
+        }
+        let stone = s.lib().find("stone").unwrap();
+        s.spawn_loose(stone, 2.0, vec3(3.0, 1.2, 0.0), vec3(-12.0, 1.0, 0.0), 18.0);
+        let (hit, _, push) = worst(&mut s, 1.0);
+        eprintln!("两公斤石头扔过来 {hit:.0} J，推 {push:.2}");
+        assert!((60.0..180.0).contains(&hit) && push.x < 0.0);
+        // 躺在脚边不算
+        let (rest, ..) = worst(&mut s, 2.0);
+        assert!(rest < 5.0, "{rest}");
+        s.spawn_loose(stone, 40.0, vec3(0.05, 4.0, 0.0), Vec3::ZERO, 18.0);
+        let (hit, ..) = worst(&mut s, 2.0);
+        eprintln!("四十公斤石头掉头上 {hit:.0} J");
+        assert!((300.0..900.0).contains(&hit));
+    }
+}
+#[test]
+fn walking_into_things_is_not_a_blow() {
+    let mut s = lab();
+    let h = man(&mut s);
+    s.spawn_asset("crate", vec3(1.0, 0.0, 0.0), 0.0).unwrap();
+    s.run(0.8);
+    for k in 0..90 {
+        let p = vec3(k as f32 * 3.0 * DT, 0.87, 0.0);
+        s.phys.bodies[h].set_next_kinematic_translation(p);
+        s.step();
+        let t = s.touch(p.with_y(0.0), 1.7);
+        assert!(t.hit < 15.0, "第 {k} 步 {}", t.hit);
+    }
+}
+#[test]
+fn blasts_fade_and_walls_shelter() {
+    let at = |d: f32, wall: bool| {
+        let mut s = lab();
+        if wall {
+            s.spawn_asset("brick_wall", vec3(d * 0.5, 0.0, 0.0), 90.0f32.to_radians()).unwrap();
+            s.run(0.2);
+        }
+        // 四公斤火药
+        s.explode(vec3(d, 0.3, 0.0), 12000.0);
+        s.touch(Vec3::ZERO, 1.7)
+    };
+    let (near, far, away, hid) = (at(1.5, false), at(3.5, false), at(12.0, false), at(3.5, true));
+    eprintln!("近 {:.0} {:.1}，远 {:.0}，很远 {:.0}，墙后 {:.0}", near.blast, near.push, far.blast, away.blast, hid.blast);
+    assert!(near.blast > far.blast * 2.0 && far.blast > 100.0 && away.blast == 0.0 && hid.blast < far.blast * 0.5 && near.push.x < -1.0);
+}
+#[test]
+fn soft_landings() {
+    let mut s = lab();
+    let hard = s.landing(Vec3::ZERO, 10.0);
+    s.spawn_asset("hay", vec3(3.0, 0.0, 0.0), 0.0).unwrap();
+    s.run(0.5);
+    let hay = s.landing(vec3(3.0, 0.65, 0.0), 10.0);
+    let water = s.lib().find("water").unwrap();
+    let k = s.field.slot(water).unwrap();
+    s.field.liq[k].fill(2.0);
+    let wet = s.landing(vec3(-3.0, 0.0, 0.0), 10.0);
+    eprintln!("硬地 {hard:.0}，草垛 {hay:.0}，水 {wet:.0}");
+    assert!(hard == 3500.0 && hay < hard * 0.3 && wet < hard * 0.1);
+}

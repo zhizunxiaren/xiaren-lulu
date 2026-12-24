@@ -1,9 +1,9 @@
 //! 一个人站在世界里，身上会受到什么：冷热、火、水、电、烟。引擎只如实说，人怎么反应由游戏决定。
-use rapier3d::prelude::{Collider, ColliderHandle, QueryFilter, Ray};
+use rapier3d::prelude::{Collider, ColliderHandle, Pose, QueryFilter, Ray, RigidBodyHandle};
 
 use crate::base::math::*;
 use crate::content::geom;
-use crate::content::matter::MatId;
+use crate::content::matter::{MatId, Phase};
 use crate::world::field::*;
 use crate::world::sim::*;
 
@@ -25,6 +25,12 @@ pub struct Touch {
     pub shock: f32,
     /// 呛人的烟和毒气有多浓，0..1
     pub smoke: f32,
+    /// 这一步被飞来的、掉下来的东西砸中多重 J。拳头大的石头扔过来几十，一箱东西掉头上几百
+    pub hit: f32,
+    /// 这一步爆炸的气浪打在身上多重 J。墙后面小得多
+    pub blast: f32,
+    /// 被砸、被气浪掀的，人该得到多快的速度（米/秒）
+    pub push: Vec3,
 }
 /// 身边值得留意的热东西：化学每轮记一遍，问的人多时不用各自去找
 pub(crate) struct Warm {
@@ -66,6 +72,10 @@ pub(crate) struct Aura {
     live: Vec<Live>,
     /// 电光从哪打到哪，多少 J，算在哪一步
     jolts: Vec<(Vec3, Vec3, f32, u64)>,
+    /// 谁（身体中间）这一步被砸了多少 J，往哪推，算在哪一步
+    knocks: Vec<(Vec3, f32, Vec3, u64)>,
+    /// 爆炸：在哪，多远，多猛，算在哪一步
+    blasts: Vec<(Vec3, f32, f32, u64)>,
 }
 /// 热和烟管多远（米）
 const TILE: f32 = 4.0;
@@ -160,11 +170,77 @@ impl Sim {
         self.aura.jolts.push((a, b, joules, at));
     }
 
+    pub(crate) fn knock(&mut self, at: Vec3, e: f32, push: Vec3) {
+        let now = self.ticks;
+        self.aura.knocks.retain(|k| k.3 == now);
+        self.aura.knocks.push((at, e, push, now));
+    }
+    pub(crate) fn note_blast(&mut self, at: Vec3, r: f32, k: f32) {
+        let now = self.ticks;
+        self.aura.blasts.retain(|b| b.3 == now);
+        self.aura.blasts.push((at, r, k, now));
+    }
+    fn force_at(&self, feet: Vec3, tall: f32, t: &mut Touch) {
+        let now = self.ticks;
+        for (at, e, push, _) in self.aura.knocks.iter().filter(|k| k.3 == now) {
+            if at.y > feet.y && at.y < feet.y + tall && vec2(at.x - feet.x, at.z - feet.z).length() < 0.2 {
+                t.hit += e;
+                t.push += *push;
+            }
+        }
+        // 玩家没有碰撞体，东西会穿过去：这一步刚进到身体里的也算砸中
+        let (lo, hi) = (feet - vec3(GIRTH, 0.0, GIRTH), feet + vec3(GIRTH, tall, GIRTH));
+        let mut seen: Vec<RigidBodyHandle> = vec![];
+        for i in self.near(lo, hi) {
+            let p = &self.parts[i];
+            let Some((was, v)) = self.sped(p.body).filter(|_| Some(p.body) != self.held && !seen.contains(&p.body) && p.mix.is_none() && !self.lib().get(p.mat).soft) else { continue };
+            let at = self.pos(i);
+            let to = (vec3(feet.x, at.y.max(feet.y + 0.3).min(feet.y + (tall - 0.3).max(0.3)), feet.z) - at).normalize_or_zero();
+            let v = v.dot(to);
+            if v < 1.0 || !self.overlaps(i, self.pose(i), feet, tall) || self.overlaps(i, was * p.local, feet, tall) {
+                continue;
+            }
+            seen.push(p.body);
+            let kg = self.body_mass(i);
+            t.hit += 0.5 * v * v * kg * forces::BODY / (kg + forces::BODY);
+            t.push += to * (v * kg / (kg + forces::BODY));
+        }
+        for (at, r, k, _) in self.aura.blasts.iter().filter(|b| b.3 == now) {
+            let mid = feet + Vec3::Y * tall * 0.5;
+            let near = vec3(feet.x, at.y.clamp(feet.y, feet.y + tall), feet.z);
+            let f = (1.0 - near.distance(*at) / r).max(0.0).powi(2);
+            // 隔着墙和土坡只剩两成
+            let f = if f > 0.0 && !self.shines(*at + Vec3::Y * 0.2, usize::MAX, mid) { f * 0.2 } else { f };
+            t.blast += f * k * 6000.0;
+            t.push += ((mid - *at).normalize_or(Vec3::Y) + Vec3::Y * 0.45) * f * k * 2.4;
+        }
+        t.push = t.push.clamp_length_max(14.0);
+    }
+    /// 部件摆在 pose 时，和站着的人有没有重叠
+    fn overlaps(&self, i: usize, pose: Pose, feet: Vec3, tall: f32) -> bool {
+        let p = &self.parts[i];
+        let (he, back) = (geom::half_extents(&p.geo, p.size * p.scale), pose.inverse());
+        (0..=8).any(|k| {
+            let q = back.transform_point(feet + Vec3::Y * (GIRTH + (tall - 2.0 * GIRTH) * k as f32 / 8.0));
+            (q.abs() - he).max(Vec3::ZERO).length() < GIRTH - 0.03
+        })
+    }
+    /// 从高处落到 feet，落地时每秒 v 米：身上受多重 J。落进水里、草垛和枝叶上轻得多
+    pub fn landing(&self, feet: Vec3, v: f32) -> f32 {
+        let e = 0.5 * forces::BODY * v * v;
+        let deep = self.field.cell(feet.x, feet.z).filter(|c| self.field.ice[*c] < ICE_HOLD).map_or(0.0, |c| (self.field.h[c] + self.field.depth(c) - feet.y).clamp(0.0, self.field.depth(c)));
+        let q = Vec3::new(0.25, 0.35, 0.25);
+        let lib = self.lib();
+        let cushion = self.near(feet - q, feet + q.with_y(0.1)).into_iter().map(|i| lib.get(self.parts[i].mat)).any(|m| m.soft || m.density < 300.0 && m.phase == Phase::Solid);
+        e * (1.0 - deep / 1.5).clamp(0.05, 1.0) * if cushion { 0.25 } else { 1.0 }
+    }
+
     /// feet：脚底；tall：身高
     pub fn touch(&self, feet: Vec3, tall: f32) -> Touch {
         let mut t = Touch { air: self.air(feet), ..Default::default() };
         self.warmth_at(feet, tall, &mut t);
         self.shock_at(feet, tall, &mut t);
+        self.force_at(feet, tall, &mut t);
         let Some(c) = self.field.cell(feet.x, feet.z) else { return t };
         let f = &self.field;
         let top = f.h[c] + f.depth(c);

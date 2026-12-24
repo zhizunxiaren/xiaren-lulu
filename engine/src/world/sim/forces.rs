@@ -1,10 +1,14 @@
 //! 受力：撞击、浮力和爆炸。
 use super::*;
 
+/// 一个人多重（公斤）
+pub(crate) const BODY: f32 = 70.0;
+
 impl Sim {
     pub(super) fn impacts(&mut self) {
         let mut hits = vec![];
         let mut bumps = vec![];
+        let mut knocks: Vec<(RigidBodyHandle, Vec3, f32, Vec3)> = vec![];
         for c in self.phys.contact_pairs() {
             let j = c.total_impulse_magnitude();
             if j < 2.0 {
@@ -21,7 +25,7 @@ impl Sim {
             let speed = |i: Option<usize>| i.map_or(0.0, |i| {
                 let h = self.parts[i].body;
                 let now = self.phys.bodies.get(h).map_or(0.0, |b| b.linvel().length());
-                self.pace.get(&h).copied().unwrap_or(0.0).max(now)
+                self.pace.get(&h).map_or(0.0, |p| p.0).max(now)
             });
             // 都睡着了，留着的是睡前那一步的受力，不能反复算作撞击
             let still = |i: Option<usize>| i.is_none_or(|i| self.asleep(i));
@@ -51,9 +55,26 @@ impl Sim {
                     self.phys.colliders.get(c.collider1).map(|k| k.position().transform_point(p.local_p1))
                 })
                 .unwrap_or(self.pos(i));
+            // 朝着人飞过来、砸在人身上的；人自己撞上去、推着走的不算
+            let man = [c.collider1, c.collider2].into_iter().filter_map(|h| self.phys.colliders.get(h)).find(|c| c.user_data >= NOT_PART && c.collision_groups().memberships.bits() & G_PLAYER != 0);
+            if let (Some(m), Some((_, v))) = (man, self.pace.get(&self.parts[i].body)) {
+                let mid = m.translation();
+                let to = (vec3(mid.x, at.y.clamp(mid.y - 0.5, mid.y + 0.5), mid.z) - at).normalize_or_zero();
+                let (v, kg) = (v.dot(to), self.body_mass(i));
+                if v > 1.0 {
+                    let e = 0.5 * v * v * kg * BODY / (kg + BODY);
+                    match knocks.iter_mut().find(|k| k.0 == self.parts[i].body && k.1.distance(mid) < 0.01) {
+                        Some(k) => k.2 = k.2.max(e),
+                        None => knocks.push((self.parts[i].body, mid, e, to * (v * kg / (kg + BODY)))),
+                    }
+                }
+            }
             hits.push((a, b, e, blow, at));
         }
         self.bumps.extend(bumps);
+        for (_, at, e, push) in knocks {
+            self.knock(at, e, push);
+        }
         for (a, b, e, blow, at) in hits {
             let careful = [a, b].iter().flatten().any(|i| Some(self.parts[*i].body) == self.held);
             // 手里的东西顶着墙推，不能一直积累伤害
@@ -308,6 +329,7 @@ impl Sim {
         self.fx.push(Fx::Boom { p: at, r });
         self.event("boom");
         self.soft_blast(at, r);
+        self.note_blast(at, r, k);
         let list = self.near(at - Vec3::splat(r), at + Vec3::splat(r));
         let force = |s: &Sim, i: usize| {
             let d = (s.pos(i) - at).length();

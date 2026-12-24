@@ -17,6 +17,8 @@ struct Fate {
     air: f32,
     /// 露天，淋得到雨
     open: bool,
+    /// 盖严了，焖着烧
+    shut: bool,
     /// 要吸多少热才会着火（或爆炸、分解），一直吸着多少，最多吸过多少（kJ）
     need: f32,
     got: f32,
@@ -115,13 +117,28 @@ impl Sim {
             let c = (lo + hi) / 2.0;
             spans.iter().enumerate().any(|(j, s)| j != k && s.0.y >= hi.y - 0.02 && s.0.x < c.x && s.1.x > c.x && s.0.z < c.z && s.1.z > c.z)
         };
+        // 和 kiln.rs 里看九个方向是一回事，只是这时还查不到射线：头顶有盖，四面有三面挡着
+        let shut = |k: usize| {
+            let (lo, hi) = spans[k];
+            let c = (lo + hi) / 2.0;
+            if !self.parts[ids[k].0].burning {
+                return false;
+            }
+            let wall = |j: usize| j != k && self.parts[ids[j].0].mix.is_none() && !self.airy(ids[j].0);
+            let lid = (0..spans.len()).any(|j| wall(j) && spans[j].0.y >= c.y && spans[j].0.y < c.y + kiln::LID && spans[j].0.x < c.x && spans[j].1.x > c.x && spans[j].0.z < c.z && spans[j].1.z > c.z);
+            let side = |d: Vec3| {
+                let to = c + d * kiln::LID;
+                self.ground(to.x, to.z) > c.y || (0..spans.len()).any(|j| wall(j) && spans[j].0.cmple(c.max(to)).all() && spans[j].1.cmpge(c.min(to)).all())
+            };
+            lid && [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].into_iter().filter(|d| side(*d)).count() >= 3
+        };
         let make = |(k, &(i, from)): (usize, &(usize, f64))| {
             let p = &self.parts[i];
             let span = spans[k];
             let top = vec3((span.0.x + span.1.x) / 2.0, span.1.y + 0.03, (span.0.z + span.1.z) / 2.0);
             let air = self.local_air(top);
             let mut f = Fate {
-                i, from, span, air, open: rained && !covered(k) && self.open_sky(top), need: f32::INFINITY, got: 0.0, most: 0.0, seen: from,
+                i, from, span, air, open: rained && !covered(k) && self.open_sky(top), shut: shut(k), need: f32::INFINITY, got: 0.0, most: 0.0, seen: from,
                 gain: 0.0, lose: 0.0, lit: NEVER, out: NEVER, gone: false, spent: false, near: vec![], warms: vec![],
             };
             if p.mix.is_some() {
@@ -160,6 +177,11 @@ impl Sim {
         f.lit = t;
         f.out = t + ((s - self.stub(f.i)) / self.eating(f.i).max(1e-9)).max(0.0) as f64;
         f.gone = true;
+        // 盖严了的木炭没有气，当时就灭了
+        if f.shut && self.lib().get(p.mat).phase == Phase::Powder {
+            (f.out, f.gone) = (t, false);
+            return;
+        }
         // 雨下一阵才浇得灭。远处的火隔一会儿算一次，早就烧着的要把上一次淋的雨也算上
         for r in self.sky.spells.iter().filter(|r| f.open && r.1 > t) {
             let soak = (30.0 / r.2.max(0.05)) as f64;
@@ -262,7 +284,7 @@ impl Sim {
     fn leave_ash(&mut self, all: &[Fate], now: f64) {
         let pg = self.pg.clone();
         let lib = &pg.lib;
-        let mut heaps: Vec<(MatId, Vec3, f32, f64)> = vec![];
+        let mut heaps: Vec<(MatId, Vec3, f32, f64, bool)> = vec![];
         for f in all {
             let i = f.i;
             let at = (f.span.0 + f.span.1) / 2.0;
@@ -292,9 +314,11 @@ impl Sim {
             if f.gone && f.out <= now {
                 let kg = p.mass0 * (1.0 - stub.powi(3));
                 for (o, w) in rx.out.iter().filter(|o| lib.get(o.0).phase != Phase::Gas) {
+                    let coal = f.shut && lib.get(*o).phase == Phase::Powder && lib.solo.contains_key(o);
+                    let w = &if coal { kiln::YIELD } else { *w };
                     match heaps.iter_mut().find(|h| h.0 == *o && vec2(h.1.x - at.x, h.1.z - at.z).length() < 0.45) {
                         Some(h) => (h.1.y, h.2, h.3) = (h.1.y.min(at.y), h.2 + kg * w, h.3.max(f.out)),
-                        None => heaps.push((*o, at, kg * w, f.out)),
+                        None => heaps.push((*o, at, kg * w, f.out, coal)),
                     }
                 }
                 if let Some(c) = self.field.cell(at.x, at.z) {
@@ -311,11 +335,11 @@ impl Sim {
             p.wet = 0.0;
             self.resize(i);
         }
-        for (m, at, kg, t) in heaps {
+        for (m, at, kg, t, coal) in heaps {
             let mut kg = kg;
             let mut heat = self.local_air(at);
             // 刚烧出来的炭还红着，会接着烧
-            if let Some(rx) = lib.solo.get(&m).map(|r| &lib.reactions[*r]).filter(|r| r.air > 0.0 && r.at < 500.0) {
+            if let Some(rx) = lib.solo.get(&m).map(|r| &lib.reactions[*r]).filter(|r| r.air > 0.0 && r.at < 500.0 && !coal) {
                 let r = (kg / lib.get(m).density).cbrt();
                 let area = geom::measure(&Geo::Cyl(0.25), vec3(r * 0.9, r * 0.45, r * 0.9)).1;
                 let s = 1.0 - rx.rate * SPEED * area * 4.0 / (3.0 * kg) * (now - t) as f32;

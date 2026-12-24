@@ -105,14 +105,13 @@ impl Sim {
     /// 形状有多锋利：薄片，或者有一条够长的尖棱
     fn keen(&self, i: usize) -> f32 {
         let p = &self.parts[i];
-        if p.lump.is_some() {
-            return 0.0;
-        }
         let he = self.half(i);
         let mut v = he.to_array();
         v.sort_by(f32::total_cmp);
         let thin = if v[1] > v[0] * 3.0 { ((0.03 - v[0] * 2.0) / 0.02).clamp(0.0, 1.0) } else { 0.0 };
-        let crate::content::geom::Shape::Hull(_) = &p.geo else { return thin };
+        if !matches!(p.geo, crate::content::geom::Shape::Hull(_)) || p.lump.is_some() {
+            return thin;
+        }
         let h = Hull::of(&p.geo, p.size * p.scale);
         let face: Vec<Vec3> = h.faces.iter().map(|f| h.normal(f).normalize_or_zero()).collect();
         let mut sides: Vec<(u16, u16, usize)> = h.faces.iter().enumerate().flat_map(|(n, f)| (0..f.len()).map(move |k| (f[k].min(f[(k + 1) % f.len()]), f[k].max(f[(k + 1) % f.len()]), n))).collect();

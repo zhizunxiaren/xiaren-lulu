@@ -47,7 +47,7 @@ impl PhysicsHooks for Seams {
             }
             let Some(n) = k.shape().as_heightfield().and_then(|f| f.triangle_at_id(tri)).and_then(|t| t.normal()) else { continue };
             let n = n * n.y.signum() * sign;
-            if n.dot(*m.normal) < 0.98 {
+            if n.dot(*m.normal) < 0.995 {
                 *m.normal = n;
                 for s in m.solver_contacts.iter_mut() {
                     s.dist = (s.anchor2 - s.anchor1).dot(n);
@@ -645,7 +645,8 @@ impl Sim {
             let terrain = self.stream.terrain.clone();
             for (k, p) in terrain.plants(t).iter().enumerate() {
                 if !self.stream.crowded(t, p) {
-                    self.plant(plant_id(t, k), p);
+                    let burnt = self.scorched(p.at);
+                    self.plant(plant_id(t, k), p, burnt);
                 }
             }
         } else {
@@ -719,14 +720,14 @@ impl Sim {
             self.stream.mark(t);
         }
     }
-    fn plant(&mut self, id: u64, p: &Plant) {
+    /// 放出一株自然生长的东西。burnt 时只剩焦黑的树干
+    fn plant(&mut self, id: u64, p: &Plant, burnt: bool) -> Option<usize> {
         if self.stream.gone.contains(&id) || self.stream.src.contains_key(&id) {
-            return;
+            return None;
         }
-        let Some(f) = self.stream.forms.get(p.kind as usize) else { return };
-        let (name, Some(built)) = (f.0.clone(), f.1.get(p.form as usize).map(|f| f.built.clone())) else { return };
-        let burnt = self.scorched(p.at);
-        let y = self.field.ground(p.at.x, p.at.z);
+        let f = self.stream.forms.get(p.kind as usize)?;
+        let (name, Some(built)) = (f.0.clone(), f.1.get(p.form as usize).map(|f| f.built.clone())) else { return None };
+        let y = self.ground(p.at.x, p.at.z);
         let e = self.spawn_at(&name, &built, Pose::from_parts(vec3(p.at.x, y, p.at.z), Quat::from_rotation_y(p.yaw)));
         self.settle(e, id);
         if burnt {
@@ -739,6 +740,7 @@ impl Sim {
                 }
             }
         }
+        Some(e)
     }
     /// 记住这件东西是照哪条摆放来的，刚摆好时是什么样
     fn settle(&mut self, e: usize, id: u64) {

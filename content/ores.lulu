@@ -3,7 +3,8 @@
 asset vein_base "岩石" (r = 0.6) { stone() weld(4) anchor() translate([0, 0, r * 0.3]) scale([1.2, 1, 0.8]) sphere(r); }
 asset lime_vein "石灰石矿脉" () {
   vein_base(r = 0.7);
-  limestone() for (a = [0, 80, 165, 250]) rotate(a) translate([0.42, -0.2, 0.40 + a * 0.0006]) rotate([0, 12, 0]) cube([0.34, 0.4, 0.32]);
+  // 土黄色的方正大块，像垒起来的台阶
+  color([0.70, 0.61, 0.44]) limestone() for (a = [0, 95, 185, 275]) rotate(a) translate([0.40, -0.26, 0.26 + a * 0.0007]) rotate([0, 6, 0]) cube([0.42, 0.52, 0.36]);
 }
 asset iron_vein "铁矿脉" () {
   vein_base(r = 0.7);
@@ -11,7 +12,9 @@ asset iron_vein "铁矿脉" () {
 }
 asset copper_vein "铜矿脉" () {
   vein_base(r = 0.6);
-  copper() for (a = [0, 95, 190, 280]) rotate(a) translate([0.36, -0.08, 0.36 + a * 0.0006]) rotate([0, 20, 12]) cube([0.20, 0.16, 0.11]);
+  // 竖着插在石头里的宽铜板，多半长满绿锈，和暗红的铁矿石分得开
+  copper() for (a = [30, 210]) rotate(a) translate([0.40, -0.15, 0.24]) rotate([0, 20, 0]) cube([0.03, 0.30, 0.46]);
+  color([0.22, 0.58, 0.46]) copper() for (a = [90, 150, 270, 330]) rotate(a) translate([0.40, -0.16, 0.24]) rotate([0, 20, 0]) cube([0.03, 0.32, 0.50]);
 }
 asset sulfur_vein "硫磺矿脉" () {
   vein_base(r = 0.55);
@@ -19,5 +22,6 @@ asset sulfur_vein "硫磺矿脉" () {
 }
 asset niter_vein "硝石矿脉" () {
   vein_base(r = 0.55);
-  niter() for (a = [10:90:280]) rotate(a) translate([0.32, -0.14, 0.32]) rotate([0, 14, 0]) cube([0.24, 0.28, 0.18]);
+  // 雪白的薄片，一片片斜着往外翘
+  color([0.95, 0.95, 0.93]) niter() for (a = [0:45:315]) rotate(a) translate([0.40, -0.16, 0.22]) rotate([0, 24, 0]) cube([0.07, 0.32, 0.44]);
 }

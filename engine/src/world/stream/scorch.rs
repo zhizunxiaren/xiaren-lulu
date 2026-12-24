@@ -21,6 +21,12 @@ impl Flame {
 }
 /// 火头还没过完时最多攒这么久（秒）再算一次
 const PATIENCE: f64 = 60.0;
+/// 离被烧到的东西这么近的树一起算（米）
+const BESIDE: f32 = 4.0;
+/// 一件东西整个占多大地方
+fn whole(v: Vec<(Vec3, Vec3)>) -> Option<(Vec3, Vec3)> {
+    v.into_iter().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
 
 pub(super) fn nine(t: Tid) -> impl Iterator<Item = Tid> {
     (-1..=1).flat_map(move |z| (-1..=1).map(move |x| (t.0 + x, t.1 + z)))
@@ -59,16 +65,19 @@ impl Sim {
         around.sort_unstable();
         around.dedup();
         let (mut hit, mut raise) = (vec![], vec![]);
+        // 火烧到的那些东西各占多大地方
+        let mut spans: Vec<(Vec3, Vec3)> = vec![];
         for t in around {
             let close: Vec<&Flame> = nine(t).filter_map(|c| flames.get(&c)).flatten().collect();
             let burnt = |lo: Vec3, hi: Vec3| close.iter().any(|f| f.touches(lo, hi));
-            let nap = |n: &Nap| {
-                n.ghosts.iter().any(|g| {
-                    let (lo, hi) = aabb(g.pos, g.rot, g.size);
-                    burnt(lo, hi)
-                })
-            };
-            let mut any = self.stream.asleep.get(&t).is_some_and(|v| v.iter().any(nap));
+            let mut any = false;
+            for n in self.stream.asleep.get(&t).into_iter().flatten() {
+                let own: Vec<_> = n.ghosts.iter().map(|g| aabb(g.pos, g.rot, g.size)).collect();
+                if own.iter().any(|b| burnt(b.0, b.1)) {
+                    any = true;
+                    spans.extend(whole(own));
+                }
+            }
             for k in self.stream.plan.get(&t).into_iter().flatten() {
                 let (id, p) = &self.stream.placed[*k];
                 if self.stream.gone.contains(id) || self.stream.src.contains_key(id) {
@@ -78,10 +87,11 @@ impl Sim {
                 let part = |s: &crate::content::lang::PartSpec| {
                     let at = root * Pose::from_parts(s.pos, s.rot);
                     let geo: Geo = (s.prim, s.taper).into();
-                    let (lo, hi) = aabb(at.translation, at.rotation, crate::content::geom::half_extents(&geo, s.size));
-                    burnt(lo, hi)
+                    aabb(at.translation, at.rotation, crate::content::geom::half_extents(&geo, s.size))
                 };
-                if p.built.parts.iter().any(part) {
+                let own: Vec<_> = p.built.parts.iter().map(part).collect();
+                if own.iter().any(|b| burnt(b.0, b.1)) {
+                    spans.extend(whole(own));
                     raise.push(*k);
                     any = true;
                 }
@@ -93,7 +103,24 @@ impl Sim {
         if hit.is_empty() {
             return;
         }
-        let raised = raise.into_iter().map(|k| self.raise(k)).collect();
+        let mut raised: Vec<usize> = raise.into_iter().map(|k| self.raise(k)).collect();
+        // 旁边的树也会着，树枝烧起来比草火猛得多，房子常常是树引着的
+        let terrain = self.stream.terrain.clone();
+        let mut woods: Vec<Tid> = hit.iter().flat_map(|t| nine(*t)).collect();
+        woods.sort_unstable();
+        woods.dedup();
+        woods.retain(|t| !self.stream.green.contains(t));
+        for t in woods {
+            for (k, p) in terrain.plants(t).iter().enumerate() {
+                let close = |b: &(Vec3, Vec3)| p.at.clamp(b.0, b.1).with_y(0.0).distance(p.at.with_y(0.0)) < BESIDE;
+                if spans.iter().any(close) && !self.stream.crowded(t, p) {
+                    // 早先就烧秃了的不会再长出叶子来着一遍，这回才烧到的算完整的
+                    let now = nine(t).filter_map(|c| flames.get(&c)).flatten().any(|f| f.touches(p.at - Vec3::splat(0.5), p.at + Vec3::splat(0.5)));
+                    let burnt = !now && self.scorched(p.at);
+                    raised.extend(self.plant(plant_id(t, k), p, burnt));
+                }
+            }
+        }
         self.rouse(&hit, raised, flames.into_values().flatten().collect());
     }
 }

@@ -134,3 +134,83 @@ fn veins_need_a_hard_enough_head() {
         assert!(vein == "lime_vein" || vein == "copper_vein" || (r[3].0 - r[3].1).abs() < r[3].1 * 0.05, "{vein}：{:?}", r[3]);
     }
 }
+/// 坑里架着木头，点着；盖不盖石板。返回剩下的木炭和木头
+fn kiln(lid: bool, away: bool) -> (f32, f32, f32) {
+    let mut f = lulu::content::builtin();
+    f.push(("测试.lulu".into(), r#"
+asset logs "木柴堆" () { wood() for (z = [0:1]) for (i = [0:2]) translate([-0.4, i * 0.17 - 0.24, z * 0.16]) cube([0.8, 0.14, 0.14]); }
+asset slab "石板" () { stone() translate([-1.4, -1.4, 0]) cube([2.8, 2.8, 0.12]); }
+"#.into()));
+    let mut s = Sim::vacant(Arc::new(lulu::content::compile(&f).unwrap()), "island");
+    let c = vec3(-120.0, 0.0, -470.0);
+    s.arrive(c);
+    let top = s.ground(c.x, c.z);
+    s.sky.hold = true;
+    s.field.around(vec2(c.x, c.z), 3.0).into_iter().for_each(|i| s.field.grass[i] = 0.0);
+    s.reshape(c, 1.3, -0.65);
+    s.run(0.2);
+    let n = s.parts.len();
+    s.spawn_asset("logs", c.with_y(s.ground(c.x, c.z) + 0.05), 0.0).unwrap();
+    s.run(1.0);
+    let logs = |s: &Sim| s.parts.iter().filter(|p| p.alive && s.ents[p.ent].name == "logs").map(|p| p.mass).sum::<f32>();
+    let wood = logs(&s);
+    for _ in 0..180 {
+        for i in n..n + 6 {
+            let at = s.pos(i);
+            s.tool_fire(at, DT);
+        }
+        s.step();
+    }
+    if lid {
+        s.spawn_asset("slab", c.with_y(top + 0.12), 0.0).unwrap();
+    }
+    s.run(3.0);
+    if away {
+        s.arrive(vec3(-300.0, 0.0, -400.0));
+        s.journey(vec3(-300.0, 0.0, -400.0), 200.0);
+        s.arrive(c);
+    } else {
+        s.run(200.0);
+    }
+    (wood, kg(&s, "charcoal"), logs(&s))
+}
+#[test]
+fn covered_wood_becomes_charcoal() {
+    let (open, shut, away) = (kiln(false, false), kiln(true, false), kiln(true, true));
+    eprintln!("敞着 {open:.1?}，盖着 {shut:.1?}，盖着走开 {away:.1?}");
+    assert!((away.1 / shut.1 - 1.0).abs() < 0.35, "走开和守着差太多");
+    assert!(shut.1 > shut.0 * 0.22 && shut.1 > open.1 * 1.8 && shut.2 < shut.0 * 0.1);
+}
+#[test]
+fn molten_iron_takes_the_shape_of_the_pit() {
+    let mut s = lab();
+    s.field.grass.fill(0.0);
+    // 一条沟
+    for x in -2..=2 {
+        s.reshape(vec3(x as f32 * 0.5, 0.0, 0.0), 0.6, -0.12);
+    }
+    let bed = s.ground(0.0, 0.0);
+    let m = s.lib().find("molten_iron").unwrap();
+    s.emit(m, 40.0, vec3(0.0, 0.1, 0.0), 1900.0);
+    for _ in 0..60 {
+        s.run(1.0);
+        if kg(&s, "iron") > 0.0 { break; }
+    }
+    s.run(2.0);
+    let v: Vec<usize> = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == s.lib().find("iron").unwrap()).collect();
+    let all = kg(&s, "iron");
+    for i in &v {
+        let (lo, hi) = s.part_aabb(*i);
+        eprintln!("{:.1} 公斤，{:.2?}，坑底 {bed:.2}，底 {:.2}", s.parts[*i].mass, hi - lo, lo.y);
+    }
+    assert!((all - 40.0).abs() < 0.5 && v.len() == 1);
+    let (lo, hi) = s.part_aabb(v[0]);
+    let e = hi - lo;
+    // 沟有多长就多长，比宽长得多，贴着沟底
+    assert!(e.x > e.z * 1.8 && e.x > 1.2 && (lo.y - bed).abs() < 0.05);
+    // 收得起来，拿得出来，样子不变
+    let p = s.pocket(v[0]).ok().unwrap();
+    let i = s.unpocket(p, vec3(6.0, 1.0, 0.0))[0];
+    let (lo, hi) = s.part_aabb(i);
+    assert!((hi - lo).distance(e) < 0.05);
+}

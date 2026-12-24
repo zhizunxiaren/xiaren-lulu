@@ -78,6 +78,8 @@ pub(crate) fn settled(air: f32, water: f32) -> f32 {
     if water > 0.005 { air.max(-0.6) } else { air }
 }
 
+/// 一格地皮每热一度要多少热（kJ）
+const BED: f32 = 0.02 * AREA * 1500.0;
 impl Field {
     pub fn pos(&self, i: usize) -> Vec2 {
         vec2((self.at.0 + (i % N) as i32) as f32, (self.at.1 + (i / N) as i32) as f32) * CELL
@@ -298,16 +300,19 @@ impl Field {
             .zip(&self.liq)
             .map(|(m, l)| l[i] * k * AREA * lib.get(*m).density * lib.get(*m).cp)
             .sum();
-        l + 0.02 * AREA * 1500.0
+        l + BED
     }
     pub fn add_liquid(&mut self, lib: &Matter, p: Vec3, m: MatId, kg: f32, t: f32) {
         let Some(k) = self.slot(m) else { return };
         let md = lib.get(m);
-        // 摊在 3×3 格上
+        // 摊在 3×3 格上；铁水、玻璃液又稠又重，有坑就只往坑里去
         let cells: Vec<usize> = (-1..=1)
             .flat_map(|a| (-1..=1).map(move |b| (a, b)))
             .filter_map(|(a, b)| self.cell(p.x + a as f32 * CELL, p.z + b as f32 * CELL))
             .collect();
+        let top = |i: usize| self.h[i] + self.depth(i);
+        let low = cells.iter().map(|i| top(*i)).fold(f32::MAX, f32::min);
+        let cells: Vec<usize> = cells.into_iter().filter(|i| md.freeze < 400.0 || top(*i) < low + 0.04).collect();
         let each = kg / cells.len().max(1) as f32;
         for i in cells {
             let c = self.capacity(i, lib);
@@ -481,7 +486,8 @@ impl Field {
                             self.liq[k][i] -= q;
                             self.liq[k][j] += q;
                         }
-                        let w = (mv / a * ca).min(cb);
+                        // 流走多少就带走多少热，地皮那份热留在原地
+                        let w = mv / a * (ca - BED);
                         self.t[j] = (self.t[j] * cb + self.t[i] * w) / (cb + w);
                         self.damp[j] = 1.0;
                         if mv > 4e-5 {
