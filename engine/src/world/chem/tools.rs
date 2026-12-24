@@ -134,7 +134,8 @@ impl Sim {
             if self.parts[i].t > -60.0 {
                 let a = self.parts[i].area.min(1.0);
                 self.quench(i);
-                self.heat_part(i, -2200.0 * a * dt);
+                // 冷雾裹住火苗，断了气也带走热：比正在烧出来的热大得多，几秒压灭一处
+                self.heat_part(i, if self.parts[i].burning { -6000.0 } else { -2200.0 } * a * dt);
                 self.parts[i].burning &= self.parts[i].t > 300.0;
             }
         }

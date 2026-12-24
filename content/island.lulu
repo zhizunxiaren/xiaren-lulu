@@ -52,7 +52,7 @@ place yard "灯塔前" { at = [1, 63]; r = 3; }
 
 scene island {
   // ── 南滩 ──
-  at([4, -61]) fire_ring(wet = 1);
+  at([4, -61]) fire_ring(wet = 5);
   at([-5, -63], rot = 25) hay();
   at([6.6, -57.5], rot = 15) crate();
   at([-4.6, -67.2], rot = 60) boat();
