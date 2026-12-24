@@ -764,14 +764,21 @@ impl Sim {
             let r = v.cbrt() / 2.0;
             (Geo::Box, vec3(r * 1.2, r * 0.8, r))
         };
-        let (vol, area) = geom::measure(&geo, size);
         let seed = self.rng.f();
+        let turn = if m.phase == Phase::Powder { 0.0 } else { seed * 6.28 };
+        self.piece(mat, geo, size, Pose::from_parts(at, Quat::from_rotation_y(turn)), kg, vel, t, seed, 1)
+    }
+    /// 放一块指定形状的东西。size 是半长宽高
+    pub fn spawn_piece(&mut self, mat: MatId, geo: Geo, size: Vec3, pose: Pose, kg: f32, vel: Vec3, t: f32) -> usize {
+        let seed = self.rng.f();
+        self.piece(mat, geo, size, pose, kg, vel, t, seed, 0)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn piece(&mut self, mat: MatId, geo: Geo, size: Vec3, pose: Pose, kg: f32, vel: Vec3, t: f32, seed: f32, level: u8) -> usize {
+        let m = self.pg.lib.get(mat);
+        let (vol, area) = geom::measure(&geo, size);
         let ent = self.ents.len();
         self.ents.push(Ent { name: m.name.clone(), title: m.title.clone(), ..Default::default() });
-        let mut pose = Pose::from_translation(at);
-        if m.phase != Phase::Powder {
-            pose.rotation = Quat::from_rotation_y(seed * 6.28);
-        }
         let body = self.new_body(pose, false);
         self.phys.bodies[body].set_linvel(vel, true);
         let id = self.add_part(Part {
@@ -802,10 +809,10 @@ impl Sim {
             power: 0.0,
             color: None,
             seed,
-            level: 1,
+            level,
             age: 0.0,
             float: 0.0,
-                    lump: None,
+            lump: None,
         });
         self.parts[id].hp = self.toughness(id);
         self.parts[id].hp0 = self.parts[id].hp;
