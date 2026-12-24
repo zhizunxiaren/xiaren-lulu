@@ -1,5 +1,5 @@
 //! 粒子与动态光：火、烟、蒸汽、火星、水花、闪电都从模拟状态直接生成。
-use crate::view::audio::{Audio, Crunch, Knock, Rumble, Stuff, Voice};
+use crate::view::audio::{Audio, Crunch, Knock, Puff, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light, WEAK};
 use crate::world::sim::{Fx, Part, Sim};
@@ -41,6 +41,19 @@ enum Cry {
     Snap,
     /// 布撕破
     Rip,
+    /// 铁水冒泡，咕嘟一声
+    Glug,
+    /// 炉料里迸出火星，噼啪
+    Spit,
+    /// 铁水、玻璃液凝住了：结壳，一路收缩着叮叮响
+    Set(Stuff),
+}
+#[derive(Clone, Copy)]
+struct Pool {
+    p: Vec3,
+    t: f32,
+    freeze: f32,
+    to: Stuff,
 }
 struct Flash {
     p: Vec3,
@@ -69,12 +82,14 @@ pub struct Effects {
     icy: HashSet<usize>,
     /// 哪个世界里，每根绳子剩多长、每块布破了几格，变了就响一声
     whole: (u32, HashMap<usize, usize>),
+    /// 上一帧还是化开的东西：地上的一格或一口锅，在哪、多热、凉到多少会凝住、凝成什么。没了又够凉，就是刚凝住
+    pools: HashMap<(bool, usize), Pool>,
 }
 const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()) }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -224,6 +239,53 @@ impl Effects {
             }
         }
     }
+    /// 炉料炼着、锅里和地上淌着铁水：迸火星，咕嘟冒泡。c 是液面上的一点，r 是半宽
+    fn forge(&mut self, c: Vec3, r: f32, k: f32, dt: f32, left: &mut usize) {
+        let few = if self.tier == 0 { 0.33 } else { 1.0 };
+        let at = |rng: &mut Rng| {
+            let j = rng.v();
+            c + vec3(j.x, 0.0, j.z) * r * 0.7
+        };
+        if *left > 0 && self.rng.f() < 7.0 * k * few * dt {
+            // 一次迸出一小簇，散成伞形
+            let p = at(&mut self.rng);
+            let n = 2 + (self.rng.f() * 5.0 * k.min(1.5)) as usize;
+            *left = left.saturating_sub(n);
+            for _ in 0..n {
+                let j = self.rng.v();
+                let v = vec3(j.x * 1.5, 3.0 + j.y * 1.0, j.z * 1.5) * (0.7 + 0.4 * k.min(1.2));
+                let life = self.rng.r(0.35, 0.85);
+                self.spark(p, v, vec3(10.0, 5.2, 1.6), life);
+            }
+            if self.rng.f() < 0.5 {
+                self.cries.push((p, Cry::Spit));
+            }
+        }
+        if self.rng.f() < 0.9 * k.min(1.0) * dt {
+            let p = at(&mut self.rng);
+            self.cries.push((p, Cry::Glug));
+        }
+    }
+    /// 刚凝住的那一刻：结壳的声音，溅出几点暗红的火星
+    fn set(&mut self, now: HashMap<(bool, usize), Pool>, eye: Vec3) {
+        let was = std::mem::replace(&mut self.pools, now);
+        let mut done: Vec<Pool> = was.into_iter().filter(|(k, w)| !self.pools.contains_key(k) && w.t < w.freeze + 60.0 && w.p.distance(eye) < 20.0).map(|w| w.1).collect();
+        // 一摊铁水几格前后脚凝住，挨着的只响一声
+        done.sort_by(|a, b| a.p.distance_squared(eye).total_cmp(&b.p.distance_squared(eye)));
+        let mut said: Vec<Vec3> = vec![];
+        for w in done {
+            if said.len() > 2 || said.iter().any(|p| p.distance(w.p) < 1.2) {
+                continue;
+            }
+            said.push(w.p);
+            self.cries.push((w.p, Cry::Set(w.to)));
+            for _ in 0..5 {
+                let v = self.rng.v() * 0.8 + Vec3::Y * 1.0;
+                self.spark(w.p, v, vec3(4.5, 1.1, 0.2), 0.45);
+            }
+            self.smoke(w.p + Vec3::Y * 0.05, 0.10, vec3(0.03, 0.8, 0.0), vec3(1.0, 0.90, 0.78), 0.12, 1.6);
+        }
+    }
     /// 绳子和布：烧着的地方冒火苗，湿的滴水，断开和撕破出声。返回火有多响、从哪边来，并把火光加进 fires
     fn cords(&mut self, sim: &Sim, dt: f32, eye: Vec3, few: bool, fires: &mut Vec<(Vec3, f32, Vec3)>) -> (f32, Vec3) {
         let (mut loud, mut from) = (0.0, Vec3::ZERO);
@@ -361,6 +423,18 @@ impl Effects {
                     au.crunch(Crunch { freq: 2100.0, grains: 300.0, time: 0.09, gain: 0.32 * near, pan, far, wait });
                 }
                 Cry::Rip => au.crunch(Crunch { freq: self.rng.r(2600.0, 3400.0), grains: 520.0, time: 0.26, gain: 0.26 * near, pan, far, wait }),
+                Cry::Glug => au.puff(Puff { from: self.rng.r(150.0, 210.0), to: self.rng.r(300.0, 420.0), time: 0.10, peak: 0.5, gain: 0.26 * near, pan, wait, throat: Some(0.02) }),
+                Cry::Spit => au.crunch(Crunch { freq: self.rng.r(2600.0, 4800.0), grains: 240.0, time: self.rng.r(0.05, 0.12), gain: 0.26 * near, pan, far, wait }),
+                Cry::Set(to) => {
+                    au.crunch(Crunch { freq: 2700.0, grains: 130.0, time: 0.85, gain: 0.22 * near, pan, far, wait });
+                    let mut late = 0.12;
+                    for n in 0..5 {
+                        // 越来越慢，越来越低
+                        let size = 0.07 + 0.03 * n as f32 + self.rng.r(0.0, 0.02);
+                        au.knock(Knock { stuff: to, size, hard: 0.35, gain: (0.17 - 0.022 * n as f32) * near, pan, far, wait: wait + late });
+                        late += 0.10 + 0.07 * n as f32 + self.rng.r(0.0, 0.05);
+                    }
+                }
                 Cry::Tick => knock(Stuff::Metal, self.rng.r(0.05, 0.12), 0.25, 0.05),
                 Cry::Zap => au.crunch(Crunch { freq: self.rng.r(3200.0, 6000.0), grains: 420.0, time: 0.05, gain: 0.22 * near, pan, far, wait }),
             }
@@ -379,10 +453,35 @@ impl Effects {
                         let size = 0.14 + 0.40 * k * self.rng.r(0.8, 1.2);
                         au.knock(Knock { stuff: Stuff::of(m.look), size, hard: k * 0.8, gain: k * 0.62 * near, pan, far, wait });
                     }
+                    // 人手边的敲打才崩得出碎屑，滚过去的石头不算
+                    let struck = k > 0.35 && p.distance(eye) < 3.6;
                     if m.look == 3 && k > 0.4 {
-                        for _ in 0..(k * 10.0) as usize {
-                            let v = self.rng.v() * 3.5 + Vec3::Y * 1.5;
-                            self.spark(p, v, vec3(9.0, 5.0, 1.8), 0.35);
+                        // 敲在烧红的铁上，火花又多又亮
+                        let red = struck && sim.parts.iter().enumerate().any(|(i, q)| q.alive && q.t > 600.0 && q.mix.is_none() && sim.pos(i).distance(p) < (q.size * q.scale).length() + 0.1);
+                        for _ in 0..(k * if red { 24.0 } else { 10.0 }) as usize {
+                            let v = self.rng.v() * if red { 4.5 } else { 3.5 } + Vec3::Y * 1.5;
+                            let life = if red { self.rng.r(0.35, 0.8) } else { 0.35 };
+                            self.spark(p, v, vec3(9.0, 5.0, 1.8), life);
+                        }
+                    } else if m.look == 2 && struck {
+                        // 敲石头和矿石：越硬火星越多、声音越脆，崩出带颜色的碎屑
+                        let hard = smooth(0.4, 0.9, m.hard);
+                        for _ in 0..(k * 16.0 * hard) as usize {
+                            let v = self.rng.v() * 3.2 + (eye - p).normalize_or(Vec3::Y) * 1.2 + Vec3::Y;
+                            self.spark(p, v, vec3(9.0, 6.0, 2.6), 0.30);
+                        }
+                        if hard > 0.3 {
+                            au.knock(Knock { stuff: Stuff::Metal, size: 0.10, hard: 0.7, gain: 0.20 * k * hard * near, pan, far, wait });
+                        }
+                        let c = Vec3::from_array(m.color);
+                        for _ in 0..(k * 9.0) as usize {
+                            let v = self.rng.v() * 1.7 + (eye - p).normalize_or(Vec3::Y) * 0.8 + Vec3::Y * 1.2;
+                            let (s, g, seed) = (self.rng.r(0.010, 0.026), self.rng.r(0.7, 1.1), self.rng.f());
+                            self.add(P { kind: 3.0, p, v, age: 0.0, life: 0.9, s0: s, s1: s, c: c * g, a: 1.0, grav: 9.8, drag: 0.15, seed, stretch: 0.006, solid: 1.0 });
+                        }
+                        for _ in 0..(k * 3.0) as usize {
+                            let v = self.rng.v() * 0.6;
+                            self.smoke(p, 0.09, v, c * 0.6 + 0.2, 0.24, 0.9);
                         }
                     } else if k > 0.35 {
                         for _ in 0..(k * 3.0) as usize {
@@ -556,6 +655,7 @@ impl Effects {
         self.froth.0 *= (1.0 - 3.0 * dt).max(0.0);
         // 一帧里最多添这么多，大火时不会越积越多
         let mut left = if fast { 0 } else { 14 };
+        let mut pools = HashMap::new();
         for i in 0..sim.parts.len() {
             let p = &sim.parts[i];
             if !p.alive {
@@ -565,6 +665,18 @@ impl Effects {
                 self.mood(sim, i, p, dt, eye, &mut left);
             } else if p.t > -3.0 && !self.icy.is_empty() {
                 self.icy.remove(&i);
+            }
+            if let Some(x) = p.mix.as_ref().filter(|_| p.t > 850.0) {
+                let c = sim.seen(i).translation + Vec3::Y * x.h * (x.level(lib) - 0.5);
+                // 锅里化着的，和已经炼出来的铁
+                let molten = x.items.iter().find(|m| m.1 > 0.02 && lib.get(m.0).freeze > 400.0);
+                if let Some(m) = molten.map(|m| lib.get(m.0)) {
+                    pools.insert((true, i), Pool { p: c, t: p.t, freeze: m.freeze, to: Stuff::of(m.freezes.map_or(3, |s| lib.get(s).look)) });
+                }
+                let iron = x.items.iter().any(|m| m.1 > 0.01 && lib.get(m.0).look == 3);
+                if (iron || molten.is_some()) && c.distance(eye) < 24.0 {
+                    self.forge(c, x.r, smooth(850.0, 1400.0, p.t) * (x.r * 4.0).clamp(0.5, 1.4), dt, &mut left);
+                }
             }
             let burning = p.burning;
             let lamp = p.lamp && p.power > 0.0;
@@ -620,13 +732,23 @@ impl Effects {
         for i in f.live() {
             let b = f.fire[i];
             let hot = f.t[i] > 700.0 && f.depth(i) > 0.004;
+            let at = || {
+                let q = f.pos(i);
+                vec3(q.x, f.h[i] + f.depth(i), q.y)
+            };
+            let kind = if f.t[i] > 100.0 { (0..f.kinds.len()).filter(|k| f.liq[*k][i] > 0.0).map(|k| lib.get(f.kinds[k])).find(|m| m.freeze > 400.0) } else { None };
+            if let Some(m) = kind {
+                pools.insert((false, i), Pool { p: at(), t: f.t[i], freeze: m.freeze, to: Stuff::of(m.freezes.map_or(3, |s| lib.get(s).look)) });
+            }
             if b <= 0.01 && !hot {
                 continue;
             }
-            let q = f.pos(i);
-            let p = vec3(q.x, f.h[i] + f.depth(i), q.y);
+            let p = at();
             if hot {
                 fires.push((p + Vec3::Y * 0.3, 0.9, vec3(1.7, 0.55, 0.14)));
+                if let Some(m) = kind.filter(|_| p.distance(eye) < 24.0) {
+                    self.forge(p, 0.25, 0.30 * smooth(m.freeze - 100.0, m.freeze + 300.0, f.t[i]), dt, &mut left);
+                }
                 continue;
             }
             let d = p.distance(eye);
@@ -643,6 +765,7 @@ impl Effects {
                 self.smoke(p + Vec3::Y * 0.6, 0.25, vec3(0.15, 1.2, 0.0), Vec3::splat(0.22), 0.25, 3.0);
             }
         }
+        self.set(pools, eye);
         // 挨着的火合成一股烟柱，火越大烟越粗；火多时每股少冒一点，总量封顶
         let mut heaps: Vec<(Vec3, f32)> = vec![];
         for (p, w, _) in fires.iter().filter(|f| f.2.y < f.2.x * 0.5) {

@@ -53,6 +53,13 @@ impl Solid {
                 0.78 + 0.44 * noise(vec3(a * 9.0, b * 9.0, q[k] * 0.9) / unit)
             }
             2 | 7 => 0.80 + 0.40 * noise(q * 14.0 / unit),
+            // 盘起来的绳子，一圈套一圈
+            6 if self.kind == 1 && self.half.y < self.half.x * 0.6 => {
+                let r = vec2(q.x, q.z).length();
+                let u = if q.y.abs() > self.half.y * 0.85 { r } else { q.y } / self.half.x * 5.0;
+                let bump = (1.0 - ((u - u.floor()) * 2.0 - 1.0).powi(2)).max(0.0).sqrt();
+                (0.40 + 0.70 * bump) * if r < self.half.x * 0.34 { 0.25 } else { 1.0 }
+            }
             5 | 8 => 0.70 + 0.60 * noise(q * 26.0 / unit),
             6 => 0.88 + 0.24 * noise(q * 40.0 / unit),
             _ => 1.0,

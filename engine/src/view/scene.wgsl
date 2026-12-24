@@ -333,6 +333,11 @@ fn surface(o: VO, foot: f32) -> Skin {
     case 2u: {
       // 石头：大块深浅、凿过的小面、少量裂纹、朝天的地方长苔
       let a = fbm(l * 1.7); let b = noise(l * 7.0); let f = noise(l * 31.0);
+      // 颜色鲜的小块是矿石：夹着灰石头，碎面上有亮晶晶的小点，不长苔
+      let top = max(c.x, max(c.y, c.z)); let ore = smoothstep(0.45, 0.60, 1.0 - min(c.x, min(c.y, c.z)) / max(top, 0.01)) * smoothstep(0.55, 0.40, max(o.sz.x, max(o.sz.y, o.sz.z)));
+      let dull = smoothstep(0.50, 0.66, noise(l * 8.0 + 17.0) + 0.25 * (f - 0.5));
+      c = mix(c, mix(c * 0.72, vec3f(0.24, 0.23, 0.21), dull * 0.75), ore);
+      let gem = ore * step(0.86, h31(floor(l * 55.0) + 3.0)) * (1.0 - dull) * near;
       c *= (0.62 + 0.62 * a) * (0.90 + 0.20 * b);
       c = mix(c, c * vec3f(1.10, 1.0, 0.86), smoothstep(0.42, 0.62, noise(l * 0.9 + 30.0)));
       c *= 1.0 + (f - 0.5) * 0.22 * near;
@@ -354,8 +359,8 @@ fn surface(o: VO, foot: f32) -> Skin {
       h = (a * 0.030 + b * 0.007 + f * 0.0016 * near - crack * 0.008 - (1.0 - course) * 0.012) * mid;
       c *= 1.0 + 0.38 * smoothstep(0.045, 0.0, edge) * (0.3 + b);
       let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y);
-      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * smoothstep(0.16, 0.34, max(o.sz.x, o.sz.z)));
-      s.rough = 0.90;
+      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * (1.0 - ore) * smoothstep(0.16, 0.34, max(o.sz.x, o.sz.z)));
+      c *= 1.0 + 0.5 * gem; s.rough = mix(0.90, 0.22, gem);
     }
     case 3u: {
       // 金属：拉丝、暗斑，棱上磨得发亮
@@ -367,7 +372,15 @@ fn surface(o: VO, foot: f32) -> Skin {
     }
     case 4u: { s.rough = 0.06; }
     case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03 * mid; }
-    case 6u: { let w = mix(0.5, step(0.5, fract(l.x * 60.0)), mid); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near; if (o.sz.y < 0.012) { s.trans = 0.55 * (1.0 - ch); } } // 远处的旗子、帐篷是薄板，和近处的布一样透光
+    case 6u: { let w = mix(0.5, step(0.5, fract(l.x * 60.0)), mid); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near;
+      if (cyl && o.sz.y < o.sz.x * 0.6 && o.sz.y > 0.012) {
+        // 盘起来的一卷绳子：上面一圈套一圈，侧面一层压一层，中间空着
+        let rr = length(q0.xz); let gauge = 0.020; let on_top = step(0.6, abs(ln.y));
+        let u = mix(q0.y, rr, on_top) / gauge; let bump = sqrt(max(1.0 - pow(fract(u) * 2.0 - 1.0, 2.0), 0.0));
+        let lay = fract(atan2(q0.z, q0.x) * max(rr, 0.03) / 0.022 + u * 0.5 + bump * 0.4);
+        c *= (0.35 + 0.75 * bump) * (0.80 + 0.35 * smoothstep(0.1, 0.5, lay) * smoothstep(1.0, 0.7, lay));
+        c *= mix(1.0, smoothstep(0.30, 0.42, rr / o.sz.x) * 0.9 + 0.1, on_top); h = bump * 0.006 * mid;
+      } if (o.sz.y < 0.012) { s.trans = 0.55 * (1.0 - ch); } } // 远处的旗子、帐篷是薄板，和近处的布一样透光
     case 7u: { // 砖
       let rows = max(round(o.sz.y / 0.045), 1.0); let y = (q0.y + o.sz.y) / (2.0 * o.sz.y) * rows; let row = floor(y);
       let t = select(q0.x, q0.z, ln.x > ln.z) / 0.24 + fract(row * 0.5); let col = floor(t); var j = 1.0;
@@ -614,7 +627,9 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
   let h = mix(mix(field[i0 * 2].x, field[i1 * 2].x, f.x), mix(field[i2 * 2].x, field[i3 * 2].x, f.x), f.y);
   let gr = mix(mix(field[i0 * 2 + 1].x, field[i1 * 2 + 1].x, f.x), mix(field[i2 * 2 + 1].x, field[i3 * 2 + 1].x, f.x), f.y);
   let d = distance(xz, G.cam.xz);
-  let hgt = (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * (1.0 - smoothstep(13.0, 17.0, d));
+  // 烫到两百多度的地方，草早就没了
+  let sear = 1.0 - smoothstep(160.0, 280.0, max(max(field[i0 * 2].z, field[i1 * 2].z), max(field[i2 * 2].z, field[i3 * 2].z)));
+  let hgt = sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * (1.0 - smoothstep(13.0, 17.0, d));
   if (hgt < 0.02) { o.clip = vec4f(0, 0, -9, 1); return o; }
   let blade = i32(vi) / 3; let v = i32(vi) % 3;
   let ang = r2 * 6.28 + f32(blade) * 2.1;

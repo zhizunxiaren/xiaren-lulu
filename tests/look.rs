@@ -135,3 +135,34 @@ fn own_tool_is_drawn_in_the_hand() {
     s.show = None;
     assert!((s.seen(a).translation, s.seen(b).translation) == was);
 }
+/// 炉料炼着会迸火星，凉的不会；地上的铁水凝住那一刻也迸几点，之后就安静了
+#[test]
+fn smelting_and_setting_show() {
+    let pg = Game::lab(false).sim.pg.clone();
+    let eye = vec3(0.0, 1.7, 3.0);
+    let see = |s: &Sim, fx: &mut Effects, k: usize| {
+        fx.update(s, DT, k as f32 * DT, eye);
+        fx.instances(s, eye, (vec3(0.0, 0.4, 0.0) - eye).normalize()).iter().filter(|i| i.k[0] == 3.0).count()
+    };
+    // 不推进世界，只看锅里的样子
+    let pot = |t: f32| {
+        let mut s = Sim::empty(pg.clone());
+        s.spawn_asset("cauldron", Vec3::ZERO, 0.0).unwrap();
+        let (rust, iron) = (s.lib().find("rust").unwrap(), s.lib().find("iron").unwrap());
+        let i = s.parts.iter().position(|p| p.mix.is_some()).unwrap();
+        s.parts[i].mix.as_mut().unwrap().items = vec![(rust, 4.0), (iron, 2.0)];
+        s.parts[i].t = t;
+        let mut fx = Effects::new();
+        (0..240).map(|k| see(&s, &mut fx, k)).sum::<usize>()
+    };
+    let (cold, hot) = (pot(200.0), pot(1300.0));
+    assert!(cold == 0 && hot > 500, "{cold} {hot}");
+    let mut s = Sim::empty(pg.clone());
+    let m = s.lib().find("molten_iron").unwrap();
+    s.emit(m, 60.0, vec3(0.0, s.ground(0.0, 0.0) + 0.05, 0.0), 1650.0);
+    let mut fx = Effects::new();
+    let mut run = |n: usize| (0..n).map(|k| { s.step(); see(&s, &mut fx, k) }).sum::<usize>();
+    let (set, _, after) = (run(60), run(180), run(120));
+    assert!(set > 60 && after == 0, "{set} {after}");
+    assert!(s.parts.iter().any(|p| p.alive && s.lib().get(p.mat).name == "iron"), "没有凝成铁");
+}
