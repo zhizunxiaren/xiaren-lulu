@@ -65,6 +65,8 @@ pub struct Spot {
     /// 树林的茂密程度，和不许长树的程度
     pub woods: f32,
     pub bare: f32,
+    /// 旱了多久：0 平常，1 干裂。浇透以后草木慢慢长回来
+    pub arid: f32,
 }
 /// 一个区块的原样
 pub struct Tile {
@@ -73,6 +75,7 @@ pub struct Tile {
     pub water: Vec<f32>,
     pub air: Vec<f32>,
     pub zone: Vec<u32>,
+    pub arid: Vec<f32>,
 }
 /// 一株自然生长的植物或石头：种类、变体、位置（世界坐标 x、z）、朝向
 #[derive(Clone, Copy, Debug)]
@@ -171,7 +174,7 @@ impl Terrain {
             used.store(self.now(), Relaxed);
             return t.clone();
         }
-        let mut t = Tile { h: vec![], grass: vec![], water: vec![], air: vec![], zone: vec![] };
+        let mut t = Tile { h: vec![], grass: vec![], water: vec![], air: vec![], zone: vec![], arid: vec![] };
         let near = self.near(c, 1);
         for z in 0..T as i32 {
             for x in 0..T as i32 {
@@ -182,6 +185,7 @@ impl Terrain {
                 t.water.push(s.water);
                 t.air.push(s.air);
                 t.zone.push(pack(s.zone));
+                t.arid.push(s.arid);
             }
         }
         let t = Arc::new(t);
@@ -324,7 +328,7 @@ fn reach((k, a): &(String, Vec<f32>)) -> (Vec2, Vec2) {
     match k.as_str() {
         "isle" => ball(g(2), g(3), g(0) * if a.len() > 2 { 1.35 } else { 1.0 } + 30.0),
         "hill" | "flat" | "bare" | "mount" | "dune" | "lake" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
-        "glade" | "woods" | "snow" | "desert" | "ash" | "swamp" => ball(g(0), g(1), g(2) * 1.25 + 1.0),
+        "glade" | "arid" | "woods" | "snow" | "desert" | "ash" | "swamp" => ball(g(0), g(1), g(2) * 1.25 + 1.0),
         _ => {
             let w = g(0) * 1.4 + 1.0;
             let p = a[2.min(a.len())..].chunks_exact(2).map(|c| vec2(c[0], c[1]));
@@ -340,6 +344,7 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
     let wide = noise(p * 0.011 + 17.0) - 0.5;
     let (mut h, mut bare, mut lv, mut glade) = (-3.4, 0.0f32, 0.0, 0.0f32);
     let mut zone = [0.0f32; 4];
+    let mut arid = 0.0f32;
     let mut woods = smooth(0.42, 0.66, noise(p * 0.017 + 41.0) * 0.75 + noise(p * 0.06 + 2.0) * 0.25);
     for i in near {
         let (k, a) = &l.brushes[*i];
@@ -400,6 +405,8 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
                 }
             }
             "bare" => bare = bare.max(1.0 - smooth(0.5, 1.0, round() + n2 * 0.35)),
+            // 久旱的地：草枯了，土裂开
+            "arid" => arid = arid.max(g(3) * (1.0 - smooth(0.72, 1.0, round() + n2 * 0.45 + n1 * 0.25))),
             "glade" => glade = glade.max(1.0 - smooth(0.9, 1.0, round())),
             "woods" => woods += (g(3) - woods) * (1.0 - smooth(0.6, 1.0, round() + n1 * 0.3)),
             // 山脊：在原地面上加高，两侧陡
@@ -437,8 +444,8 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
     let dry = 1.0 - zone[0].max(zone[1]).max(zone[2]) * 0.92;
     // 沙滩和水边不长草
     let shore = h - if water > 0.0 { lv } else { 0.0 };
-    let grass = (smooth(0.22, 0.45, g) * smooth(0.55, 1.3, shore + n2 * 0.6) * (1.0 - bare) * dry).clamp(0.0, 1.0);
-    Spot { h, grass, water, air, zone, woods: woods.clamp(0.0, 1.0), bare: bare.max(glade) }
+    let grass = (smooth(0.22, 0.45, g) * smooth(0.55, 1.3, shore + n2 * 0.6) * (1.0 - bare) * dry * (1.0 - 0.94 * arid)).clamp(0.0, 1.0);
+    Spot { h, grass, water, air, zone, woods: woods.clamp(0.0, 1.0), bare: bare.max(glade), arid }
 }
 /// 没有地形定义时的场地：一块平地，一个水池，四周是坡
 fn yard(p: Vec2) -> Spot {

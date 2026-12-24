@@ -526,6 +526,23 @@ fn is_rim(x: i32, z: i32) -> bool { return x == 0 || z == 0 || x == N - 1 || z =
   o.clip = G.vp * vec4f(o.p, 1.0);
   return o;
 }
+// 泥块之间的裂缝：x 离最近的缝多远，yz 朝缝的方向
+fn cracks(p: vec2f) -> vec3f {
+  let i = floor(p); let f = p - i;
+  var best = 9.0; var r0 = vec2f(0.0); var i0 = vec2f(0.0);
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec2f(f32(x), f32(y)); let c = i + o;
+    let r = o + 0.15 + 0.7 * vec2f(h31(vec3f(c, 1.0)), h31(vec3f(c, 2.0))) - f; let d = dot(r, r);
+    if (d < best) { best = d; r0 = r; i0 = o; }
+  } }
+  var e = 9.0; var dir = vec2f(0.0);
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
+    let o = i0 + vec2f(f32(x), f32(y)); let c = i + o;
+    let r = o + 0.15 + 0.7 * vec2f(h31(vec3f(c, 1.0)), h31(vec3f(c, 2.0))) - f; let v = r - r0;
+    if (dot(v, v) > 1e-4) { let t = normalize(v); let d = dot(0.5 * (r + r0), t); if (d < e) { e = d; dir = t; } }
+  } }
+  return vec3f(e, dir);
+}
 // 地面的样子，近处和远景共用。s：草 焦 湿 火；f：细节的疏密，远处细节放大免得闪
 fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f, 3> {
   let q = p * f;
@@ -550,13 +567,12 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
     let lip = mix(1.0, smoothstep(0.0, 0.22, fract(y)), broken * mix(0.45, 1.0, far));
     // 竖着的裂缝只在一部分石块上有，宽窄不一
     let split = smoothstep(0.004, 0.030, abs(noise(vec3f(p.x * 0.50, p.y * 0.16 + row * 3.7, p.z * 0.50)) - 0.5) + 0.05 * (1.0 - broken));
-    // 每一块石面深浅不同，边缘是碎的
-    let q3 = p * 0.85 + (vec3f(noise(p * 1.9), noise(p * 1.9 + 17.0), noise(p * 1.9 + 31.0)) - 0.5) * 0.4;
-    let slab = h31(floor(q3));
+    // 石面一片片深浅不同，过渡是渐变的，边上被细纹打碎
+    let slab = clamp(noise(p * 0.62 + 7.0) * 0.6 + noise(p * 1.9 + 17.0) * 0.4 + (b - 0.5) * 0.35, 0.0, 1.0);
     let tone = mix(0.20 * slab + 0.22 * band + 0.58 * a, 0.62 * band + 0.38 * a, far);
     let pit = mix((0.80 + 0.40 * b) * (0.88 + 0.24 * g), 0.86 + 0.28 * b, far);
     rock = mix(vec3f(0.215, 0.195, 0.175), vec3f(0.385, 0.35, 0.295), tone) * pit * mix(0.80, 1.0, lip) * mix(0.84, 1.0, split);
-    let tilt = (vec3f(h31(floor(q3) + 5.0), 0.5, h31(floor(q3) + 9.0)) - 0.5) * 0.45 * (1.0 - far);
+    let tilt = (vec3f(noise(p * 1.1 + 5.0), 0.5, noise(p * 1.1 + 29.0)) - 0.5) * 0.60 * (1.0 - far);
     n = normalize(n + tilt * steep - vec3f(0.0, (1.0 - lip) * 0.35 * steep, 0.0));
   }
   var c = mix(dirt, vec3f(0.115, 0.095, 0.06) * (0.7 + 0.6 * a), z.w);
@@ -568,6 +584,20 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   c = mix(c, mix(vec3f(0.045, 0.042, 0.042), vec3f(0.13, 0.105, 0.095), a) * (0.8 + 0.4 * g), z.z);
   c = mix(c, grass, smoothstep(0.12, 0.45, s0.x + (b - 0.5) * 0.3));
   c = mix(c, mix(mix(rock, vec3f(0.36, 0.155, 0.075) * (0.65 + 0.5 * a + 0.25 * sin(p.y * 2.3 + a * 3.0)), z.y), vec3f(0.085, 0.078, 0.078) * (0.7 + 0.7 * b), z.z), steep);
+  // 久旱的地：发白，裂成一块块，块边翘起来
+  let thirst = clamp(-s0.z, 0.0, 1.0) * (1.0 - clamp(G.env.z * 3.0, 0.0, 1.0));
+  if (thirst > 0.01) {
+    let gap = cracks(p.xz * 1.5 + (vec2f(noise(p * 0.9 + 3.0), noise(p * 0.9 + 21.0)) - 0.5) * 1.1 + (vec2f(b, noise(q * 9.0 + 21.0)) - 0.5) * 0.12);
+    let fine = cracks(p.xz * 5.2 + 13.0);
+    let near = smoothstep(60.0, 12.0, distance(p, G.cam.xyz));
+    let k = smoothstep(0.25, 0.75, thirst + (a - 0.5) * 0.5);
+    var crust = mix(vec3f(0.235, 0.165, 0.100), vec3f(0.345, 0.262, 0.170), a) * (0.80 + 0.22 * g);
+    crust *= 1.0 + 0.14 * smoothstep(0.05, 0.12, gap.x) * smoothstep(0.30, 0.12, gap.x);
+    crust *= mix(1.0, smoothstep(0.0, 0.05, fine.x) * 0.25 + 0.75, near);
+    crust = mix(crust * vec3f(0.26, 0.22, 0.19), crust, smoothstep(0.006, 0.020 + 0.035 * a, gap.x));
+    c = mix(c, crust, k);
+    n = normalize(n + vec3f(gap.y, 0.0, gap.z) * 0.35 * smoothstep(0.14, 0.02, gap.x) * k * near);
+  }
   // 碎石
   let pb = smoothstep(0.82, 0.88, noise(q * 10.5 + 40.0)) * (1.0 - smoothstep(0.1, 0.4, s0.x)) * (1.0 - z.y);
   c = mix(c, vec3f(0.30, 0.27, 0.23) * (0.7 + 0.5 * g) * (1.0 - 0.6 * z.z), pb * 0.7);
@@ -583,7 +613,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   c = mix(c, vec3f(0.52, 0.57, 0.65) * (0.92 + 0.10 * g), snow);
   n = normalize(mix(n, n0, snow * 0.6));
   c = mix(c, vec3f(0.03, 0.027, 0.025), clamp(s0.y * (0.7 + 0.6 * b), 0.0, 0.93));
-  let w = clamp(max(s0.z, G.env.z * (1.0 - snow)), 0.0, 1.0); c *= 1.0 - 0.42 * w;
+  let w = clamp(max(s0.z, G.env.z * (1.0 - snow)), 0.0, 1.0); c *= 1.0 - (0.42 + 0.20 * (1.0 - smoothstep(0.1, 0.5, s0.x)) * (1.0 - snow)) * w;
   return array<vec3f, 3>(c, n, vec3f(mix(0.95 - 0.2 * snow, 0.35, w * 0.7), 0.0, 0.0));
 }
 @fragment fn fs_ground(o: TO) -> @location(0) vec4f {

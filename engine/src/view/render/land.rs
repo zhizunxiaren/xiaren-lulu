@@ -39,7 +39,7 @@ impl Renderer {
                     hot += if *m { d } else { 0.0 };
                 }
             }
-            let a = [vec4(f.h[i], s, f.t[i], f.ice[i]), vec4(f.grass[i], f.soot[i], f.damp[i], f.fire[i])];
+            let a = [vec4(f.h[i], s, f.t[i], f.ice[i]), vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i])];
             (a, if s > 0.0 { (c / s).extend(hot / s) } else { Vec4::ZERO })
         };
         let span_of = |b: usize| {
