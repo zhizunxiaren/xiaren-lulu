@@ -360,7 +360,9 @@ fn surface(o: VO, foot: f32) -> Skin {
       }
       h = (a * 0.030 + b * 0.007 + f * 0.0016 * near - crack * 0.008 - (1.0 - course) * 0.012) * mid;
       c *= 1.0 + 0.38 * smoothstep(0.045, 0.0, edge) * (0.3 + b);
-      let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y);
+      // 烫的、冻透的、火山的黑石头、沙漠的红石头都不长苔
+      let live = smoothstep(70.0, 40.0, o.ct.w) * smoothstep(-8.0, -2.0, o.ct.w) * smoothstep(0.24, 0.34, dot(o.ct.xyz, vec3f(0.3, 0.59, 0.11))) * smoothstep(0.20, 0.12, o.ct.x - o.ct.z);
+      let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y) * live;
       c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * (1.0 - ore) * smoothstep(0.16, 0.34, select(max(o.sz.x, o.sz.z), half, hull)));
       c *= 1.0 + 0.5 * gem; s.rough = mix(0.90, 0.22, gem);
     }

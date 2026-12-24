@@ -24,6 +24,8 @@ pub struct Ail {
     /// 离下一次咳嗽、磕牙、滴水、电一下、喘气还有多久
     wait: [f32; 5],
     seed: u32,
+    /// 急着要走，赶紧爬起来
+    pub haste: bool,
     /// 正昏着；倒下去的程度，直线走，0 站着 1 躺平
     out: bool,
     low: f32,
@@ -161,7 +163,7 @@ impl Ail {
             beats.push(Beat::Wake);
         }
         let old = self.low;
-        self.low = (self.low + if self.out { dt / 0.95 } else { -dt / 2.3 }).clamp(0.0, 1.0);
+        self.low = (self.low + if self.out { dt / 0.95 } else { -dt / if self.haste { 0.45 } else { 2.3 } }).clamp(0.0, 1.0);
         if old < 0.93 && self.low >= 0.93 {
             beats.push(Beat::Fall);
         }
@@ -172,6 +174,10 @@ impl Ail {
             self.pulse = (mix(1.05, 0.68, (self.now.hurt - 0.62) / 0.38), 0.0);
             beats.push(Beat::Heart { hard: smooth(0.62, 0.95, self.now.hurt) });
         }
+    }
+    /// 直接放平，不演倒下去的过程
+    pub fn lay(&mut self) {
+        (self.out, self.low, self.since, self.now.hurt) = (true, 1.0, 9.0, 1.0);
     }
     /// 倒在地上，还没站起来
     pub fn down(&self) -> bool {

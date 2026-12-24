@@ -1,5 +1,5 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
-use super::{craft, Game, Goal, Input, Mode, TOOLS};
+use super::{craft, film, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
 use crate::story::Stage;
@@ -24,6 +24,7 @@ impl Game {
         }
         let story = self.mode == Mode::Island;
         if self.cine().is_some() {
+            self.frame_bars(u);
             return self.over(u, input);
         }
         if story {
@@ -34,6 +35,7 @@ impl Game {
             return self.over(u, input);
         }
         if self.cam.shot.is_some() {
+            self.chapter(u);
             return self.over(u, input);
         }
         // 准星
@@ -211,7 +213,7 @@ impl Game {
     }
     /// 盖在最上面的菜单
     fn over(&mut self, u: &mut Ui, input: &Input) {
-        let dark = self.veil.max(self.dim());
+        let dark = self.veil.max(self.dim()).max(self.blink());
         if dark > 0.0 {
             u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.0, 0.0, 0.0, dark.min(1.0)]);
         }
@@ -227,7 +229,7 @@ impl Game {
             if self.reading { self.journal_page(u, input.wheel, input.lmb_down) } else { self.bag_page(u, input) }
         } else if self.help {
             self.help_box(u);
-        } else if self.story.ending.is_some_and(|t| t > 9.0 && t < 900.0) {
+        } else if self.story.ending.is_some_and(|t| t > film::CARD && t < 900.0) {
             self.finale(u);
         }
     }
@@ -484,7 +486,7 @@ impl Game {
     }
     fn finale(&self, u: &mut Ui) {
         let (w, h) = (u.w(), u.h());
-        let t = self.story.ending.unwrap_or(0.0) - 9.0;
+        let t = self.story.ending.unwrap_or(0.0) - film::CARD;
         let a = (t * 0.8).min(1.0);
         u.rect(0.0, 0.0, w, h, 0.0, [0.01, 0.02, 0.04, 0.38 * a]);
         let sides = self.sim.pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0);

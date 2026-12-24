@@ -165,7 +165,9 @@ impl Game {
     }
     /// 村民和羊的身体
     pub(super) fn bodies(&mut self, dt: f32) {
-        let eye = if self.mode == Mode::Title { self.view().eye } else { self.cam.at };
+        let eye = if self.mode == Mode::Title || self.cine().is_some() { self.view().eye } else { self.cam.at };
+        let (smith, mut lamp) = (self.smith(), vec![]);
+        self.casting(&mut lamp);
         let pg = self.sim.pg.clone();
         let ship = self.ship();
         let f = &self.sim.field;
@@ -175,6 +177,7 @@ impl Game {
         let (tick, blend, folk) = (self.sim.ticks, self.sim.blend, self.people.npcs.len());
         let glide = &mut self.scene.glide;
         let mut seen = |k: usize, p: Vec3, yaw: f32| glide.entry(k).or_insert(Glide::new(p, yaw)).see(tick, blend, p, yaw);
+        self.scene.crowd.extend(lamp);
         if let Some((p, yaw)) = ship {
             self.scene.crowd.extend(hero::ship(p, yaw, self.time));
         }
@@ -208,12 +211,14 @@ impl Game {
             }
         }
         for (k, (n, h)) in self.people.npcs.iter().zip(&mut self.scene.folk).enumerate() {
-            if n.pos.distance(eye) > 110.0 {
+            let smith = smith.filter(|_| n.name == "tiesheng");
+            if n.pos.distance(eye) > 110.0 && smith.is_none() {
                 continue;
             }
             let (pos, yaw) = seen(k, n.pos, n.yaw);
-            let feet = pos - Vec3::Y * 0.87;
-            let still = n.vel.length() < 0.08;
+            let feet = smith.map_or(pos - Vec3::Y * 0.87, |s| s.0);
+            let yaw = smith.map_or(yaw, |s| s.1);
+            let still = n.vel.length() < 0.08 || smith.is_some();
             let vel = if still { Vec3::ZERO } else { vec3(n.vel.x, 0.0, n.vel.z) };
             if n.beast {
                 h.pace(vel, dt);
@@ -230,7 +235,7 @@ impl Game {
             h.look = hero::Look::of(d);
             // 玩家在旁边时看着玩家
             let to = self.me.pos - n.pos;
-            let near = to.length() < 5.0 && still;
+            let near = to.length() < 5.0 && still && smith.is_none();
             let act = Act {
                 feet,
                 vel,
@@ -238,14 +243,14 @@ impl Game {
                 swim: n.mood == Mood::Swim,
                 look_yaw: if near { (-to.x).atan2(-to.z) } else { yaw },
                 pitch: 0.0,
-                tool: 0,
-                using: false,
-                swing: 1.0,
+                tool: smith.is_some() as usize,
+                using: smith.is_some(),
+                swing: smith.map_or(1.0, |s| s.2),
                 held: None,
                 grip: None,
                 wield: false,
                 load: 0.0,
-                target: Vec3::ZERO,
+                target: smith.map_or(Vec3::ZERO, |s| s.0 + vec3(1.08, 0.7, 0.0)),
                 glide: false,
                 climb: false,
                 brake: None,
@@ -579,10 +584,12 @@ impl Game {
             // 船灯：找不到方向时忽明忽暗
             let k = if self.story.ending.is_some() { 1.0 } else { 0.5 + 0.5 * (self.time * 1.7).sin() };
             let far = p.distance(self.cam.at);
-            out.push(FxInst { ps: [p.x, p.y + 3.4, p.z, 0.5 + far * 0.012], c: [4.0, 2.2, 0.8, 0.9 * k], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            out.push(FxInst { ps: [p.x, p.y + 3.4, p.z, 0.35 + far * 0.012], c: [4.0, 2.2, 0.8, 0.9 * k], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }
-        for i in (0..self.sim.parts.len()).filter(|i| self.sim.parts[*i].alive && self.sim.parts[*i].lamp && self.sim.parts[*i].power > 0.0) {
-            let p = self.sim.pos(i);
+        let mut lit: Vec<Vec3> = (0..self.sim.parts.len()).filter(|i| self.sim.parts[*i].alive && self.sim.parts[*i].lamp && self.sim.parts[*i].power > 0.0).map(|i| self.sim.pos(i)).collect();
+        // 点亮以后老灯会守着它：用火点亮的，烧完了灯也不再灭
+        lit.extend(self.lantern().filter(|l| !l.1 && self.story.ending.is_some()).map(|l| l.0));
+        for p in lit {
             let far = p.distance(self.cam.at);
             out.push(FxInst { ps: [p.x, p.y, p.z, 0.9 + far * 0.02], c: [4.0, 3.2, 1.8, 0.8], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             if self.mode == Mode::Lab {
@@ -599,7 +606,7 @@ impl Game {
         }
     }
     /// 海上那条船现在的位置和朝向；最后一个任务开始后才出现
-    fn ship(&self) -> Option<(Vec3, f32)> {
+    pub(super) fn ship(&self) -> Option<(Vec3, f32)> {
         let lost = self.story.active.contains_key("q6");
         if self.mode != Mode::Island || !lost && self.story.ending.is_none() {
             return None;
@@ -616,25 +623,14 @@ impl Game {
         let d = to - far;
         Some((far.lerp(to, k), (-d.x).atan2(-d.z)))
     }
-    /// 结局时的镜头：从岛上望过去，灯塔在近处，船在海上
-    pub(crate) fn cine(&self) -> Option<(Vec3, Vec3)> {
-        let t = self.story.ending.filter(|t| *t > 1.2 && *t < 900.0)?;
-        let g = self.sim.field.ground(5.0, -71.0);
-        let a = 0.62 - t.min(60.0) * 0.004;
-        let mut eye = vec3(5.0 + a.sin() * 27.0, g + 6.5, -71.0 + a.cos() * 27.0);
-        eye.y = eye.y.max(self.sim.field.ground(eye.x, eye.z) + 2.5);
-        let ship = self.ship()?.0;
-        let look = vec3(5.0, g + 6.5, -71.0).lerp(vec3(ship.x + 14.0, 2.0, ship.z), 0.22);
-        Some((eye, (look - eye).normalize()))
-    }
     pub fn view(&self) -> View {
         if self.mode == Mode::Title {
             let a = 1.9 + self.time * 0.018;
             let eye = vec3(a.cos() * 78.0, 25.0, a.sin() * 78.0);
             return View { eye, dir: (vec3(0.0, 4.0, 0.0) - eye).normalize(), fov: 48.0, hour: 16.7, time: self.time };
         }
-        if let Some((eye, dir)) = self.cine() {
-            return View { eye, dir, fov: 52.0, hour: self.sim.hour, time: self.time };
+        if let Some(c) = self.cine() {
+            return View { eye: c.eye, dir: c.dir, fov: c.fov, hour: self.sim.hour, time: self.time };
         }
         if let Some((eye, dir)) = self.cam.shot {
             return View { eye, dir, fov: self.cam.fov, hour: self.sim.hour, time: self.time };
@@ -654,7 +650,7 @@ impl Game {
     pub fn render(&mut self, r: &mut Renderer) -> (View, Vec<Light>, Vec<FxInst>) {
         let v = self.view();
         // 镜头被挤到贴身时不画身体，免得糊住画面
-        r.extra = if self.cine().is_some() || self.cam.third && self.cam.boom > 0.75 || !self.cam.third { self.me.body.clone() } else { vec![] };
+        r.extra = if self.hidden() { vec![] } else if self.cine().is_some() || self.cam.third && self.cam.boom > 0.75 || !self.cam.third { self.me.body.clone() } else { vec![] };
         r.extra.extend_from_slice(&self.scene.crowd);
         self.fx.tier = r.tier();
         // 镜头不在自己身上时眼前不发黑
