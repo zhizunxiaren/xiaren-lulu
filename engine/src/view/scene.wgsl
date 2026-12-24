@@ -49,6 +49,8 @@ fn noise(p: vec3f) -> f32 {
   let h = mix(h0, h1, u.z); let g = mix(h.xy, h.zw, u.y); return mix(g.x, g.y, u.x);
 }
 fn fbm(p: vec3f) -> f32 { return noise(p) * 0.5 + noise(p * 2.03 + 11.0) * 0.27 + noise(p * 4.1 + 5.0) * 0.15 + noise(p * 8.3) * 0.08; }
+// 少算最细的一层，差别看不出来
+fn fbm3(p: vec3f) -> f32 { return noise(p) * 0.5 + noise(p * 2.03 + 11.0) * 0.27 + noise(p * 4.1 + 5.0) * 0.15 + 0.04; }
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 fn sky(d: vec3f) -> vec3f { return skyd(d, 1.0); }
@@ -474,6 +476,12 @@ fn surface(o: VO, foot: f32) -> Skin {
       e += vec3f(0.9, 2.4, 7.0) * (smoothstep(0.030, 0.0, a) + 0.6 * smoothstep(0.030, 0.0, b) * smoothstep(0.16, 0.04, a)) + vec3f(0.015, 0.035, 0.10);
     }
   }
+  if (k > 0.05 && t > 120.0 && look != 3u && look != 13u) {
+    // 焦壳底下还没灭：缝里透着暗红，一明一暗
+    let vein = smoothstep(0.055, 0.0, abs(noise(l * 7.0) - 0.5)) + 0.7 * smoothstep(0.045, 0.0, abs(noise(l * 17.0 + 3.0) - 0.5));
+    let puff = 0.45 + 0.55 * noise(vec3f(l.xz * 2.2, G.cam.w * 0.7 + l.y));
+    e += vec3f(1.5, 0.13, 0.010) * vein * puff * k * smoothstep(120.0, 290.0, t);
+  }
   s.emit = e + o.ct.xyz * o.st.w * 7.0;
   s.alb = c;
   return Skin(s, h);
@@ -663,10 +671,10 @@ fn unproject(uv: vec2f, z: f32) -> vec3f { let q = G.ivp * vec4f(uv.x * 2.0 - 1.
 @fragment fn fs_sky(o: FO) -> @location(0) vec4f { return vec4f(sky(normalize(unproject(o.uv, 1.0) - G.cam.xyz)), 1.0); }
 
 // ───────── 液面 ─────────
-struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32 };
+struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32 };
 @vertex fn vs_water(@builtin(vertex_index) i: u32) -> WO {
   var o: WO; let x = i32(i) % N; let z = i32(i) / N; let i0 = at(x, z);
-  let a = field[i0 * 2]; o.d = a.y; o.c = liquid[i0]; o.ice = a.w;
+  let a = field[i0 * 2]; o.d = a.y; o.c = liquid[i0]; o.ice = a.w; o.t = a.z;
   var y = a.x + a.y; o.near = 1.0;
   if (a.y < 0.002) {
     // 岸边取相邻液面高度，让水面切进地形
@@ -699,12 +707,23 @@ fn rings(p: vec2f, t: f32) -> vec2f {
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
   let glow = o.c.w;
-  let ice = smoothstep(0.01, 0.045, o.ice);
+  // 冰薄到几厘米就不是整片了：先从薄处化穿，再裂成一块块，最后散掉。冻的时候反过来，一片片连上
+  var ice = smoothstep(0.001, 0.008, o.ice); var edge = 0.0;
+  let thin = smoothstep(0.13, 0.03, o.ice);
+  // 正在化：冰面上汪着水，又亮又滑
+  let melt = smoothstep(-1.5, -0.05, o.t) * ice;
+  if (ice > 0.0 && o.ice < 0.07) {
+    let floe = noise(o.p * 2.3 + 3.0) * 0.72 + noise(o.p * 8.0) * 0.28;
+    let left = o.ice / 0.06 * 1.15 - (floe - 0.2) * 1.1;
+    ice *= smoothstep(-0.02, 0.03, left);
+    edge = smoothstep(0.16, 0.03, left) * ice;
+  }
+  let pool = melt * smoothstep(0.42, 0.56, noise(vec3f(o.p.xz * 1.3, 4.0)) + 0.25 * thin);
   let film = smoothstep(0.0, 0.06, o.d);
   var w = p2(o.p.xz, t) / (1.0 + far * 0.06) * (1.0 - ice) * film;
   if (G.env.y > 0.03 && far < 28.0) { w += rings(o.p.xz, t) * 0.16 * min(G.env.y * 1.5, 1.0) * (1.0 - ice) * film * smoothstep(28.0, 8.0, far); }
   var n = normalize(vec3f(w.x, 1.0, w.y));
-  if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice); }
+  if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice * (1.0 - 0.9 * pool)); }
   let f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   let clear = 1.0 - step(o.c.z, 0.1);
   // 浅处透着青绿，深处沉成墨蓝
@@ -722,8 +741,11 @@ fn rings(p: vec2f, t: f32) -> vec2f {
   c = mix(c, vec3f(0.85) * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.35), foam * 0.65 * (1.0 - glow)); a = max(a, foam * 0.6);
   let crack = smoothstep(0.03, 0.0, abs(noise(o.p * 2.3) - 0.5)) + smoothstep(0.02, 0.0, abs(noise(o.p * 5.1 + 7.0) - 0.5)) * 0.5;
   if (ice > 0.0) {
-    s.alb = mix(vec3f(0.62, 0.78, 0.87), vec3f(0.92, 0.96, 0.99), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.4;
-    c = mix(c, light(o.p, n, s), ice); a = mix(a, 0.93, ice);
+    s.alb = mix(vec3f(0.34, 0.50, 0.60), vec3f(0.70, 0.80, 0.86), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.25;
+    // 薄冰透亮，看得见底下的水；化开的地方颜色沉、反光强；断口一圈发白
+    s.alb = mix(s.alb, vec3f(0.08, 0.24, 0.30), max(thin * 0.70, pool * 0.60)); s.alb = mix(s.alb, vec3f(0.72, 0.82, 0.88), edge * 0.7);
+    s.rough = mix(s.rough, 0.04, max(pool, melt * 0.5));
+    c = mix(c, light(o.p, n, s), ice); a = mix(a, mix(0.93, 0.60, thin * (1.0 - edge)), ice);
   }
   if (glow > 0.0) { c = blackbody(1500.0) * (0.35 + 0.9 * pow(fbm(vec3f(o.p.xz * 3.0, t * 0.15)), 2.0) * 3.0) * glow; a = mix(a, 1.0, glow); }
   a = max(a, f * film);
@@ -736,7 +758,7 @@ fn p2(p: vec2f, t: f32) -> vec2f {
 }
 
 // ───────── 粒子 ─────────
-struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f, @location(4) side: vec3f };
+struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f, @location(4) side: vec3f, @location(5) lit: vec3f, @location(6) toward: vec3f };
 @vertex fn vs_fx(@builtin(vertex_index) i: u32, @location(0) ps: vec4f, @location(1) c: vec4f, @location(2) k: vec4f, @location(3) vel: vec4f) -> PO {
   var o: PO; let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
   var r = G.right.xyz; var u = G.up.xyz;
@@ -755,7 +777,20 @@ struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1)
   else if (k.x > 2.5 && sp > 0.01) { b = vel.xyz / sp; a = normalize(cross(b, ps.xyz - G.cam.xyz)); sz = vec2f(ps.w, max(ps.w, sp * vel.w)); }
   o.side = a * q.x + b * q.y;
   o.p = ps.xyz + a * q.x * sz.x + b * q.y * sz.y;
-  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c; return o;
+  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c;
+  if ((k.x > 0.5 && k.x < 1.5) || (k.x > 3.5 && k.x < 4.5)) {
+    // 照在烟团上的灯在四个角上算好，铺满画面的烟就不用每个像素把灯都走一遍
+    let at = mix(ps.xyz, o.p, 0.5); var sum = 0.0;
+    for (var i = 0; i < i32(G.amb.w); i++) {
+      let q = G.lp[i].xyz - at; let d = length(q); let rr = G.lp[i].w * 1.4;
+      if (d < rr) {
+        let w = pow(1.0 - d / rr, 2.0) / (1.0 + d * d * 0.35) * 0.8;
+        o.lit += G.lc[i].xyz * w; o.toward += q / max(d, 0.01) * w * dot(G.lc[i].xyz, vec3f(1.0)); sum += w * dot(G.lc[i].xyz, vec3f(1.0));
+      }
+    }
+    o.toward /= max(sum, 1e-4);
+  }
+  return o;
 }
 // 烟团受的光：当成一个鼓起来的球，朝太阳的一面亮，背光和厚的地方暗，近处的火从下面照红
 fn puff(o: PO, n: f32, thick: f32) -> vec3f {
@@ -765,24 +800,26 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
   let sun = max(dot(nn, G.sun.xyz) * 0.62 + 0.38, 0.0);
   let rim = pow(max(dot(-v, G.sun.xyz), 0.0), 4.0) * (1.0 - thick);
   var li = G.amb.xyz * (0.75 + 0.35 * nn.y) + G.sunc.xyz * G.sun.w * (sun * sun * 0.62 * (0.65 + 0.7 * n) + rim * 0.6);
-  for (var i = 0; i < i32(G.amb.w); i++) {
-    let q = G.lp[i].xyz - o.p; let d = length(q); let rr = G.lp[i].w * 1.4;
-    if (d < rr) { li += G.lc[i].xyz * pow(1.0 - d / rr, 2.0) / (1.0 + d * d * 0.35) * (0.45 + 0.55 * max(dot(nn, q / max(d, 0.01)), 0.0)) * 0.8; }
-  }
-  return li;
+  return li + o.lit * (0.45 + 0.55 * max(dot(nn, o.toward), 0.0));
 }
 // k.x：-1 喷出的火团 0 火焰 1 烟 2 光晕 3 拉长的火星/水滴 4 爆炸火球（从炽热冷成黑烟） 5 水面波纹
-@fragment fn fs_fx(o: PO) -> @location(0) vec4f {
+@fragment fn fs_fx(o: PO) -> @location(0) vec4f { return mist(o, vec2i(o.clip.xy)); }
+// 画在一半大的画布上时，深度去大画布的同一处取
+@fragment fn fs_haze(o: PO) -> @location(0) vec4f {
+  let big = vec2f(textureDimensions(depth_tex)); return mist(o, vec2i(o.clip.xy * big / ceil(big * 0.5)));
+}
+fn mist(o: PO, px: vec2i) -> vec4f {
   let r = length(o.uv); if (r > 1.0) { discard; }
-  let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
+  let zs = eye(textureLoad(depth_tex, px, 0)); let zw = eye(o.clip.z);
   let gap = select(0.25, 0.7, o.k.x > 0.5);
   let soft = clamp((zs - zw) / gap, 0.0, 1.0) * clamp((zw - 0.15) / 0.4, 0.0, 1.0);
+  if (o.c.a * soft < 0.002) { discard; }
   if (o.k.x < 0.5 && o.k.x > -0.5) {
     let y = o.uv.y * 0.5 + 0.5; let sd = o.k.z * 37.0;
     // 火舌最胖也到不了这里，不用算噪声
     if (abs(o.uv.x) - 0.65 * y > 1.42 * mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y)) { discard; }
     let wob = (noise(vec3f(sd, y * 2.6 - o.k.w * 3.4, o.k.w)) - 0.5) * 1.3 * y;
-    let n = fbm(vec3f(o.uv.x * 2.0 + sd, y * 2.6 - o.k.w * 3.4, sd));
+    let n = fbm3(vec3f(o.uv.x * 2.0 + sd, y * 2.6 - o.k.w * 3.4, sd));
     let wid = mix(0.86, 0.10, pow(y, 0.8)) * smoothstep(0.0, 0.14, y) * (0.62 + n * 0.8);
     let x = abs(o.uv.x + wob) / max(wid, 0.01);
     let body = smoothstep(1.0, 0.15, x) * smoothstep(1.0, 0.5, y + (n - 0.45) * 0.9) * o.c.a * soft;
@@ -797,7 +834,7 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
     return vec4f(o.c.rgb * m * (0.5 + 1.6 * m), m * 0.25);
   }
   if (o.k.x < 1.5) {
-    let n = fbm(vec3f(o.uv * 1.5 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
+    let n = fbm3(vec3f(o.uv * 1.5 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
     // 越老越散：边缘先化开
     let body = smoothstep(0.12 + 0.22 * o.k.y, 0.62 + 0.25 * o.k.y, (1.0 - r) + (n - 0.5) * 1.15);
     let m = body * o.c.a * soft;
@@ -812,7 +849,7 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
     return vec4f(o.c.rgb * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.3) * m, m);
   }
   if (o.k.x > 3.5) {
-    let n = fbm(vec3f(o.uv * 1.6 + o.k.z * 31.0, o.k.w * 0.9 + o.k.z * 7.0));
+    let n = fbm3(vec3f(o.uv * 1.6 + o.k.z * 31.0, o.k.w * 0.9 + o.k.z * 7.0));
     let body = smoothstep(0.10 + 0.2 * o.k.y, 0.50 + 0.3 * o.k.y, (1.0 - r) + (n - 0.5) * 1.2);
     let m = body * o.c.a * soft;
     if (m < 0.002) { discard; }

@@ -353,6 +353,27 @@ fn main() {
                 let dist = if v.len() > 4 { n(4) } else { 3.4 };
                 film = Some(Film { path: v[1].into(), every: n(2).max(1.0) as usize, angle: n(3), dist, tick: 0, tiles: vec![] });
             }
+            // 真的推几样东西，每排一样：shove 图片 角度 距离 名字…
+            "shove" => {
+                let g = &mut g;
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
+                for name in &v[4..] {
+                    let at = vec3(0.0, g.sim.ground(0.0, 16.0) + 0.02, 16.0);
+                    let e = g.sim.spawn_asset(name, at, 0.0).unwrap();
+                    (g.me.pos, g.me.yaw) = (vec3(0.0, g.sim.ground(0.0, 18.2) + 0.9, 18.2), 0.0);
+                    for k in 0..300 {
+                        g.update(&Input { fwd: f32::from(k > 30), ..idle.clone() }, 1.0 / 60.0);
+                        if k >= 60 && k % 38 == 0 {
+                            f.frame(g, &mut r);
+                            let (roll, drag) = (g.fx.roll.0, g.fx.drag.0);
+                            println!("{name} {k} 劲 {:.2} 速 {:.2} 蹭 {drag:.2} 滚 {roll:.2}", g.me.push.map_or(0.0, |p| p.1.hard), g.me.vel.length());
+                        }
+                    }
+                    let gone: Vec<_> = (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && g.sim.parts[*i].ent == e).collect();
+                    gone.into_iter().for_each(|i| g.sim.remove(i));
+                }
+                f.save();
+            }
             "folk" => {
                 // 主角和内容里的每个人物，从同一个角度各拍一格
                 let g = &mut g;
@@ -790,6 +811,17 @@ fn main() {
                     let iron = g.sim.lib().find("iron").unwrap();
                     let bars: Vec<usize> = (0..g.sim.parts.len()).filter(|i| own(&g, *i, "mine_gate") && g.sim.parts[*i].mat == iron).collect();
                     bars.into_iter().for_each(|i| g.sim.remove(i));
+                }
+            }
+            // 把附近的水面冻到多厚，水温多少：freeze 东 北 半径 厚（米） 温度。边上薄一半
+            "freeze" => {
+                let c = vec2(n(1), -n(2));
+                for i in 0..g.sim.field.h.len() {
+                    let (d, l) = (g.sim.field.depth(i), g.sim.field.pos(i).distance(c) / n(3));
+                    if l < 1.0 && d > 0.02 {
+                        g.sim.field.ice[i] = (n(4) * (1.0 - 0.8 * l * l)).min(d);
+                        g.sim.field.t[i] = n(5);
+                    }
                 }
             }
             // 等到一个村民手上有活、已经做了一会儿：busy 名字 最多几秒

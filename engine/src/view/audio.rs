@@ -513,6 +513,20 @@ mod tests {
         assert!(none < 1e-4 && (0.01..0.2).contains(&hum) && (0.005..0.2).contains(&sizzle));
         assert!(low < 900.0 && high > 3000.0);
     }
+    /// 滚动是低低的隆隆声，拖动是粗粗的摩擦声；停下来就没有
+    #[test]
+    fn rolling_is_low_and_dragging_is_rough() {
+        let one = |drag: f32, roll: f32| {
+            let a = Audio::new(false);
+            a.around(Ambient { drag: Src { gain: drag, pan: 0.0 }, roll: Src { gain: roll, pan: 0.0 }, ..Default::default() });
+            let v = hear(&a, 2.0).split_off(48000);
+            (loud(&v), v.windows(2).filter(|w| w[0] * w[1] < 0.0).count() as f32 / 2.0)
+        };
+        let ((none, _), (rub, rough), (rumble, low)) = (one(0.0, 0.0), one(1.0, 0.0), one(0.0, 1.0));
+        println!("安静 {none:.5}，拖 {rub:.4} 音高 {rough:.0}，滚 {rumble:.4} 音高 {low:.0}");
+        assert!(none < 1e-4 && (0.01..0.2).contains(&rub) && (0.01..0.2).contains(&rumble));
+        assert!(low < 500.0 && rough > low * 2.0);
+    }
     /// 换曲时声音不断开、不跳变
     #[test]
     fn tunes_hand_over() {

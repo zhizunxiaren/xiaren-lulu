@@ -45,6 +45,10 @@ pub(super) struct Move {
     pub brace: f32,
     /// 搬着重东西：步子变小
     pub load: f32,
+    /// 使劲推却推不动：脚踩不住，一下下往后滑
+    pub slip: f32,
+    /// 推东西时两脚蹬在身子后面多远
+    pub back: f32,
     /// 起跳多久了
     pub leap: f32,
     /// 正在刹住，还要滑这么远才停
@@ -114,7 +118,7 @@ impl Gait {
         let s = side(k);
         // 用力时左脚在前
         let x = s * (0.112 + 0.045 * m.brace);
-        let z = -BALL + s * (0.015 + 0.15 * m.brace) - 0.24 * m.sit;
+        let z = -BALL + s * (0.015 + 0.15 * m.brace) - 0.24 * m.sit + m.back;
         m.feet + Quat::from_rotation_y(m.yaw) * vec3(x, 0.0, z) * m.size
     }
     fn lift(&mut self, k: usize, dur: f32) {
@@ -182,6 +186,7 @@ impl Gait {
             let k = if self.at(0) < self.duty { 1.0 + 0.45 * m.limp } else { 1.0 - 0.14 * m.limp };
             self.phase += rate * k * dt;
         }
+        let back = Quat::from_rotation_y(m.yaw) * Vec3::Z;
         for k in 0..2 {
             self.feet[k].held += dt;
             let p = self.at(k);
@@ -211,7 +216,14 @@ impl Gait {
                     // 站着：脚离身子太远、拧得太厉害就补一步
                     let bad = |f: &Foot, r: Vec3| (vec2(f.at.x - r.x, f.at.z - r.z).length() / m.size) / 0.060 + wrap(m.yaw - f.yaw).abs() / 0.55;
                     let mine = bad(&self.feet[k], rest);
-                    if mine > 1.0 && mine >= bad(&self.feet[1 - k], self.rest(1 - k, m)) {
+                    if m.slip > 0.1 {
+                        // 蹬着往后滑，滑远了再收回来重新踩住。两只脚轮着来
+                        let turn = off.dot(back) >= (self.feet[1 - k].at - self.rest(1 - k, m)).dot(back);
+                        if off.dot(back) > 0.17 * m.size && turn {
+                            self.lift(k, 0.20);
+                            out.push(Beat::Slip { foot: k });
+                        }
+                    } else if mine > 1.0 && mine >= bad(&self.feet[1 - k], self.rest(1 - k, m)) {
                         self.lift(k, 0.23);
                     }
                 }
@@ -219,6 +231,10 @@ impl Gait {
             if self.feet[k].down {
                 // 踩着的脚只能绕前脚掌拧，不能挪
                 let f = &mut self.feet[k];
+                if m.slip > 0.1 && !going && f.held > 0.10 {
+                    // 踩住一小会儿，吃上劲就开始滑，越滑越快
+                    f.at += back * m.slip * (0.25 + 1.1 * (f.held - 0.10)).min(0.8) * m.size * dt;
+                }
                 let twist = wrap(m.yaw - f.yaw);
                 if twist.abs() > 0.75 {
                     f.yaw = wrap(f.yaw + (twist - 0.75 * twist.signum()));
