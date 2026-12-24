@@ -250,6 +250,7 @@ impl Sim {
         let s = &mut self.softs[k];
         s.wet.iter_mut().for_each(|w| *w = (*w - secs * 0.008).max(0.0));
         if secs > 20.0 && s.lit.iter().any(|l| *l) {
+            self.loosen(k);
             let s = self.softs.remove(k);
             self.unlink(&s);
         } else if secs > 5.0 {

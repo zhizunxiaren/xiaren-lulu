@@ -1,5 +1,5 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
-use super::{Game, Goal, Input, Mode, TOOLS};
+use super::{craft, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
 use crate::story::Stage;
@@ -63,6 +63,9 @@ impl Game {
         if self.me.held.is_some() {
             tip = "左键放下　右键扔出　F 收进背包　滚轮推远收近".into();
         }
+        if let Some(h) = self.me.held.as_ref().and_then(|h| h.wield) {
+            tip = format!("左键挥动　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));
+        }
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
         }
@@ -102,7 +105,7 @@ impl Game {
         }
         // 眼前物体
         if !self.menu && !self.packing && self.me.held.is_none() {
-            if let Some(a) = self.aim(6.0) {
+            if let Some(a) = self.pointed(6.0) {
                 let v = match a.part {
                     Some(p) => self.sim.describe(p),
                     None => self.ground_info(a.at),

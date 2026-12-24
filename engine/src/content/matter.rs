@@ -35,6 +35,8 @@ pub struct Material {
     pub absorb: f32,
     /// 打碎每公斤需要的能量 J
     pub tough: f32,
+    /// 有多硬 0..1：硬的敲得动软的，软的敲不动硬的
+    pub hard: f32,
     pub friction: f32,
     pub bounce: f32,
     pub brk: Break,
@@ -101,6 +103,7 @@ impl Matter {
             k: 0.2,
             absorb: 0.0,
             tough: 50.0,
+            hard: 0.3,
             friction: 0.7,
             bounce: 0.05,
             brk: Break::Crumble,
@@ -152,6 +155,7 @@ impl Matter {
             "k" => m.k = num()?,
             "absorb" => m.absorb = num()?,
             "tough" => m.tough = num()?,
+            "hard" => m.hard = num()?,
             "friction" => m.friction = num()?,
             "bounce" => m.bounce = num()?,
             "conducts" => m.conducts = num()? != 0.0,

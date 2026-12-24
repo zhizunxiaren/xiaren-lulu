@@ -2,6 +2,7 @@
 use engine::base::math::*;
 use engine::view::render::Extra;
 use engine::world::field::ICE_HOLD;
+use engine::world::heft::Heft;
 use engine::world::sim::*;
 use engine::world::touch::Touch;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
@@ -33,6 +34,8 @@ pub(crate) struct Held {
     pub long: Option<(Vec3, Vec3)>,
     /// 端在手边时的大小：朝前的半厚和半高。拖重物、端长条时没有
     pub bulk: Option<Vec2>,
+    /// 当工具握着：握的是哪一端由 local 决定，这里是多重多长多硬
+    pub wield: Option<Heft>,
     /// 被卡住多久了
     pub stuck: f32,
     /// 拿起来多久了：刚拿起时慢慢收到手边，坛子不会一拽就碎

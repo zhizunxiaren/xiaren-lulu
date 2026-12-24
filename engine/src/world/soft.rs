@@ -3,6 +3,7 @@
 //! 每样软东西是一串点（布是一张网），自己算怎么垂、怎么飘（motion.rs），怎么着火、淋湿（burn.rs）。
 //! 绳子的拉力交给物理引擎的“最长距离”关节，所以多重的东西都吊得住、拖得动，不会越拉越长。
 mod burn;
+pub mod lash;
 mod motion;
 
 use rapier3d::prelude::{ImpulseJointHandle, Pose, RigidBodyHandle};
@@ -260,8 +261,10 @@ impl Sim {
     /// 两头都松开，绳子收走。绳子还在的话返回 true
     pub fn untie(&mut self, id: usize) -> bool {
         let Some(k) = self.softs.iter().position(|s| s.id == id) else { return false };
+        self.loosen(k);
         let s = self.softs.remove(k);
         self.unlink(&s);
+        self.rebuild();
         true
     }
     /// 把系在地上的一头（0 是开头，1 是末尾）挪到 at：绳头拿在手里走动时每步叫一次。
@@ -288,6 +291,7 @@ impl Sim {
         if s.w == 1 {
             let n = s.closest(at);
             self.sever(k, n);
+            self.rebuild();
             return true;
         }
         let mut hit = false;
@@ -389,6 +393,7 @@ impl Sim {
     }
     /// 绳子在第 n 个点断开，变成两截
     fn sever(&mut self, k: usize, n: usize) {
+        self.loosen(k);
         let s = self.softs.remove(k);
         self.unlink(&s);
         let id = s.id;

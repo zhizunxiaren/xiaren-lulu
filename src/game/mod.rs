@@ -6,6 +6,7 @@
 //! - hands.rs  抓、扔、锤子、法杖、放置
 //! - life.rs   受伤、歇息、昏倒和醒来
 //! - pack.rs   背包：收、取、放下
+//! - craft.rs  把两件东西绑成一件，挥动自己做的工具
 //! - rope.rs   绑绳子、解绳子
 //! - map.rs    地图、路碑和远距离移动
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
@@ -15,6 +16,7 @@
 //! - renew.rs  内容文件改了，世界原地更新
 //! - mood.rs   什么时候放什么音乐
 pub mod camera;
+mod craft;
 mod cues;
 mod guide;
 mod hands;
@@ -382,7 +384,7 @@ impl Game {
         time("·换世界", || self.arrive(dt));
         time("·换内容", || self.renew());
         self.time += dt;
-        self.me.swing += dt * 2.6;
+        self.me.swing += dt * 2.6 * self.brisk();
         self.me.zap -= dt;
         self.reset_ask -= dt;
         self.new_ask -= dt;

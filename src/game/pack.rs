@@ -21,7 +21,7 @@ impl Game {
         if let Some(k) = self.left_near() {
             return self.regain(k);
         }
-        let aimed = || self.aim(REACH).and_then(|a: Aim| a.part);
+        let aimed = || self.pointed(REACH).and_then(|a: Aim| a.part);
         let Some(i) = self.held_part().or_else(aimed) else { return self.say("对准一件东西再按 F 收起来") };
         if self.sim.is_fixed(i) {
             return self.say("它是固定住的，砸断或烧断才拿得走");
