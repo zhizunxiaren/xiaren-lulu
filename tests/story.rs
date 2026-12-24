@@ -2091,6 +2091,9 @@ impl Bot {
             let me = &self.g.me;
             let s = format!("上山 {:?} 还有 {:.0} 米，体力 {:.2}", me.pos, self.dist(p.x, -p.z), me.breath);
             self.note(s);
+        } else if has("冒火") && self.dist(p.x, -p.z) < 4.0 {
+            // 提示说浇到不冒火：到了跟前就接着浇，不光是走过去
+            self.spray(self.g.me.tool, p, 1.5);
         } else if has("米") {
             // 还没到跟前就继续走
             let r = [6.0f32, 4.0, 2.0, 1.4].into_iter().find(|r| self.dist(p.x, -p.z) > r + 1.0).unwrap_or(1.0);

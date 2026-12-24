@@ -43,17 +43,21 @@ const GLOW: f32 = 0.025;
 
 /// 露天的湿东西自己变干：每平方米每秒蒸发多少公斤
 const DRY: f32 = 0.001;
+/// 比四周热多少度，干得快几倍：每热十二度快一倍
+fn steaming(over: f32) -> f32 {
+    (over / 12.0).exp2().clamp(1.0, 128.0)
+}
 
 /// 火焰够得着多远：四周和上方（米）
 fn reach(area: f32) -> (f32, f32) {
     (0.25 + 0.3 * area.sqrt().min(1.5), 0.5 + 0.9 * area.sqrt().min(1.5))
 }
-/// 燃着的部件（外接盒 a）分给旁边部件（外接盒 b）的份额：上方最多，侧面次之
-fn warmth(a: (Vec3, Vec3), area: f32, b: (Vec3, Vec3), other: f32) -> f32 {
-    let side = (b.0 - a.1).max(a.0 - b.1).max(Vec3::ZERO);
-    let d = vec3(side.x, 0.0, side.z).length() / reach(area).0;
-    (1.0 - d).max(0.0) * if b.1.y > a.1.y { 1.0 } else { 0.45 } * other.min(area * 1.5)
-}
+/// 火苗够不着的地方，火光还能烤到多远（米），和贴着火苗时比分到几成
+const GLARE: (f32, f32) = (1.6, 0.16);
+/// 火苗顺着风斜过去：每米每秒的风斜多少米，最多斜多少
+const LEAN: (f32, f32) = (0.25, 1.2);
+/// 火光隔几轮算一次，一次给足
+const TURNS: u64 = 4;
 
 impl Sim {
     /// 参与换热的热容 kJ/K：热量只来得及进入表层，金属则整体升温
@@ -71,6 +75,83 @@ impl Sim {
         };
         let kg = p.mass.min(p.area * p.scale * p.scale * skin * m.density).max(0.02);
         kg * m.cp + p.wet * 4.18
+    }
+    /// 火苗被风吹得往哪边斜多少米
+    fn lean(&self) -> Vec2 {
+        (self.field.wind * LEAN.0).clamp_length_max(LEAN.1)
+    }
+    /// 横平竖直摆着，外接盒就是它自己
+    fn square(&self, i: usize) -> bool {
+        let m = Mat3::from_quat(self.pose(i).rotation);
+        [m.x_axis, m.y_axis, m.z_axis].iter().all(|a| a.abs().max_element() > 0.995)
+    }
+    /// 两块最近的地方，水平隔着多远；没有碰撞体的（锅里的东西）算不隔
+    fn spaced(&self, i: usize, j: usize) -> f32 {
+        use rapier3d::parry::query::{closest_points, ClosestPoints::WithinMargin};
+        let c = |i: usize| self.parts[i].col.and_then(|c| self.phys.colliders.get(c));
+        let (Some(a), Some(b)) = (c(i), c(j)) else { return 0.0 };
+        match closest_points(&self.pose(i), a.shape(), &self.pose(j), b.shape(), 9.0) {
+            Ok(WithinMargin(p, q)) => vec2(p.x - q.x, p.z - q.z).length(),
+            _ => 0.0,
+        }
+    }
+    /// 工具对准 at，管得到四周 r 米：斜着摆的按真的表面算，外接盒扫到的不算
+    fn reached(&self, at: Vec3, r: f32) -> Vec<usize> {
+        let mut v = self.near(at - Vec3::splat(r), at + Vec3::splat(r));
+        v.retain(|i| {
+            let col = self.parts[*i].col.and_then(|c| self.phys.colliders.get(c));
+            self.square(*i) || col.is_none_or(|c| c.shape().distance_to_point(&self.pose(*i), at, true) < r * 1.2)
+        });
+        v
+    }
+    /// 燃着的 i（外接盒 a）分给旁边的 j（外接盒 b）的份额：火苗燎到的，和火光烤到的。
+    /// 上方最多，侧面次之；远近按两块的表面算，和怎么摆无关
+    fn warmth(&self, i: usize, a: (Vec3, Vec3), j: usize, b: (Vec3, Vec3)) -> (f32, f32) {
+        let area = self.parts[i].area;
+        let r = reach(area).0;
+        let off = (b.0 - a.1).max(a.0 - b.1).max(Vec3::ZERO);
+        let mut d = vec2(off.x, off.z).length();
+        let lean = self.lean();
+        if d < r + GLARE.0 + lean.length() && !(self.square(i) && self.square(j)) {
+            d = d.max(self.spaced(i, j));
+        }
+        // 顺风的一侧等于离火近些，逆风的一侧等于远些；挨着的照样挨着
+        let to = b.0 + b.1 - a.0 - a.1;
+        let to = vec2(to.x, to.z).normalize_or_zero();
+        let lean = lean.dot(to);
+        d = if lean > 0.0 { (d - lean).max(0.0) } else { d * (1.0 - lean / r) };
+        let k = if b.1.y > a.1.y { 1.0 } else { 0.45 } * self.parts[j].area.min(area * 1.5);
+        ((1.0 - d / r).max(0.0) * k, (1.0 - d / (r + GLARE.0)).max(0.0).powi(2) * GLARE.1 * k)
+    }
+    /// 湿东西慢慢变干；热的干得快，水汽带走热
+    fn dry_off(&mut self, i: usize, dt: f32) {
+        let p = &self.parts[i];
+        if p.wet <= 0.0 || p.t <= 0.0 {
+            return;
+        }
+        let over = if p.t > AMBIENT + 1.0 { p.t - self.air(self.pos(i)).max(AMBIENT) } else { 0.0 };
+        let k = steaming(over);
+        let area = p.area * p.scale * p.scale;
+        let base = DRY * area * dt;
+        // 只剩薄薄一点潮气时，没几处还在冒汽
+        let film = (p.wet / (0.1 * area).max(1e-6)).min(1.0);
+        let c = self.capacity(i);
+        let p = &mut self.parts[i];
+        let more = (base * (k - 1.0) * film).min(over.max(0.0) * c * 0.3 / 2257.0);
+        let x = (base + more).min(p.wet);
+        p.wet -= x;
+        p.t -= (x - base).max(0.0) * 2257.0 / c;
+        let (done, wood) = (p.wet <= 1e-4 && p.mass > 0.5, p.mat);
+        if k > 8.0 && (self.ticks / 4 + i as u64) % 10 == 0 {
+            let at = self.pos(i);
+            self.fx.push(Fx::Steam { p: at, kg: x * 10.0 });
+        }
+        if done {
+            self.parts[i].wet = 0.0;
+            if k > 2.0 && self.lib().get(wood).name == "wood" {
+                self.event("dried");
+            }
+        }
     }
     /// 给部件加热 q（kJ，可为负）。先蒸发水分，再熔化，剩余的才升温
     pub fn heat_part(&mut self, i: usize, q: f32) {
@@ -186,10 +267,7 @@ impl Sim {
                 continue;
             }
             self.parts[i].power = (self.parts[i].power - dt).max(0.0);
-            let p = &mut self.parts[i];
-            if p.wet > 0.0 && p.t > 0.0 {
-                p.wet = (p.wet - DRY * p.area * p.scale * p.scale * dt).max(0.0);
-            }
+            self.dry_off(i, dt);
             if self.parts[i].mix.is_some() {
                 self.vessel(i, dt, ct);
             } else {
@@ -453,13 +531,20 @@ impl Sim {
         let (lo, hi) = self.part_aabb(i);
         let area = self.parts[i].area;
         let (r, up) = reach(area);
+        // 火光隔几轮算一次，免得大火里人人都查一大圈
+        let glare = (self.ticks / 4 + i as u64) % TURNS == 0;
+        let r = if glare { r + GLARE.0 } else { r } + self.lean().length();
         let near = self.near(lo - vec3(r, 0.15, r), hi + vec3(r, up, r));
         let mut w = vec![];
         for j in near {
             if j == i || self.parts[j].burning && self.parts[j].t > 700.0 {
                 continue;
             }
-            w.push((j, warmth((lo, hi), area, self.part_aabb(j), self.parts[j].area)));
+            let (lick, shine) = self.warmth(i, (lo, hi), j, self.part_aabb(j));
+            let k = lick + if glare { shine * TURNS as f32 } else { 0.0 };
+            if k > 0.0 {
+                w.push((j, k));
+            }
         }
         let total: f32 = w.iter().map(|x| x.1).sum::<f32>() + area * 0.6;
         for (j, k) in w {
