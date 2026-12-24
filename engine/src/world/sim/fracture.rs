@@ -9,15 +9,14 @@ fn tough(m: &Material) -> bool {
 /// 铁这样的硬金属冻透了会变脆，一敲就断，铜不怕冻
 pub(crate) fn temper(t: f32, hard: f32) -> f32 {
     const SOFT: [(f32, f32); 6] = [(400.0, 1.0), (500.0, 0.78), (600.0, 0.47), (700.0, 0.23), (800.0, 0.11), (900.0, 0.08)];
-    if t < 0.0 && hard > 0.9 {
-        return 1.0 - 0.7 * (-t / 50.0).min(1.0);
-    }
-    let k = SOFT.iter().position(|p| t < p.0).unwrap_or(SOFT.len());
-    match k {
-        0 => 1.0,
-        6 => SOFT[5].1,
-        _ => {
-            let (a, b) = (SOFT[k - 1], SOFT[k]);
+    // 零下几度还结实，十来度就脆了，再冷也差不多
+    const COLD: [(f32, f32); 4] = [(-50.0, 0.30), (-12.0, 0.32), (-5.0, 0.85), (0.0, 1.0)];
+    let table = if t < 0.0 && hard > 0.9 { &COLD[..] } else { &SOFT[..] };
+    match table.iter().position(|p| t < p.0) {
+        Some(0) => table[0].1,
+        None => table[table.len() - 1].1,
+        Some(k) => {
+            let (a, b) = (table[k - 1], table[k]);
             a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)
         }
     }
