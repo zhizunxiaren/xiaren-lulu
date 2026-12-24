@@ -178,6 +178,8 @@ pub struct Renderer {
     pub sheets: Vec<Sheet>,
     /// 这个人要看得见：镜头和人之间的部件只留影子，不画出来
     pub reveal: Option<Vec3>,
+    /// 眼前发黑几成，从画面边缘往里漫；1 是全黑。界面不受影响
+    pub dim: f32,
     pub scale: f32,
     /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
     pub tier: Option<u8>,
@@ -214,6 +216,7 @@ impl Renderer {
             c.collect().iter().for_each(|l| self.gpu.frame(l));
         }
         let (f, mut g) = frame(sim, view, lights, self.tier(), w, h);
+        g.up.w = self.dim.clamp(0.0, 1.0);
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);
         self.queue.write_buffer(&self.globals_ui, 0, bytemuck::bytes_of(&g));

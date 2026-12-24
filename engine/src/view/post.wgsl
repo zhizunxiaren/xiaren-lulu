@@ -108,6 +108,12 @@ fn aces(x: vec3f) -> vec3f { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);
   let g = dot(c, vec3f(0.2126, 0.7152, 0.0722)); c = max(mix(vec3f(g), c, G.hor.w), vec3f(0.0));
   let q = o.uv - 0.5; c *= 1.0 - dot(q, q) * 0.38;
+  let v = G.up.w;
+  if (v > 0.0) {
+    // 眼前发黑：从四角往中间漫，暗处先褪掉颜色
+    let lo = mix(0.75, -0.85, v); let k = smoothstep(lo, lo + 0.80, length(q) * 1.414);
+    c = mix(mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), min(k + v * 0.35, 1.0)), vec3f(0.0), k);
+  }
   c = pow(c, vec3f(1.0 / 2.2));
   return vec4f(c, dot(c, vec3f(0.299, 0.587, 0.114)));
 }

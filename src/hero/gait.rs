@@ -49,6 +49,10 @@ pub(super) struct Move {
     pub leap: f32,
     /// 正在刹住，还要滑这么远才停
     pub halt: Option<f32>,
+    /// 左脚疼：踩下去就赶紧换到右脚
+    pub limp: f32,
+    /// 坐下的程度：脚往前伸，胯往后挪
+    pub sit: f32,
 }
 pub struct Gait {
     pub feet: [Foot; 2],
@@ -110,7 +114,7 @@ impl Gait {
         let s = side(k);
         // 用力时左脚在前
         let x = s * (0.112 + 0.045 * m.brace);
-        let z = -BALL + s * (0.015 + 0.15 * m.brace);
+        let z = -BALL + s * (0.015 + 0.15 * m.brace) - 0.24 * m.sit;
         m.feet + Quat::from_rotation_y(m.yaw) * vec3(x, 0.0, z) * m.size
     }
     fn lift(&mut self, k: usize, dur: f32) {
@@ -174,7 +178,9 @@ impl Gait {
         ease(&mut self.rush, 0.0, 6.0, dt);
         rate *= 1.0 + 0.6 * self.rush;
         if going {
-            self.phase += rate * dt;
+            // 只拨节拍，步子的长短不变
+            let k = if self.at(0) < self.duty { 1.0 + 0.45 * m.limp } else { 1.0 - 0.14 * m.limp };
+            self.phase += rate * k * dt;
         }
         for k in 0..2 {
             self.feet[k].held += dt;

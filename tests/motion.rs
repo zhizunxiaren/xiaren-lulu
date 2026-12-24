@@ -3,7 +3,7 @@ use engine::base::math::*;
 use engine::view::render::Extra;
 use lulu::game::{Game, Input};
 use lulu::hero::brick::{BOOT, HATS, PALM, SOLE, WEAR};
-use lulu::hero::{Act, Beat, Hero, Look, Plight};
+use lulu::hero::{Act, Beat, Deed, Hero, Look, Plight};
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -556,7 +556,7 @@ fn villagers_walk_without_sliding() {
 fn sick(p: Plight) -> Act {
     Act { plight: p, ..act(Vec3::ZERO, Vec3::ZERO) }
 }
-fn plights() -> [(&'static str, Plight); 7] {
+fn plights() -> [(&'static str, Plight); 8] {
     let o = Plight::default();
     [
         ("着火", Plight { burn: 1.0, ..o }),
@@ -565,7 +565,8 @@ fn plights() -> [(&'static str, Plight); 7] {
         ("热", Plight { hot: 1.0, ..o }),
         ("触电", Plight { shock: 1.0, ..o }),
         ("呛烟", Plight { choke: 1.0, ..o }),
-        ("全都有", Plight { burn: 1.0, wet: 1.0, cold: 1.0, hot: 1.0, shock: 1.0, choke: 1.0, hurt: 0.0 }),
+        ("受伤", Plight { hurt: 0.9, ..o }),
+        ("全都有", Plight { burn: 1.0, wet: 1.0, cold: 1.0, hot: 1.0, shock: 1.0, choke: 1.0, hurt: 0.9 }),
     ]
 }
 /// 每种状况都有自己的样子和声音；没事的时候和从前一模一样；好了以后恢复原样
@@ -636,4 +637,74 @@ fn plights_move_smoothly() {
             assert!(sick < well + 0.025, "{name}：身子一跳一跳");
         }
     }
+}
+/// 身体最低的地方离地多高
+fn lowest(b: &[Extra]) -> f32 {
+    b.iter().map(|e| {
+        let m = Mat3::from_quat(e.rot);
+        e.pos.y - (m.x_axis.y * e.size.x).abs() - (m.y_axis.y * e.size.y).abs() - (m.z_axis.y * e.size.z).abs()
+    }).fold(f32::MAX, f32::min)
+}
+/// 手上的六件事：手真的动了，出了该出的声，不穿到地里，做完恢复原样；空手和拿着工具都行
+#[test]
+fn deeds_show_and_end() {
+    let arms = |b: &[Extra]| b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos).collect::<Vec<_>>();
+    for tool in [0usize, 1, 2] {
+        let plain = |d: Option<(Deed, f32)>| Act { tool, deed: d, ..act(Vec3::ZERO, Vec3::ZERO) };
+        let mut h = Hero::new();
+        let mut at = Vec3::ZERO;
+        let (mut well, mut steps) = (vec![], 60);
+        play(&mut h, &mut at, steps, |_| plain(None), |_, b, _| well = arms(b));
+        for d in [Deed::Pick, Deed::Bag, Deed::Lash, Deed::Eat, Deed::Drink, Deed::Rest] {
+            h.beats.clear();
+            let (mut far, mut deep, mut jump, mut last) = (0.0f32, 0.0f32, 0.0f32, None::<Vec3>);
+            play(&mut h, &mut at, 90, |n| plain(Some((d, n as f32 / 89.0))), |_, b, _| {
+                assert!(b.iter().all(|e| e.pos.is_finite() && e.rot.is_finite() && e.size.is_finite()), "{d:?}：身体算坏了");
+                far = arms(b).iter().zip(&well).map(|(a, b)| a.distance(*b)).fold(far, f32::max);
+                deep = deep.min(lowest(b));
+                let belt = part(b, BELT).pos;
+                jump = jump.max(last.map_or(0.0, |l| l.distance(belt)));
+                last = Some(belt);
+            });
+            let heard = h.beats.iter().filter(|b| matches!(b, Beat::Chore { deed, .. } if *deed == d)).count();
+            println!("工具 {tool} {d:?}：手挪了 {far:.2} 米，出声 {heard} 次，最低 {deep:.3} 米，腰一帧最多挪 {jump:.3} 米");
+            assert!(far > 0.15, "{d:?}：看不出动作");
+            assert!(heard > 0, "{d:?}：听不见");
+            assert!(deep > -0.10, "{d:?}：身子穿进地里");
+            assert!(jump < 0.05, "{d:?}：身子突然跳一下");
+            let (mut now, mut well) = (vec![], vec![]);
+            play(&mut h, &mut at, 180, |_| plain(None), |_, b, _| now = arms(b));
+            // 和一直闲着的人在同一时刻比，站着本来就会轻轻晃
+            steps += 270;
+            play(&mut Hero::new(), &mut at, steps, |_| plain(None), |_, b, _| well = arms(b));
+            let off = now.iter().zip(&well).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!(off < 0.06, "{d:?}：做完手没放回去，差 {off:.2} 米");
+        }
+    }
+}
+/// 轻伤什么都不显；伤重了眼前暗下来；到 1 昏倒躺平，眼前全黑；好转就醒来站起，眼前恢复
+#[test]
+fn hurt_faint_and_wake() {
+    let hurt = |x: f32| sick(Plight { hurt: x, ..Default::default() });
+    let mut at = Vec3::ZERO;
+    let (mut well, mut graze) = (vec![], vec![]);
+    play(&mut Hero::new(), &mut at, 90, |_| sick(Plight::default()), |_, b, _| well = b.to_vec());
+    let mut h = Hero::new();
+    play(&mut h, &mut at, 90, |_| hurt(0.2), |_, b, _| graze = b.to_vec());
+    assert_eq!(well.len(), graze.len());
+    assert!(well.iter().zip(&graze).all(|(a, b)| a.pos.distance(b.pos) < 0.001), "轻伤也碍眼");
+    assert_eq!(h.ail.dim(), 0.0);
+    play(&mut h, &mut at, 90, |_| hurt(0.85), |_, _, _| {});
+    let dim = h.ail.dim();
+    assert!((0.1..0.5).contains(&dim), "伤重时画面边缘该暗一点，现在 {dim}");
+    h.beats.clear();
+    let top = |b: &[Extra]| b.iter().map(|e| e.pos.y).fold(0.0, f32::max);
+    let (mut high, mut deep) = (0.0, 0.0f32);
+    play(&mut h, &mut at, 150, |_| hurt(1.0), |_, b, _| (high, deep) = (top(b), deep.min(lowest(b))));
+    println!("躺下后最高 {high:.2} 米，最低 {deep:.3} 米");
+    assert!(high < 0.75 && deep > -0.12, "没有好好躺在地上");
+    assert!(h.ail.dim() > 0.99 && h.ail.down() && h.beats.contains(&Beat::Fall));
+    play(&mut h, &mut at, 240, |_| hurt(0.2), |_, b, _| high = top(b));
+    assert!(high > 1.4 && !h.ail.down() && h.beats.contains(&Beat::Wake), "醒来没站起来：{high:.2}");
+    assert_eq!(h.ail.dim(), 0.0);
 }

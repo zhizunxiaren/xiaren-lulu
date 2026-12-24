@@ -1,4 +1,5 @@
-//! 第四层：身上的状况。着火、湿透、发冷、烤热、触电、呛烟，可以同时有，叠在前三层上面。
+//! 第四层：身上的状况。着火、湿透、发冷、烤热、触电、呛烟、受伤，可以同时有，叠在前三层上面。
+//! 伤到 1 就昏过去：腿一软坐倒，再往后躺；伤轻了就反过来，坐起身，再站起来。
 //! 只改画出来的身体和声音，不改位置和速度。手上有活时让着手上的活：瞄准、抡锤、搬东西都照旧准。
 use super::{ease, mix, smooth, Beat, Body, Plight, PLASTIC, TAU};
 use engine::base::math::*;
@@ -18,9 +19,18 @@ pub struct Ail {
     time: f32,
     /// 从这一阵咳嗽开始算起
     cough: f32,
+    /// 刚疼过一下，先不再叫
+    wince: f32,
     /// 离下一次咳嗽、磕牙、滴水、电一下、喘气还有多久
     wait: [f32; 5],
     seed: u32,
+    /// 正昏着；倒下去的程度，直线走，0 站着 1 躺平
+    out: bool,
+    low: f32,
+    /// 昏过去、醒过来多久了
+    since: f32,
+    /// 离下一次心跳还有多久，上一下跳了多久
+    pulse: (f32, f32),
 }
 /// 这一刻身体要变多少。角度都是弧度，长度是米
 #[derive(Clone, Copy, Default)]
@@ -48,12 +58,22 @@ pub(super) struct Pose {
     /// 皱眉、睁大眼
     pub frown: f32,
     pub wide: f32,
+    /// 左腿疼得不敢踩、手按着腰上的伤
+    pub limp: f32,
+    pub hold: f32,
+    /// 坐在地上、往后躺平
+    pub sit: f32,
+    pub lie: f32,
+    /// 闭着眼
+    pub shut: f32,
 }
+/// 伤得比这轻就什么都看不出来
+const SCRATCH: f32 = 0.25;
 /// 一阵咳嗽里的三下：各在什么时候、多重
 const HACKS: [(f32, f32); 3] = [(0.0, 1.0), (0.34, 0.75), (0.62, 0.45)];
 impl Ail {
     pub fn new() -> Ail {
-        Ail { cough: 9.0, seed: 1, ..Default::default() }
+        Ail { cough: 9.0, seed: 1, since: 9.0, pulse: (0.0, 9.0), ..Default::default() }
     }
     fn roll(&mut self, a: f32, b: f32) -> f32 {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -62,7 +82,7 @@ impl Ail {
     /// 身上有没有状况。没有就什么都不用算
     pub fn any(&self) -> bool {
         let p = &self.now;
-        p.burn.max(p.wet).max(p.cold).max(p.hot).max(p.shock).max(p.choke).max(self.soot) > LEAST * 0.5
+        p.burn.max(p.wet).max(p.cold).max(p.hot).max(p.shock).max(p.choke).max(self.soot) > LEAST * 0.5 || p.hurt > SCRATCH || self.low > 0.0
     }
     pub fn update(&mut self, to: &Plight, dt: f32, beats: &mut Vec<Beat>) {
         let to = self.force.unwrap_or(*to);
@@ -76,11 +96,14 @@ impl Ail {
             (&mut n.hot, to.hot, 3.0),
             (&mut n.shock, to.shock, if to.shock > was.shock { 40.0 } else { 9.0 }),
             (&mut n.choke, to.choke, 5.0),
+            // 挨一下马上就疼，好起来是慢慢的
+            (&mut n.hurt, to.hurt, if to.hurt > was.hurt { 14.0 } else { 2.5 }),
         ] {
             let b = if b.is_finite() { b.clamp(0.0, 1.0) } else { 0.0 };
             ease(a, b, k, dt);
         }
         let p = self.now;
+        self.faint(if to.hurt.is_finite() { to.hurt } else { 0.0 }, was.hurt, dt, beats);
         if p.burn > 0.15 {
             self.soot = (self.soot + p.burn * 0.11 * dt).min(0.50);
         } else {
@@ -122,6 +145,50 @@ impl Ail {
             self.wait[4] = mix(1.9, 1.25, p.hot);
             beats.push(Beat::Pant { hot: p.hot });
         }
+    }
+    /// 受伤：疼一下、心跳、昏过去和醒来
+    fn faint(&mut self, to: f32, was: f32, dt: f32, beats: &mut Vec<Beat>) {
+        self.since += dt;
+        self.wince -= dt;
+        if to > was + 0.06 && self.wince < 0.0 && !self.out {
+            self.wince = 0.6;
+            beats.push(Beat::Wince { hard: (to - was).min(1.0) });
+        }
+        if to >= 0.99 && !self.out {
+            (self.out, self.since) = (true, 0.0);
+        } else if to < 0.9 && self.out {
+            (self.out, self.since) = (false, 0.0);
+            beats.push(Beat::Wake);
+        }
+        let old = self.low;
+        self.low = (self.low + if self.out { dt / 0.95 } else { -dt / 2.3 }).clamp(0.0, 1.0);
+        if old < 0.93 && self.low >= 0.93 {
+            beats.push(Beat::Fall);
+        }
+        // 伤得重时听得见自己的心跳，越重越急
+        self.pulse.1 += dt;
+        self.pulse.0 -= dt;
+        if self.now.hurt > 0.62 && self.pulse.0 < 0.0 && (!self.out || self.since < 1.4) {
+            self.pulse = (mix(1.05, 0.68, (self.now.hurt - 0.62) / 0.38), 0.0);
+            beats.push(Beat::Heart { hard: smooth(0.62, 0.95, self.now.hurt) });
+        }
+    }
+    /// 倒在地上，还没站起来
+    pub fn down(&self) -> bool {
+        self.low > 0.0
+    }
+    /// 眼前发黑几成：伤重时画面边缘暗下来，跟着心跳轻轻一紧；昏过去全黑；醒来时眼皮挣扎两下才睁开
+    pub fn dim(&self) -> f32 {
+        let t = self.since;
+        let throb = (self.pulse.1 * 14.0).min(3.2).sin().max(0.0) * 0.03;
+        let edge = smooth(0.35, 1.0, self.now.hurt) * (0.40 + throb);
+        let black = if self.out {
+            smooth(0.45, 1.5, t)
+        } else {
+            // 先睁一条缝，合上，再睁开
+            (1.0 - 0.55 * smooth(0.1, 0.5, t) * (1.0 - smooth(0.55, 0.8, t))) * (1.0 - smooth(0.9, 1.7, t))
+        };
+        edge.max(black)
     }
     /// 这一下咳得多厉害，0..1
     fn hack(&self) -> f32 {
@@ -191,7 +258,29 @@ impl Ail {
         o.shake += buzz.z * 0.050 * shock;
         o.shiver += buzz * 0.013 * shock * loose;
 
-        o.frown = cold.max(hot).max(choke).max(burn);
+        // 受伤：佝着身子，一只手按着腰，左腿一踩就疼。刚挨那一下猛地一缩
+        let hurt = smooth(SCRATCH, 0.85, p.hurt);
+        let sting = smooth(0.0, 0.45, self.wince) * loose;
+        o.limp = hurt * loose;
+        o.lean -= (0.13 * hurt + 0.12 * sting) * calm * loose;
+        o.nod += 0.13 * hurt * calm + 0.16 * sting;
+        o.sink += 0.022 * hurt * still + 0.02 * sting * still;
+        o.roll += 0.05 * hurt * still * calm;
+        o.hold = hurt * calm * (1.0 - burn) * (1.0 - o.hug);
+        // 先坐倒，再躺下。起来时反着走
+        (o.sit, o.lie) = (smooth(0.0, 0.58, self.low), smooth(0.45, 1.0, self.low).powf(if self.out { 1.6 } else { 1.0 }));
+        o.shut = if self.out { smooth(0.15, 0.5, self.low) } else { self.low.min(1.0) * (1.0 - smooth(0.9, 1.3, self.since)) };
+        if o.sit > 0.0 {
+            // 没知觉了，别的动作都停下
+            let k = 1.0 - o.sit;
+            for x in [&mut o.lean, &mut o.roll, &mut o.twist, &mut o.sink, &mut o.nod, &mut o.shake, &mut o.hug, &mut o.pat, &mut o.mouth, &mut o.stiff, &mut o.wipe, &mut o.drape, &mut o.hold, &mut o.limp] {
+                *x *= k;
+            }
+            o.shiver *= k;
+            // 坐倒时头先垂下来
+            o.nod += 0.5 * o.sit * (1.0 - o.lie);
+        }
+        o.frown = cold.max(hot).max(choke).max(burn).max(hurt * 0.9);
         o.wide = shock.max(burn * 0.8);
         o
     }
