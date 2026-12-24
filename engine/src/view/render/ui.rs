@@ -105,6 +105,10 @@ fn key(all: &[Ghost]) -> u64 {
     key
 }
 impl Icons {
+    /// 还有图标没画好（截图时等一等再拍）
+    pub fn waiting(&self) -> bool {
+        self.busy.is_some()
+    }
     /// 在第几格。还没画好就先没有，过几帧再来
     fn find(&mut self, all: &[Ghost]) -> Option<usize> {
         if let Some((k, d)) = self.busy.as_ref().and_then(|b| Some((b.0, b.1.try_recv().ok()?))) {
