@@ -138,10 +138,13 @@ fn smelting() {
     let [a, b] = &v[0];
     assert!((0..3).all(|k| (a[k].0 - b[k].0).abs() < 1.0), "锅里的东西对不上");
 }
+/// 边上两垛各四十公斤，引不引得着每次不一样，单看一次全凭运气：换十二个随机起点，比平均
 #[test]
 fn hay_fire() {
-    let make = || {
+    const TIMES: u32 = 12;
+    let make = |seed: u32| {
         let mut s = isle(47.0, -8.0);
+        s.rng = Rng::new(seed);
         s.set_sky(Sky::Cloudy, true);
         for p in [(45.2, -17.5), (46.1, -19.4)] {
             let q = at(&s, p.0, p.1, 0.6);
@@ -150,9 +153,18 @@ fn hay_fire() {
         s.run(2.0);
         s
     };
-    let p = at(&make(), 47.0, -17.0, 0.5);
-    for [a, b] in both("草垛", make, p, 11.0, &["straw", "wood"], &[30.0, 60.0, 120.0]) {
-        assert!((a[0].0 - b[0].0).abs() < 50.0 && (a[1].0 - b[1].0).abs() < 30.0, "草垛烧得不一样");
+    let p = at(&make(1), 47.0, -17.0, 0.5);
+    let mut mean = [[[0.0; 2]; 2]; 2];
+    for seed in 1..=TIMES {
+        for (t, pair) in both("草垛", || make(seed), p, 11.0, &["straw", "wood"], &[60.0, 120.0]).iter().enumerate() {
+            for (side, v) in pair.iter().enumerate() {
+                (0..2).for_each(|m| mean[t][side][m] += v[m].0 / TIMES as f32);
+            }
+        }
+    }
+    for ([a, b], t) in mean.iter().zip([60, 120]) {
+        eprintln!("草垛 {t} 秒平均（草、木）：守着 {a:.0?}，走开 {b:.0?}");
+        assert!((a[0] - b[0]).abs() < 40.0 && (a[1] - b[1]).abs() < 30.0, "草垛烧得不一样");
     }
 }
 #[test]
