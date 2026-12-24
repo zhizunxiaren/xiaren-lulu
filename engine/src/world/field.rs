@@ -81,6 +81,11 @@ pub(crate) fn settled(air: f32, water: f32) -> f32 {
 
 /// 一格地皮每热一度要多少热（kJ）
 const BED: f32 = 0.02 * AREA * 1500.0;
+/// 冰底下、冰侧面的活水带来多少热（kW/m²/℃；侧面按每米厚、每平方米格子算）
+const UNDER: f32 = 0.9;
+const SIDE: f32 = 4.5;
+/// 离开期间化冰每次补算多久（秒）
+const THAW: f32 = 15.0;
 impl Field {
     pub fn pos(&self, i: usize) -> Vec2 {
         vec2((self.at.0 + (i % N) as i32) as f32, (self.at.1 + (i / N) as i32) as f32) * CELL
@@ -324,18 +329,34 @@ impl Field {
             self.wake(i);
         }
     }
-    /// 一格现在散掉多少热（kW，吸热为负）。冰的底下也受热：活水不断把热带过来，土地慢一些
+    /// 冰层侧面有多少露在水里（米）：四邻的冰比它薄多少，合起来算
+    fn bare_side(&self, i: usize) -> f32 {
+        let (x, z) = (i % N, i / N);
+        let ice = self.ice[i];
+        if ice <= 0.0 || x == 0 || z == 0 || x == N - 1 || z == N - 1 {
+            return 0.0;
+        }
+        [i - 1, i + 1, i - N, i + N].into_iter().filter(|j| self.depth(*j) > 0.05).map(|j| (ice - self.ice[j]).max(0.0)).sum()
+    }
+    /// 一格现在散掉多少热（kW，吸热为负）。冰的底下和侧面也受热：活水不断把热带过来，土地慢一些。
+    /// 边上的冰两面挨着水，所以从边往里一圈圈化。化多少冰就要吸多少热，不会凭空化掉
     fn loss(&self, i: usize) -> f32 {
         let (t, d) = (self.t[i], self.depth(i));
         let air = settled(self.air[i], d);
         let k = |t: f32| (t + 273.0).max(0.0).powi(4);
         let up = 0.02 * (t - air) + 5.67e-11 * (k(t) - k(air));
-        let under = if self.ice[i] > 0.0 && air > 0.0 { if d - self.ice[i] > 0.05 { 0.3 } else { 0.1 } } else { 0.0 };
+        let under = if self.ice[i] > 0.0 && air > 0.0 { (if d - self.ice[i] > 0.05 { UNDER } else { 0.1 }) + SIDE * self.bare_side(i) } else { 0.0 };
         (up - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
     }
     /// 离开了 secs 秒的区块一次补上：冰化掉或冻上、温度回到当地气温、水膜和湿土变干、油烧完。
     /// 和每步计算用同样的规律，只是一步跨过一段平稳的变化
     pub(crate) fn lapse(&mut self, lib: &Matter, c: Tid, secs: f32) {
+        // 冰从边上往里化，要一段一段算，先化的让出水面，后面的才挨得着
+        let mut last = secs;
+        while last > THAW && self.cells(c).any(|i| self.ice[i] > 0.0 && self.air[i] > 0.0) {
+            self.cells(c).collect::<Vec<_>>().into_iter().for_each(|i| self.temper(lib, i, THAW));
+            last -= THAW;
+        }
         let oil = lib.find("oil").and_then(|m| self.slot(m));
         for i in self.cells(c).collect::<Vec<_>>() {
             if let Some(o) = oil.filter(|o| self.fire[i] > 0.0 && self.liq[*o][i] > 0.0004) {
@@ -348,7 +369,7 @@ impl Field {
                     continue;
                 }
             }
-            self.temper(lib, i, secs);
+            self.temper(lib, i, last);
             let mut left = secs;
             let d = self.depth(i);
             if d > 0.0 && d < 0.006 {

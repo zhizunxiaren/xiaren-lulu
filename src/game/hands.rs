@@ -3,6 +3,7 @@
 use engine::base::math::*;
 use engine::content::matter::Phase;
 use engine::world::sim::{groups, DT, G_SOLID, G_TERRAIN};
+use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::prelude::QueryFilter;
 
 use super::camera::Aim;
@@ -15,6 +16,12 @@ use crate::hero::Deed;
 pub(super) const LIGHT: f32 = 130.0;
 /// 端着东西时，东西表面和身体中轴之间留多少：身体半径加一点空
 const GAP: f32 = 0.42;
+
+/// 端着东西时手上有多大的力气（牛）
+const ARM: f32 = 2500.0;
+/// 快碰到别的东西时收多快（米/秒²），贴上去时还剩多快（米/秒）
+const BRAKE: f32 = 12.0;
+const GENTLE: f32 = 0.3;
 
 impl Held {
     /// 最近能收到哪（沿准星方向的距离）
@@ -95,12 +102,18 @@ impl Game {
             return;
         }
         let poise = self.poise();
+        // 端着东西的人看见前面有墙会收着点；长条那一头伸得远，顾不过来
+        let room = if m < LIGHT && h.wield.is_none() && h.long.is_none() { self.brake(i, d) } else { None };
         let part = &self.sim.parts[i];
         let b = &mut self.sim.phys.bodies[part.body];
         b.wake_up(true);
         if m < LIGHT {
-            // 轻的东西直接跟手
-            b.set_linvel((d * 11.0).clamp_length_max((2.5 + h.age * 16.0).min(9.0)), true);
+            // 轻的东西跟着手走，手只有这么大的力气
+            let want = (d * 11.0).clamp_length_max((2.5 + h.age * 16.0).min(9.0));
+            // 只收朝着墙去的那一份，贴着边滑过去不受影响
+            let want = room.map_or(want, |(n, most)| want - n * (want.dot(n) - most).max(0.0));
+            let v = b.linvel();
+            b.set_linvel(v + (want - v).clamp_length_max(ARM / m * DT), true);
             let w = match h.long {
                 // 长条顺着视线端平，一头伸向前方，方便搭桥和进门
                 Some((l, _)) if h.wield.is_some() => {
@@ -128,6 +141,22 @@ impl Game {
             let f = (d * 900.0 - b.linvel() * 160.0).clamp_length_max(700.0);
             b.apply_impulse_at_point(f * DT, at, true);
         }
+    }
+    /// 往 d 的方向送，前面有东西挡着时朝哪边、最多走多快：留得出刹住的距离，贴上去时是轻轻放
+    fn brake(&self, i: usize, d: Vec3) -> Option<(Vec3, f32)> {
+        let phys = &self.sim.phys;
+        let body = self.sim.parts[i].body;
+        let dir = d.try_normalize()?;
+        let f = QueryFilter::default().groups(groups(u32::MAX, G_TERRAIN | G_SOLID)).exclude_rigid_body(body);
+        let o = ShapeCastOptions { max_time_of_impact: 1.2, stop_at_penetration: false, ..Default::default() };
+        let hits = phys.bodies[body].colliders().iter().filter_map(|c| {
+            let c = &phys.colliders[*c];
+            let hit = phys.cast_shape(c.position(), dir, c.shape(), o, f)?.1;
+            let n = c.rotation() * hit.normal2;
+            let toward = n.dot(dir);
+            (toward.abs() > 0.05).then(|| (n * toward.signum(), hit.time_of_impact * toward.abs()))
+        });
+        hits.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, x)| (n, GENTLE + (2.0 * BRAKE * x).sqrt()))
     }
     /// 整个物体平移 d 之后会不会撞到别的东西
     fn fits(&self, i: usize, d: Vec3) -> bool {

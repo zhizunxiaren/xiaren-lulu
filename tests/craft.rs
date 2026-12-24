@@ -135,6 +135,16 @@ fn veins_need_a_hard_enough_head() {
         assert!(vein == "lime_vein" || vein == "copper_vein" || (r[3].0 - r[3].1).abs() < r[3].1 * 0.05, "{vein}：{:?}", r[3]);
     }
 }
+/// 附近四周没有树、最平的一处
+fn level(s: &Sim, c: Vec3) -> Vec3 {
+    let spots = (-12..=12).flat_map(|z| (-12..=12).map(move |x| c + vec3(x as f32, 0.0, z as f32)));
+    let bump = |p: Vec3| {
+        let v = (0..25).map(|k| s.ground(p.x + (k % 5) as f32 * 0.75 - 1.5, p.z + (k / 5) as f32 * 0.75 - 1.5));
+        v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min)
+    };
+    let clear = |p: &Vec3| s.near(p.with_y(-50.0) - vec3(2.0, 0.0, 2.0), p.with_y(200.0) + vec3(2.0, 0.0, 2.0)).is_empty();
+    spots.filter(clear).min_by(|a, b| bump(*a).total_cmp(&bump(*b))).unwrap()
+}
 /// 坑里架着木头，点着；盖不盖石板。返回剩下的木炭和木头
 fn kiln(lid: bool, away: bool) -> (f32, f32, f32) {
     let mut f = lulu::content::builtin();
@@ -145,6 +155,8 @@ asset slab "石板" () { stone() translate([-1.4, -1.4, 0]) cube([2.8, 2.8, 0.12
     let mut s = Sim::vacant(Arc::new(lulu::content::compile(&f).unwrap()), "island");
     let c = vec3(-120.0, 0.0, -470.0);
     s.arrive(c);
+    // 石板是整块的，要找块平地才盖得严
+    let c = level(&s, c);
     let top = s.ground(c.x, c.z);
     s.sky.hold = true;
     s.field.around(vec2(c.x, c.z), 3.0).into_iter().for_each(|i| s.field.grass[i] = 0.0);
