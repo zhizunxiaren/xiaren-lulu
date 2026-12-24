@@ -17,8 +17,10 @@ pub struct Pocketed {
     pub half: Vec3,
     /// 收起来的时刻（世界时间，秒）
     pub at: f64,
+    /// 简单的外形，画图标用。位置从这件东西的中心算起
+    pub ghosts: Vec<Ghost>,
     mid: Vec3,
-    blob: Vec<u8>,
+    pub(super) blob: Vec<u8>,
 }
 impl Pocketed {
     /// 存档读写。材料编号由调用的一方保证和存的时候一样（材料表只在末尾添）
@@ -35,6 +37,15 @@ impl Pocketed {
         let n = b.len(self.blob.len());
         self.blob.resize(n, 0);
         b.raw(&mut self.blob);
+        let n = b.len(self.ghosts.len());
+        self.ghosts.resize(n, Ghost::default());
+        self.ghosts.iter_mut().for_each(|g| store::ghost(b, g));
+    }
+    /// 装上收好的一组，外形挪到以中心为原点
+    pub(super) fn fill(&mut self, n: Nap) {
+        self.blob = n.blob;
+        self.ghosts = n.ghosts;
+        self.ghosts.iter_mut().for_each(|g| g.pos -= self.mid);
     }
 }
 impl Sim {
@@ -67,9 +78,9 @@ impl Sim {
             half: (hi - lo) / 2.0,
             at: self.time,
             mid: (lo + hi) / 2.0,
-            blob: vec![],
+            ..Default::default()
         };
-        out.blob = store::freeze(self, &ids, None);
+        out.fill(self.nap(&ids, None));
         // 摆放出来的东西被拿走了，走开再回来也不会又长出一个
         for i in &ids {
             if let Some(id) = self.ents[self.parts[*i].ent].src.take() {

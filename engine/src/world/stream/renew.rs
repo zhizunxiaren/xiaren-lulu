@@ -1,6 +1,7 @@
 //! 原地换内容：玩到一半内容文件改了，只换改到的那几件，其余的一样不动。
 //! 没动过的东西按新内容重新摆；动过的（挪了、烧了、砸了、拿在手里）是这一局的经历，留着。
 //! 新内容先在后台排好（Draft），`Sim::renew` 只做替换，所以一帧就能换完。
+use super::pocket::Pocketed;
 use super::*;
 use crate::content::lang::{Dice, Error, Program};
 use crate::content::matter::Matter;
@@ -57,6 +58,15 @@ impl Draft {
             near.chain(base.patched).for_each(|c| drop((t.tile(c), base.from.tile(c))));
         }
         Draft { sim }
+    }
+    /// 背包里的一件东西也换上新的材料数值。old 是换之前的内容；材料没变就什么也不做
+    pub fn recast(&mut self, old: &Program, p: &mut Pocketed) {
+        if self.sim.pg.lib.mats.iter().zip(&old.lib.mats).all(|(a, b)| a == b) {
+            return;
+        }
+        let (new, kg) = self.sim.recast(std::mem::take(&mut p.blob), &old.lib, None);
+        p.kg = kg;
+        p.fill(new);
     }
 }
 fn differs(a: &Tile, b: &Tile) -> bool {
@@ -250,28 +260,35 @@ impl Sim {
         for (t, naps) in list {
             let bent = differs(&ta.tile(*t), &tb.tile(*t));
             for n in naps.iter_mut().filter(|_| recast || bent) {
-                let first = far.soft_id;
-                let ids = store::thaw(far, std::mem::take(&mut n.blob));
-                far.retune(&ids, old);
-                let mut hs: Vec<RigidBodyHandle> = ids.iter().map(|i| far.parts[*i].body).collect();
-                hs.sort_by_key(|h| h.into_raw_parts());
-                hs.dedup();
-                for h in hs.iter().filter(|_| bent) {
-                    let up = rise(ta, tb, far.phys.bodies[*h].center_of_mass());
-                    let to = far.phys.bodies[*h].translation() + Vec3::Y * up;
-                    far.phys.bodies[*h].set_translation(to, false);
-                }
-                if bent {
-                    far.ride_softs(first, |p| rise(ta, tb, p));
-                }
-                // 没拴着部件的绳和布是单独收着的
-                let loose = far.softs.iter().position(|s| s.id >= first).filter(|_| ids.is_empty());
-                let new = far.nap(&ids, loose);
-                (n.ghosts, n.blob) = (new.ghosts, new.blob);
-                far.vanish(&hs);
-                far.softs.retain(|s| s.id < first);
+                let up = |p| rise(ta, tb, p);
+                let new = far.recast(std::mem::take(&mut n.blob), old, bent.then_some(&up));
+                (n.ghosts, n.blob) = (new.0.ghosts, new.0.blob);
             }
         }
+    }
+    /// 在草稿的场地上打开收着的一组，换上新的数值，要挪高就挪，再收好。返回收好的和有多重
+    fn recast(&mut self, blob: Vec<u8>, old: &Matter, up: Option<&dyn Fn(Vec3) -> f32>) -> (Nap, f32) {
+        let first = self.soft_id;
+        let ids = store::thaw(self, blob);
+        self.retune(&ids, old);
+        let mut hs: Vec<RigidBodyHandle> = ids.iter().map(|i| self.parts[*i].body).collect();
+        hs.sort_by_key(|h| h.into_raw_parts());
+        hs.dedup();
+        if let Some(up) = up {
+            for h in &hs {
+                let b = &mut self.phys.bodies[*h];
+                let to = b.translation() + Vec3::Y * up(b.center_of_mass());
+                b.set_translation(to, false);
+            }
+            self.ride_softs(first, up);
+        }
+        // 没拴着部件的绳和布是单独收着的
+        let loose = self.softs.iter().position(|s| s.id >= first).filter(|_| ids.is_empty());
+        let new = self.nap(&ids, loose);
+        let kg = ids.iter().map(|i| self.parts[*i].mass).sum();
+        self.vanish(&hs);
+        self.softs.retain(|s| s.id < first);
+        (new, kg)
     }
     /// 对照新旧摆放，返回要先拿走的物体
     fn replan(&mut self, was: &[(u64, Placement)], bent: &Set<Tid>, fresh: &Set<u64>, out: &mut Change) -> Vec<usize> {
