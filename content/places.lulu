@@ -1,0 +1,155 @@
+// 不靠任务也值得去的地方。每处一种危险、一种对付的办法、一份能改变玩法的东西。
+// 东西都是实物：摸得着、烧得坏，拿走了就不会再长出来。
+// place 里的 lure 是走近时说的一句话。
+
+// ───────── 能穿戴的东西 ─────────
+gear big_pack "大背包" { slot = "背"; hold = 60; }
+gear fur_coat "皮袄" { slot = "身"; warm = 24; }
+gear ice_claws "冰爪" { slot = "手"; climb = 0.55; }
+gear rubber_boots "胶靴" { slot = "脚"; shock = 0.95; }
+gear mask "面罩" { slot = "脸"; smoke = 0.85; }
+
+asset big_pack "大背包" () {
+  color([0.44, 0.30, 0.16]) cloth() translate([-0.21, -0.11, 0]) cube([0.42, 0.22, 0.46]);
+  color([0.30, 0.20, 0.12]) cloth() translate([-0.14, -0.15, 0.06]) cube([0.28, 0.04, 0.20]);
+}
+asset fur_coat "皮袄" () {
+  color([0.40, 0.28, 0.18]) cloth() translate([-0.28, -0.20, 0]) cube([0.56, 0.40, 0.12]);
+  color([0.78, 0.70, 0.58]) cloth() translate([-0.28, -0.20, 0.12]) cube([0.56, 0.09, 0.05]);
+}
+asset ice_claws "冰爪" () {
+  color([0.60, 0.62, 0.66]) iron() for (y = [-0.09, 0.05]) translate([-0.13, y, 0]) cube([0.26, 0.04, 0.03]);
+  color([0.30, 0.20, 0.12]) cloth() translate([-0.05, -0.09, 0.03]) cube([0.10, 0.18, 0.03]);
+}
+asset rubber_boots "胶靴" () {
+  color([0.14, 0.15, 0.17]) rubber() for (x = [-0.13, 0.03]) { translate([x, -0.14, 0]) cube([0.10, 0.28, 0.09]); translate([x, 0.03, 0.09]) cube([0.10, 0.11, 0.24]); }
+  color([0.16, 0.17, 0.19]) rubber() translate([-0.03, 0.05, 0.12]) cube([0.06, 0.05, 0.04]);
+}
+asset mask "面罩" () {
+  color([0.26, 0.30, 0.28]) rubber() translate([-0.12, -0.08, 0]) cube([0.24, 0.16, 0.10]);
+  color([0.10, 0.10, 0.11]) rubber() translate([-0.05, -0.05, 0.10]) cube([0.10, 0.10, 0.06]);
+}
+// 当工具头用的铁：绑到木棍上就行
+asset iron_lump "铁锭" () { iron() translate([-0.09, -0.045, 0]) cube([0.18, 0.09, 0.05]); }
+asset iron_blade "铁刃" () { color([0.56, 0.58, 0.62]) iron() translate([-0.13, -0.07, 0]) cube([0.26, 0.14, 0.012]); }
+
+// ───────── 一：南滩 搁浅的货舱（火药）─────────
+// 木板钉死，里面堆着火药。砸开没事，点火就炸
+place hold "搁浅的货舱" { at = [30, -62]; r = 5; lure = "半截货舱搁在沙滩上，木板缝里漏出火药味"; }
+asset wreck_hold "货舱" (w = 3.6, d = 2.6, h = 1.9) {
+  for (x = [-w/2, w/2]) for (y = [-d/2, d/2]) wood() anchor() translate([x - 0.08, y - 0.08, -0.3]) cube([0.16, 0.16, h + 0.3]);
+  color([0.40, 0.29, 0.19]) wood() for (i = [0:3]) {
+    for (s = [-1, 1]) translate([-w/2 + 0.08, s * d/2 - 0.03, 0.03 + i * h/4]) cube([w - 0.16, 0.06, h/4 - 0.02]);
+    for (s = [-1, 1]) translate([s * w/2 - 0.03, -d/2 + 0.08, 0.03 + i * h/4]) cube([0.06, d - 0.16, h/4 - 0.02]);
+  }
+  color([0.34, 0.25, 0.17]) wood() for (i = [0:5]) translate([-w/2 - 0.1 + i * (w + 0.2)/6, -d/2 - 0.1, h]) cube([(w + 0.2)/6 - 0.02, d + 0.2, 0.06]);
+}
+
+// ───────── 二：桦林 狼窝（狼）─────────
+// 狼白天也守在这里。怕火，怕响，也怕挨打
+place den "狼窝" { at = [-163, 472]; r = 6; den = "wolf"; lure = "地上全是爪印，草丛里有东西在低吼"; }
+
+// ───────── 三：白牙山 冰封的背囊（湿冷）─────────
+// 东西冻在一整块冰里。化冰会弄湿一身，山上的风能把湿透的人冻倒
+place frozen "冰封的营地" { at = [-195, 798]; r = 5; lure = "一大块冰里冻着什么东西，风冷得像刀子"; }
+asset ice_tomb "封冻的冰" () {
+  // 底下是垒平的石台
+  color([0.56, 0.58, 0.62]) stone() anchor() translate([-1.1, -1.1, -2.4]) cube([2.2, 2.2, 2.4]);
+  for (z = [0, 1]) for (a = [0:3]) rotate(a * 90) color([0.66, 0.84, 0.94]) ice() heat(-14) translate([-0.62, 0.30, z * 0.42]) cube([0.90, 0.32, 0.42]);
+  color([0.70, 0.88, 0.96]) ice() heat(-14) translate([-0.62, -0.62, 0.84]) cube([1.24, 1.24, 0.30]);
+}
+
+// ───────── 四：赤砂 旧电房（电）─────────
+// 四只电池接着一圈铁栏。搭在中间的铜条撬掉就断电，手别碰，用木头去拨
+place power "旧电房" { at = [566, 121]; r = 6; lure = "铁栏嗡嗡响，像是还通着电"; }
+asset live_fence "带电的铁栏" (r = 2.1) {
+  for (a = [0:30:330]) rotate(a) copper() anchor() translate([r - 0.04, -0.04, -0.2]) cube([0.08, 0.08, 1.9]);
+  for (a = [0:30:330]) for (z = [0.45, 0.95, 1.45]) rotate(a + 15) iron() translate([r * 0.966 - 0.03, -0.58, z]) cube([0.06, 1.16, 0.06]);
+  // 两块贴地的铜板，铜条横搭在上面就通电
+  copper() anchor() translate([r + 0.03, -0.25, -0.1]) cube([0.35, 0.5, 0.18]);
+  copper() anchor() translate([r + 0.95, -0.25, -0.1]) cube([0.40, 0.5, 0.18]);
+  for (i = [0:3]) translate([r + 1.7, -1.0 + i * 0.62, 0]) {
+    stone() anchor() translate([-0.3, -0.25, -0.1]) cube([0.6, 0.5, 0.45]);
+    battery() copper() anchor() for (x = [-0.18, 0, 0.18]) translate([x, 0, 0.35]) cylinder(h = 0.22, r = 0.06);
+  }
+  copper() anchor() translate([r + 1.45, -1.1, 0.57]) cube([0.5, 2.1, 0.04]);
+  copper() anchor() translate([r + 1.30, -0.05, -0.1]) cube([0.10, 0.1, 0.71]);
+  copper() anchor() translate([r + 1.35, -0.05, 0.57]) cube([0.15, 0.1, 0.04]);
+}
+asset copper_strap "铜条" (l = 1.0) { copper() translate([-l/2, -0.03, 0]) cube([l, 0.06, 0.05]); }
+
+// ───────── 五：赤砂 压着的货（落石）─────────
+// 两根木柱踩着两大块好铁，上面压着两吨石头，光拽是拽不出来的。
+// 把柱子弄断，石头塌下来，铁就松了：在底下砸会被埋住，在外面扔石头、放火烧就没事
+place pile "压着的货" { at = [645, 327]; r = 5; lure = "木顶上压着几块大石头，全靠两根柱子撑着，柱脚下露出两块好铁"; }
+asset propped "撑着的石头" () {
+  color([0.66, 0.44, 0.30]) stone() anchor() translate([-1.6, -1.3, -1.6]) cube([3.2, 2.6, 1.6]);
+  wood() anchor() for (x = [-1.0, 1.0]) translate([x - 0.11, 0.70, -0.3]) cube([0.22, 0.22, 2.36]);
+}
+asset rock_floor "木顶" () { wood() translate([-1.3, -1.05, 0]) cube([2.6, 2.1, 0.20]); }
+asset prop_post "木柱" () { wood() translate([-0.15, -0.15, 0]) cube([0.30, 0.30, 1.97]); }
+asset big_iron "大铁锭" () { iron() translate([-0.16, -0.10, 0]) cube([0.32, 0.20, 0.06]); }
+asset loose_rock "大石块" (r = 0.42) { color([0.62, 0.36, 0.22]) stone() translate([-r, -r * 0.8, 0]) cube([r * 2, r * 1.6, r * 1.2]); }
+
+// ───────── 六：雾沼 闷烧的炭窑（浓烟）─────────
+// 窑里一直闷烧，呛得进不去。扑灭它，或者拆开屋顶散烟，或者戴上面罩
+place kiln "闷烧的炭窑" { at = [-608, 134]; r = 5; lure = "窑口冒着浓烟，里面还在闷烧"; }
+asset kiln_house "炭窑" (w = 3.4, d = 3.4, h = 2.2) {
+  color([0.42, 0.36, 0.32]) brick() anchor() {
+    translate([-w/2, d/2 - 0.2, -0.2]) cube([w, 0.2, h + 0.2]);
+    for (s = [-1, 1]) translate([s > 0 ? w/2 - 0.2 : -w/2, -d/2, -0.2]) cube([0.2, d - 0.2, h + 0.2]);
+    for (s = [-1, 1]) translate([s > 0 ? 0.55 : -w/2 + 0.2, -d/2, -0.2]) cube([w/2 - 0.75, 0.2, h + 0.2]);
+    translate([-0.55, -d/2, h - 0.5]) cube([1.1, 0.2, 0.5]);
+    // 地面铺了砖，草烧不进来
+    translate([-w/2 - 0.4, -d/2 - 0.8, -0.6]) cube([w + 0.8, d + 1.2, 0.64]);
+  }
+  color([0.36, 0.32, 0.30]) stone() for (i = [0:3]) translate([-w/2 - 0.1 + i * (w + 0.2)/4, -d/2 - 0.1, h]) cube([(w + 0.2)/4 - 0.02, d + 0.2, 0.10]);
+}
+asset ember_pile "闷着的柴堆" () { soaked(0.1) heat(520) wood() for (z = [0:1]) for (i = [0:2]) translate([0, 0, z * 0.24]) rotate(z * 90) translate([-0.45, -0.42 + i * 0.30, 0]) cube([0.9, 0.24, 0.23]); }
+
+// ───────── 七：烬山 陨坑（滚烫）─────────
+// 天上掉下来的铁还红着，靠近就烤得慌，也收不进背包。泼水，或者等它凉
+place crater "陨坑" { at = [486, -529]; r = 6; lure = "坑里有几块石头红得发亮，隔着老远就烤脸"; }
+asset meteor "陨铁" () { color([0.34, 0.33, 0.35]) iron() heat(1050) translate([-0.10, -0.075, 0]) cube([0.20, 0.15, 0.10]); }
+asset hot_rock "烫石头" (r = 0.6) { color([0.20, 0.17, 0.16]) stone() heat(980) translate([0, 0, r * 0.5]) scale([1.1, 1, 0.7]) sphere(r); }
+
+// ───────── 八：山口 鹰巢（高处）─────────
+// 三十米高，一口气爬不上去。先吃饱，或者找地方歇脚；掉下来就是重伤
+place nest "鹰巢" { at = [641, 296]; r = 5; lure = "崖顶上有个大鸟窝，窝边挂着什么东西"; }
+asset nest_ring "鸟窝" () {
+  // 崖顶上再立一根石柱，窝在柱子顶上
+  color([0.58, 0.40, 0.28]) stone() anchor() { translate([-0.95, -0.95, -8]) cube([1.9, 1.9, 8]); rotate(38) translate([-1.0, -1.0, -8]) cube([2.0, 2.0, 5.2]); rotate(14) translate([-1.15, -1.15, -8]) cube([2.3, 2.3, 3.0]); }
+  color([0.46, 0.38, 0.24]) straw() anchor() for (a = [0:40:320]) rotate(a) translate([0.62, -0.26, 0]) cube([0.22, 0.52, 0.24]); }
+
+scene island {
+  // 一
+  at([30, -62]) wreck_hold();
+  at([28.9, -61.4]) powder_keg(); at([29.7, -61.3]) powder_keg();
+  at([31.0, -62.3], rot = 20) big_pack();
+  // 二
+  for (a = [0:60:300]) at([-163 + 4.6 * cos(a), 472 + 4.6 * sin(a)], rot = a) rock(r = 0.55);
+  at([-163, 473.2], rot = 24) fur_coat(); at([-164.6, 471], rot = 70) stick(); at([-161.4, 470.6]) cobble();
+  // 三
+  at([-195, 798], z = 0.7) ice_tomb(); at([-195, 798], z = 0.72) ice_claws();
+  // 四
+  at([566, 121]) live_fence(); at([566, 121], rot = 30) iron_blade(); at([566.4, 121.5]) iron_lump(); at([565.5, 121.4], rot = 50) iron_lump();
+  at([568.76, 121], z = 0.085) copper_strap();
+  at([563, 116], rot = 40) stick();
+  // 五
+  at([645, 327], z = 0.5) propped(); at([645, 327], z = 2.562) rock_floor();
+  // 这里是斜坡，高低按脚下的地面算，所以左右两边的 z 不一样
+  at([644.2, 326.3], z = 0.415) big_iron(); at([644.2, 326.3], z = 0.481) prop_post();
+  at([645.8, 326.3], z = 0.755) big_iron(); at([645.8, 326.3], z = 0.821) prop_post();
+  at([644.5, 326.8], z = 2.687) loose_rock(); at([645.5, 326.8], z = 2.90) loose_rock(); at([645.0, 326.75], z = 3.272) loose_rock();
+  // 六
+  at([-608, 134]) kiln_house(); at([-608.9, 135.0], z = 0.06) ember_pile(); at([-606.9, 135.1], z = 0.06, rot = 90) rubber_boots();
+  // 七
+  at([486, -529]) meteor(); at([486.5, -528.6], rot = 40) meteor();
+  at([487.3, -529.4]) hot_rock(); at([485.0, -530.0]) hot_rock(r = 0.5); at([485.6, -527.7]) hot_rock();
+  // 八
+  at([641, 296], z = 6.0) nest_ring(); at([641, 296], z = 6.02) mask();
+  // 顺手能捡的木棍、石块、石片，绑起来就是工具
+  at([9, -60], rot = 25) stick(); at([11.4, -58.2]) cobble(); at([10.2, -61.8], rot = 60) flake(); at([-14, -61], rot = 100) stick(); at([-15.2, -59.6]) cobble();
+  at([22, -52], rot = 160) stick(); at([23.4, -53.2]) cobble(); at([52, 376], rot = 12) stick(); at([53.4, 375]) cobble();
+  at([-16, 645], rot = 70) stick(); at([-17.4, 643.6]) flake(); at([-506, 210], rot = 20) stick(); at([-507.6, 211]) cobble();
+}

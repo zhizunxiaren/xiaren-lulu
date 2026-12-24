@@ -307,9 +307,22 @@ impl Sim {
             let (side, over) = apart(feet, tall, l.lo - Vec3::splat(0.5), l.hi + Vec3::splat(0.5));
             if !l.cells.is_empty() && wading() == Some(true) || side + over <= 0.0 && l.parts.iter().any(|i| self.presses(*i, feet, tall)) {
                 let near = l.from.map_or(1.0, |p| (1.0 - vec2(p.x - feet.x, p.z - feet.z).length() / SPREAD).max(0.0));
-                t.shock = t.shock.max(l.jolt * near);
+                t.shock = t.shock.max(l.jolt * near * if l.battery { self.bank(l, feet) } else { 1.0 });
             }
         }
+    }
+    /// 近旁连着几只电池，电就有几倍大。一只电池四块极板，只是发麻；连上三四只就能把人电僵
+    fn bank(&self, l: &Live, feet: Vec3) -> f32 {
+        let n = l.parts.iter().filter(|i| self.parts[**i].alive && self.parts[**i].battery && self.pos(**i).distance(feet) < 8.0).count();
+        (n as f32 / 4.0).max(1.0)
+    }
+    /// 手里攥着这个部件会触多大的电
+    pub fn live_hand(&self, i: usize, feet: Vec3) -> f32 {
+        if self.parts[i].power <= 0.0 || !self.conductive(i) {
+            return 0.0;
+        }
+        let on = self.aura.live.iter().filter(|l| l.until > self.time && l.parts.binary_search(&i).is_ok());
+        on.map(|l| l.jolt * if l.battery { self.bank(l, feet) } else { 1.0 }).fold(0.0, f32::max)
     }
     /// 这个部件是不是挨着身体
     fn presses(&self, i: usize, feet: Vec3, tall: f32) -> bool {

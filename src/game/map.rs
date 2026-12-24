@@ -17,6 +17,10 @@ type Strip = (f32, f32, f32, [f32; 4]);
 fn key(name: &str) -> String {
     format!("way:{name}")
 }
+/// 看见过这处地方
+fn found(name: &str) -> String {
+    format!("seen:{name}")
+}
 impl Game {
     /// 走到过这个路碑
     pub fn known(&self, name: &str) -> bool {
@@ -29,6 +33,13 @@ impl Game {
         if let Some(s) = new {
             self.sim.happened.insert(key(&s.name));
             self.say(format!("来到{}，路碑亮了（按 M 看地图）", s.title));
+        }
+        // 走近值得看看的地方：说一句，记在地图上
+        let pg = self.sim.pg.clone();
+        let near = |s: &&Spot| s.at.distance(me) < 26.0 && !self.sim.happened.contains(&found(&s.name)) && pg.def("place", &s.name).is_some_and(|d| !d.str("lure").is_empty());
+        if let Some(s) = self.people.spots.iter().find(near).cloned() {
+            self.sim.happened.insert(found(&s.name));
+            self.say(format!("{}：{}", s.title, pg.def("place", &s.name).unwrap().str("lure")));
         }
     }
     /// 回到一个走到过的路碑旁

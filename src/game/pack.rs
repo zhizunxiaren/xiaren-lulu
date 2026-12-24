@@ -10,6 +10,7 @@ use super::camera::Aim;
 use super::cues::Cue;
 use super::hud::wrap;
 use super::{Game, Input};
+use crate::bag::{gear, Guard};
 use crate::hero::Deed;
 
 /// 伸手够得着多远
@@ -32,7 +33,9 @@ impl Game {
         }
         match self.sim.pocket(i) {
             Ok(p) => {
-                self.say(format!("收好了：{} {:.1} 公斤", p.title, p.kg));
+                let pg = self.sim.pg.clone();
+                let gear = gear(&pg, &p).is_some();
+                self.say(if gear { format!("收好了：{}。按 B 打开背包，点它就穿戴上", p.title) } else { format!("收好了：{} {:.1} 公斤", p.title, p.kg) });
                 self.me.bag.items.push(p);
                 self.me.held = None;
                 self.do_now(Deed::Bag, 0.8);
@@ -87,7 +90,9 @@ impl Game {
         let (cols, cw, ch) = (5usize, 132.0, 92.0);
         let n = self.me.bag.items.len();
         let rows = n.div_ceil(cols).max(1);
-        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 100.0);
+        let worn = self.me.bag.worn.len();
+        let wear = if worn > 0 { 62.0 } else { 0.0 };
+        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 100.0 + wear);
         let (x0, y0) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 20.0);
         let (gold, ink, dim) = ([0.98, 0.76, 0.36, 1.0], [0.96, 0.95, 0.92, 1.0], [0.78, 0.78, 0.75, 1.0]);
         u.rect(x0, y0, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
@@ -103,26 +108,58 @@ impl Game {
         }
         u.label(x0 + 20.0, y0 + bh - 32.0, 14.0, dim, "左键拿到手里　右键放到脚边　B 或 Esc 关上");
         let m = input.mouse / u.scale;
+        let pg = self.sim.pg.clone();
+        // 身上穿戴着的，排成一行小格
+        let mut off = None;
+        for k in 0..worn {
+            let (x, y) = (x0 + 16.0 + k as f32 * cw, y0 + bh - wear - 44.0);
+            let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + 58.0;
+            u.rect(x + 3.0, y + 3.0, cw - 6.0, 52.0, 8.0, if hot { [0.93, 0.70, 0.30, 0.95] } else { [0.36, 0.52, 0.40, 0.55] });
+            let c = if hot { [0.1, 0.08, 0.05, 1.0] } else { ink };
+            u.label(x + 13.0, y + 9.0, 16.0, c, &self.me.bag.worn[k].title);
+            u.label(x + 13.0, y + 32.0, 13.0, if hot { c } else { dim }, if hot { "点一下脱下来" } else { "穿戴着" });
+            if hot && input.lmb_down {
+                off = Some(k);
+            }
+        }
+        if let Some(k) = off {
+            self.me.bag.take_off(k, &pg);
+            self.cue(Cue::Grab);
+        }
         let mut pick = None;
         for k in 0..n {
             let (x, y) = (x0 + 16.0 + (k % cols) as f32 * cw, y0 + 50.0 + (k / cols) as f32 * ch);
             let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + ch;
             u.rect(x + 3.0, y + 3.0, cw - 6.0, ch - 6.0, 8.0, if hot { [0.93, 0.70, 0.30, 0.95] } else { [1.0, 1.0, 1.0, 0.08] });
-            let p = &self.me.bag.items[k];
+            let Some(p) = self.me.bag.items.get(k) else { break };
             let c = if hot { [0.1, 0.08, 0.05, 1.0] } else { ink };
             for (j, l) in wrap(u, &p.title, 16.0, cw - 24.0).iter().take(2).enumerate() {
                 u.label(x + 13.0, y + 11.0 + j as f32 * 20.0, 16.0, c, l);
             }
             u.label(x + 13.0, y + ch - 28.0, 13.0, if hot { c } else { dim }, &weight(p));
+            if hot {
+                if let Some(d) = gear(&pg, p) {
+                    u.label(x0 + 300.0, y0 + bh - 32.0, 14.0, gold, &format!("左键穿上：{}", virtue(&Guard::of(d))));
+                }
+            }
             if hot && (input.lmb_down || input.rmb_down) {
                 pick = Some((k, input.lmb_down));
             }
         }
-        if let Some((k, hold)) = pick {
+        if let Some((k, true)) = pick.filter(|p| gear(&pg, &self.me.bag.items[p.0]).is_some()) {
+            self.me.bag.wear(k, &pg);
+            self.do_now(Deed::Bag, 0.8);
+            self.cue(Cue::Grab);
+        } else if let Some((k, hold)) = pick {
             self.draw_out(k, hold);
             self.packing = !hold && !self.me.bag.items.is_empty();
         }
     }
+}
+/// 穿上有什么用
+fn virtue(g: &Guard) -> String {
+    let all = [(g.warm > 0.0, "不怕冷"), (g.shock > 0.0, "不怕电"), (g.smoke > 0.0, "不怕烟"), (g.fire > 0.0, "耐火"), (g.climb > 0.0, "爬山省力"), (g.hold > 0.0, "多背东西")];
+    all.iter().filter(|a| a.0).map(|a| a.1).collect::<Vec<_>>().join("，")
 }
 fn weight(p: &Pocketed) -> String {
     if p.kg < 10.0 { format!("{:.1} 公斤", p.kg) } else { format!("{:.0} 公斤", p.kg) }

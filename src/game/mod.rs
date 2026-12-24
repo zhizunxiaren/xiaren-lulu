@@ -643,7 +643,8 @@ impl Game {
             time("·动物", || self.wild.populate(&mut self.sim, &keep));
             self.explore();
         }
-        let torch = self.me.tool == 2 && self.me.held.is_none();
+        // 火杖，或者手里举着烧着的木棍
+        let torch = self.me.held.as_ref().map_or(self.me.tool == 2, |h| self.sim.siblings(h.part).iter().any(|i| self.sim.parts[*i].burning));
         let still = vec2(self.me.vel.x, self.me.vel.z).length() < 2.0;
         time("·动物", || self.wild.step(&mut self.sim, torch, still));
         if let Some(d) = self.wild.bite.take() {

@@ -109,6 +109,8 @@ pub struct Beast {
     hunger: f32,
     /// 刚吃过亏，先躲一会儿
     wary: f32,
+    /// 守窝的：白天也扑人，不走远
+    den: bool,
     pub id: usize,
     col: Option<ColliderHandle>,
 }
@@ -157,6 +159,7 @@ impl Wild {
     /// 玩家附近该有哪些种群。keep 是村子之类不该有野兽的地方
     pub fn populate(&mut self, w: &mut Sim, keep: &[Vec2]) {
         let me = flat(w.focus);
+        self.nests(w, me);
         let gone: Vec<_> = self.cells.iter().filter(|c| c.1.distance(me) > FAR).map(|c| *c.0).collect();
         for c in gone {
             self.cells.remove(&c);
@@ -179,6 +182,21 @@ impl Wild {
             }
         }
     }
+    /// 内容里写明有野兽守着的地方：place 的 den 是哪种动物
+    fn nests(&mut self, w: &Sim, me: Vec2) {
+        let pg = w.pg.clone();
+        for (k, d) in pg.defs("place").filter(|d| !d.str("den").is_empty()).enumerate() {
+            let at = d.nums("at").unwrap_or_default();
+            let at = vec2(at.x, -at.y);
+            // 格子的编号到不了这么大，不会和别的群混在一起
+            let c = (1900 + k as i32, 1900);
+            let Some(n) = self.kinds.iter().position(|q| q.name == d.str("den")) else { continue };
+            if at.distance(me) < NEAR && !self.cells.contains_key(&c) {
+                self.cells.insert(c, at);
+                self.herd(w, c, n, at, true);
+            }
+        }
+    }
     fn settle(&mut self, w: &Sim, c: (i32, i32), keep: &[Vec2]) {
         for n in 0..self.kinds.len() {
             let k = self.kinds[n].clone();
@@ -194,39 +212,47 @@ impl Wild {
                 };
                 zone && s.h > 0.6 && s.water <= 0.0 && keep.iter().all(|q| q.distance(*p) > 46.0) && w.wade(*p).is_some()
             });
-            let Some(at) = spot else { continue };
-            let herd = cell_id(c) << 4 | n as u32;
-            let dead = self.lost.get(&herd).map_or(0, |l| l.0.saturating_sub(((w.ticks - (l.1 as u64).min(w.ticks)) / REGROW) as u32));
-            let count = (k.herd.0 + h(20) * (k.herd.1 - k.herd.0 + 0.99)) as u32;
-            for i in 0..count.saturating_sub(dead) as i32 {
-                let p = at + vec2(h(30 + i) - 0.5, h(50 + i) - 0.5) * 9.0;
-                let Some(y) = w.wade(p) else { continue };
-                // 别落在崖壁上
-                let steep = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].iter().any(|(a, b)| (w.ground(p.x + a, p.y + b) - y).abs() > 1.1);
-                if steep {
-                    continue;
-                }
-                self.next += 1;
-                self.beasts.push(Beast {
-                    kind: n,
-                    herd,
-                    pos: vec3(p.x, y, p.y),
-                    vel: Vec2::ZERO,
-                    yaw: h(70 + i) * 6.28,
-                    mood: Mood::Calm,
-                    phase: h(80 + i),
-                    time: h(90 + i) * 50.0,
-                    body: Body::default(),
-                    home: at,
-                    goal: None,
-                    rest: h(60 + i) * 6.0,
-                    hp: k.tough,
-                    hunger: h(40 + i),
-                    wary: 0.0,
-                    id: self.next,
-                    col: None,
-                });
+            if let Some(at) = spot {
+                self.herd(w, c, n, at, false);
             }
+        }
+    }
+    /// 在 at 放出一群
+    fn herd(&mut self, w: &Sim, c: (i32, i32), n: usize, at: Vec2, den: bool) {
+        let k = self.kinds[n].clone();
+        let h = |i: i32| hash(c.0, c.1, n as i32 * 100 + i);
+        let herd = cell_id(c) << 4 | n as u32;
+        let dead = self.lost.get(&herd).map_or(0, |l| l.0.saturating_sub(((w.ticks - (l.1 as u64).min(w.ticks)) / REGROW) as u32));
+        let count = (k.herd.0 + h(20) * (k.herd.1 - k.herd.0 + 0.99)) as u32;
+        for i in 0..count.saturating_sub(dead) as i32 {
+            let p = at + vec2(h(30 + i) - 0.5, h(50 + i) - 0.5) * 9.0;
+            let Some(y) = w.wade(p) else { continue };
+            // 别落在崖壁上
+            let steep = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].iter().any(|(a, b)| (w.ground(p.x + a, p.y + b) - y).abs() > 1.1);
+            if steep {
+                continue;
+            }
+            self.next += 1;
+            self.beasts.push(Beast {
+                kind: n,
+                herd,
+                pos: vec3(p.x, y, p.y),
+                vel: Vec2::ZERO,
+                yaw: h(70 + i) * 6.28,
+                mood: Mood::Calm,
+                phase: h(80 + i),
+                time: h(90 + i) * 50.0,
+                body: Body::default(),
+                home: at,
+                goal: None,
+                rest: h(60 + i) * 6.0,
+                hp: k.tough,
+                hunger: h(40 + i),
+                wary: 0.0,
+                den,
+                id: self.next,
+                col: None,
+            });
         }
     }
     /// 世界走完一步之后，动物再走一步。torch：玩家手里举着火
@@ -425,13 +451,16 @@ impl Wild {
             }
             return true;
         }
-        if self.beasts[i].hunger < if night { 0.2 } else { 0.5 } {
+        let den = self.beasts[i].den;
+        if !den && self.beasts[i].hunger < if night { 0.2 } else { 0.5 } {
             return false;
         }
         let prey = |b: &&Beast| !self.kinds[b.kind].hunter && b.pos.distance(p) < 55.0;
         let prey = self.beasts.iter().filter(prey).min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p))).map(|b| (b.id, b.pos));
         let me = w.focus - Vec3::Y * 0.9;
-        if night && me.distance(p) < self.reach && prey.is_none_or(|q| q.1.distance(p) > me.distance(p)) {
+        // 守窝的不管白天黑夜，走近了就扑；离窝远了就不追
+        let close = if den { self.reach > 0.0 && flat(me).distance(self.beasts[i].home) < 14.0 } else { night && me.distance(p) < self.reach };
+        if close && prey.is_none_or(|q| q.1.distance(p) > me.distance(p)) {
             let b = &mut self.beasts[i];
             (b.mood, b.goal, b.rest) = (Mood::Hunt, Some(flat(me)), 1.0);
             if me.distance(p) < 1.7 {
@@ -440,7 +469,7 @@ impl Wild {
             }
             return true;
         }
-        let Some((id, q)) = prey else { return false };
+        let Some((id, q)) = prey.filter(|_| !den) else { return false };
         let b = &mut self.beasts[i];
         (b.mood, b.goal, b.rest) = (Mood::Hunt, Some(flat(q)), 1.0);
         if q.distance(p) < 1.8 {

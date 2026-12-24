@@ -144,6 +144,7 @@ impl Game {
             (self.me.pos, self.me.yaw, self.me.pitch, self.me.state) = (p.pos, p.yaw, p.pitch, p.state);
             self.me.tool = if self.story.tools.get(p.tool) == Some(&true) { p.tool } else { 0 };
             (self.me.fed, self.me.life.rest, self.me.bag, self.me.left) = (p.fed, p.rest, p.bag, p.left);
+            self.me.bag.fit(&self.sim.pg);
             self.sim.focus = self.me.pos;
             self.cam.pivot = self.me.pos.y;
             self.me.hero.yaw = self.me.yaw;

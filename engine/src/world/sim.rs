@@ -347,7 +347,8 @@ impl Sim {
         };
         let y = g(at) + z;
         let pose = Pose::from_parts(vec3(at.x, y, at.y), turn);
-        if !self.sea || b.parts.iter().any(|p| p.anchor) {
+        // 抬高了放的是搁在别的东西上，按平的放
+        if !self.sea || z > 0.3 || b.parts.iter().any(|p| p.anchor) {
             return pose;
         }
         let r = b.parts.iter().map(|p| vec2(p.pos.x, p.pos.z).length() + 0.2).fold(0.2, f32::max);
