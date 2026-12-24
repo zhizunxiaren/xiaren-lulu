@@ -36,6 +36,13 @@ pub(super) enum Cue {
     Travel,
 }
 impl Game {
+    /// 船边的木头、铁件碰一下
+    pub(super) fn thud(&self, stuff: Stuff, size: f32, gain: f32, wait: f32) {
+        let e = self.dockside();
+        // 离得不远才听得见，近处也不会太响
+        let near = (e.near * 9.0).min(1.0);
+        self.audio.knock(Knock { stuff, size, hard: 0.6, gain: gain * near, pan: e.pan, far: e.far * 0.4, wait });
+    }
     /// 镜头跟前的一声碰响
     pub(super) fn knock_near(&self, stuff: Stuff, size: f32, gain: f32, wait: f32) {
         self.audio.knock(Knock { stuff, size, hard: 0.6, gain, pan: 0.0, far: 3.0, wait });

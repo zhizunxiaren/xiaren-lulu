@@ -16,7 +16,7 @@ fn dock() -> Game {
 }
 fn stand(g: &mut Game, x: f32, z: f32) {
     g.sim.arrive(vec3(x, 0.0, z));
-    let y = g.sim.ray(vec3(x, g.sim.ground(x, z).max(0.0) + 8.0, z), -Vec3::Y, 12.0).unwrap().1.y;
+    let y = g.sim.ray(vec3(x, 9.0, z), -Vec3::Y, 12.0).map_or(g.sim.ground(x, z), |h| h.1.y);
     g.me.pos = vec3(x, y + 0.95, z);
     g.cam.pivot = g.me.pos.y;
 }
@@ -137,4 +137,22 @@ fn deliveries_leave_their_mark() {
     }
     run(&mut g, &Input::default(), 3.0);
     assert!(g.reel().is_none() && g.boat().unwrap().at.distance(home) < 0.01);
+}
+
+/// 装箱处还没有的时候不放装车的场面，也不出错；按任意键能跳过
+#[test]
+fn deliveries_can_be_missing_or_skipped() {
+    use lulu::game::film::Reel;
+    let mut g = dock();
+    g.story.done.extend(["o1".to_string()]);
+    run(&mut g, &Input::default(), 0.1);
+    let there = g.sim.pg.def("place", "birch_crate").is_some();
+    g.story.done.push("b2".into());
+    run(&mut g, &Input::default(), 0.2);
+    assert_eq!(g.reel() == Some(Reel::Frame), there);
+    g.roll(Reel::Axle);
+    run(&mut g, &Input::default(), 1.0);
+    assert_eq!(g.reel(), Some(Reel::Axle));
+    run(&mut g, &Input { jump: true, ..Default::default() }, 0.1);
+    assert_eq!(g.reel(), None);
 }

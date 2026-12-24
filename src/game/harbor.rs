@@ -1,7 +1,6 @@
 //! 船长的船：在海上找不着方向，看见灯转过来，绕到岛西边等着；o1 做完时靠上栈桥，搭好跳板，船长走下来。
 //! 靠稳以后船身是实心的，人能走上甲板。船走到哪全由剧情和时间算出，存档里不用另记。
 use engine::base::math::*;
-use engine::view::audio::{Knock, Stuff};
 use engine::view::render::{Extra, Light};
 use engine::world::sim::{groups, G_TERRAIN};
 use rapier3d::prelude::{ColliderBuilder, ColliderHandle};
@@ -217,6 +216,11 @@ impl Game {
                 }
                 (e.pos, e.size) = (b.at + (e.pos - b.at) * FAR, e.size * FAR);
             }
+            // 船身两侧和船尾翻起的白浪，让它坐在水面上
+            let rot = Quat::from_rotation_y(b.yaw);
+            for (l, half) in [(vec3(0.0, 0.0, -0.2), vec3(1.75, 0.05, 3.9)), (vec3(0.3, 0.0, 5.2), vec3(1.2, 0.03, 1.8)), (vec3(-0.5, 0.0, 8.2), vec3(0.7, 0.02, 1.5))] {
+                out.push(Extra { kind: 0, pos: b.at + rot * l * FAR + Vec3::Y * 0.1, rot, size: half * FAR, color: [0.80, 0.86, 0.88], look: out[from].look, glow: 0.0, t: 0.0, wet: 0.0, char: 0.0, taper: 1.0 });
+            }
             return;
         }
         if b.at.distance(self.view().eye) > 90.0 {
@@ -245,12 +249,6 @@ impl Game {
     pub(super) fn dockside(&self) -> Ear {
         let v = self.view();
         Ear::of(berth().0, v.eye, v.dir.cross(Vec3::Y).normalize_or(Vec3::X))
-    }
-    pub(super) fn thud(&self, stuff: Stuff, size: f32, gain: f32, wait: f32) {
-        let e = self.dockside();
-        // 离得不远才听得见，近处也不会太响
-        let near = (e.near * 9.0).min(1.0);
-        self.audio.knock(Knock { stuff, size, hard: 0.6, gain: gain * near, pan: e.pan, far: e.far * 0.4, wait });
     }
 }
 fn crew(h: &mut Hero, feet: Vec3, vel: Vec3, face: f32, dt: f32, out: &mut Vec<Extra>) {
