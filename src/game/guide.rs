@@ -12,9 +12,16 @@
 //!   water(公斤)     任务地点的锅里有这么多水
 //!   has(工具)       法杖的这件本事已经醒了
 //!   high(地点, 米)  人在这个地点上方这么高
+//!   laid(物体, 地点, 米)  它就放在那里，不在手上
+//!   hurt(几成)      身上的伤有这么重     cord()  背包里有绳子
+//!   pack(名称)      背包里收着它，写显示出来的名字
+//!   lamp()          灯塔的灯此刻有电
+//!   made()          手里是自己绑成的工具
+//! 任务的 before 写法一样，在去找人接任务的路上说，教一样顺手的本事。不照做也行，说够 45 秒或者走远了就不再提。
 //! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
 //! 说法里的 {名字} 换成方向和距离，{@名字} 只标在画面上，不写进句子。名字可以是物体（最近的一件）、地点，或者
 //!   lump 能拿去交差的散铁  glow 其中烫手的
+//!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
 //! {dry} {water} {heat} {wet} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成。
@@ -29,6 +36,8 @@ use crate::story::{call, holds, Stage, NAMES};
 /// 同一步停留多少秒以后换下一句
 const TIERS: [f32; 2] = [25.0, 60.0];
 
+/// 路上教的一句话最多说多久
+const LESSON: f32 = 45.0;
 /// 比这烫的铁先别抱（℃）
 const SCALD: f32 = 90.0;
 
@@ -100,6 +109,14 @@ impl Game {
             if q.str("after").is_empty() && q.num("side", 0.0) == 0.0 && !self.guide.moved() && self.facing().is_none() {
                 return "按 W A S D 走动，移动鼠标看看四周".into();
             }
+            for (k, l) in q.lines("before").iter().enumerate() {
+                let Some((cond, say)) = l.split_once("=>") else { continue };
+                let old = self.guide.stay.get(&(q.name.clone(), 100 + k)).is_some_and(|t| *t > LESSON * self.settings.ease.patience());
+                if !old && cond.split('&').all(|c| self.fits_step(q, c.trim())) {
+                    let say = self.tier(q, 100 + k, say);
+                    return self.fill(q, &say);
+                }
+            }
             let Some(n) = self.people.npc(q.str("who")) else { return String::new() };
             let (name, at) = (n.title.clone(), n.pos);
             self.guide.at = Some(at + Vec3::Y * 1.2);
@@ -136,6 +153,18 @@ impl Game {
             "tool" => self.me.held.is_none() && NAMES.get(self.me.tool) == Some(&first),
             "has" => NAMES.iter().position(|n| *n == first).is_some_and(|k| self.story.tools[k]),
             "swim" => self.me.swim,
+            "lamp" => self.sim.parts.iter().any(|p| p.alive && p.lamp && p.power > 0.0),
+            "hurt" => self.me.state.hurt >= num(0),
+            "cord" => self.me.bag.items.iter().any(|p| p.title == "绳子"),
+            "pack" => self.me.bag.items.iter().any(|p| p.title == first),
+            "made" => self.me.held.as_ref().is_some_and(|h| h.wield.is_some() && self.sim.siblings(h.part).len() > 1),
+            "laid" => self.people.spot(a.get(1).unwrap_or(&"")).is_some_and(|l| {
+                let (s, mine) = (&self.sim, self.me.held.as_ref().map(|h| self.sim.parts[h.part].body));
+                (0..s.parts.len()).any(|i| {
+                    let (p, at) = (&s.parts[i], s.pos(i));
+                    p.alive && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2)
+                })
+            }),
             // 过了河就算在北岸，回到南岸才改口；站在河中间时不变
             "north" => {
                 let y = -self.me.pos.z;
@@ -206,6 +235,18 @@ impl Game {
                 let l = spot?;
                 let out = self.people.npcs.iter().filter(|n| n.beast && vec2(n.pos.x, n.pos.z).distance(l.at) > l.r + 0.4);
                 out.map(|n| n.pos).min_by(near)
+            }
+            // 中间那段有电，说明东边接好了，坏在西边
+            "dead" => {
+                let (e, w) = (self.people.spot("wire_e")?.at, self.people.spot("wire_w")?.at);
+                let copper = s.lib().find("copper");
+                let live = (0..s.parts.len()).any(|i| s.parts[i].alive && Some(s.parts[i].mat) == copper && s.parts[i].power > 0.0 && vec2(s.pos(i).x, s.pos(i).z).distance((e + w) / 2.0) < 0.6);
+                Some(floor(if live { w } else { e }))
+            }
+            "grass" => {
+                let me = vec2(self.me.pos.x, self.me.pos.z);
+                let v = s.field.around(me, 16.0).into_iter().filter(|c| s.field.grass[*c] > 0.6 && s.field.depth(*c) < 0.01).map(|c| s.field.pos(c));
+                v.min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).map(floor)
             }
             "parched" => cells(&|c| s.field.damp[c] <= 0.35 && s.field.depth(c) <= 0.01, 0.0).map(floor),
             // 先指身前够得着的，脚边的留到最后，免得把自己站的地方砸开

@@ -11,6 +11,8 @@ struct Bot {
     name: String,
     /// 断桥用冻水的办法
     ice: bool,
+    /// 路上学着绑一把石斧，用它放倒大树
+    axe: bool,
 }
 type R = Result<(), String>;
 impl Bot {
@@ -31,7 +33,7 @@ impl Bot {
         let eyes = std::env::var("BOT_PIC").ok().map(|_| {
             Renderer::new(None, &instance(None, engine::view::render::all()), Some(engine::view::render::shot_format())).unwrap()
         });
-        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false }
+        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false }
     }
     fn pic(&mut self) {
         let Some(r) = &mut self.eyes else { return };
@@ -1046,6 +1048,33 @@ fn guide_leads() {
     from_the_top("guide", None, false);
     from_the_top("guide_ice", None, true);
 }
+/// 开头十分钟：捡干草引火，火边歇好伤，收一件外套穿上，绑一把石斧放倒大树过河，每样只靠提示学会
+#[test]
+fn opening_teaches() {
+    let mut b = Bot::new("teach");
+    b.axe = true;
+    assert!(b.g.me.state.hurt > 0.2, "醒来该带着伤");
+    let r = b.led("q1", 40).and_then(|_| {
+        for _ in 0..60 {
+            let s = b.g.guide().to_string();
+            if s.contains("老松") {
+                break;
+            }
+            b.note(&s);
+            b.obey(&s)?;
+            b.wait(0.3);
+        }
+        Ok(())
+    });
+    run(&mut b, "照着提示学", r);
+    assert!(b.g.me.state.hurt < 0.1, "没歇好 {}", b.g.me.state.hurt);
+    assert!(b.g.me.bag.worn.iter().any(|p| p.title == "旧外套"), "外套没穿上");
+    assert!(b.g.wielding() && b.g.sim.heft(b.g.held_part().unwrap()).edge > 0.3, "没绑成石斧");
+    let r = b.led("q2", 120);
+    run(&mut b, "用石斧过河", r);
+    b.note(format!("用时 {:.0} 秒", b.g.story.played));
+    assert!(b.g.story.played < 420.0, "太慢 {}", b.g.story.played);
+}
 /// 换几个随机开头再来，免得只在某一个开头上碰巧能过。这几个都曾经走不通：
 /// 酸液坛扔完了铁栅还没开、手里抱着的木板挡了路、从木板上掉下去困在桥底、冰面认错了路、被人挤进桥板里
 #[test]
@@ -1265,6 +1294,68 @@ impl Bot {
         }
         if let (true, Some(n)) = (has("拿出") || has("按 5，"), key) {
             self.tool(n as usize - 1);
+            return Ok(());
+        }
+        // 路上教的几样
+        if has("松开所有按键") {
+            self.wait(4.0);
+            return Ok(());
+        }
+        if has("离火太近") {
+            let away = me + (me - at.unwrap()).with_y(0.0).normalize_or(Vec3::X) * 1.2;
+            self.push(away, 1.0);
+            return Ok(());
+        }
+        if has("离火三步远") {
+            let p = at.unwrap();
+            return self.walk(p.x, -p.z, 2.4);
+        }
+        if has("点一下旧外套") {
+            let k = self.g.me.bag.items.iter().position(|p| p.title == "旧外套").unwrap();
+            let pg = self.g.sim.pg.clone();
+            self.g.me.bag.wear(k, &pg);
+            return Ok(());
+        }
+        if has("绑起来就是斧子") && !self.axe {
+            return self.talk("song");
+        }
+        if has("按 F 拔一把") || has("按 F 收进背包") && !has("抱起") {
+            let p = at.unwrap();
+            self.walk(p.x, -p.z, 1.0)?;
+            self.tool(0);
+            let p = if has("拔") { self.ground(p.x, -p.z) - Vec3::Y * 0.95 } else { p };
+            self.face(p);
+            self.tick(&Input { stow: true, ..Default::default() });
+            self.wait(0.4);
+            return Ok(());
+        }
+        if has("手里的草搓成绳") || has("对准石片按 G") {
+            if let Some(p) = at {
+                self.walk(p.x, -p.z, 1.3)?;
+                self.face(p);
+            }
+            self.tick(&Input { tie: true, ..Default::default() });
+            self.wait(0.6);
+            return Ok(());
+        }
+        if has("倒在水上就是桥") {
+            self.walk(6.6, -47.4, 0.5)?;
+            self.stand(6.6, -47.1);
+            return Ok(());
+        }
+        if has("按左键一直砍") {
+            self.face(vec3(6.6, self.g.me.pos.y, 45.4));
+            self.click();
+            self.wait(0.8);
+            return Ok(());
+        }
+        if has("铁条横着搭") {
+            let p = at.unwrap();
+            self.walk(p.x, 64.6, 0.3)?;
+            self.stand(p.x + 1.9, 65.3);
+            let g = self.ground(p.x, 67.0);
+            self.g.me.yaw = 0.0;
+            self.drop_at(g - Vec3::Y * 0.3);
             return Ok(());
         }
         // 断桥有几种办法可选
@@ -1736,6 +1827,89 @@ impl Bot {
         let ok = |i: &usize| s.parts[*i].alive && s.is_fixed(*i) && s.parts[*i].mass < 20.0 && s.ents[s.parts[*i].ent].name == "mine_gate" && s.lib().get(s.parts[*i].mat).name == "iron";
         (0..s.parts.len()).filter(ok).min_by(|a, b| s.pos(*a).distance(at).total_cmp(&s.pos(*b).distance(at)))
     }
+    /// 先冻透再砸，省力得多
+    fn q3_frozen(&mut self) -> R {
+        self.talk("haipo")?;
+        let (x, y) = self.gate(1.6);
+        self.walk(x, y, 0.4)?;
+        let mut n = 0;
+        while let (Some(i), true) = (self.bar(), n < 24) {
+            if self.g.story.done.iter().any(|d| d == "q3") {
+                break;
+            }
+            let mut p = self.g.sim.pos(i);
+            p.y = p.y.min(self.g.me.pos.y + 1.0);
+            if self.g.sim.parts[i].t > -30.0 {
+                self.spray(4, p, 3.0);
+                self.tool(1);
+            }
+            self.face(p);
+            self.click();
+            self.wait(0.6);
+            n += 1;
+        }
+        self.note(format!("一共砸了 {n} 下"));
+        self.until("q3", 10.0)
+    }
+    /// 铁锈装进背包带回铁匠铺，和木炭一起放锅里烧，浇凉了再舀出来
+    fn q4_charcoal(&mut self) -> R {
+        self.talk("tiesheng")?;
+        self.put(-46.0, 17.0);
+        self.wait(0.5);
+        let stow = Input { stow: true, ..Default::default() };
+        let i = self.part("rust_pile", "rust", -50.6, 23.4).unwrap();
+        self.grab(i)?;
+        self.tick(&stow);
+        self.wait(0.4);
+        if self.g.me.bag.items.is_empty() {
+            return Err("铁锈收不进背包".into());
+        }
+        self.put(24.0, 1.0);
+        self.wait(0.5);
+        let i = self.part("charcoal_pile", "charcoal", 25.6, 0.6).unwrap();
+        self.grab(i)?;
+        self.tick(&stow);
+        self.wait(0.4);
+        let pot = self.ground(26.4, 5.2) - Vec3::Y * 0.15;
+        self.walk(26.4, 3.4, 0.3)?;
+        while !self.g.me.bag.items.is_empty() {
+            self.tool(0);
+            self.g.draw_out(0, true);
+            self.wait(0.4);
+            self.drop_at(pot + Vec3::Y * 0.85);
+        }
+        let c = (0..self.g.sim.parts.len()).filter(|i| self.g.sim.parts[*i].alive && self.g.sim.parts[*i].mix.is_some()).min_by(|a, b| self.g.sim.pos(*a).distance(pot).total_cmp(&self.g.sim.pos(*b).distance(pot))).unwrap();
+        self.note(format!("锅里 {:?}", self.g.sim.describe(c)));
+        // 烧到上千度的锅，站近了烤得慌
+        self.walk(26.4, 1.6, 0.3)?;
+        self.spray(2, pot, 30.0);
+        self.note(format!("锅里 {:?}", self.g.sim.describe(c)));
+        for _ in 0..8 {
+            if self.g.sim.parts[c].t < 60.0 {
+                break;
+            }
+            self.spray(3, pot, 4.0);
+        }
+        self.note(format!("锅里 {:?}", self.g.sim.describe(c)));
+        self.walk(26.4, 3.4, 0.3)?;
+        self.tool(0);
+        self.face(pot + Vec3::Y * 0.1);
+        self.tick(&Input { take: true, ..Default::default() });
+        self.wait(0.4);
+        self.note(format!("手里 {:?}", self.g.held_part().map(|i| self.g.sim.describe(i))));
+        self.walk(29.8, 0.0, 0.6)?;
+        let p = self.ground(30.6, 1.2);
+        self.drop_at(p);
+        self.until("q4", 6.0)
+    }
+    /// 去铁匠铺拿铁条，后面照提示把电接上
+    fn q6_led_wire(&mut self) -> R {
+        self.talk("laodeng")?;
+        self.wait(24.0);
+        self.put(28.0, -1.0);
+        self.wait(0.5);
+        self.led("q6", 40)
+    }
     /// 砸断的铁栅拿去交差，不够就再砸几根
     fn q4_bars(&mut self) -> R {
         self.talk("tiesheng")?;
@@ -1768,6 +1942,40 @@ impl Bot {
         Err("铁不够".into())
     }
 }
+/// 桥搭好以后老松自己过得来；掉进水里就游上岸，接着走
+#[test]
+fn song_gets_across() {
+    for way in 0..3 {
+        let mut b = Bot::at("song", "q2");
+        let r = match way {
+            0 => b.q2_plank(),
+            1 => b.q2_tree(),
+            _ => b.q2_ice(),
+        };
+        run(&mut b, "过河", r);
+        // 让开桥头。老松在哪、泡在水里多久
+        b.put(-6.0, -50.0);
+        let (mut wet, mut worst, mut home) = (0, 0, None);
+        for t in 0..240 {
+            b.wait(0.5);
+            let p = b.g.people.npc("song").unwrap().pos;
+            let deep = b.g.sim.field.level(p.x, p.z).map_or(0.0, |l| l.0 - p.y + 0.87);
+            if t % 20 == 0 {
+                b.note(format!("  老松 {p:?} 深 {deep:.2}"));
+            }
+            wet = if deep > 0.95 { wet + 1 } else { 0 };
+            worst = worst.max(wet);
+            if -p.z > -28.0 {
+                home = Some(t / 2);
+                break;
+            }
+        }
+        b.note(format!("办法 {way}：{home:?} 秒过河，最久泡了 {} 秒，在 {:?}", worst / 2, b.g.people.npc("song").unwrap().pos));
+        assert!(worst < 40, "办法 {way}：在水里泡了 {} 秒", worst / 2);
+        assert!(home.is_some(), "办法 {way}：两分钟还没过河，停在 {:?}", b.g.people.npc("song").unwrap().pos);
+    }
+}
+solve! { q3_frozen "q3" q4_charcoal "q4" q6_led_wire "q6" }
 #[test]
 fn q4_bars() {
     let mut b = Bot::at("q4_bars", "q3");

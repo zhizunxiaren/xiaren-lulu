@@ -146,6 +146,7 @@ impl Game {
             // 人躺在沙滩上醒来，镜头绕一圈落到背后；同时有人招呼
             self.cam.open(true);
             self.me.hero.lay();
+            self.me.state.hurt = super::life::ASHORE;
             self.audio.sting(Sting::Wake);
             self.aim_camera();
         }

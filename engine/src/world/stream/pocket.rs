@@ -111,6 +111,8 @@ impl Sim {
             b.set_linvel(Vec3::ZERO, true);
             b.set_angvel(Vec3::ZERO, true);
         }
+        // 碰撞体要等走一步才跟上刚体。马上有人来量它在哪，先挪过来
+        self.phys.bodies.propagate_modified_body_positions_to_colliders(&mut self.phys.colliders);
         self.shift_softs(first, by);
         for id in first..self.soft_id {
             self.soft_lapse(id, (self.time - p.at) as f32);

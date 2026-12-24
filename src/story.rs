@@ -83,9 +83,13 @@ fn restock(w: &mut Sim, list: &[String]) {
         if vec2(w.focus.x, w.focus.z).distance(vec2(x, -y)) < 14.0 || !w.awake_at(vec2(x, -y)) {
             continue;
         }
-        let left = w.parts.iter().filter(|p| p.alive && w.ents[p.ent].name == name && p.char < 0.5 && p.hp > 0.0).count();
-        let made = b.parts.len() * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
-        if left * 2 < made {
+        // 沉到深水里的捞不上来，也算没了
+        let sunk = |i: usize| w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.depth(c) > 2.0 && w.pos(i).y < w.field.h[c] + 1.0);
+        let left = w.parts.iter().enumerate().filter(|(i, p)| p.alive && w.ents[p.ent].name == name && p.char < 0.5 && p.hp > 0.0 && !sunk(*i)).count();
+        let one = b.parts.len();
+        let made = one * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
+        // 少了大半件就补一件
+        if left * 2 + one < made * 2 {
             let p = vec3(x, w.ground(x, -y) + 0.1, -y);
             let _ = w.spawn_asset(name, p, 0.4);
         }

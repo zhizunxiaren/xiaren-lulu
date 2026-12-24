@@ -55,6 +55,8 @@ pub struct Npc {
     fall: f32,
     /// 到不了目的地的次数
     lost: u32,
+    /// 在哪里卡住的，连着卡了几回
+    jam: (Vec3, u32),
     cool: f32,
     /// 离玩家很远，只按作息在地图上移动，不算碰撞
     away: bool,
@@ -72,6 +74,17 @@ pub struct Spot {
     pub item: bool,
 }
 const FEET: f32 = 0.87;
+impl Npc {
+    /// 又没走成。连着第四回还在附近 r 米内，就算这里过不去
+    fn jam(&mut self, r: f32) -> bool {
+        self.jam = if self.jam.0.distance(self.pos) < r { (self.jam.0, self.jam.1 + 1) } else { (self.pos, 1) };
+        if self.jam.1 > 3 {
+            self.jam.1 = 0;
+            return true;
+        }
+        false
+    }
+}
 
 /// 岛上所有人、动物、地点，和任务关心的“两地能否走通”
 #[derive(Default)]
@@ -141,6 +154,7 @@ impl People {
                 stuck: 0.0,
                 fall: 0.0,
                 lost: 0,
+                jam: (Vec3::ZERO, 0),
                 cool: 0.0,
                 away: false,
             });
@@ -355,6 +369,14 @@ impl People {
         let deep = w.field.level(pos.x, pos.z).map_or(0.0, |l| l.0 - feet.y);
         if deep > 0.95 {
             if self.npcs[k].mood != Mood::Swim {
+                // 老在同一处滑下水，就别再试那一步了，直接跨到前面去
+                let n = &mut self.npcs[k];
+                if n.jam(2.0) {
+                    if let Some(t) = n.route.get(1).or(n.route.first()).copied() {
+                        n.pos = t + Vec3::Y * (FEET + 0.05);
+                        return;
+                    }
+                }
                 self.npcs[k].mood = Mood::Swim;
                 self.npcs[k].route.clear();
                 self.npcs[k].search = None;
@@ -363,7 +385,8 @@ impl People {
             return;
         }
         if self.npcs[k].mood == Mood::Swim {
-            self.npcs[k].mood = Mood::Calm;
+            let n = &mut self.npcs[k];
+            (n.mood, n.goal, n.rest, n.stuck) = (Mood::Calm, None, 1.0, 0.0);
         }
         // 自己身上着了：先往水里跑，附近没有水就离火远点
         if self.npcs[k].body.burn > 0.0 {
@@ -514,6 +537,18 @@ impl People {
             }
         }
     }
+    /// 掉进水里往哪游
+    fn shore(&self, w: &Sim, k: usize) -> Option<Vec3> {
+        let p = self.npcs[k].pos;
+        let here = vec2(p.x, p.z);
+        let to = self.spot(&self.schedule(w, k)).map_or(here, |s| s.at);
+        let dry = |c: &usize| w.field.depth(*c) < 0.3 && w.field.h[*c] > -0.2;
+        let far = |c: &usize| w.field.pos(*c).distance(here) + w.field.pos(*c).distance(to) * 0.3;
+        // 先看近处，开阔的水面上再往远找
+        let c = [12.0, 45.0].into_iter().find_map(|r| w.field.around(here, r).into_iter().filter(&dry).min_by(|a, b| far(a).total_cmp(&far(b))));
+        let q = c.map(|c| w.field.pos(c)).unwrap_or(to);
+        Some(vec3(q.x, 0.0, q.y))
+    }
     /// 沿路线走，处理台阶、重力和卡住
     fn stroll(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
@@ -539,13 +574,12 @@ impl People {
             _ => 1.7,
         } * self.npcs[k].body.pace();
         if swim {
-            let home = self.spots.iter().map(|s| s.at).min_by(|a, b| {
-                let p = vec2(pos.x, pos.z);
-                a.distance(p).total_cmp(&b.distance(p))
-            });
-            if let Some(h) = home {
-                let d = h - vec2(pos.x, pos.z);
-                want = vec3(d.x, 0.0, d.y).normalize_or_zero() * 1.4;
+            // 朝最近的干地游，顺路的那一岸优先；半秒看一次就够
+            if self.npcs[k].goal.is_none() || (w.ticks + k as u64) % 30 == 0 {
+                self.npcs[k].goal = self.shore(w, k);
+            }
+            if let Some(h) = self.npcs[k].goal {
+                want = vec3(h.x - pos.x, 0.0, h.z - pos.z).normalize_or_zero() * 1.4;
             }
         } else if let Some(t) = self.npcs[k].route.first().copied() {
             let d = vec3(t.x - pos.x, 0.0, t.z - pos.z);
@@ -618,13 +652,13 @@ impl People {
         if n.stuck > 1.2 {
             n.stuck = 0.0;
             n.lost += 1;
-            let next = n.route.first().copied();
+            let next = n.route.first().copied().or_else(|| n.goal.filter(|_| swim).map(|g| g.with_y(w.ground(g.x, g.z))));
             n.route.clear();
             n.goal = None;
             n.rest = 0.3;
             // 反复卡在同一处就直接跨过去
-            if n.lost > 3 {
-                n.lost = 0;
+            if n.jam(1.0) {
+                // 水里顶着陡岸爬不上去也算
                 if let Some(t) = next {
                     n.pos = vec3(t.x, t.y + FEET + 0.05, t.z);
                 }

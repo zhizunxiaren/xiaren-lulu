@@ -47,6 +47,8 @@ place ship_anchor "旧船锚" { at = [-30.5, -22.5]; r = 1; item = 1; }
 place gate "矿口" { at = [-34, 11.5]; r = 3; }
 place hill "东山" { at = [47, 40]; r = 5; }
 place beacon "灯塔" { at = [5, 71]; r = 4.5; }
+place wire_e "电缆东边的断口" { at = [12.8, 67]; r = 1; }
+place wire_w "电缆西边的断口" { at = [10.2, 67]; r = 1; }
 place keeper "守塔小屋" { at = [-5, 62]; r = 0.9; }
 place yard "灯塔前" { at = [1, 63]; r = 3; }
 

@@ -4,6 +4,7 @@
 
 // ───────── 能穿戴的东西 ─────────
 gear big_pack "大背包" { slot = "背"; hold = 60; }
+gear old_coat "旧外套" { slot = "身"; warm = 10; }
 gear fur_coat "皮袄" { slot = "身"; warm = 24; }
 gear ice_claws "冰爪" { slot = "手"; climb = 0.55; }
 gear rubber_boots "胶靴" { slot = "脚"; shock = 0.95; }
@@ -12,6 +13,10 @@ gear mask "面罩" { slot = "脸"; smoke = 0.85; }
 asset big_pack "大背包" () {
   color([0.44, 0.30, 0.16]) cloth() translate([-0.21, -0.11, 0]) cube([0.42, 0.22, 0.46]);
   color([0.30, 0.20, 0.12]) cloth() translate([-0.14, -0.15, 0.06]) cube([0.28, 0.04, 0.20]);
+}
+asset old_coat "旧外套" () {
+  color([0.34, 0.42, 0.50]) cloth() translate([-0.26, -0.18, 0]) cube([0.52, 0.36, 0.07]);
+  color([0.62, 0.56, 0.44]) cloth() translate([-0.26, -0.18, 0.07]) cube([0.52, 0.07, 0.03]);
 }
 asset fur_coat "皮袄" () {
   color([0.40, 0.28, 0.18]) cloth() translate([-0.28, -0.20, 0]) cube([0.56, 0.40, 0.12]);
@@ -152,6 +157,8 @@ scene island {
   // 矿脉。开局附近的石锤就敲得下来，铁矿在赤砂
   at([26, -55], rot = 30) lime_vein(); at([-31, -55]) copper_vein(); at([-17, -69], rot = 50) sulfur_vein(); at([41, -55]) niter_vein();
   at([518, 345]) iron_vein(); at([504, 289], rot = 70) iron_vein(); at([521, 374], rot = 20) lime_vein();
+  // 阿禾留给你的
+  at([-0.6, -57.6], rot = 20) old_coat();
   // 顺手能捡的木棍、石块、石片，绑起来就是工具
   at([9, -60], rot = 25) stick(); at([11.4, -58.2]) cobble(); at([10.2, -61.8], rot = 60) flake(); at([-14, -61], rot = 100) stick(); at([-15.2, -59.6]) cobble();
   at([22, -52], rot = 160) stick(); at([23.4, -53.2]) cobble(); at([52, 376], rot = 12) stick(); at([53.4, 375]) cobble();

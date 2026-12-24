@@ -32,17 +32,29 @@ quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
   stock = ["hay -5 -63", "crate 6.6 -57.5"];
   open = "say ahe 你醒啦！快过来，我在这儿！";
   guide = ["hold() & !near(fire_camp, 2.4) => 抱着它走到营火旁：{fire_camp}",
-    "hold() => 对准营火，滚轮把它推到柴上，再按左键放下引火",
-    "!tool(fire) => 按 3 拿出火杖{@fire_camp}",
-    "!near(fire_camp, 5.5) => 走到营火旁：{fire_camp}",
-    "=> 对准营火里的柴按住左键，先把它烤干（已烘干 {dry}）{@fire_camp}"];
+    "hold() => 对准营火，滚轮把它推到柴上，再按左键放下引火{@fire_camp}",
+    "tool(fire) & !near(fire_camp, 5.5) => 走到营火旁：{fire_camp}",
+    "tool(fire) => 对准营火里的柴按住左键，先把它烤干（已烘干 {dry}）{@fire_camp} | 对准营火里的柴一直按住左键，湿气冒完就着（已烘干 {dry}）{@fire_camp}",
+    "laid(hay, fire_camp, 2.4) => 干草靠上去了。按 3 拿出火杖，点着干草引火{@fire_camp}",
+    "any(hay) & !near(hay, 3) => 柴湿透了，难点着。旁边有一捆干草，拿来引火正好：{hay} | 走到那捆干草跟前：{hay}。不想搬，就按 3 拿出火杖直接烤柴",
+    "any(hay) => 按 1，对准干草按左键抱起来：{hay}",
+    "=> 按 3 拿出火杖{@fire_camp}"];
   hint = "让南滩的营火烧起来。湿木头要先烤干，也可以搬干草或木箱来引火。";
   when = "burning(fire_camp)";
-  done = ["着了着了！好暖和。", "咦，你的法杖又亮了一截，冒着白气，好冷！", "老松在断桥那边发愁呢，就在北边，你去看看他吧。"];
+  done = ["着了着了！好暖和。", "咦，你的法杖又亮了一截，冒着白气，好冷！", "你身上还有伤，先在火边坐一会儿。旁边那件旧外套你拿去穿，海风凉。", "老松在断桥那边发愁呢，就在北边，你去看看他吧。"];
   finish = "give cold"; }
 quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
   say = ["风暴把桥冲断了，我回不了村，阿禾也回不了家。", "木板堆在路边，岸边也有几棵大树。你有什么办法，随便用。", "只要人能走过去就行，桥长什么样我不挑。"];
   stock = ["plank -3.6 -47", "plank -3.6 -46.4"];
+  before = ["hurt(0.1) & burning(fire_camp) & near(fire_camp, 2.1) => 离火太近会烫伤，先退开一两步{@fire_camp}",
+    "hurt(0.1) & burning(fire_camp) & near(fire_camp, 3.4) => 就在这儿，松开所有按键坐下歇着，身上的伤慢慢就好{@fire_camp}",
+    "hurt(0.1) & burning(fire_camp) & near(fire_camp, 10) => 身上还有伤。到营火边歇一会儿，离火三步远正好：{fire_camp}",
+    "pack(旧外套) => 按 B 打开背包，点一下旧外套，穿到身上",
+    "near(old_coat, 14) => 阿禾给你留了一件旧外套。走过去，对准它按 F 收进背包：{old_coat}",
+    "hold(stick) & !made() & cord() & near(flake, 14) => 拿着木棍，对准石片按 G，绑成一把石斧：{flake}",
+    "cord() & !hold() & near(stick, 14) & near(flake, 14) => 绳子有了。按 1，对准木棍按左键抱起来：{stick}",
+    "!cord() & !hold() & near(stick, 14) & near(flake, 14) => 地上有木棍和石片，绑起来就是斧子。先对准密草按 F 拔一把，再按 G 搓成绳：{grass}",
+    "!cord() & hold() & near(stick, 14) & near(flake, 14) & !hold(stick) => 按 G，把手里的草搓成绳"];
   aside = "north(-31) & !at(gap, 20)";
   guide = ["swim() & near(gap, 40) & !north(-31, -44) => 掉进水里了，先游回岸上：{south}",
     "swim() & near(gap, 40) => 掉进水里了，先游上岸：{bank_n}",
@@ -51,10 +63,13 @@ quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
     "north(-31, -44) => 你过来了，但老松还过不来。对准水面按住左键，冻出两步宽的一条冰，一直连到对岸：{bank_s} | 按住左键把脚前没冻实的水面再喷一会儿，走几步冻几步，一直连到对岸：{bank_s}",
     "hold(plank) & !near(gap, 4.6) => 抱着木板走上断桥的桥头：{gap}",
     "hold(plank) => 正对着对面的桥头，按左键放下，让木板搭过缺口",
+    "made() & !near(tall_pine, 3) => 拿着石斧去放倒岸边的大松树，倒在水上就是桥：{tall_pine}",
+    "made() => 站在树的南边，对准树根按左键一直砍，让它朝河那边倒{@tall_pine}",
+    "hold(stick) & cord() & near(flake, 14) => 拿着木棍，对准石片按 G，绑成一把石斧：{flake}",
     "tool(cold) & !near(gap, 12) => 走到水边：{bank_s}",
     "tool(cold) => 对准脚前的水面按住左键，冻硬了再往前走，一直冻到对岸：{bank_n} | 每次冻两步远，喷两三秒，走上去，再往前冻，一直连到对岸：{bank_n}",
     "!near(gap, 16) => 去看看断桥：{gap}",
-    "=> 找找能用的东西：路边有木板，岸边有大树，法杖能放寒气 | 一个办法：抱一块木板搭过缺口（{plank}，按 1 再左键）。或者按 5 冻住水面 | 走到木板旁（{plank}），按 1，对准木板按左键抱起来，再走上桥头放下"];
+    "=> 找找能用的东西：路边有木板，岸边有大树，法杖能放寒气 | 一个办法：抱一块木板搭过缺口（{plank}，按 1 再左键）。或者按 5 冻住水面，或者放倒岸边的大松树 | 走到木板旁（{plank}），按 1，对准木板按左键抱起来，再走上桥头放下"];
   hint = "让人能从南滩走到村子。可以搭木板、把树放倒横在水上，或者把水面冻住。";
   when = "link(south, village)";
   done = ["嘿，真能走人了！这法子我可想不出来。", "你的法杖尖在滴水，看来又醒了一样本事。", "走，我们回村。海婆在广场，她有事要找人帮忙。"];
@@ -66,10 +81,10 @@ quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
   guide = ["hold(acid_jar) & !near(bars, 5) => 抱着酸液坛走到铁栅前：{bars}",
     "hold(acid_jar) => 对准铁栅按右键扔出去，然后退开，等酸把铁蚀穿{@bars}",
     "hold(powder_keg) & !near(bars, 3.6) => 抱着火药桶走到铁栅前：{bars}",
-    "hold(powder_keg) => 按左键放在铁栅边，退到八步以外，再按 3 用火点它{@bars}",
+    "hold(powder_keg) => 按左键放在铁栅边，看好退路，退开七八步，再按 3 用火点它。点着两秒就炸{@bars}",
     "!near(bars, 12) => 去村子西边的矿口，山脚下有道铁栅：{bars} | 转到圆点在正前方，一直走到山脚的铁栅前：{bars}",
     "tool(hammer) & !near(bars, 3) => 走到铁栅跟前：{bars}",
-    "tool(hammer) => 对准铁栅按左键一直砸，也砸得开{@bars}",
+    "tool(hammer) => 对准铁栅按左键一直砸，也砸得开{@bars} | 对准铁条按左键一直砸，一根一根来，铁栅就开了。用寒气把铁冻透，或者用火烧红再砸，省一半力气{@bars}",
     "any(acid_jar) => 铁栅锁死了。旁边有酸液和火药桶，你手里还有锤子和火{@acid_jar} | 一个办法：抱起酸液坛（{acid_jar}，按 1 再左键），扔到铁栅上 | 酸液坛和火药桶都不想用，就按 2 拿出锤子，走到铁栅跟前，对准它按左键一直砸：{bars}",
     "=> 按 2 拿出锤子，走到铁栅跟前，对准它按左键一直砸：{bars}"];
   hint = "打通村子到矿坑的路。铁栅怕酸和高温，门柱是石灰岩做的，也可以炸开。";
@@ -93,7 +108,7 @@ quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
     "=> 要 8 公斤铁。去矿坑，把铝粉堆和铁锈堆放在一起，按 3 点着，就能炼出铁：{rust_pile}"];
   hint = "把 8 公斤铁放到铁匠铺的铁砧旁。可以用铁锈和铝粉炼，也可以拿现成的：船锚、砸断的铁栅都行。刚炼出的铁先浇凉。";
   when = "iron(anvil, 8)";
-  done = ["好铁！灯座交给我，一会儿就送到塔上去。", "剩下的料我打了两根铁条，放在铁砧边，修电缆用得上。", "对了，刚才你的法杖冒了火花，电的那一截也醒了。"];
+  done = ["好铁！灯座交给我，一会儿就送到塔上去。", "剩下的料我打了两根铁条，放在铁砧边，修电缆用得上。一根收进背包，一根拿在手里，一趟就带走了。", "对了，刚才你的法杖冒了火花，电的那一截也醒了。"];
   finish = "give zap; spawn iron_bar 30 3; spawn iron_bar 30 4"; }
 quest q5 "雷火" { who = "xiaoman"; after = "q4"; at = "hayfield"; wait = 8;
   say = ["你看海上那片云，要变天了，我的草垛还没盖好。", "这种天最怕干打雷，草垛一点就着……等等，你听！"];
@@ -116,8 +131,18 @@ quest q6 "点亮灯塔" { who = "laodeng"; after = "q5"; at = "beacon";
   guide = ["hold(hay) & !high(beacon, 4.2) => 抱着干草，沿灯塔外面的石阶绕上塔顶：{beacon} | 石阶从灯塔西边起步，贴着塔身往南绕一圈就到顶：{beacon}",
     "hold(hay) => 到塔顶了。看着脚前，按左键把干草放下{@beacon}",
     "high(beacon, 4.2) & near(hay, 3.2) & !tool(fire) => 按 3 拿出火杖{@hay}",
-    "high(beacon, 4.2) & near(hay, 3.2) => 对准干草按住左键，雨里要多烧一会儿{@hay}",
+    "high(beacon, 4.2) & near(hay, 3.2) => 对准干草按住左键，塔顶有棚挡雨，一点就着{@hay}",
     "near(hay, 4) => 按 1，对准干草按左键抱起来，搬上塔顶去烧：{hay}",
+    "hold(iron_bar) & !laid(iron_bar, wire_e, 1) & !near(wire_e, 3.4) => 带着铁条去电缆断开的地方：{wire_e}",
+    "hold(iron_bar) & !laid(iron_bar, wire_e, 1) => 站在断口南边，让铁条横着搭在两头的铜缆上，{drop}放下{@wire_e}",
+    "hold(iron_bar) & !near(wire_w, 3.4) => 接上一处了，还差一处：{wire_w}",
+    "hold(iron_bar) => 站在断口南边，让铁条横着搭在两头的铜缆上，{drop}放下{@wire_w}",
+    "pack(铁条) & near(wire_w, 14) => 按 B 打开背包，左键点铁条，拿到手里{@wire_w}",
+    "near(iron_bar, 5) & near(forge, 9) => 按 1，对准铁条按左键抱起来，按 F 能收进背包，再拿另一根：{iron_bar}",
+    "laid(iron_bar, wire_e, 1) & !laid(iron_bar, wire_w, 1) => 还差一根铁条，铁匠铺的铁砧边还有：{anvil}",
+    "lamp() & laid(iron_bar, wire_e, 1) & laid(iron_bar, wire_w, 1) => 通电了！抬头看塔顶{@beacon}",
+    "laid(iron_bar, wire_e, 1) & laid(iron_bar, wire_w, 1) & near(wire_w, 12) => 铁条都放上了，灯还没亮：这一处没搭牢，两头都要碰到铜缆。按 1，把铁条抱起来重新摆正{@dead}",
+    "tool(zap) & near(wire_w, 9) => 拿电打一下铜缆，塔顶的灯会闪：灯没坏，缺的是中间断开的两处。用两根铁条接上{@wire_w}",
     "=> 在塔顶生一堆大火最省事。先去抱一捆干草：{hay} | 灯塔西边的地上就有一捆干草：{hay}。也可以用铁条接上塔东边断开的铜缆"];
   hint = "让灯塔亮起来。用铁条接上断开的铜缆，或者把能烧的东西搬上塔顶点着。";
   when = "lit(beacon)";

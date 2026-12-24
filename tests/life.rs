@@ -114,6 +114,27 @@ fn blows_and_blasts() {
     }
     assert!(most > 0.2, "三米外的火药桶只伤到 {most}");
 }
+/// 走远了再拿出来，东西就在手边，不会飞到别处
+#[test]
+fn draw_far_away() {
+    let mut g = island("far");
+    put(&mut g, 4.0, -50.0);
+    tick(&mut g, &Input::default(), 0.5);
+    let salt = g.sim.lib().find("saltpeter").unwrap();
+    for hold in [true, false] {
+        let at = g.me.pos + vec3(0.0, 0.0, -1.2);
+        let i = g.sim.spawn_loose(salt, 6.0, at, Vec3::ZERO, 15.0);
+        let p = g.sim.pocket(i).ok().unwrap();
+        g.me.bag.items.push(p);
+        let x = if hold { 0.0 } else { 4.0 };
+        put(&mut g, x, if hold { 2.0 } else { -50.0 });
+        tick(&mut g, &Input::default(), 0.5);
+        g.draw_out(0, hold);
+        tick(&mut g, &Input::default(), 1.0);
+        let near = (0..g.sim.parts.len()).any(|i| g.sim.parts[i].alive && g.sim.parts[i].mat == salt && g.sim.pos(i).distance(g.me.pos) < 2.5);
+        assert!(near, "拿出来的东西不在手边，拿在手里 {hold}");
+    }
+}
 /// 同一下只算一次：石头压在身上不会接着伤人，一次爆炸也只伤一回
 #[test]
 fn one_blow_counts_once() {
