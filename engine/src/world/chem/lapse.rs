@@ -156,6 +156,12 @@ impl Sim {
             }
             if p.burning {
                 self.kindled(&mut f, from);
+            } else if let Some(at) = self.ember(i) {
+                // 没灭透的，过一会儿自己又着
+                let again = from + ((at - p.t) / (at * GLOW)).max(0.0) as f64;
+                if again < self.time {
+                    self.kindled(&mut f, again);
+                }
             }
             f
         };
@@ -368,6 +374,17 @@ impl Sim {
     /// 没在烧的：冷热回到当地气温，冰块化掉
     fn settle_heat(&mut self, f: &Fate, now: f64, snug: f32) {
         let i = f.i;
+        // 还闷着、没到复燃的时候：接着慢慢热
+        if let (Some(at), true) = (self.ember(i), f.lit == NEVER) {
+            let up = (at * GLOW * (now - f.from) as f32).min(at - self.parts[i].t).max(0.0);
+            let lib = self.lib();
+            let heat = lib.reactions[lib.solo[&self.parts[i].mat]].heat * 0.35;
+            let x = self.capacity(i) * up / heat;
+            let p = &mut self.parts[i];
+            p.t += up;
+            p.mass -= x.min(p.mass * 0.5);
+            return;
+        }
         let start = if f.lit < NEVER { f.out } else { f.from };
         let mut left = (now - start) as f32;
         let m = self.lib().get(self.parts[i].mat).clone();

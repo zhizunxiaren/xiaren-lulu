@@ -36,6 +36,11 @@ fn airing(m: &Material, t: f32, air: f32) -> f32 {
     radiate(t, air) * if icy(m) && air > t { MILD } else { 1.0 }
 }
 
+/// 降到着火点的几成以下才算灭透，不会自己复燃
+const EMBER: f32 = 0.5;
+/// 闷着的时候每秒自己热起来着火点的几成
+const GLOW: f32 = 0.025;
+
 /// 露天的湿东西自己变干：每平方米每秒蒸发多少公斤
 const DRY: f32 = 0.001;
 
@@ -375,6 +380,9 @@ impl Sim {
             return;
         }
         if !self.parts[i].burning {
+            if self.ember(i).is_some() && !self.under(at) && self.oxygen(at) && !self.smothered(i) {
+                self.glow(i, r, q.max(0.0), ct);
+            }
             self.ignite_part(i);
             if !self.parts[i].burning {
                 return;
@@ -420,6 +428,25 @@ impl Sim {
         } else {
             self.resize(i);
         }
+    }
+    /// 明火压灭了，里头还闷着：烧焦过、没湿透、还比着火点的一半热。返回着火点。
+    /// 画面上还在冒烟的条件和这里一样（view 里），改的话两边一起改
+    pub(crate) fn ember(&self, i: usize) -> Option<f32> {
+        let p = &self.parts[i];
+        let rx = &self.lib().reactions[*self.lib().solo.get(&p.mat)?];
+        let still = p.alive && !p.burning && p.mix.is_none() && rx.air > 0.0 && !rx.blast && p.char > 0.03 && p.wet <= 0.02 * p.mass;
+        (still && p.t > rx.at * EMBER).then_some(rx.at)
+    }
+    /// 闷着的炭火自己慢慢热起来，热到着火点又会着。lost 是这一轮散掉的热，也要靠烧补上
+    fn glow(&mut self, i: usize, r: usize, lost: f32, ct: f32) {
+        let pg = self.pg.clone();
+        let rx = &pg.lib.reactions[r];
+        let c = self.capacity(i);
+        let p = &mut self.parts[i];
+        let x = ((lost + c * rx.at * GLOW * ct / SPEED) / (rx.heat * 0.35)).min(p.mass * 0.01);
+        p.mass -= x;
+        p.char = (p.char + x / p.mass0 * 2.5).min(1.0);
+        p.t += x * rx.heat * 0.35 / c;
     }
     /// 火焰把热量分给周围：上方最多，侧面次之；没有邻居时大部分散到空气里
     fn spread(&mut self, i: usize, budget: f32) {

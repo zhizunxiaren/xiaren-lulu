@@ -1,6 +1,9 @@
 //! 工具对世界的作用：火、水、寒气、电、锤子，以及“这是什么”的说明。
 use super::*;
 
+/// 闷着火的，寒气每秒只降得下着火点的几成
+const SOAK: f32 = 0.18;
+
 impl Sim {
 
     // ───────────── 玩家手段 ─────────────
@@ -134,9 +137,13 @@ impl Sim {
             if self.parts[i].t > -60.0 {
                 let a = self.parts[i].area.min(1.0);
                 self.quench(i);
-                // 冷雾裹住火苗，断了气也带走热：比正在烧出来的热大得多，几秒压灭一处
-                self.heat_part(i, if self.parts[i].burning { -6000.0 } else { -2200.0 } * a * dt);
-                self.parts[i].burning &= self.parts[i].t > 300.0;
+                // 冷雾裹住火苗，断了气也带走热：比正在烧出来的热大得多，几秒压灭一处。
+                // 明火没了以后，里头的热要一点点透出来，还得再喷几秒才灭透
+                let q = if self.parts[i].burning { 6000.0 * a } else { 2200.0 * a };
+                let q = self.ember(i).map_or(q, |at| q.min(self.capacity(i) * at * SOAK));
+                self.heat_part(i, -q * dt);
+                let at = self.lib().solo.get(&self.parts[i].mat).map_or(300.0, |r| self.lib().reactions[*r].at);
+                self.parts[i].burning &= self.parts[i].t > at;
             }
         }
         for i in self.contents_at(at) {
