@@ -408,7 +408,6 @@ fn main() {
                     push: None,
                     plight: g.me.hero.ail.force.unwrap_or_default(),
                     deed: None,
-                    push: None,
                 };
                 let pg = g.sim.pg.clone();
                 let looks = std::iter::once(hero::Look::hero()).chain(pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of));
@@ -797,6 +796,17 @@ fn main() {
                     let iron = g.sim.lib().find("iron").unwrap();
                     let bars: Vec<usize> = (0..g.sim.parts.len()).filter(|i| own(&g, *i, "mine_gate") && g.sim.parts[*i].mat == iron).collect();
                     bars.into_iter().for_each(|i| g.sim.remove(i));
+                }
+            }
+            // 把附近的水面冻到多厚，水温多少：freeze 东 北 半径 厚（米） 温度。边上薄一半
+            "freeze" => {
+                let c = vec2(n(1), -n(2));
+                for i in 0..g.sim.field.h.len() {
+                    let (d, l) = (g.sim.field.depth(i), g.sim.field.pos(i).distance(c) / n(3));
+                    if l < 1.0 && d > 0.02 {
+                        g.sim.field.ice[i] = (n(4) * (1.0 - 0.8 * l * l)).min(d);
+                        g.sim.field.t[i] = n(5);
+                    }
                 }
             }
             // 等到一个村民手上有活、已经做了一会儿：busy 名字 最多几秒

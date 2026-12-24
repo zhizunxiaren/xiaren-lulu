@@ -474,6 +474,12 @@ fn surface(o: VO, foot: f32) -> Skin {
       e += vec3f(0.9, 2.4, 7.0) * (smoothstep(0.030, 0.0, a) + 0.6 * smoothstep(0.030, 0.0, b) * smoothstep(0.16, 0.04, a)) + vec3f(0.015, 0.035, 0.10);
     }
   }
+  if (k > 0.05 && t > 120.0 && look != 3u && look != 13u) {
+    // 焦壳底下还没灭：缝里透着暗红，一明一暗
+    let vein = smoothstep(0.055, 0.0, abs(noise(l * 7.0) - 0.5)) + 0.7 * smoothstep(0.045, 0.0, abs(noise(l * 17.0 + 3.0) - 0.5));
+    let puff = 0.45 + 0.55 * noise(vec3f(l.xz * 2.2, G.cam.w * 0.7 + l.y));
+    e += vec3f(1.5, 0.13, 0.010) * vein * puff * k * smoothstep(120.0, 290.0, t);
+  }
   s.emit = e + o.ct.xyz * o.st.w * 7.0;
   s.alb = c;
   return Skin(s, h);
@@ -663,10 +669,10 @@ fn unproject(uv: vec2f, z: f32) -> vec3f { let q = G.ivp * vec4f(uv.x * 2.0 - 1.
 @fragment fn fs_sky(o: FO) -> @location(0) vec4f { return vec4f(sky(normalize(unproject(o.uv, 1.0) - G.cam.xyz)), 1.0); }
 
 // ───────── 液面 ─────────
-struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32 };
+struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32 };
 @vertex fn vs_water(@builtin(vertex_index) i: u32) -> WO {
   var o: WO; let x = i32(i) % N; let z = i32(i) / N; let i0 = at(x, z);
-  let a = field[i0 * 2]; o.d = a.y; o.c = liquid[i0]; o.ice = a.w;
+  let a = field[i0 * 2]; o.d = a.y; o.c = liquid[i0]; o.ice = a.w; o.t = a.z;
   var y = a.x + a.y; o.near = 1.0;
   if (a.y < 0.002) {
     // 岸边取相邻液面高度，让水面切进地形
@@ -699,12 +705,23 @@ fn rings(p: vec2f, t: f32) -> vec2f {
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
   let glow = o.c.w;
-  let ice = smoothstep(0.01, 0.045, o.ice);
+  // 冰薄到几厘米就不是整片了：先从薄处化穿，再裂成一块块，最后散掉。冻的时候反过来，一片片连上
+  var ice = smoothstep(0.001, 0.008, o.ice); var edge = 0.0;
+  let thin = smoothstep(0.13, 0.03, o.ice);
+  // 正在化：冰面上汪着水，又亮又滑
+  let melt = smoothstep(-1.5, -0.05, o.t) * ice;
+  if (ice > 0.0 && o.ice < 0.07) {
+    let floe = noise(o.p * 2.3 + 3.0) * 0.72 + noise(o.p * 8.0) * 0.28;
+    let left = o.ice / 0.06 * 1.15 - (floe - 0.2) * 1.1;
+    ice *= smoothstep(-0.02, 0.03, left);
+    edge = smoothstep(0.16, 0.03, left) * ice;
+  }
+  let pool = melt * smoothstep(0.42, 0.56, noise(vec3f(o.p.xz * 1.3, 4.0)) + 0.25 * thin);
   let film = smoothstep(0.0, 0.06, o.d);
   var w = p2(o.p.xz, t) / (1.0 + far * 0.06) * (1.0 - ice) * film;
   if (G.env.y > 0.03 && far < 28.0) { w += rings(o.p.xz, t) * 0.16 * min(G.env.y * 1.5, 1.0) * (1.0 - ice) * film * smoothstep(28.0, 8.0, far); }
   var n = normalize(vec3f(w.x, 1.0, w.y));
-  if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice); }
+  if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice * (1.0 - 0.9 * pool)); }
   let f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   let clear = 1.0 - step(o.c.z, 0.1);
   // 浅处透着青绿，深处沉成墨蓝
@@ -722,8 +739,11 @@ fn rings(p: vec2f, t: f32) -> vec2f {
   c = mix(c, vec3f(0.85) * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.35), foam * 0.65 * (1.0 - glow)); a = max(a, foam * 0.6);
   let crack = smoothstep(0.03, 0.0, abs(noise(o.p * 2.3) - 0.5)) + smoothstep(0.02, 0.0, abs(noise(o.p * 5.1 + 7.0) - 0.5)) * 0.5;
   if (ice > 0.0) {
-    s.alb = mix(vec3f(0.62, 0.78, 0.87), vec3f(0.92, 0.96, 0.99), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.4;
-    c = mix(c, light(o.p, n, s), ice); a = mix(a, 0.93, ice);
+    s.alb = mix(vec3f(0.34, 0.50, 0.60), vec3f(0.70, 0.80, 0.86), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.25;
+    // 薄冰透亮，看得见底下的水；化开的地方颜色沉、反光强；断口一圈发白
+    s.alb = mix(s.alb, vec3f(0.08, 0.24, 0.30), max(thin * 0.70, pool * 0.60)); s.alb = mix(s.alb, vec3f(0.72, 0.82, 0.88), edge * 0.7);
+    s.rough = mix(s.rough, 0.04, max(pool, melt * 0.5));
+    c = mix(c, light(o.p, n, s), ice); a = mix(a, mix(0.93, 0.60, thin * (1.0 - edge)), ice);
   }
   if (glow > 0.0) { c = blackbody(1500.0) * (0.35 + 0.9 * pow(fbm(vec3f(o.p.xz * 3.0, t * 0.15)), 2.0) * 3.0) * glow; a = mix(a, 1.0, glow); }
   a = max(a, f * film);

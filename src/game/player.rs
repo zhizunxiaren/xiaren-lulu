@@ -83,8 +83,6 @@ pub struct Player {
     pub left: Vec<Left>,
     /// 手上正做的事：什么事、做了多久、一共要多久（秒）
     pub deed: Option<(Deed, f32, f32)>,
-    /// 正推着哪一件，怎么推
-    pub push: Option<(usize, Push)>,
     /// 背着多少土（立方米）
     pub soil: f32,
     /// 当前工具
@@ -149,7 +147,6 @@ impl Player {
             zap: 0.0,
             held: None,
             leash: None,
-            push: None,
             jam: 0.0,
             hero: Hero::new(),
             body: vec![],
@@ -501,7 +498,6 @@ impl Player {
             push: self.push.map(|p| p.1),
             plight: plight(&self.state),
             deed: self.deed.map(|(d, t, all)| (d, (t / all).min(1.0))),
-            push: self.push.map(|p| p.1),
         }
     }
 }

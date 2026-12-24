@@ -281,7 +281,6 @@ impl Game {
                 push: None,
                 plight: super::player::plight(&n.body),
                 deed: m.deed,
-                push: None,
             };
             // 锤子砸到铁砧上那一下
             if let Some((s, at)) = m.swing {

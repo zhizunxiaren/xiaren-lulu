@@ -211,7 +211,20 @@ impl Effects {
         } else if p.t > 120.0 && !p.burning {
             let lib = sim.lib();
             let rx = lib.solo.get(&p.mat).map(|r| &lib.reactions[*r]).filter(|r| r.air > 0.0);
-            if let Some(near) = rx.map(|r| smooth(r.at * 0.45, r.at, p.t)) {
+            if let Some(near) = rx.map(|r| smooth(r.at * 0.5, r.at, p.t)) {
+                if p.char > 0.03 && p.wet < 0.02 {
+                    // 火灭了却没灭透：还在闷烧，冒灰白的烟，缝里偶尔飞出一粒暗红的火星
+                    let deep = smooth(0.0, 0.7, near);
+                    if roll(&mut self.rng, 5.0 * k * deep) {
+                        let at = skin(&mut self.rng);
+                        self.smoke(at, 0.09, vec3(0.04, 0.65, 0.0), Vec3::splat(0.42), 0.16 + 0.14 * deep, 2.8);
+                    }
+                    if roll(&mut self.rng, 2.4 * k * deep) {
+                        let at = skin(&mut self.rng);
+                        let (seed, v) = (self.rng.f(), self.rng.v() * 0.25 + Vec3::Y * 0.7);
+                        self.add(P { kind: 3.0, p: at, v, age: 0.0, life: 1.4, s0: 0.009, s1: 0.003, c: vec3(3.6, 0.62, 0.08), a: 1.0, grav: -0.25, drag: 0.7, seed, stretch: 0.010, solid: 0.0 });
+                    }
+                }
                 // 越接近着火，青烟越浓
                 if roll(&mut self.rng, 7.0 * k * near) {
                     let at = skin(&mut self.rng);

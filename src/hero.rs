@@ -62,16 +62,6 @@ const SCARF: [f32; 3] = [0.78, 0.26, 0.16];
 
 /// 四根法杖头上的宝石：颜色、多亮
 const GEMS: [([f32; 3], f32); 4] = [([1.0, 0.42, 0.10], 0.9), ([0.20, 0.55, 0.95], 0.25), ([0.70, 0.92, 1.0], 0.4), ([0.55, 0.65, 1.0], 0.6)];
-/// 正推着的东西
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Push {
-    /// 使了几成劲 0..1。推不动时是 1
-    pub hard: f32,
-    /// 推的那一面上，离胸口最近的一点
-    pub at: Vec3,
-    /// 那一面朝人的水平方向，长度 1
-    pub out: Vec3,
-}
 /// 本帧的动作依据
 #[derive(Clone, Copy)]
 pub struct Act {
@@ -108,8 +98,6 @@ pub struct Act {
     pub plight: Plight,
     /// 手上正做着什么
     pub deed: Option<(Deed, f32)>,
-    /// 正推着的东西
-    pub push: Option<Push>,
 }
 /// 正推着的东西
 #[derive(Clone, Copy, Debug, PartialEq)]
