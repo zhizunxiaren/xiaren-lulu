@@ -84,10 +84,10 @@ asset copper_strap "铜条" (l = 1.0) { copper() translate([-l/2, -0.03, 0]) cub
 place pile "压着的货" { at = [645, 327]; r = 5; lure = "木顶上压着几块大石头，全靠两根柱子撑着，柱脚下露出两块好铁"; }
 asset propped "撑着的石头" () {
   color([0.66, 0.44, 0.30]) stone() anchor() translate([-1.6, -1.3, -1.6]) cube([3.2, 2.6, 1.6]);
-  wood() anchor() for (x = [-1.0, 1.0]) translate([x - 0.11, 0.70, -0.3]) cube([0.22, 0.22, 2.36]);
+  wood() anchor() for (x = [-1.0, 1.0]) translate([x - 0.11, 0.70, -0.3]) cube([0.22, 0.22, 3.16]);
 }
 asset rock_floor "木顶" () { wood() translate([-1.3, -1.05, 0]) cube([2.6, 2.1, 0.20]); }
-asset prop_post "木柱" () { wood() translate([-0.15, -0.15, 0]) cube([0.30, 0.30, 1.97]); }
+asset prop_post "木柱" () { wood() translate([-0.15, -0.15, 0]) cube([0.30, 0.30, 2.77]); }
 asset big_iron "大铁锭" () { iron() translate([-0.16, -0.10, 0]) cube([0.32, 0.20, 0.06]); }
 asset loose_rock "大石块" (r = 0.42) { color([0.62, 0.36, 0.22]) stone() translate([-r, -r * 0.8, 0]) cube([r * 2, r * 1.6, r * 1.2]); }
 
@@ -137,11 +137,11 @@ scene island {
   at([568.76, 121], z = 0.085) copper_strap();
   at([563, 116], rot = 40) stick();
   // 五
-  at([645, 327], z = 0.5) propped(); at([645, 327], z = 2.562) rock_floor();
+  at([645, 327], z = 0.5) propped(); at([645, 327], z = 3.362) rock_floor();
   // 这里是斜坡，高低按脚下的地面算，所以左右两边的 z 不一样
   at([644.2, 326.3], z = 0.415) big_iron(); at([644.2, 326.3], z = 0.481) prop_post();
   at([645.8, 326.3], z = 0.755) big_iron(); at([645.8, 326.3], z = 0.821) prop_post();
-  at([644.5, 326.8], z = 2.687) loose_rock(); at([645.5, 326.8], z = 2.90) loose_rock(); at([645.0, 326.75], z = 3.272) loose_rock();
+  at([644.5, 326.8], z = 3.487) loose_rock(); at([645.5, 326.8], z = 3.70) loose_rock(); at([645.0, 326.75], z = 4.072) loose_rock();
   // 六
   at([-608, 134]) kiln_house(); at([-608.9, 135.0], z = 0.06) ember_pile(); at([-608.0, 135.1], z = 0.06) ember_ore(); at([-606.9, 135.1], z = 0.06, rot = 90) rubber_boots();
   // 七

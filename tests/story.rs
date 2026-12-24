@@ -272,7 +272,12 @@ impl Bot {
             self.face(p);
             self.tick(&Input::default());
         }
-        self.click();
+        // 有柄的东西左键是挥动，按 E 才是放下
+        if self.g.wielding() {
+            self.tick(&Input { take: true, ..Default::default() });
+        } else {
+            self.click();
+        }
         self.wait(0.8);
     }
     fn until(&mut self, q: &str, s: f32) -> R {
@@ -1707,4 +1712,71 @@ fn hard_mode_reaches_the_peak() {
         b.talk("xueweng")?;
         b.led("w5", 200)
     });
+}
+
+// ───────── 任务的歪办法 ─────────
+impl Bot {
+    /// 离矿门正中最近的细铁条
+    fn bar(&self) -> Option<usize> {
+        let s = &self.g.sim;
+        let at = vec3(-36.4, 2.5, -12.2);
+        let ok = |i: &usize| s.parts[*i].alive && s.is_fixed(*i) && s.parts[*i].mass < 20.0 && s.ents[s.parts[*i].ent].name == "mine_gate" && s.lib().get(s.parts[*i].mat).name == "iron";
+        (0..s.parts.len()).filter(ok).min_by(|a, b| s.pos(*a).distance(at).total_cmp(&s.pos(*b).distance(at)))
+    }
+    /// 砸断的铁栅拿去交差，不够就再砸几根
+    fn q4_bars(&mut self) -> R {
+        self.talk("tiesheng")?;
+        let mut used = vec![];
+        for _ in 0..8 {
+            for _ in 0..40 {
+                let s = &self.g.sim;
+                let ok = |i: &usize| s.parts[*i].alive && !s.is_fixed(*i) && !used.contains(i) && s.ents[s.parts[*i].ent].name == "mine_gate" && s.lib().get(s.parts[*i].mat).name == "iron" && s.pos(*i).distance(vec3(-36.4, 2.5, -12.2)) < 9.0;
+                let i = (0..s.parts.len()).filter(ok).max_by(|a, b| s.parts[*a].mass.total_cmp(&s.parts[*b].mass));
+                if let Some(i) = i {
+                    self.note(format!("断铁条 {:.1} 公斤", s.parts[i].mass));
+                    used.push(i);
+                    self.iron_to_anvil(i)?;
+                    break;
+                }
+                let Some(i) = self.bar() else { break };
+                let (x, y) = self.gate(1.6);
+                self.walk(x, y, 0.4)?;
+                self.tool(1);
+                let mut p = self.g.sim.pos(i);
+                p.y = p.y.min(self.g.me.pos.y + 1.0);
+                self.face(p);
+                self.click();
+                self.wait(0.6);
+            }
+            if self.until("q4", 3.0).is_ok() {
+                return Ok(());
+            }
+        }
+        Err("铁不够".into())
+    }
+}
+#[test]
+fn q4_bars() {
+    let mut b = Bot::at("q4_bars", "q3");
+    let r = b.q3_hammer().and_then(|_| b.q4_bars());
+    run(&mut b, "q4_bars", r);
+}
+/// 拿电杖打断缆，灯只闪一下，不算点亮：那是在告诉人这一头通着塔
+#[test]
+fn zap_only_blinks_the_lamp() {
+    let mut b = Bot::at("blink", "q6");
+    b.talk("laodeng").unwrap();
+    b.walk(8.0, 65.3, 0.6).unwrap();
+    let p = b.g.sim.pos(b.part("", "copper", 9.0, 67.0).unwrap());
+    b.tool(5);
+    let mut lit = false;
+    for _ in 0..25 {
+        b.face(p);
+        b.click();
+        b.wait(0.3);
+        lit |= b.g.sim.parts.iter().any(|p| p.alive && p.lamp && p.power > 0.0);
+    }
+    b.wait(6.0);
+    assert!(lit, "灯没有闪");
+    assert!(!b.g.story.done.iter().any(|d| d == "q6"), "徒手放电也算点亮了");
 }

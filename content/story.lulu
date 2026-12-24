@@ -77,15 +77,21 @@ quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
   done = ["矿口通了？我在这儿都听见动静了。", "去找铁生吧，他的铺子在村子东边。"];
   finish = ""; }
 quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
-  say = ["灯座断了，我得重铸一个。给我八公斤铁，放到铁砧旁边就行。", "矿坑里有铁锈和铝粉，锅也有现成的。不想炼铁，去捡现成的也行，码头那条破船边上好像就有。"];
+  say = ["灯座断了，我得重铸一个。给我八公斤铁，放到铁砧旁边就行。", "矿坑里有铁锈和铝粉，锅也有现成的。刚炼出来的铁别伸手，先拿水浇凉。不想炼铁，去捡现成的也行，码头那条破船边上好像就有。"];
   stock = ["ship_anchor -30.5 -22.5", "rust_pile -50.6 23.4", "rust_pile -49.8 22.6", "rust_pile -51.4 24", "aluminum_pile -54.5 24", "aluminum_pile -55.3 23.4"];
   early = "begun(q3) & at(forge, 9)";
-  guide = ["hold(ship_anchor) & !near(anvil, 2.6) => 抱着船锚去铁匠铺，放到铁砧旁：{anvil}",
-    "hold() & near(anvil, 2.6) => 对准铁砧旁的空地，按左键放下{@anvil}",
-    "near(ship_anchor, 4) => 按 1，对准旧船锚按左键抱起来：{ship_anchor}",
-    "any(ship_anchor) => 要 8 公斤铁。码头的破船边有一只旧船锚，去搬过来：{ship_anchor} | 船锚靠在码头西边的破船旁，正好够用：{ship_anchor}。矿坑里的铁锈配铝粉也能炼出铁",
+  guide = ["hold(lump) & !near(anvil, 2.6) => 带着铁去铁匠铺，放到铁砧旁：{anvil}",
+    "hold() & near(anvil, 2.6) => 对准铁砧旁的空地，{drop}放下{@anvil}",
+    "hold(aluminum_pile) => 把铝粉放到铁锈堆上，两样要挨着：{rust_pile}",
+    "hold(rust_pile) => 把铁锈放到铝粉堆上，两样要挨着：{aluminum_pile}",
+    "near(glow, 9) & !tool(water) => 刚炼出的铁通红滚烫，抱着会把人烫昏。先按 4 拿出水{@glow}",
+    "near(glow, 9) => 对准烧红的铁按住左键浇水，浇到凉了再抱{@glow}",
+    "!hold() & near(ship_anchor, 4) => 按 1，对准旧船锚按左键抱起来：{ship_anchor}",
+    "!hold() & near(lump, 7) => 这块铁能用。按 1，对准它按左键抱起来：{lump}",
+    "near(rust_pile, 8) & any(aluminum_pile) => 铝粉堆和铁锈堆放到一起，按 3 点着就能炼出铁。先抱起铝粉：{aluminum_pile} | 按 1，对准铝粉堆按左键抱起来，放到铁锈堆上。点着以后退开几步，火比炉子还烫：{aluminum_pile}",
+    "any(ship_anchor) => 要 8 公斤铁。码头的破船边有一只旧船锚，去搬过来：{ship_anchor} | 船锚靠在码头西边的破船旁，正好够用：{ship_anchor}。矿坑里的铁锈配铝粉也能炼，矿口砸断的铁栅也算铁",
     "=> 要 8 公斤铁。去矿坑，把铝粉堆和铁锈堆放在一起，按 3 点着，就能炼出铁：{rust_pile}"];
-  hint = "把 8 公斤铁放到铁匠铺的铁砧旁。可以用铁锈和铝粉炼，也可以拆现成的铁。";
+  hint = "把 8 公斤铁放到铁匠铺的铁砧旁。可以用铁锈和铝粉炼，也可以拿现成的：船锚、砸断的铁栅都行。刚炼出的铁先浇凉。";
   when = "iron(anvil, 8)";
   done = ["好铁！灯座交给我，一会儿就送到塔上去。", "剩下的料我打了两根铁条，放在铁砧边，修电缆用得上。", "对了，刚才你的法杖冒了火花，电的那一截也醒了。"];
   finish = "give zap; spawn iron_bar 30 3; spawn iron_bar 30 4"; }

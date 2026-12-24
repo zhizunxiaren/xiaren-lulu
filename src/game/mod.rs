@@ -366,7 +366,8 @@ impl Game {
     }
     /// 剧情模式里眼前能说话的人
     pub fn facing(&self) -> Option<usize> {
-        if self.mode != Mode::Island || self.story.talk.is_some() {
+        // 拿着有柄的东西低头看地，按 E 是要放下它，不是找旁边的人说话
+        if self.mode != Mode::Island || self.story.talk.is_some() || self.wielding() && self.me.pitch < -0.45 {
             return None;
         }
         let d = self.me.dir();
@@ -646,7 +647,6 @@ impl Game {
     }
     /// 世界走一步，然后人走一步
     fn step_world(&mut self) {
-        let before = self.sim.fx.len();
         self.sim.step();
         if let Some(p) = self.me.suffer(&self.sim).filter(|_| self.mode != Mode::Title) {
             self.say(match p {
@@ -657,7 +657,7 @@ impl Game {
                 Pang::Choke => "烟太呛，快走到空旷的地方",
             });
         }
-        self.bruise(before);
+        self.bruise();
         time("·村民", || self.people.step(&mut self.sim));
         self.live();
         if self.mode != Mode::Island {
@@ -730,6 +730,10 @@ impl Game {
     /// 手里拿着的部件
     pub fn held_part(&self) -> Option<usize> {
         self.me.held.as_ref().map(|h| h.part)
+    }
+    /// 手里的东西有柄，左键是挥动，放下要按 E
+    pub fn wielding(&self) -> bool {
+        self.me.held.as_ref().is_some_and(|h| h.wield.is_some())
     }
     /// 推进剧情，隔一阵自动存一次
     fn tell(&mut self, dt: f32) {
