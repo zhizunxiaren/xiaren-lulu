@@ -334,7 +334,9 @@ fn surface(o: VO, foot: f32) -> Skin {
       // 石头：大块深浅、凿过的小面、少量裂纹、朝天的地方长苔
       let a = fbm(l * 1.7); let b = noise(l * 7.0); let f = noise(l * 31.0);
       // 颜色鲜的小块是矿石：夹着灰石头，碎面上有亮晶晶的小点，不长苔
-      let top = max(c.x, max(c.y, c.z)); let ore = smoothstep(0.45, 0.60, 1.0 - min(c.x, min(c.y, c.z)) / max(top, 0.01)) * smoothstep(0.55, 0.40, max(o.sz.x, max(o.sz.y, o.sz.z)));
+      let top = max(c.x, max(c.y, c.z)); let hull = o.sz.w > 2.1 && o.sz.w < 2.5;
+      let half = select(max(o.sz.x, max(o.sz.y, o.sz.z)), (o.sz.w - 2.15) / 0.3, hull);
+      let ore = smoothstep(0.45, 0.60, 1.0 - min(c.x, min(c.y, c.z)) / max(top, 0.01)) * smoothstep(0.55, 0.40, half);
       let dull = smoothstep(0.50, 0.66, noise(l * 8.0 + 17.0) + 0.25 * (f - 0.5));
       c = mix(c, mix(c * 0.72, vec3f(0.24, 0.23, 0.21), dull * 0.75), ore);
       let gem = ore * step(0.86, h31(floor(l * 55.0) + 3.0)) * (1.0 - dull) * near;
@@ -359,7 +361,7 @@ fn surface(o: VO, foot: f32) -> Skin {
       h = (a * 0.030 + b * 0.007 + f * 0.0016 * near - crack * 0.008 - (1.0 - course) * 0.012) * mid;
       c *= 1.0 + 0.38 * smoothstep(0.045, 0.0, edge) * (0.3 + b);
       let moss = smoothstep(0.52, 0.66, noise(l * 1.3 + 4.0) + 0.16 * b) * smoothstep(0.35, 0.85, o.n.y);
-      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * (1.0 - ore) * smoothstep(0.16, 0.34, max(o.sz.x, o.sz.z)));
+      c = mix(c, vec3f(0.085, 0.135, 0.035) * (0.7 + 0.6 * f), moss * 0.85 * (1.0 - ore) * smoothstep(0.16, 0.34, select(max(o.sz.x, o.sz.z), half, hull)));
       c *= 1.0 + 0.5 * gem; s.rough = mix(0.90, 0.22, gem);
     }
     case 3u: {

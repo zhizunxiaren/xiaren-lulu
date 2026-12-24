@@ -64,8 +64,10 @@ impl Renderer {
                 Shape::Hull(_) => (3, 2.0),
             };
             let glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
+            // 碎块的外形写在顶点里，尺寸都是 1；它有多大另外告诉着色器：2.15 到 2.45 是半边长 0 到 1 米
+            let girth = 2.15 + 0.3 * (p.area.max(0.0) / 24.0).sqrt().min(1.0);
             let ins = Inst {
-                pt: [pos.x, pos.y, pos.z, if kind == 3 { 2.2 } else { taper }],
+                pt: [pos.x, pos.y, pos.z, if kind == 3 { girth } else { taper }],
                 q: pose.rotation.to_array(),
                 sl: [size.x, size.y, size.z, mark(look, soft::etch(p, m), if p.lamp { 0.0 } else { p.power }) as f32],
                 ct: [color[0], color[1], color[2], p.t],
