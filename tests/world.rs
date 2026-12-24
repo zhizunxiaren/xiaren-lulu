@@ -90,7 +90,7 @@ fn old_save_opens() {
     match std::env::var("OLD_SAVE") {
         Ok(p) => reopen(&p, 100),
         // 第二阶段的存档停在村里，第三阶段的停在野外，身边的东西少一些；0.8 的停在营火边
-        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200), ("tests/data/stage8.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
+        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200), ("tests/data/stage8.sav", 200), ("tests/data/stage9.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
     }
 }
 fn reopen(path: &str, least: usize) {
@@ -264,6 +264,8 @@ fn climb_and_glide() {
     // 从 30 米高处落下：没有滑翔布很快落地，有就飘出去
     let fall = |g: &mut Game| {
         put(g, 60.0, 384.0);
+        // 上一次摔昏过去了，重新站起来
+        (g.me.state, g.me.life) = Default::default();
         g.me.pos.y += 30.0;
         g.me.grounded = false;
         g.me.yaw = std::f32::consts::PI;

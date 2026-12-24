@@ -176,7 +176,7 @@ fn stow_and_draw() {
     g.update(&f, 1.0 / 60.0);
     assert!(g.me.bag.items.len() == 1 && (g.me.bag.kg() - 6.0).abs() < 0.05 && !g.sim.parts[i].alive, "{:?}", g.target());
     // 太烫、太重
-    for (kg, t, why) in [(6.0, 400.0, "烫手"), (60.0, 15.0, "公斤")] {
+    for (kg, t, why) in [(6.0, 400.0, "烫手"), (80.0, 15.0, "公斤")] {
         let at = front(&g);
         let i = g.sim.spawn_loose(stone, kg, at, Vec3::ZERO, t);
         tick(&mut g, &Input::default(), 0.6);

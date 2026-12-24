@@ -3,8 +3,8 @@ use engine::base::math::*;
 use engine::world::store::Bin;
 use engine::world::stream::pocket::Pocketed;
 
-/// 平常的背包装得下多重（公斤）。一块长木板约 42
-pub const HOLDS: f32 = 45.0;
+/// 平常的背包装得下多重（公斤）。一块三米的木板约 50
+pub const HOLDS: f32 = 60.0;
 /// 半长超过这个就背不了（米）
 const LONG: f32 = 1.6;
 /// 比这烫的不能往身上背（度）

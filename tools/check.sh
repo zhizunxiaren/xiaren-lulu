@@ -15,7 +15,7 @@ cargo test --release --test renew big_changes_are_quick >"$out/renew-timed" 2>&1
 # 其余的不计时，一起跑
 pids=()
 cargo test --release -p lulu-engine --lib >"$out/engine" 2>&1 & pids+=($!)
-for t in body camera layers look rope renew ice pocket rules motion soft story table; do
+for t in body camera layers look rope renew ice life pocket rules motion soft story table; do
   cargo test --release --test $t -- --skip coming_back_is_smooth --skip big_changes_are_quick >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
