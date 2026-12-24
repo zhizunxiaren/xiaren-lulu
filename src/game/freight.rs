@@ -15,6 +15,8 @@ pub(super) const LOADS: [f32; 3] = [0.45, 1.25, 2.05];
 const LIFT: (f32, f32) = (0.62, 0.42);
 /// 烽火那一段，第几秒切到海上；船灯闪三下
 pub(super) const SEEN: f32 = 1.9;
+/// 从峰顶望过去，两座山之间看得见海的那个方向
+pub(super) const SEAWARD: Vec3 = vec3(-0.4226, 0.0, -0.9063);
 const FLASH: [f32; 3] = [2.5, 3.0, 3.5];
 
 #[derive(Default)]
@@ -35,9 +37,9 @@ impl Game {
         let t = self.film.time(Reel::Axle)?;
         let top = self.stack("summit")?;
         // 朝着烽火这边开过来
-        let at = vec3(top.x - 34.0 + 2.2 * t, 0.0, top.z - 372.0 + 1.4 * t);
+        let at = (top + SEAWARD * 430.0 + vec3(1.9, 0.0, 1.4) * t).with_y(0.0);
         let lit = if FLASH.iter().any(|f| (0.0..0.26).contains(&(t - f))) { 1.0 } else { 0.25 };
-        Some(Boat { at, yaw: -2.1, time: self.time, furl: 0.0, lit, rock: 1.0, plank: None })
+        Some(Boat { at, yaw: -2.25, time: self.time, furl: 0.0, lit, rock: 1.0, plank: None })
     }
     /// 摆在装箱处的货，和正在搬的人
     pub(super) fn load_up(&mut self, dt: f32, out: &mut Vec<Extra>) {

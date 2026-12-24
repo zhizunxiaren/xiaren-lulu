@@ -330,14 +330,14 @@ impl Game {
             }
             // 先看火，再越过火望到北边的海上，远远一点灯火在闪
             Reel::Axle => {
-                use super::freight::SEEN;
+                use super::freight::{SEAWARD, SEEN};
                 if t < SEEN {
                     let k = t / SEEN;
                     return shot(above(p + vec3(3.4 - 0.5 * k, 1.5, 4.6 - 0.4 * k), 0.8), p + Vec3::Y * (0.9 + 0.3 * k), 50.0);
                 }
-                let k = smooth(SEEN, reel.time(), t);
-                let ship = self.boat().map_or(p - Vec3::Z * 300.0, |b| b.at + Vec3::Y * 4.0);
-                shot(above(p + vec3(1.2, 6.0, 7.0), 3.0), ship, 15.0 - 5.5 * k)
+                let k = smooth(SEEN, reel.time() - 1.0, t);
+                let ship = self.boat().map_or(p - Vec3::Z * 300.0, |b| b.at + Vec3::Y * 12.0);
+                shot(above(p + SEAWARD * 2.4 + Vec3::Y * 3.4, 3.0), ship, 30.0 - 20.0 * k)
             }
             // 先从岸边看船慢慢靠过来，停稳了再切到桥上，看船长走下跳板
             Reel::Ashore => {

@@ -114,3 +114,27 @@ fn skipping_leaves_her_moored() {
     run(&mut g, &Input { jump: true, ..Default::default() }, 0.1);
     assert!(!g.filming() && g.berthed());
 }
+
+/// 交货：木料抬上车以后车留在装箱处；烽火一亮，海上的船看得见，放完它又回到栈桥边
+#[test]
+fn deliveries_leave_their_mark() {
+    use lulu::game::film::Reel;
+    let mut g = dock();
+    g.story.done.push("o1".into());
+    run(&mut g, &Input::default(), 0.1);
+    let home = g.boat().unwrap().at;
+    stand(&mut g, 41.0, -793.0);
+    run(&mut g, &Input::default(), 0.2);
+    g.roll(Reel::Axle);
+    run(&mut g, &Input::default(), 3.0);
+    let far = g.boat().unwrap().at;
+    assert!(g.reel() == Some(Reel::Axle) && far.distance(g.me.pos) < 520.0 && g.sim.ground(far.x, far.z) < -1.0, "船在 {far}");
+    // 从镜头到船，中间没有山挡着
+    let eye = g.view().eye;
+    for k in 1..200 {
+        let p = eye.lerp(far + Vec3::Y * 8.0, k as f32 / 200.0);
+        assert!(g.sim.ground(p.x, p.z) < p.y, "山挡住了船：{p}");
+    }
+    run(&mut g, &Input::default(), 3.0);
+    assert!(g.reel().is_none() && g.boat().unwrap().at.distance(home) < 0.01);
+}

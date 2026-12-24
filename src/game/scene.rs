@@ -627,9 +627,10 @@ impl Game {
     }
     /// 灯塔通电后扫过夜空的光柱
     fn beams(&self, out: &mut Vec<FxInst>) {
-        if let Some(p) = self.boat().map(|b| b.lamp()) {
+        let much = if self.answering().is_some() { super::harbor::FAR } else { 1.0 };
+        if let Some(p) = self.boat().map(|b| b.at + (b.lamp() - b.at) * much) {
             // 船灯：找不到方向时忽明忽暗
-            let k = if self.story.ending.is_some() { 1.0 } else { 0.5 + 0.5 * (self.time * 1.7).sin() };
+            let k = if let Some(b) = self.answering() { b.lit * 1.3 } else if self.story.ending.is_some() { 1.0 } else { 0.5 + 0.5 * (self.time * 1.7).sin() };
             let far = p.distance(self.cam.at);
             out.push(FxInst { ps: [p.x, p.y, p.z, 0.35 + far * 0.012], c: [4.0, 2.2, 0.8, 0.9 * k * (0.15 + 0.85 * self.dusk())], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }

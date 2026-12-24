@@ -16,6 +16,8 @@ pub(super) const HEAD: Vec3 = vec3(-27.05, 2.43, 30.25);
 const OUT: Vec3 = vec3(-0.208, 0.0, 0.978);
 /// 跳板多长
 const PLANK: f32 = 3.0;
+/// 从峰顶望见它时放大几倍
+pub(super) const FAR: f32 = 2.2;
 /// 从点亮灯塔后停的地方，绕过岛的西边，到栈桥外面等着
 const ROUTE: [Vec2; 8] = [vec2(2.0, -112.0), vec2(-22.0, -114.0), vec2(-62.0, -108.0), vec2(-100.0, -76.0), vec2(-112.0, -20.0), vec2(-104.0, 24.0), vec2(-80.0, 40.0), vec2(-52.0, 39.6)];
 const KNOTS: f32 = 5.2;
@@ -203,7 +205,20 @@ impl Game {
     /// 船和船上的人
     pub(super) fn fleet(&mut self, dt: f32, out: &mut Vec<Extra>) {
         let Some(b) = self.harbor.boat else { return };
+        let from = out.len();
         out.extend(b.build());
+        if self.answering().is_some() {
+            // 隔着四百米的海雾，照原样画只剩一个点：放大一些，认得出是它
+            // 远处的水面盖不住水下的船身，水线以下就不画
+            for e in &mut out[from..] {
+                let (low, top) = (e.pos.y - e.size.y, e.pos.y + e.size.y);
+                if e.kind == 0 && low < 0.0 {
+                    (e.pos.y, e.size.y) = (top.max(0.0) / 2.0, top.max(0.0) / 2.0);
+                }
+                (e.pos, e.size) = (b.at + (e.pos - b.at) * FAR, e.size * FAR);
+            }
+            return;
+        }
         if b.at.distance(self.view().eye) > 90.0 {
             return;
         }
