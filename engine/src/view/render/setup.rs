@@ -408,6 +408,7 @@ impl Renderer {
             sheets: vec![],
             reveal: None,
             dim: 0.0,
+            air: [0.0; 2],
             globals,
             globals_ui,
             tex_l,

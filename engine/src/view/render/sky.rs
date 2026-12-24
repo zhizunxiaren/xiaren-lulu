@@ -94,6 +94,30 @@ impl Mood {
         }
     }
 }
+impl Mood {
+    /// 同一个时刻，不同的地方：桦溪的光像隔着黄叶子，雪山的光又薄又冷。early 是清晨的程度
+    fn at(self, [autumn, snow]: [f32; 2], early: f32) -> Mood {
+        let warm = Mood {
+            sun: self.sun * vec3(1.06, 0.95, 0.76),
+            amb: self.amb * vec3(1.16, 1.00, 0.84),
+            zen: self.zen * vec3(1.30, 1.06, 0.90),
+            hor: self.hor.lerp(vec3(0.98, 0.84, 0.62), 0.42),
+            tint: self.tint * vec3(1.035, 1.0, 0.945),
+            sat: self.sat + 0.03,
+            mist: self.mist + 0.16 + 0.5 * early,
+        };
+        let cold = Mood {
+            sun: self.sun * vec3(0.60, 0.69, 0.82),
+            amb: self.amb * vec3(0.80, 0.94, 1.10),
+            zen: self.zen * vec3(0.62, 0.78, 0.92),
+            hor: self.hor.lerp(vec3(0.60, 0.76, 0.96), 0.40),
+            tint: self.tint * vec3(0.955, 1.0, 1.055),
+            sat: self.sat - 0.10,
+            mist: self.mist + 0.22,
+        };
+        self.mix(&warm, autumn).mix(&cold, snow)
+    }
+}
 /// 粗阴影盖住镜头周围多远（米）
 const WIDE: f32 = 115.0;
 /// 近处阴影图盖住的半宽（米）
@@ -158,7 +182,7 @@ impl Frame {
     }
 }
 /// 算出这一帧的取景和传给着色器的全局量
-pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, w: u32, h: u32) -> (Frame, Globals) {
+pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, air: [f32; 2], w: u32, h: u32) -> (Frame, Globals) {
     let up = Vec3::Y;
     let fwd = view.dir.normalize();
     let right = fwd.cross(up).normalize();
@@ -173,6 +197,7 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, w: u32, 
     let low = (1.0 - (raw.y - 0.05) / 0.55).clamp(0.0, 1.0);
     let dawn = if view.hour < 12.0 { 1.0 } else { 0.0 };
     let day = Mood::NOON.mix(if dawn > 0.5 { &Mood::DAWN } else { &Mood::DUSK }, low * low * (3.0 - 2.0 * low));
+    let day = day.at(air, low * dawn);
     let mood = day.mix(&Mood::NIGHT, night);
     // 日月交替时直射光先暗下去再亮起来，影子换方向才不显眼
     let sc = if night > 0.5 { Mood::NIGHT.sun * ((night - 0.5) * 2.0) } else { day.sun * (1.0 - night * 2.0) };

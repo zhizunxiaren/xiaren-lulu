@@ -548,4 +548,33 @@ mod tests {
         println!("相邻采样最大跳变 {jump:.3}");
         assert!(jump < 0.25, "换曲有爆音 {jump}");
     }
+    /// 两处地方各有自己的曲子和叫声：都听得见，不比平静的那首响太多，也不爆音
+    #[test]
+    fn places_have_their_own_voice() {
+        let tune = |k: Tune| {
+            let a = Audio::new(false);
+            let mut t = a.tape();
+            a.music(k);
+            let v = t.roll(40.0);
+            let (l, r, peak) = all(&v[10 * 48000..]);
+            println!("{k:?} {:.4} 最响 {peak:.2}", l.max(r));
+            assert!(peak < 0.7, "{k:?} 爆音");
+            l.max(r)
+        };
+        let (calm, birch, peak) = (tune(Tune::Calm), tune(Tune::Birch), tune(Tune::Peak));
+        assert!((0.5..1.6).contains(&(birch / calm)) && (0.35..1.4).contains(&(peak / calm)));
+        let wild = |a: Ambient| {
+            let au = Audio::new(false);
+            au.around(a);
+            let v = hear(&au, 90.0);
+            // 半秒一段，最响的那一段
+            v.chunks(24000).map(loud).fold(0.0f32, f32::max)
+        };
+        let still = wild(Ambient::default());
+        for (name, a) in [("啄木鸟", Ambient { pecks: 1.0, ..Default::default() }), ("渡鸦", Ambient { ravens: 1.0, ..Default::default() }), ("冰裂", Ambient { ice: 1.0, ..Default::default() })] {
+            let on = wild(a);
+            println!("{name} {on:.4}");
+            assert!(still < 1e-4 && (0.0015..0.15).contains(&on), "{name} 听不见或者太响：{on}");
+        }
+    }
 }

@@ -12,6 +12,10 @@ pub enum Tune {
     Quiet,
     /// 平静探索
     Calm,
+    /// 桦溪：三拍子的乡下小调
+    Birch,
+    /// 白牙山：空旷，隔很久才有一个音
+    Peak,
     Night,
     Danger,
     Ending,
@@ -185,6 +189,53 @@ const CALM: Score = Score {
     rest: (45.0, 80.0),
     fade: (4.0, 3.5),
     gain: 0.68,
+};
+const BIRCH: Score = Score {
+    bpm: 98.0,
+    beats: 3,
+    parts: &[
+        Part {
+            chords: "G1 B3 D4 G4 A4|C2 G3 C4 E4 G4|G1 B3 D4 G4 B4|D2 A3 D4 F#4 A4|E2 G3 B3 E4 G4|C2 G3 C4 E4 G4|D2 A3 C4 F#4 A4|G1 B3 D4 G4 B4",
+            lead: "D5 1 G5 1 B5 1 A5 .5 G5 .5 E5 2 D5 1 G5 1 A5 1 F#5 2 D5 1 G5 1 B5 1 G5 1 E5 1.5 D5 .5 C5 1 A4 1 D5 1 F#5 1 G5 2 - 1",
+        },
+        Part {
+            chords: "E2 G3 B3 E4 G4|B1 F#3 B3 D4 F#4|C2 G3 C4 E4 G4|G1 B3 D4 G4 B4|A1 A3 C4 E4 G4|D2 A3 D4 F#4 A4|G1 B3 D4 G4 B4|D2 A3 D4 G4 A4",
+            lead: "B5 1.5 A5 .5 G5 1 F#5 2 D5 1 E5 1 G5 1 C6 1 B5 3 C6 1 B5 .5 A5 .5 E5 1 F#5 1 A5 1 D5 1 G5 3 - 3",
+        },
+    ],
+    form: &[
+        Dress { arp: Some((Thumb, 0.75)), pad: 0.4, ..BARE },
+        Dress { lead: Some(Flute), lead_gain: 0.75, arp: Some((Thumb, 0.75)), pad: 0.5, bass: 0.7, ..BARE },
+        Dress { part: 1, lead: Some(Flute), lead_gain: 0.75, arp: Some((Thumb, 0.7)), pad: 0.6, bass: 0.8, beat: 0.25, ..BARE },
+        Dress { lead: Some(Thumb), lead_gain: 0.95, pad: 0.6, strings: 0.35, bass: 0.7, beat: 0.25, ..BARE },
+        Dress { part: 1, lead: Some(Thumb), lead_gain: 0.9, arp: Some((Chime, 0.3)), pad: 0.6, strings: 0.35, bass: 0.6, ..BARE },
+    ],
+    rest: (45.0, 80.0),
+    fade: (4.0, 3.5),
+    gain: 0.66,
+};
+const PEAK: Score = Score {
+    bpm: 54.0,
+    beats: 4,
+    parts: &[
+        Part {
+            chords: "B1 F#3 B3 D4 F#4|G1 G3 B3 D4 F#4|E2 G3 B3 E4 F#4|F#1 F#3 A3 C#4 E4|B1 F#3 B3 C#4 F#4|G1 G3 B3 D4 A4|A1 A3 C#4 E4 A4|B1 F#3 B3 D4 F#4",
+            lead: "F#5 3 E5 1 D5 2 B4 2 E5 3 G5 1 F#5 4 B5 3 A5 1 F#5 2 D5 2 E5 2 C#5 2 B4 3 - 1",
+        },
+        Part {
+            chords: "G1 G3 B3 D4 B4|D2 A3 D4 F#4 A4|E2 G3 B3 E4 G4|B1 F#3 B3 D4 F#4",
+            lead: "D5 1 G5 1 B5 2 A5 3 F#5 1 G5 1 F#5 1 E5 2 F#5 3 - 1",
+        },
+    ],
+    form: &[
+        Dress { lead: Some(Chime), lead_gain: 0.7, pad: 0.8, ..BARE },
+        Dress { part: 1, lead: Some(Horn), lead_gain: 0.35, pad: 0.9, strings: 0.3, ..BARE },
+        Dress { lead: Some(Flute), lead_gain: 0.45, pad: 0.9, bass: 0.5, ..BARE },
+        Dress { part: 1, lead: Some(Chime), lead_gain: 0.65, pad: 0.9, strings: 0.4, bass: 0.5, ..BARE },
+    ],
+    rest: (55.0, 95.0),
+    fade: (5.0, 4.0),
+    gain: 0.70,
 };
 const NIGHT: Score = Score {
     bpm: 60.0,
@@ -579,11 +630,13 @@ fn slot(t: Tune) -> Option<usize> {
         Tune::Night => Some(1),
         Tune::Danger => Some(2),
         Tune::Ending => Some(3),
+        Tune::Birch => Some(4),
+        Tune::Peak => Some(5),
     }
 }
 impl Music {
     pub fn new() -> Music {
-        const ALL: [&Score; 4] = [&CALM, &NIGHT, &DANGER, &ENDING];
+        const ALL: [&Score; 6] = [&CALM, &NIGHT, &DANGER, &ENDING, &BIRCH, &PEAK];
         Music { decks: ALL.into_iter().map(Deck::new).collect(), now: Tune::Quiet, sting: vec![], duck: Glide { now: 1.0, to: 1.0 }, quiet: 0.0 }
     }
     pub fn switch(&mut self, to: Tune) {

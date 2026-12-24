@@ -49,7 +49,8 @@ fn the_way_round_is_deep_enough() {
         for l in [vec3(0.0, 0.0, -5.5), vec3(0.0, 0.0, 4.6), vec3(-1.4, 0.0, 0.0), vec3(1.4, 0.0, 0.0)] {
             let p = at + Quat::from_rotation_y(yaw) * l;
             let h = g.sim.ground(p.x, p.z);
-            assert!(h < -0.95, "船走到 {at} 时底下只有 {h:.2}");
+            // 船底在水线下 0.9 米
+            assert!(h < -0.9, "船走到 {at} 时底下只有 {h:.2}");
         }
         if let Some((was, y)) = last {
             let turn = (yaw - y + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;

@@ -329,6 +329,7 @@ impl Game {
     }
     /// 听听周围：风、浪、水、雨、火和虫鸟，按地方、天气、时刻和方向
     pub(super) fn listen(&mut self, eye: Vec3, right: Vec3, fire: f32, jet: Option<usize>) {
+        let birch = self.clime(eye)[0];
         let sim = &mut self.sim;
         let e = &mut self.scene.ears;
         let gale = sim.field.wind.length();
@@ -420,6 +421,9 @@ impl Game {
             gulls: day * sea.gain * (1.0 - ash) * (1.0 - snow * 0.5),
             crickets: night * (0.25 + 0.75 * s.grass) * wild * (1.0 - 0.5 * e.roof),
             owls: night * trees.min(1.0) * wild,
+            pecks: day * birch * (1.0 - 0.6 * e.roof),
+            ravens: day * snow,
+            ice: snow * (1.0 - 0.5 * day),
             frogs: marsh.max(brook.gain * 0.35 * wild) * (0.25 + 0.75 * night),
         });
     }
@@ -684,6 +688,9 @@ impl Game {
         r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
         self.rain(&mut fx);
+        self.powder(v.eye, &mut fx);
+        r.air = self.clime(v.eye);
+        self.leaves(v.eye, &mut r.extra);
         self.beams(&mut fx);
         self.halos(&mut fx);
         if self.me.tool == 6 && self.hud && !self.menu {

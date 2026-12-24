@@ -1,0 +1,39 @@
+//! 一个地方一个样：走到桦溪和白牙山，光线、飘的东西和音乐都换；站在边上来回走，音乐不来回换。
+use engine::base::math::*;
+use engine::view::audio::Tune;
+use lulu::game::{Game, Input, Mode};
+
+fn go(g: &mut Game, x: f32, z: f32) {
+    g.sim.arrive(vec3(x, 0.0, z));
+    g.me.pos = vec3(x, g.sim.ground(x, z) + 0.95, z);
+    g.cam.pivot = g.me.pos.y;
+    (0..3).for_each(|_| g.update(&Input::default(), 1.0 / 60.0));
+}
+#[test]
+fn each_place_has_its_own_air() {
+    let mut g = Game::new(false);
+    g.mode = Mode::Island;
+    g.sim.hour = 10.0;
+    for (name, x, z, tune, [a, b]) in [("灰湾", 0.0, 0.0, Tune::Calm, [0.0, 0.0]), ("桦溪", 60.0, -384.0, Tune::Birch, [1.0, 0.0]), ("雪线营地", -20.0, -651.0, Tune::Peak, [0.0, 1.0]), ("赤砂", 520.0, -500.0, Tune::Calm, [0.0, 0.0])] {
+        go(&mut g, x, z);
+        let k = g.clime(g.me.pos);
+        println!("{name} 秋 {:.2} 雪 {:.2} {:?}", k[0], k[1], g.tune());
+        assert!((k[0] - a).abs() < 0.1 && (k[1] - b).abs() < 0.1, "{name}");
+        assert_eq!(g.tune(), tune, "{name}");
+    }
+}
+#[test]
+fn the_edge_does_not_flicker() {
+    let mut g = Game::new(false);
+    g.mode = Mode::Island;
+    g.sim.hour = 10.0;
+    let mut turns = 0;
+    go(&mut g, 60.0, -384.0 + 160.0);
+    let mut was = g.tune();
+    for k in 0..12 {
+        go(&mut g, 60.0, -384.0 + 185.0 + 6.0 * (k as f32 * 1.7).sin());
+        turns += (g.tune() != was) as u32;
+        was = g.tune();
+    }
+    assert!(turns <= 1, "在边上走走，曲子换了 {turns} 回");
+}

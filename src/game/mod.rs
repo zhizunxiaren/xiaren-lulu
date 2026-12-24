@@ -17,6 +17,7 @@
 //! - mood.rs   什么时候放什么音乐
 //! - film.rs   几个大场面的镜头，随时能跳过
 //! - folk.rs   村民闲着时手上在做什么
+//! - clime.rs  桦溪和白牙山各自的光线、落叶、飘雪和音乐
 //! - harbor.rs 船长的船：绕过岛来，靠上栈桥
 //! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
 mod brief;
@@ -25,6 +26,7 @@ mod craft;
 mod cues;
 mod fete;
 mod harbor;
+mod clime;
 pub mod film;
 mod folk;
 mod guide;
@@ -166,6 +168,7 @@ pub struct Game {
     film: film::Film,
     fete: fete::Fete,
     harbor: harbor::Harbor,
+    pub land: clime::Land,
     scene: Scene,
     // ── 界面 ──
     pub settings: settings::Settings,
@@ -258,6 +261,7 @@ impl Game {
             film: Default::default(),
             fete: Default::default(),
             harbor: Default::default(),
+            land: Default::default(),
             scene: Scene::default(),
             settings: Default::default(),
             page: Default::default(),
@@ -619,6 +623,7 @@ impl Game {
         self.sim.show = self.me.held.as_ref().zip(self.me.hero.hilt).and_then(|(h, (at, q))| Some((self.sim.parts[h.part].body, self.sim.hilt(h.part, at, q)?)));
         self.draw_rope();
         self.sail(dt);
+        self.settle();
         time("·人偶", || self.bodies(dt));
         let eye = (!self.cam.third).then(|| self.me.eye());
         scene::aura(&mut self.fx, &self.me.body, (self.me.hero.ail.now, self.me.hero.ail.soot, self.me.hero.mouth.0), self.me.vel, dt, eye, &mut self.scene.torches);
