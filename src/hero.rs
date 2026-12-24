@@ -339,7 +339,7 @@ pub struct Hero {
     sore: f32,
     /// 手上做的事
     pub doing: Doing,
-    /// 在推东西的程度，正使着几成劲，上一次推的是哪一面
+    /// 在推东西的程度，正使着几成劲，上一次推的是哪一面（从脚底量）
     shove: f32,
     hard: f32,
     face: (Vec3, Vec3),
@@ -513,7 +513,7 @@ impl Hero {
         if let Some(p) = shoving {
             // 刚碰到时直接贴上去，之后手跟着那一面走，换面时滑过去
             let k = if self.shove < 0.15 { 1.0 } else { 1.0 - (-16.0 * dt).exp() };
-            self.face = (self.face.0.lerp(p.at, k), self.face.1.lerp(p.out, k).normalize_or(p.out));
+            self.face = (self.face.0.lerp(p.at - a.feet, k), self.face.1.lerp(p.out, k).normalize_or(p.out));
             ease(&mut self.hard, p.hard.clamp(0.0, 1.0), 7.0, dt);
             self.strain += dt * self.hard;
             if self.hard > 0.55 && self.strain > 1.5 {
@@ -801,7 +801,7 @@ impl Hero {
         }
         // 推东西：越使劲身子越平，屁股往后撤，脚蹬在后面；东西矮就弯下去够
         let shove = self.shove * (1.0 - self.carry);
-        let reach = smooth(1.15, 0.45, self.face.0.y - a.feet.y);
+        let reach = smooth(1.15, 0.45, self.face.0.y);
         // 使着大劲时身子微微打颤
         let shake = (self.time * 31.0).sin() * 0.006 * shove * smooth(0.6, 1.0, self.hard);
         if !first {
@@ -1059,7 +1059,7 @@ impl Hero {
             }
             if shove > 0.0 {
                 // 手掌平贴在那一面上，比肩低一点；东西矮就按在上沿
-                let (at, out) = self.face;
+                let (at, out) = (a.feet + self.face.0, self.face.1);
                 let across = Vec3::Y.cross(out) * s * 0.17;
                 let y = at.y.min(shoulder(s).y - 0.10);
                 hand = hand.lerp(vec3(at.x, y, at.z) + across + out * 0.045, smooth(0.0, 0.9, shove));
