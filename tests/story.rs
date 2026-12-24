@@ -1163,12 +1163,31 @@ impl Bot {
 fn b1_by_the_fire() {
     yard_work("b1_ring", "b1", |b| {
         // 没点火先摆好：三堆火，东北边各搁一根
-        let set = [(110.6, 380.2), (106.4, 385.2), (113.4, 376.4)];
+        let set = [(110.6, 380.2), (106.4, 385.2), (113.5, 384.2)];
+        // 走直线会踢散柴堆的，先从旁边绕
+        let go = |b: &mut Bot, x: f32, y: f32| {
+            for _ in 0..3 {
+                let (me, to) = (vec2(b.g.me.pos.x, -b.g.me.pos.z), vec2(x, y));
+                let d = (to - me).normalize_or(Vec2::X);
+                let hit = |f: &&(f32, f32)| {
+                    let f = vec2(f.0, f.1) - me;
+                    (0.3..me.distance(to)).contains(&f.dot(d)) && f.dot(d.perp()).abs() < 1.7
+                };
+                let Some(f) = set.iter().filter(hit).min_by(|a, b| vec2(a.0, a.1).distance(me).total_cmp(&vec2(b.0, b.1).distance(me))) else { break };
+                let f = vec2(f.0, f.1);
+                let s = if (f - me).dot(d.perp()) > 0.0 { -1.0 } else { 1.0 };
+                let w = f + d.perp() * s * 2.5;
+                b.stand(w.x, w.y);
+            }
+            b.stand(x, y);
+        };
         let logs = b.timbers();
         for (i, (x, y)) in logs.iter().zip(set) {
             for k in 0..5 {
+                let p = b.g.sim.pos(*i);
+                go(b, p.x + 1.0, -p.z + 1.2);
                 b.grab(*i)?;
-                b.stand(x + 2.0, y + 2.0);
+                go(b, x + 2.0, y + 2.0);
                 // 手里的东西停得比准星近一点，没搁到位就再往里放一些
                 let r = 0.7 - 0.08 * k as f32;
                 b.drop_at(vec3(x + r, b.g.sim.ground(x, -y) + 0.2, -y - r));
@@ -1179,14 +1198,13 @@ fn b1_by_the_fire() {
             b.note(format!("木料离火堆 {:.2} 米", b.g.sim.pos(*i).with_y(0.0).distance(vec3(x, 0.0, -y))));
         }
         // 一堆一堆来：点着，等干，搬开。干透了还留在火边会着
-        let away = [(113.4, 382.2), (109.2, 386.2), (113.2, 379.3)];
+        let away = [(107.5, 381.6), (109.2, 386.2), (111.6, 386.2)];
         for ((i, (x, y)), (ax, ay)) in logs.iter().zip(set).zip(away) {
             // 从没有木料的那一边点，火堆烤人，隔几步点，点着就退开
-            b.stand(x - 2.4, y - 2.4);
+            go(b, x - 2.4, y - 2.4);
             b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
             b.tool(0);
-            b.stand(x - 3.5, y - 2.0);
-            b.stand(x + 4.0, y + 4.0);
+            go(b, x + 4.0, y + 4.0);
             for _ in 0..400 {
                 if b.moist(*i) < 0.035 {
                     break;
@@ -1197,7 +1215,7 @@ fn b1_by_the_fire() {
                 return Err(format!("没烘干，含水 {:.2}", b.moist(*i)));
             }
             b.grab(*i)?;
-            b.stand(ax + 1.2, ay + 1.2);
+            go(b, ax + 1.2, ay + 1.2);
             b.drop_at(vec3(ax, b.g.sim.ground(ax, -ay) + 0.2, -ay));
             b.note(format!("烘干一根搬开，人伤 {:.2}", b.g.me.state.hurt));
         }

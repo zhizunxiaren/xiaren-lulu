@@ -179,7 +179,7 @@ quest w1 "干渴的田" { who = "huabo"; at = "birch_field";
   done = ["水来了！听见没有，田在喝水！", "这条沟以后就叫学徒渠。"]; finish = ""; }
 quest b1 "干透的木料" { who = "huabo"; after = "w1"; also = ["o2"]; at = "birch_yard";
   say = ["船长要造大灯？那灯架得用我的木料，别处找不出这么粗的。", "坏就坏在前阵子它们滚进了溪里，三根都泡透了。湿木头架不住大灯，一晒就歪。", "弄干三根，搁在木工场就行。火杖烤也好，搁在火堆边烘也好，可千万别点着了！"];
-  stock = ["timber 106 381", "timber 106.1 380.1", "timber 105.9 379.2", "log_fire 110.6 380.2", "log_fire 106.4 385.2", "log_fire 113.4 376.4"];
+  stock = ["timber 106 381", "timber 106.1 380.1", "timber 105.9 379.2", "log_fire 110.6 380.2", "log_fire 106.4 385.2", "log_fire 113.5 384.2"];
   guide = ["any(blaze) & near(birch_yard, 14) & !tool(water) & has(water) => 木料着了！按 4 拿出水{@blaze}",
     "any(blaze) & near(birch_yard, 14) => 木料着了！对准它按住左键浇水，浇灭了再重新烤{@blaze}",
     "!near(birch_yard, 12) => 去田西南边的木工场，三根湿木料堆在那儿：{birch_yard}",
@@ -289,9 +289,9 @@ scene island {
   at([52, 412]) fire_ring(); at([66, 362]) fire_ring();
   at([110, 398], rot = 10) shed(w = 3, d = 2.4); at([111, 397.6]) crate(s = 0.6);
   for (i = [0:5]) for (k = [0:5]) at([122 + i * 3, 398 + k * 2.6 + i % 2]) sprout();
-  // 木工场：三根湿透的大木料，两个火堆，几块柴
+  // 木工场：三根湿透的大木料，三个火堆，几块柴
   at([106, 381], rot = 4) timber(); at([106.1, 380.1], rot = -3) timber(); at([105.9, 379.2], rot = 2) timber();
-  at([110.6, 380.2]) log_fire(); at([106.4, 385.2]) log_fire(); at([113.4, 376.4]) log_fire(); at([109, 388], rot = 70) hay(); at([110.2, 388.6], rot = 20) crate(s = 0.6);
+  at([110.6, 380.2]) log_fire(); at([106.4, 385.2]) log_fire(); at([113.5, 384.2]) log_fire(); at([109, 388], rot = 70) hay(); at([110.2, 388.6], rot = 20) crate(s = 0.6);
   at([112, 377], rot = 15) shed(w = 4, d = 3);
   // ── 赤砂驿 ──
   at([556, 141]) way_stone(); at([552, 157], rot = 10) house(tint = [0.72, 0.56, 0.38], roof = [0.56, 0.36, 0.24]);
@@ -317,13 +317,22 @@ asset axle "灯轴" () {
   color([0.36, 0.34, 0.33]) iron() translate([-0.8, 0, 0.42]) rotate([0, 90, 0]) cylinder(h = 1.6, r = 0.06);
   color([0.42, 0.38, 0.34]) iron() for (x = [-0.42, 0.404]) translate([x, 0, 0.42]) rotate([0, 90, 0]) cylinder(h = 0.016, r = 0.42);
 }
-// 封着灯轴的冰：两侧、中间和顶上一块块冻在一起
+// 封着灯轴的冰：四面和顶上高低不平地冻成一坨，两边露着一截铁轴头
 asset axle_ice "冰里的灯轴" () {
   axle();
   color([0.66, 0.84, 0.94]) ice() heat(-12) {
-    for (x = [-1.0, -0.33, 0.34]) for (y = [-0.52, 0.44]) anchor() translate([x, y, 0]) cube([0.66, 0.08, 0.86]);
+    anchor() translate([-0.76, -0.53, 0]) rotate([4, 0, 3]) cube([0.78, 0.07, 0.80]);
+    anchor() translate([0.0, -0.51, 0]) rotate([-3, 0, -4]) cube([0.78, 0.07, 0.94]);
+    anchor() translate([-0.78, 0.45, 0]) rotate([-3, 0, -3]) cube([0.80, 0.07, 0.92]);
+    anchor() translate([0.0, 0.43, 0]) rotate([4, 0, 4]) cube([0.76, 0.07, 0.78]);
+    anchor() translate([-0.74, -0.46, 0]) rotate([0, 5, 0]) cube([0.06, 0.92, 0.82]);
+    anchor() translate([0.68, -0.46, 0]) rotate([0, -5, 0]) cube([0.06, 0.92, 0.80]);
     for (x = [-0.38, 0.01]) anchor() translate([x, -0.10, 0]) cube([0.37, 0.20, 0.36]);
-    for (x = [-1.0, -0.33, 0.34]) translate([x, -0.52, 0.86]) cube([0.66, 1.04, 0.07]);
+    translate([-0.74, -0.50, 0.85]) rotate([0, -4, 2]) cube([0.74, 1.02, 0.07]);
+    translate([0.0, -0.48, 0.90]) rotate([0, 6, -3]) cube([0.74, 0.98, 0.07]);
+    anchor() translate([-0.98, 0.30, -0.05]) rotate([0, 10, 24]) cube([0.36, 0.26, 0.32]);
+    anchor() translate([0.62, 0.32, -0.05]) rotate([8, 0, 38]) cube([0.34, 0.28, 0.38]);
+    anchor() translate([-0.20, 0.52, -0.05]) rotate([0, -9, -14]) cube([0.42, 0.22, 0.22]);
   }
 }
 // 烘东西的火堆：柴多，围的石头矮，挡不住火光
