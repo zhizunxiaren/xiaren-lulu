@@ -185,6 +185,18 @@ impl Body {
         }
     }
     /// 头、脸、头发和帽子。at 是头的中心；frown 大于 0 时压低眉毛使劲
+    /// 脸上贴一个十字胶布，big 是贴上了几成
+    pub(super) fn plaster(&mut self, at: Vec3, q: Quat, big: f32) {
+        if big <= 0.0 {
+            return;
+        }
+        let r = HEAD.0 * BIG + 0.003;
+        let a = 0.62f32;
+        let p = at + q * vec3(a.sin() * r, -0.050, -a.cos() * r);
+        for turn in [0.6f32, 0.6 + TAU / 4.0] {
+            self.block(p, q * Quat::from_rotation_y(-a) * Quat::from_rotation_z(turn), vec3(0.036, 0.011, 0.005) * big, [0.94, 0.86, 0.70]);
+        }
+    }
     pub(super) fn head(&mut self, at: Vec3, q: Quat, me: &Look, blink: f32, frown: f32) {
         let (r, tall) = HEAD;
         let first = self.out.len();

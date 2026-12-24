@@ -14,6 +14,7 @@
 //! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
 //! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
+//! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -42,6 +43,8 @@ impl Film {
             return;
         }
         let (mut v, l, fx) = g.render(r);
+        // 连拍是给人看动作的，不跟着眼前发黑
+        r.dim = 0.0;
         r.extra = g.me.body.clone();
         let mid = g.me.pos - Vec3::Y * 0.02;
         let (s, c) = self.angle.to_radians().sin_cos();
@@ -121,6 +124,7 @@ fn plight(v: &[&str]) -> Option<hero::Plight> {
             "hot" => p.hot = x,
             "shock" => p.shock = x,
             "choke" => p.choke = x,
+            "hurt" => p.hurt = x,
             o => panic!("没有这种状况：{o}"),
         }
     }
@@ -469,6 +473,13 @@ fn main() {
             "ail" => {
                 let p = plight(&v[1..]);
                 g.me.hero.ail.force = p;
+            }
+            "deed" => {
+                use hero::Deed::*;
+                g.me.hero.doing.force = v.get(1).map(|w| {
+                    let all = [("pick", Pick), ("bag", Bag), ("lash", Lash), ("eat", Eat), ("drink", Drink), ("rest", Rest)];
+                    (all.iter().find(|d| d.0 == *w).unwrap_or_else(|| panic!("没有这件事：{w}")).1, n(2).max(0.2))
+                });
             }
             "ails" => assert!(g.afflict(v[1], plight(&v[2..])), "没有叫 {} 的村民", v[1]),
             "soft" => {
