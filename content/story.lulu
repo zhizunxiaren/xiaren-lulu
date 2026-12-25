@@ -45,6 +45,7 @@ quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
   guide = ["hold() & !near(fire_camp, 2.4) => 抱着它走到营火旁：{fire_camp}",
     "hold() => 对准营火，滚轮把它推到柴上，再按左键放下引火{@fire_camp}",
     "tool(fire) & !near(fire_camp, 5.5) => 走到营火旁：{fire_camp}",
+    "tool(fire) & near(fire_camp, 2.1) => 离得太近，点着了会烧到自己。先退开两步{@fire_camp}",
     "tool(fire) => 对准营火里的柴按住左键，先把它烤干（已烘干 {dry}）{@fire_camp} | 对准营火里的柴一直按住左键，湿气冒完就着（已烘干 {dry}）{@fire_camp}",
     "laid(hay, fire_camp, 2.4) => 干草靠上去了。按 3 拿出火杖，点着干草引火{@fire_camp}",
     "any(hay) & !near(hay, 3) => 柴湿透了，难点着。旁边有一捆干草，拿来引火正好：{hay} | 走到那捆干草跟前：{hay}。不想搬，就按 3 拿出火杖直接烤柴",
@@ -86,7 +87,7 @@ quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
   hint = "让人能从南滩走到村子。可以搭木板、把树放倒横在水上，或者把水面冻住。";
   when = "link(south, village)";
   done = ["嘿，真能走人了！这法子我可想不出来。", "你的法杖尖在滴水，看来又醒了一样本事。", "走，我们回村。海婆在广场，她有事要找人帮忙。"];
-  finish = "give water; move song shop; move ahe square"; }
+  finish = "give water; move song shop; move ahe square"; left = "lay bridge_mend 0 -37 1.17 90"; }
 quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
   say = ["你就是阿禾说的那个学徒？来得正好。", "灯塔灭了，船不敢靠岸。修灯要铁，铁在西边的矿坑里。", "可矿口的铁栅锁死了，钥匙早就丢了。旁边放着酸液和一桶火药，你看着办，小心别伤着自己。"];
   stock = ["acid_jar -29 8.6", "powder_keg -25.8 12"];
@@ -98,12 +99,13 @@ quest q3 "封死的矿口" { who = "haipo"; after = "q2"; at = "gate";
     "!near(bars, 12) => 去村子西边的矿口，山脚下有道铁栅：{bars} | 转到圆点在正前方，一直走到山脚的铁栅前：{bars}",
     "tool(hammer) & !near(bars, 3) => 走到铁栅跟前：{bars}",
     "tool(hammer) => 对准铁栅按左键一直砸，也砸得开{@bars} | 对准铁条按左键一直砸，一根一根来，铁栅就开了。用寒气把铁冻透，或者用火烧红再砸，省一半力气{@bars}",
-    "any(acid_jar) => 铁栅锁死了。旁边有酸液和火药桶，你手里还有锤子和火{@acid_jar} | 一个办法：抱起酸液坛（{acid_jar}，按 1 再左键），扔到铁栅上 | 酸液坛和火药桶都不想用，就按 2 拿出锤子，走到铁栅跟前，对准它按左键一直砸：{bars}",
+    "acid(bars) => 酸正在蚀铁条，离远一点，等它断{@bars} | 剩下的铁条，按 2 拿出锤子砸几下就断{@bars}",
+    "any(acid_jar) => 铁栅锁死了。用酸、用火药、用锤子都行。旁边就有一坛酸液，按 1，对准它按左键抱起来：{acid_jar} | 抱起酸液坛（{acid_jar}，按 1 再左键），扔到铁栅上 | 酸液坛和火药桶都不想用，就按 2 拿出锤子，走到铁栅跟前，对准它按左键一直砸：{bars}",
     "=> 按 2 拿出锤子，走到铁栅跟前，对准它按左键一直砸：{bars}"];
   hint = "打通村子到矿坑的路。铁栅怕酸和高温，门柱是石灰岩做的，也可以炸开。";
   when = "reach(village, mine)";
   done = ["矿口通了？我在这儿都听见动静了。", "去找铁生吧，他的铺子在村子东边。"];
-  finish = ""; }
+  finish = ""; left = "clear gate mine_gate iron"; }
 quest q4 "铸灯座" { who = "tiesheng"; after = "q3"; at = "anvil";
   say = ["灯座断了，我得重铸一个。给我八公斤铁，放到铁砧旁边就行。", "矿坑里有铁锈和铝粉，锅也有现成的。刚炼出来的铁别伸手，先拿水浇凉。不想炼铁，去捡现成的也行，码头那条破船边上好像就有。"];
   stock = ["ship_anchor -30.5 -22.5", "rust_pile -50.6 23.4", "rust_pile -49.8 22.6", "rust_pile -51.4 24", "aluminum_pile -54.5 24", "aluminum_pile -55.3 23.4"];
@@ -143,7 +145,8 @@ quest q6 "点亮灯塔" { who = "laodeng"; after = "q5"; at = "beacon";
   begin = "sky storm";
   stock = ["iron_bar 30 3", "iron_bar 30 4", "hay -8.6 66", "crate -1.6 58.6"];
   guide = ["hold(hay) & !high(beacon, 4.2) => 抱着干草，沿灯塔外面的石阶绕上塔顶：{beacon} | 石阶从灯塔西边起步，贴着塔身往南绕一圈就到顶：{beacon}",
-    "hold(hay) => 到塔顶了。看着脚前，按左键把干草放下{@beacon}",
+    "hold(hay) => 到塔顶了。站在石阶口别往里走，看着塔顶那一头，按左键把干草放下，给自己留好退路{@beacon}",
+    "high(beacon, 4.2) & near(hay, 1.9) => 离干草太近，点着了会烧到自己。先退到石阶口：{beacon_step}",
     "high(beacon, 4.2) & near(hay, 3.2) & !tool(fire) => 按 3 拿出火杖{@hay}",
     "high(beacon, 4.2) & near(hay, 3.2) => 对准干草按住左键，塔顶有棚挡雨，一点就着{@hay}",
     "near(hay, 4) => 按 1，对准干草按左键抱起来，搬上塔顶去烧：{hay}",

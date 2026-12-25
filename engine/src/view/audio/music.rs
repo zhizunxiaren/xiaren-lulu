@@ -1,5 +1,6 @@
 //! 音乐：谱子写在这里，乐器现场合成。
-//! 换曲在小节线上接；同一首回来时从上次离开的段落接着走；每一遍的配器和伴奏都会换。
+//! 换曲在小节线上接；危险踩着半拍闯进来，走的时候留一个悬着的和弦慢慢松开；短曲跟着正在放的曲子换调。
+//! 同一首回来时从上次离开的段落接着走；每一遍的配器和伴奏都会换。
 use super::dsp::*;
 use crate::base::math::Rng;
 use std::f32::consts::TAU;
@@ -561,6 +562,8 @@ struct Deck {
     parts: Vec<Ready>,
     tones: Vec<Tone>,
     gain: Glide,
+    /// 这一次淡出要快些：多少秒
+    out: Option<f32>,
     /// 在走谱子
     going: bool,
     /// 走到第几段、第几小节，离下一小节还有多久
@@ -572,7 +575,7 @@ struct Deck {
 }
 impl Deck {
     fn new(score: &'static Score) -> Deck {
-        Deck { score, parts: score.parts.iter().map(read).collect(), tones: vec![], gain: Glide::default(), going: false, form: 0, bar: 0, left: 0.0, roll: 0, lead: None }
+        Deck { score, parts: score.parts.iter().map(read).collect(), tones: vec![], gain: Glide::default(), out: None, going: false, form: 0, bar: 0, left: 0.0, roll: 0, lead: None }
     }
     fn add(&mut self, tool: Tool, note: f32, wait: f32, len: f32, gain: f32, pan: f32) {
         if self.tones.len() < 64 {
@@ -687,10 +690,31 @@ pub(super) struct Music {
     now: Tune,
     /// 完成曲单独放，不受换曲影响
     sting: Vec<Tone>,
+    /// 危险过去时留下的那个和弦，和它有多响
+    tail: Vec<Tone>,
+    ease: Glide,
     /// 完成曲响的时候把音乐压低
     duck: Glide,
     quiet: f32,
 }
+/// 短曲都写在 D 大调上。放哪首曲子的时候，要挪几个半音才合得上：
+/// 小调的曲子挪到和它同一组音的大调去
+fn shift(t: Tune) -> f32 {
+    match t {
+        Tune::Birch | Tune::Marsh => 5.0,
+        Tune::Night => -2.0,
+        Tune::Danger => 1.0,
+        Tune::Quiet | Tune::Calm | Tune::Peak | Tune::Sand | Tune::Ending => 0.0,
+    }
+}
+/// 短曲里的一个音，放在这首曲子里该是哪个音
+fn blend(t: Tune, n: f32) -> f32 {
+    // 赤砂的音阶也从 D 起，只是有三个音低半格，跟着弯下去
+    let bent = t == Tune::Sand && matches!((n as i32).rem_euclid(12), 1 | 4 | 11);
+    n + shift(t) - bent as u8 as f32
+}
+/// 危险前面垫的几下鼓，挤在这么多秒里
+const PICK: f32 = 0.16;
 fn slot(t: Tune) -> Option<usize> {
     match t {
         Tune::Quiet => None,
@@ -707,7 +731,7 @@ fn slot(t: Tune) -> Option<usize> {
 impl Music {
     pub fn new() -> Music {
         const ALL: [&Score; 8] = [&CALM, &NIGHT, &DANGER, &ENDING, &BIRCH, &PEAK, &SAND, &MARSH];
-        Music { decks: ALL.into_iter().map(Deck::new).collect(), now: Tune::Quiet, sting: vec![], duck: Glide { now: 1.0, to: 1.0 }, quiet: 0.0 }
+        Music { decks: ALL.into_iter().map(Deck::new).collect(), now: Tune::Quiet, sting: vec![], tail: vec![], ease: Glide { now: 1.0, to: 1.0 }, duck: Glide { now: 1.0, to: 1.0 }, quiet: 0.0 }
     }
     pub fn switch(&mut self, to: Tune) {
         if to == self.now {
@@ -719,16 +743,40 @@ impl Music {
             let d = &mut self.decks[i];
             d.gain.to = 0.0;
             d.going = false;
-            wait = d.left.clamp(0.0, 60.0 / d.score.bpm * d.score.beats as f32);
+            d.out = None;
+            let beat = 60.0 / d.score.bpm;
+            wait = d.left.clamp(0.0, beat * d.score.beats as f32);
+            if to == Tune::Danger {
+                // 踩着旧曲子的半拍进来，留得下几声垫鼓就行，不等小节线
+                let grid = if beat > 0.8 { beat / 4.0 } else { beat / 2.0 };
+                wait = if d.tones.is_empty() { PICK } else { d.left.rem_euclid(grid) };
+                wait += if wait < PICK { grid } else { 0.0 };
+                // 旧曲子排好还没响的音不要了，两首的调合不到一起
+                d.tones.retain(|t| t.t > -wait);
+                d.out = Some(0.5);
+            } else if self.now == Tune::Danger {
+                // 等这一拍落下，鼓停住，留一个悬着的和弦，哪首曲子都接得上
+                let at = d.left.rem_euclid(beat);
+                d.tones.retain(|t| t.t > -at);
+                d.out = Some(0.7);
+                wait = at + 2.8;
+                self.tail.clear();
+                self.ease = Glide { now: 1.0, to: 1.0 };
+                for (tool, note, len, gain, pan) in [(Drum, "A1", 0.5, 0.30, 0.0), (Bass, "G2", 3.0, 0.17, 0.0), (Strings, "G3", 2.6, 0.085, -0.4), (Strings, "D4", 3.0, 0.085, 0.4), (Pad, "D4", 3.4, 0.055, -0.3), (Pad, "G4", 3.4, 0.050, 0.3), (Pad, "A4", 3.8, 0.050, 0.0)] {
+                    self.tail.push(Tone { tool, f: hz(pitch(note).unwrap()), t: -at, len, gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+                }
+            }
             // 没走完的那一小节，回来时重新走
         }
-        if to == Tune::Danger || to == Tune::Ending {
+        if to == Tune::Ending {
             wait = 0.0;
-        } else if self.now == Tune::Danger {
-            wait += 1.2;
+        }
+        if to == Tune::Danger {
+            self.ease.to = 0.0;
         }
         if let Some(i) = slot(to) {
             let d = &mut self.decks[i];
+            d.out = None;
             // 还在淡出就被叫回来：接着放，不从头
             if d.gain.now < 0.05 {
                 d.tones.clear();
@@ -738,6 +786,14 @@ impl Music {
                     d.form = 0;
                 }
                 d.left = wait;
+                if to == Tune::Danger && wait > 0.0 {
+                    // 三下越敲越重的鼓，把第一拍引出来
+                    for (k, g) in [(1.0, 0.16), (0.62, 0.24), (0.30, 0.34)] {
+                        let at = wait * (1.0 - k);
+                        d.add(Drum, 45.0 + 6.0 * (1.0 - k), at, 0.3, g, 0.2);
+                        d.add(Pulse, 43.0, at, 0.10, g * 0.9, 0.0);
+                    }
+                }
             } else {
                 d.left = d.left.clamp(0.0, 60.0 / d.score.bpm * d.score.beats as f32);
             }
@@ -750,23 +806,34 @@ impl Music {
     pub fn sting(&mut self, k: Sting) {
         self.sting.clear();
         let (score, quiet) = k.score();
+        // 雷不讲调子；灯亮以后接的就是结局，本来就合
+        let free = matches!(k, Sting::Bolt | Sting::Light);
+        let (now, up) = (self.now, self.up());
         for (tool, gain, line) in score {
             let mut w = line.split_whitespace();
             let mut n = 0;
             while let (Some(at), Some(len), Some(note)) = (w.next(), w.next(), w.next()) {
                 let (Ok(at), Ok(len), Some(f)) = (at.parse::<f32>(), len.parse::<f32>(), pitch(note)) else { continue };
                 let pan = if matches!(tool, Bass | Drum | Pulse) { 0.0 } else { [-0.3, 0.1, 0.3, -0.1][n % 4] };
-                self.sting.push(Tone { tool: *tool, f: hz(f), t: -at, len, gain: *gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+                self.sting.push(Tone { tool: *tool, f: hz(if free || *tool == Drum { f } else { blend(now, f) + up }), t: -at, len, gain: *gain, pan, phase: [0.0, 0.37], lp: Default::default() });
                 n += 1;
             }
         }
         self.quiet = quiet;
+    }
+    /// 正在放的这一段整体升了几个半音
+    fn up(&self) -> f32 {
+        let Some(d) = slot(self.now).map(|i| &self.decks[i]) else { return 0.0 };
+        // 刚排完一段的最后一小节，form 已经指到下一段了
+        let k = if d.bar == 0 { (d.form + d.score.form.len() - 1) % d.score.form.len() } else { d.form };
+        if d.tones.is_empty() { 0.0 } else { d.score.form[k].up }
     }
     /// 每 256 个采样调用一次：排下一小节，收掉响完的音
     pub fn tick(&mut self, secs: f32, rng: &mut Rng) {
         self.quiet -= secs;
         self.duck.to = if self.quiet > 0.0 { 0.30 } else { 1.0 };
         self.sting.retain(|t| !t.over());
+        self.tail.retain(|t| !t.over());
         for d in &mut self.decks {
             if d.going {
                 d.left -= secs;
@@ -783,9 +850,10 @@ impl Music {
     /// 返回左右声道和送去混响的量
     pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
         let (mut o, mut wet) = ([0.0; 2], 0.0);
-        let duck = self.duck.go(0.12, dt);
+        // 让得快，回来得慢：完成的那句余音里，音乐一点点浮上来
+        let duck = self.duck.go(if self.duck.to < self.duck.now { 0.12 } else { 0.9 }, dt);
         for d in &mut self.decks {
-            let secs = if d.gain.to > d.gain.now { d.score.fade.0 } else { d.score.fade.1 } * 0.4;
+            let secs = if d.gain.to > d.gain.now { d.score.fade.0 } else { d.out.unwrap_or(d.score.fade.1) } * 0.4;
             let g = d.gain.go(secs, dt) * d.score.gain * duck;
             for t in &mut d.tones {
                 let s = t.next(rng, dt) * g;
@@ -795,6 +863,13 @@ impl Music {
                     wet += s * if matches!(t.tool, Bass | Pulse | Drum) { 0.08 } else { 0.34 };
                 }
             }
+        }
+        let ease = self.ease.go(0.15, dt) * duck * DANGER.gain;
+        for t in &mut self.tail {
+            let s = t.next(rng, dt) * ease;
+            let p = spread(t.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+            wet += s * 0.34;
         }
         for t in &mut self.sting {
             let s = t.next(rng, dt) * 0.75;
@@ -822,5 +897,33 @@ mod tests {
             }
             assert!(s.form.iter().all(|d| d.part < s.parts.len()));
         }
+    }
+    /// 短曲挪过调以后，绝大多数音都是正在放的曲子里有的；不挪就对不上
+    #[test]
+    fn stings_fit_the_tune() {
+        let class = |n: f32| (n as i32).rem_euclid(12) as usize;
+        for (t, s) in [(Tune::Calm, &CALM), (Tune::Birch, &BIRCH), (Tune::Peak, &PEAK), (Tune::Sand, &SAND), (Tune::Marsh, &MARSH), (Tune::Night, &NIGHT), (Tune::Danger, &DANGER)] {
+            let mut has = [false; 12];
+            for r in s.parts.iter().map(read) {
+                r.bars.iter().flat_map(|b| b.1.iter().chain([&b.0])).chain(r.lead.iter().map(|l| &l.2)).for_each(|n| has[class(*n)] = true);
+            }
+            let fit = |to: &dyn Fn(f32) -> f32| {
+                let (mut n, mut good) = (0, 0);
+                for k in Sting::ALL.into_iter().filter(|k| !matches!(k, Sting::Bolt | Sting::Light)) {
+                    for (tool, _, line) in k.score().0 {
+                        for p in line.split_whitespace().filter_map(|w| pitch_like(w)).filter(|_| *tool != Drum) {
+                            (n, good) = (n + 1, good + has[class(to(p))] as usize);
+                        }
+                    }
+                }
+                good as f32 / n as f32
+            };
+            let (new, old) = (fit(&|p| blend(t, p)), fit(&|p| p));
+            println!("{t:?} 挪过合得上 {:.0}%，不挪 {:.0}%", new * 100.0, old * 100.0);
+            assert!(new >= old && new > 0.95, "{t:?}");
+        }
+    }
+    fn pitch_like(w: &str) -> Option<f32> {
+        w.as_bytes()[0].is_ascii_uppercase().then(|| pitch(w)).flatten()
     }
 }
