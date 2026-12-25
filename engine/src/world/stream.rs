@@ -602,6 +602,9 @@ impl Sim {
         let t = self.settled();
         self.nav.touch(a, b, t);
         self.bury(a, b);
+        if dh < 0.0 {
+            self.undermine(a, b);
+        }
         self.wake_box(a - Vec3::Y, b + Vec3::Y * 2.0);
         vol
     }

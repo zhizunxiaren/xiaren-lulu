@@ -815,3 +815,28 @@ fn wreckage_does_not_vanish() {
     eprintln!("烧之前 {all:.1} 公斤，四分钟后 {:.1}；一步里最多少 {worst:.2} 公斤，最多 {most} 件", kg(&s));
     assert!(kg(&s) < all * 0.4 && worst < 3.0);
 }
+/// 营火底下挖空，围石跟着掉进坑里，不悬在半空；挖一边，另一边的还在原地
+#[test]
+fn digging_under_a_fire_ring_drops_the_stones() {
+    let mut s = Sim::vacant(world().pg.clone(), "island");
+    let c = vec3(9.0, 0.0, -28.0);
+    s.arrive(c);
+    let c = c.with_y(s.ground(c.x, c.z));
+    let e = s.spawn_asset("fire_ring", c, 0.0).unwrap();
+    s.run(1.0);
+    let stones = |s: &Sim| (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].ent == e && s.lib().get(s.parts[*i].mat).name == "stone").map(|i| s.pos(i)).collect::<Vec<_>>();
+    let was = stones(&s);
+    s.reshape(c + vec3(1.4, 0.0, 0.0), 1.2, -0.8);
+    s.run(2.0);
+    let half = stones(&s);
+    let fell = |v: &[Vec3]| v.iter().zip(&was).filter(|(a, b)| a.y < b.y - 0.1).count();
+    eprintln!("挖一边，掉了 {} 块，共 {}", fell(&half), was.len());
+    assert!(fell(&half) < was.len() - 2);
+    for _ in 0..3 {
+        s.reshape(c, 2.2, -0.6);
+    }
+    s.run(3.0);
+    let all = stones(&s);
+    eprintln!("全挖空，掉了 {} 块", fell(&all));
+    assert_eq!(fell(&all), was.len(), "还有悬着的");
+}
