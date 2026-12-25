@@ -48,6 +48,7 @@ place ship_anchor "旧船锚" { at = [-30.5, -22.5]; r = 1; item = 1; }
 place gate "矿口" { at = [-34, 11.5]; r = 3; }
 place hill "东山" { at = [47, 40]; r = 5; }
 place beacon "灯塔" { at = [5, 71]; r = 4.5; }
+place beacon_step "塔顶的石阶口" { at = [5.7, 73.3]; r = 1; }
 place wire_e "电缆东边的断口" { at = [12.8, 67]; r = 1; }
 place wire_w "电缆西边的断口" { at = [10.2, 67]; r = 1; }
 place keeper "守塔小屋" { at = [-5, 62]; r = 0.9; }
@@ -166,6 +167,7 @@ asset broken_bridge "断桥" () {
     wood() for (i = [0:10]) translate([(s > 0 ? 2.2 : -8.4) + i * 0.565, -0.85, 1.09]) cube([0.49, 1.7, 0.07]);
   }
 }
+asset bridge_mend "补上的桥面" () { for (y = [-0.42, 0.42]) translate([-2.6, y - 0.2, 0]) wood() cube([5.2, 0.4, 0.07]); }
 asset house "木屋" (w = 4.6, d = 3.8, h = 2.5, tint = [0.62, 0.46, 0.30], roof = [0.50, 0.26, 0.17]) {
   // 门开在南面正中
   for (x = [-w/2, w/2]) for (y = [-d/2, d/2]) translate([x - 0.1, y - 0.1, 0]) wood() anchor() cube([0.2, 0.2, h]);
