@@ -42,3 +42,7 @@ reaction burn_marsh_gas "沼气爆燃" { marsh_gas*1 + air*4 -> co2*2.6 + steam*
 reaction burn_reed "芦苇燃烧" { cut_reed*1 + air*0.95 -> ash*0.05 + co2*1.30 + steam*0.60; at = 220; heat = 14000; rate = 0.014; flame = 850; }
 // 加水熬。七十度就出油，不用明火：生石灰遇水的热也够
 reaction render_reed "熬出芦苇油" { cut_reed*0.7 + water*0.3 -> oil*0.42 + reed_mash*0.58; at = 70; heat = -80; rate = 0.05; }
+
+// ── 溶化：水干了、烧开了又析出来，见 materials.lulu 里的 leaves ──
+reaction melt_salt "盐化进水里"   { salt*0.26 + water*0.74 -> brine*1; at = 0; rate = 0.1; }
+reaction melt_niter "硝石化进水里" { saltpeter*0.24 + water*0.76 -> niter_water*1; at = 0; heat = -80; rate = 0.1; }

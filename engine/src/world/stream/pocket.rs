@@ -118,6 +118,7 @@ impl Sim {
             self.soft_lapse(id, (self.time - p.at) as f32);
         }
         self.lapse(ids.iter().map(|i| (*i, p.at)).collect(), &[]);
+        self.detonate(&[]);
         ids.into_iter().filter(|i| self.parts[*i].alive).collect()
     }
 }

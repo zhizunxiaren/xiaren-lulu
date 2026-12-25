@@ -5,6 +5,7 @@ mod anneal;
 mod seep;
 mod cast;
 pub(crate) mod flow;
+mod fuse;
 mod kiln;
 mod haste;
 mod lapse;
@@ -12,6 +13,7 @@ mod melt;
 mod tools;
 mod vessel;
 
+pub(crate) use fuse::Bang;
 use crate::world::field::*;
 use anneal::{glassy, BROKEN, tops, COVERED, LOOSE, OVER, SHELTER};
 use melt::{icy, Spot};
@@ -258,17 +260,22 @@ impl Sim {
             0 => {
                 self.touch_liquids(ct);
                 self.cling(dt);
+                let pg = self.pg.clone();
+                self.field.catch_up(&pg.lib, dt, true);
                 self.contacts(ct);
             }
             1 => {
                 self.gases(dt);
                 self.soft_chemistry(dt);
+                let pg = self.pg.clone();
+                self.field.catch_up(&pg.lib, dt, false);
             }
             2 => {
                 let pg = self.pg.clone();
                 let mut rng = self.rng.clone();
                 self.field.step(&pg.lib, dt, &mut rng);
                 self.rng = rng;
+                self.strew(false);
             }
             _ => self.field_reacts(ct),
         }

@@ -59,7 +59,7 @@ impl Sim {
         let at = pose.translation + Vec3::Y * h * 0.5;
         let mut boom = 0.0;
         // 泡在水里的烧不着；油浮在上面，照样烧
-        let soaked = lib.find("water").map_or(0.0, |w| x.items.iter().find(|q| q.0 == w).map_or(0.0, |q| q.1)) > 0.08 * x.mass();
+        let soaked = lib.find("water").map_or(0.0, |w| x.items.iter().filter(|q| lib.base(q.0) == w).map(|q| q.1).sum::<f32>()) > 0.08 * x.mass();
         for (ri, rx) in lib.reactions.iter().enumerate() {
             let have = |m: MatId| x.items.iter().find(|q| q.0 == m).map_or(0.0, |q| q.1);
             if t < rx.at || rx.air > 0.0 && !open || rx.input.iter().any(|(m, _)| have(*m) <= 1e-4) {
@@ -136,6 +136,12 @@ impl Sim {
             let n = ((t - limit).abs() * c / latent).min(kg);
             x.items[k].1 -= n;
             t -= n * latent / c * if up { 1.0 } else { -1.0 };
+            // 溶液烧开了走的是水，溶着的留在锅里
+            let kept = if up { md.leave } else { 0.0 };
+            if let Some(s) = md.leaves.filter(|_| kept > 0.0) {
+                x.add(s, n * kept);
+            }
+            let n = n * (1.0 - kept);
             if lib.get(to).phase == Phase::Gas {
                 if open {
                     self.emit(to, n, at, limit);

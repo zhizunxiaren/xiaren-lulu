@@ -7,6 +7,11 @@ pub(crate) const BODY: f32 = 70.0;
 /// 耐久按这么重封顶（公斤，见 `hp`）；更重的石头要按比例多撞才裂
 const SOLID_KG: f32 = 40.0;
 
+/// 放热 e（kJ）的爆炸波及多远（米）
+pub(crate) fn blast_reach(e: f32) -> f32 {
+    2.2 * (e / 1000.0).max(0.02).cbrt()
+}
+
 impl Sim {
     pub(super) fn impacts(&mut self) {
         let mut hits = vec![];
@@ -328,22 +333,36 @@ impl Sim {
             self.explode(p, e);
         }
         for (p, e) in std::mem::take(&mut self.puffs) {
-            self.push_out(p, e, false);
+            self.push_out(p, e, false, false);
         }
+    }
+    /// 早就炸过的：东西可能刚放出来，碰撞查询里还没有；人不在场，不会被震到
+    pub(crate) fn explode_late(&mut self, at: Vec3, e: f32) {
+        self.push_out(at, e, true, true);
+        while !self.cracking.is_empty() {
+            self.crack_on();
+        }
+        self.rebuild();
     }
     /// e 为真实放热（kJ）；作用半径按立方根压缩到适合游戏的尺度
     pub fn explode(&mut self, at: Vec3, e: f32) {
-        self.push_out(at, e, true)
+        self.push_out(at, e, true, false)
     }
-    /// digs：会不会在地上炸出坑
-    fn push_out(&mut self, at: Vec3, e: f32, digs: bool) {
-        let k = (e / 1000.0).max(0.02).cbrt();
-        let r = 2.2 * k;
+    /// digs：会不会在地上炸出坑；late：早就炸过的，见 explode_late
+    fn push_out(&mut self, at: Vec3, e: f32, digs: bool, late: bool) {
+        let r = blast_reach(e);
+        let k = r / 2.2;
         self.fx.push(Fx::Boom { p: at, r });
         self.event("boom");
         self.soft_blast(at, r);
-        self.note_blast(at, r, k);
-        let list = self.near(at - Vec3::splat(r), at + Vec3::splat(r));
+        if !late {
+            self.note_blast(at, r, k);
+        }
+        let around = |s: &Sim| {
+            let (a, b) = (at - Vec3::splat(r), at + Vec3::splat(r));
+            if late { s.close(a, b) } else { s.near(a, b) }
+        };
+        let list = around(self);
         let force = |s: &Sim, i: usize| {
             let d = (s.pos(i) - at).length();
             let f = (1.0 - d / r).max(0.0);
@@ -357,7 +376,7 @@ impl Sim {
         self.blast = true;
         self.rebuild();
         self.blast = false;
-        for i in self.near(at - Vec3::splat(r), at + Vec3::splat(r)) {
+        for i in around(self) {
             if self.is_fixed(i) {
                 continue;
             }
@@ -373,7 +392,7 @@ impl Sim {
             b.set_angvel(w, true);
         }
         // 贴着地面炸会留下坑
-        let depth = r - (at.y - self.field.ground(at.x, at.z)).max(0.0) * 1.5;
+        let depth = r - (at.y - self.ground(at.x, at.z)).max(0.0) * 1.5;
         if digs && depth > 0.8 {
             self.reshape(at, depth * 0.55, -depth * 0.16);
         }

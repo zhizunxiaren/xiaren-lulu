@@ -40,9 +40,9 @@ fn a_ditch_keeps_running_while_away() {
     gone.journey(AWAY, 120.0);
     gone.arrive(DAM);
     assert!((lake(&gone) - full).abs() < full * 0.02, "水平白多了或少了");
-    // 回来以后水赶着流，半分钟追上，每一步不能卡
+    // 回来以后水赶着流，欠两分钟的一分钟追上，每一步不能卡
     let mut slow = vec![];
-    for _ in 0..35 * 60 {
+    for _ in 0..65 * 60 {
         let t = std::time::Instant::now();
         gone.step();
         slow.push(t.elapsed().as_secs_f64() * 1000.0);
@@ -51,5 +51,5 @@ fn a_ditch_keeps_running_while_away() {
     let (a, b, late) = (wet(&stay), wet(&gone), slow[slow.len() * 99 / 100]);
     eprintln!("田湿了几成：守两分钟 {a:.2}，走开两分钟回来 {b:.2}；一步 99% 在 {late:.1} 毫秒内");
     assert!(a > 0.4 && b > a - 0.05 && b < a + 0.2);
-    assert!(late < 16.0);
+    assert!(late < 10.0);
 }

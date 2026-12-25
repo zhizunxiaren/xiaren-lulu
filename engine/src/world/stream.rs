@@ -5,6 +5,7 @@
 //! - 地表：13×13 个区块（208 米见方）实时计算
 //! - 物体：离中心 5 个区块以内是真的；树和石头 3 个区块以内是真的，再远只画出来
 mod blaze;
+mod crater;
 pub mod pocket;
 pub mod renew;
 pub(crate) mod scorch;
@@ -132,6 +133,8 @@ pub struct Stream {
     blazes: BTreeMap<Tid, blaze::Blaze>,
     /// 远处烧着的草，还没算对旁边东西的影响
     flames: BTreeMap<Tid, Vec<scorch::Flame>>,
+    /// 离开期间炸过、还没算对周围影响的
+    pub(crate) bangs: Vec<crate::world::chem::Bang>,
     /// 换地方时路上花掉、还没算进去的时间（秒）
     late: f32,
     grounds: Map<Tid, ColliderHandle>,
@@ -187,6 +190,7 @@ impl Stream {
             since: Map::default(),
             blazes: BTreeMap::new(),
             flames: BTreeMap::new(),
+            bangs: vec![],
             late: 0.0,
             grounds: Map::default(),
             dug: Set::default(),
@@ -436,6 +440,7 @@ impl Sim {
         self.stream.centre = Some(c);
         self.retire();
         let corner = (c.0 - HALF_TILES, c.1 - HALF_TILES);
+        self.strew(true);
         // 先收起要离开的东西，那时脚下的地还在
         self.stream.live.retain(|t| ring(*t, c) <= NEAR);
         self.stream.green.retain(|t| ring(*t, c) <= GREEN);
@@ -698,6 +703,15 @@ impl Sim {
     /// 放出这些区块里收着的东西，补上离开期间的燃烧、融化和变干。
     /// flames 是这期间烧到它们的草火，raised 是为此刚放出来的摆放
     fn rouse(&mut self, seeds: &[Tid], raised: Vec<usize>, flames: Vec<scorch::Flame>) {
+        let list = self.thaw_out(seeds, raised, &flames);
+        let blown = !self.stream.bangs.is_empty();
+        self.detonate(&flames);
+        if blown || list.iter().chain(seeds).any(|c| !self.stream.live.contains(c)) {
+            self.sweep();
+        }
+    }
+    /// 放出来、补算，还没收回去。返回动过哪些区块
+    fn thaw_out(&mut self, seeds: &[Tid], raised: Vec<usize>, flames: &[scorch::Flame]) -> Vec<Tid> {
         // 火会烧过区块的边界，附近有火就连周围一圈一起算，算完不该醒的再收回去
         let mut ring: Vec<Tid> = seeds.iter().flat_map(|t| scorch::nine(*t)).filter(|c| self.stream.asleep.contains_key(c)).collect();
         ring.sort_by_key(|t| (t.1, t.0));
@@ -706,6 +720,10 @@ impl Sim {
         let hot = lit.chain(flames.iter().map(|f| f.from)).min_by(f64::total_cmp);
         let list = if hot.is_some() { ring } else { seeds.to_vec() };
         let mut ids = vec![];
+        let mut raised = raised;
+        if hot.is_some() {
+            raised.extend(self.beside_fire(&list));
+        }
         for c in &list {
             for n in self.stream.asleep.remove(c).unwrap_or_default() {
                 let first = self.soft_id;
@@ -732,10 +750,25 @@ impl Sim {
                 ids.extend(self.ents[e].parts.iter().filter(|i| self.parts[**i].alive).map(|i| (*i, at)));
             }
         }
-        self.lapse(ids, &flames);
-        if list.iter().chain(seeds).any(|c| !self.stream.live.contains(c)) {
-            self.sweep();
+        self.lapse(ids, flames);
+        list
+    }
+    /// 收起来的火旁边，还没动过、没放出来的摆放也摆上，免得火从它们身边烧过去却没事
+    fn beside_fire(&mut self, list: &[Tid]) -> Vec<usize> {
+        const REACH: f32 = 3.0;
+        let fires: Vec<Vec3> = list.iter().flat_map(|c| &self.stream.asleep[c]).filter(|n| n.hot).flat_map(|n| n.ghosts.iter().map(|g| g.pos)).collect();
+        let mut out = vec![];
+        for t in list.iter().flat_map(|t| scorch::nine(*t)).collect::<std::collections::BTreeSet<_>>() {
+            for k in self.stream.plan.get(&t).cloned().unwrap_or_default() {
+                let (id, p) = &self.stream.placed[k];
+                let at = vec2(p.pos[0], p.pos[1]);
+                let close = |f: &Vec3| vec2(f.x, f.z).distance(at) < REACH + p.built.parts.iter().map(|q| vec2(q.pos.x, q.pos.z).length() + q.size.length() / 2.0).fold(0.0, f32::max);
+                if !self.stream.gone.contains(id) && !self.stream.src.contains_key(id) && fires.iter().any(close) {
+                    out.push(self.raise(k));
+                }
+            }
         }
+        out
     }
     /// 收着的东西里还在烧的，隔一阵算一次，从远处看也会慢慢烧没
     fn smoulder(&mut self) {
@@ -962,6 +995,7 @@ impl Sim {
     }
     /// 存档用：现在的世界里所有动过的东西，不影响正在运行的世界
     pub(crate) fn snapshot(&mut self) -> Snapshot {
+        self.strew(true);
         self.scorch();
         let mut gone = self.stream.gone.clone();
         let mut fresh = Set::default();
