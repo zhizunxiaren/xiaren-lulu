@@ -2,6 +2,9 @@
 use super::*;
 use crate::base::table::Set;
 
+/// 找东西时几格见方算一块
+const LOT: usize = 4;
+
 impl Sim {
     pub(crate) fn oxygen(&self, p: Vec3) -> bool {
         let co2 = self.lib().find("co2");
@@ -12,13 +15,22 @@ impl Sim {
     }
     /// 液体与环境：油着火、铁水遇水、酸蚀
     pub(super) fn field_reacts(&mut self, ct: f32) {
+        let cells = self.field.react.next();
+        if cells.is_empty() {
+            return;
+        }
         let pg = self.pg.clone();
         let lib = &pg.lib;
         let oil = lib.find("oil").and_then(|m| self.field.slot(m));
         // 铁水、玻璃液：到了凝固点以上都是红热的
         let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| lib.get(self.field.kinds[*k]).freezes.is_some_and(|s| Some(s) != lib.find("ice"))).collect();
         let mut hot = Set::default();
-        for i in self.field.live() {
+        // 多半的格子什么都不会发生，先挑出来，不用一样样看
+        let quiet = |f: &Field, i: usize| f.fire[i] <= 0.3 && oil.is_none_or(|o| f.liq[o][i] <= 0.0004) && molten.iter().all(|m| f.liq[*m][i] <= 0.0) && !f.molten(i);
+        let cells: Vec<usize> = cells.into_iter().filter(|i| !quiet(&self.field, *i)).collect();
+        // 烧着的格子很多时，先记下哪些地方有东西，空地上的火不用去找
+        let busy = (cells.len() > 300).then(|| self.crowded());
+        for i in cells {
             let p = self.field.pos(i);
             let at = vec3(p.x, self.field.h[i] + self.field.depth(i), p.y);
             let mut flame = 0.0;
@@ -74,7 +86,7 @@ impl Sim {
             if self.field.molten(i) {
                 flame += 60.0 * AREA * ct * (1.0 - self.field.crust(i) / CRUST).max(0.05);
             }
-            if flame > 0.0 {
+            if flame > 0.0 && busy.as_ref().is_none_or(|b| b[i / N / LOT * (N / LOT + 1) + i % N / LOT]) {
                 for j in self.near(at - vec3(0.25, 0.3, 0.25), at + vec3(0.25, 0.9, 0.25)) {
                     let k = (self.parts[j].area * 1.5).min(1.0);
                     self.heat_at(j, flame * k, Spot::Near(at, 0.3));
@@ -82,6 +94,27 @@ impl Sim {
                 }
             }
         }
+    }
+    /// 两米见方的地块上有没有东西，多算半米
+    fn crowded(&self) -> Vec<bool> {
+        let row = N / LOT + 1;
+        let mut out = vec![false; row * row];
+        for i in (0..self.parts.len()).filter(|i| self.parts[*i].alive) {
+            let (lo, hi) = self.part_aabb(i);
+            let at = |v: f32, o: i32| ((v / CELL).floor() as i32 - o).clamp(-1, N as i32);
+            let (x, z) = (self.field.at.0, self.field.at.1);
+            let (a, b) = (at(lo.x - 0.5, x), at(hi.x + 0.5, x));
+            let (c, d) = (at(lo.z - 0.5, z), at(hi.z + 0.5, z));
+            if b < 0 || d < 0 || a >= N as i32 || c >= N as i32 {
+                continue;
+            }
+            for z in c.max(0) as usize / LOT..=d as usize / LOT {
+                for x in a.max(0) as usize / LOT..=b as usize / LOT {
+                    out[z * row + x] = true;
+                }
+            }
+        }
+        out
     }
     pub(super) fn gases(&mut self, dt: f32) {
         let pg = self.pg.clone();
