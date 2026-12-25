@@ -66,6 +66,13 @@ impl Sim {
             }
         }
     }
+    /// 地形原样里第 i 格的地表记录
+    pub(super) fn unmarked(&self, base: &Tile, i: usize) -> Vec<f32> {
+        let [water, lava] = ["water", "lava"].map(|n| self.lib().find(n).and_then(|w| self.field.slot(w)));
+        let mut v = vec![base.h[i], calm(base, i), 0.0, 0.0, 0.0, 0.0, 0.0];
+        v.extend((0..self.field.liq.len()).map(|l| if Some(l) == water { base.water[i] } else if Some(l) == lava { base.lava[i] } else { 0.0 }));
+        v
+    }
     /// 把烧过的样子写回地表记录
     pub(super) fn embers(&mut self, t: Tid) {
         let Some(b) = self.stream.blazes.get_mut(&t) else { return };
@@ -74,17 +81,11 @@ impl Sim {
         fresh.sort_unstable();
         fresh.dedup();
         let base = self.stream.terrain.tile(t);
-        let [water, lava] = ["water", "lava"].map(|n| self.lib().find(n).and_then(|w| self.field.slot(w)));
-        let kinds = self.field.liq.len();
         let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).unwrap_or_default().into_iter().collect();
         let b = &self.stream.blazes[&t];
         for k in fresh {
             let i = k as usize;
-            let v = all.entry(k).or_insert_with(|| {
-                let mut v = vec![base.h[i], calm(&base, i), 0.0, 0.0, 0.0, 0.0, 0.0];
-                v.extend((0..kinds).map(|l| if Some(l) == water { base.water[i] } else if Some(l) == lava { base.lava[i] } else { 0.0 }));
-                v
-            });
+            let v = all.entry(k).or_insert_with(|| self.unmarked(&base, i));
             (v[GRASS], v[FIRE], v[SOOT]) = (b.grass[i], b.fire[i], b.soot[i]);
         }
         self.stream.patches.insert(t, all.into_iter().collect());

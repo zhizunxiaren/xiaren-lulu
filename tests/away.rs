@@ -223,3 +223,156 @@ fn keg() {
         assert!(a.0 == 0 && b.0 == 0 && b.2 < 5.0, "点着的火药桶该把栅栏炸开");
     }
 }
+/// 旁边烧着一捆草，桶还没着人就走了：桶板引着以后照样炸，地上有坑，旁边的木箱炸碎。
+/// placed：摆放里原来就有、没人动过的那只桶
+#[test]
+fn keg_catches_later() {
+    for placed in [false, true] {
+        let spot = if placed { (-25.8, -12.0) } else { (-15.0, -60.0) };
+        let make = || {
+            let mut s = isle(spot.0, -spot.1 - 6.0);
+            s.set_sky(Sky::Cloudy, true);
+            let g = |s: &Sim, x: f32, z: f32, up: f32| vec3(x, s.ground(x, z) + up, z);
+            if !placed {
+                let p = g(&s, spot.0, spot.1, 0.02);
+                s.spawn_asset("powder_keg", p, 0.0).unwrap();
+            }
+            let (h, c) = (g(&s, spot.0 + 1.0, spot.1, 0.4), g(&s, spot.0, spot.1 + 2.5, 0.1));
+            s.spawn_asset("crate", c, 0.0).unwrap();
+            s.spawn_asset("hay", h, 0.0).unwrap();
+            s.run(1.0);
+            fire(&mut s, h, 1.0);
+            assert!(!s.happened.contains("boom"));
+            s
+        };
+        let p = vec3(spot.0, make().ground(spot.0, spot.1), spot.1);
+        let look = |s: &Sim| {
+            let powder = sum(s, p, 8.0, "gunpowder").0;
+            let whole = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "crate" && s.parts[*i].level == 0 && s.pos(*i).distance(p) < 5.0).count();
+            (s.happened.contains("boom"), powder, p.y - s.ground(p.x, p.z), whole)
+        };
+        for t in [60.0] {
+            let (mut stay, mut gone) = (make(), make());
+            let home = gone.focus;
+            stay.run(t);
+            gone.arrive(AWAY);
+            let near = gone.happened.contains("boom");
+            // 走路过去，路上一直在算；隔一会儿就补算一次远处的火
+            gone.run(t);
+            let far = gone.happened.contains("boom");
+            gone.arrive(home);
+            gone.run(1.0);
+            let (a, b) = (look(&stay), look(&gone));
+            eprintln!("后来才着的桶（摆着的 {placed}）{t} 秒（炸了没、剩多少火药、坑多深、木箱几块）：守着 {a:?}，走开 {b:?}，走的时候 {near}，在远处时 {far}");
+            assert!(a.0 && b.0 && !near && b.1 < 1.0 && (a.2 - b.2).abs() < 0.3 && b.2 > 0.3);
+            let (mut jump, home) = (make(), home);
+            jump.journey(AWAY, t);
+            jump.arrive(home);
+            jump.run(1.0);
+            eprintln!("  一下跳过去 {:?}", look(&jump));
+            assert!(look(&jump).0 && look(&jump).2 > 0.3);
+        }
+    }
+}
+/// 烧烫的、冻透的东西，人走开以后变回常温，和守着看一样快
+#[test]
+fn cools_the_same() {
+    // 材料、边长（米；粉末是公斤）、多少度、几块挨在一起
+    const LIST: [(&str, f32, f32, usize); 10] = [
+        ("iron", 0.3, 900.0, 1), ("iron", 0.12, 900.0, 1), ("iron", 0.3, 900.0, 4), ("iron", 0.3, 150.0, 1), ("stone", 0.4, 700.0, 1),
+        ("brick", 0.25, 800.0, 6), ("sand", 30.0, 600.0, 1), ("iron", 0.3, -60.0, 1), ("copper", 0.2, 500.0, 2), ("wood", 0.3, 150.0, 1),
+    ];
+    // 各放各的，隔开五米
+    let spot = |s: &Sim, k: usize| {
+        let (x, z) = (-25.0 + 5.0 * (k % 5) as f32, -62.0 - 5.0 * (k / 5) as f32);
+        vec3(x, s.ground(x, z), z)
+    };
+    let make = || {
+        let mut s = isle(-15.0, 54.0);
+        s.set_sky(Sky::Cloudy, true);
+        // 草着了会反过来烤它们，这里只比凉得快慢
+        for i in s.field.around(vec2(-15.0, -64.0), 24.0) {
+            s.field.grass[i] = 0.0;
+        }
+        for (k, (m, size, _, n)) in LIST.iter().enumerate() {
+            let (m, p) = (s.lib().find(m).unwrap(), spot(&s, k));
+            for j in 0..*n {
+                if *size > 1.0 {
+                    s.spawn_loose(m, *size, p + Vec3::Y * 0.2, Vec3::ZERO, 15.0);
+                    continue;
+                }
+                let at = p + vec3((j % 2) as f32 * 1.02, 0.6 + (j / 2) as f32 * 1.02, 0.0) * *size;
+                let kg = s.lib().get(m).density * size.powi(3);
+                s.spawn_piece(m, engine::content::geom::Shape::Box, Vec3::splat(*size / 2.0), rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, 15.0);
+            }
+        }
+        s.run(1.5);
+        for (k, q) in LIST.iter().enumerate() {
+            for i in found(&s, k, spot(&s, k)) {
+                s.parts[i].t = q.2;
+            }
+        }
+        s
+    };
+    fn found(s: &Sim, k: usize, p: Vec3) -> Vec<usize> {
+        let m = s.lib().find(LIST[k].0).unwrap();
+        (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == m && s.pos(*i).distance(p) < 2.0).collect()
+    }
+    let mut worst = 0.0f32;
+    for t in [15.0, 60.0, 240.0] {
+        let (mut stay, mut gone) = (make(), make());
+        let home = gone.focus;
+        stay.run(t);
+        gone.journey(AWAY, t);
+        gone.arrive(home);
+        for (k, (m, size, hot, n)) in LIST.iter().enumerate() {
+            let look = |s: &Sim| {
+                let v = found(s, k, spot(s, k));
+                v.iter().map(|i| s.parts[*i].t).sum::<f32>() / v.len() as f32
+            };
+            let (a, b) = (look(&stay), look(&gone));
+            let off = (a - b).abs() / (hot - 15.0).abs();
+            worst = worst.max(off);
+            eprintln!("{t} 秒 {m} {size} × {n} 从 {hot} 度：守着 {a:.0}，走开 {b:.0}，差 {:.0}%", off * 100.0);
+        }
+    }
+    assert!(worst < 0.08, "凉得不一样快：{worst}");
+}
+/// 锅里滚烫的东西也一样
+#[test]
+fn a_pot_cools_the_same() {
+    for (m, kg, hot) in [("iron", 20.0, 1300.0), ("sand", 15.0, 700.0), ("water", 12.0, 95.0), ("oil", 10.0, 90.0)] {
+        let make = || {
+            let mut s = isle(-15.0, 54.0);
+            s.set_sky(Sky::Cloudy, true);
+            for i in s.field.around(vec2(-15.0, -60.0), 8.0) {
+                s.field.grass[i] = 0.0;
+            }
+            let p = at(&s, -15.0, 60.0, 0.05);
+            let e = s.spawn_asset("cauldron", p, 0.0).unwrap();
+            s.run(1.0);
+            let i = (0..s.parts.len()).find(|i| s.parts[*i].alive && s.parts[*i].ent == e && s.parts[*i].mix.is_some()).unwrap();
+            let m = s.lib().find(m).unwrap();
+            s.parts[i].mix.as_mut().unwrap().add(m, kg);
+            s.parts[i].t = hot;
+            s.run(3.0);
+            s
+        };
+        for t in [15.0, 90.0] {
+            let (mut stay, mut gone) = (make(), make());
+            let home = gone.focus;
+            stay.run(t);
+            gone.journey(AWAY, t);
+            gone.arrive(home);
+            let p = at(&stay, -15.0, 60.0, 0.3);
+            let look = |s: &Sim| {
+                let i = (0..s.parts.len()).find(|i| s.parts[*i].alive && s.parts[*i].mix.is_some() && s.pos(*i).distance(p) < 1.5).unwrap();
+                let w = s.parts[i].bonds.iter().map(|b| s.parts[b.0].t).sum::<f32>() / s.parts[i].bonds.len() as f32;
+                (s.parts[i].t, w, s.parts[i].mass)
+            };
+            let (a, b) = (look(&stay), look(&gone));
+            eprintln!("锅里 {m} {t} 秒（多烫、锅壁、公斤）：守着 {a:.0?}，走开 {b:.0?}");
+            assert!((a.0 - b.0).abs() < 6.0 && (a.1 - b.1).abs() < 6.0 && (a.2 - b.2).abs() < 0.5, "锅里凉得不一样快");
+        }
+    }
+}

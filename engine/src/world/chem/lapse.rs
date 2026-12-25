@@ -2,6 +2,7 @@
 //! 不按步重算，而是在“着火”“烧完”这些时刻之间直接跨过去，所以离开再久也一样快。
 //! 用的速率和 chem.rs 里每步的计算相同。
 use super::*;
+use crate::base::table::*;
 use crate::content::geom::{self, Shape as Geo};
 use crate::world::stream::scorch::Flame;
 
@@ -21,6 +22,8 @@ struct Fate {
     open: bool,
     /// 盖严了，焖着烧
     shut: bool,
+    /// 四面有几面砖石、土坡挡着，见 kiln.rs 的 hearth
+    sides: usize,
     /// 要吸多少热才会着火（或爆炸、分解），一直吸着多少，最多吸过多少（kJ）
     need: f32,
     got: f32,
@@ -43,6 +46,8 @@ struct Fate {
     out: f64,
     gone: bool,
     spent: bool,
+    /// 已经一步步算到底了，后面不用再管
+    done: bool,
     /// 烧着时够得着谁、各占多少份额，现在给了谁多少（kW）
     near: Vec<(usize, f32)>,
     warms: Vec<(usize, f32)>,
@@ -142,9 +147,24 @@ impl Sim {
         if !lick.is_empty() || all.iter().any(|f| f.lit < NEVER) {
             self.play(&mut all, lick, now);
         }
+        self.cook_off(&mut all, now);
         self.leave_ash(&all, now);
         let snug: Vec<f32> = (0..all.len()).map(|k| self.snug(&all, k)).collect();
+        // 锅和锅里的东西一块儿凉
+        let mut pots: Set<usize> = Set::default();
+        for (f, snug) in all.iter().zip(&snug).filter(|(f, _)| !f.done && self.parts[f.i].alive && self.parts[f.i].mix.is_some()).map(|(f, s)| (f, *s)).collect::<Vec<_>>() {
+            let walls: Vec<&Fate> = all.iter().filter(|w| self.parts[w.i].alive && !self.parts[w.i].burning && self.parts[f.i].bonds.iter().any(|b| b.0 == w.i)).collect();
+            self.settle_pot(f, &walls, now, snug);
+            pots.extend(walls.iter().map(|w| w.i).chain([f.i]));
+        }
         for (f, snug) in all.iter().zip(snug) {
+            if f.done {
+                continue;
+            }
+            if pots.contains(&f.i) {
+                self.settle_water(f, now);
+                continue;
+            }
             if self.parts[f.i].alive && !self.parts[f.i].burning {
                 self.settle_heat(f, now, snug);
             }
@@ -156,6 +176,23 @@ impl Sim {
         // 早就发生过的事，不再冒烟作响
         self.fx.truncate(fx);
         self.log.truncate(log);
+    }
+    /// 旁边的火引着了火药桶
+    fn cook_off(&mut self, all: &mut [Fate], now: f64) {
+        for k in 0..all.len() {
+            let i = all[k].i;
+            if !self.parts[i].alive || !self.touchy(i) {
+                continue;
+            }
+            let own: Vec<usize> = (0..all.len()).filter(|j| all[*j].lit < now && self.parts[i].bonds.iter().any(|b| b.0 == all[*j].i)).collect();
+            let walls = own.iter().map(|j| (all[*j].i, all[*j].lit)).collect();
+            let bang = self.cook(i, walls, now);
+            if !own.is_empty() {
+                own.iter().for_each(|j| all[*j].done = true);
+                all[k].done = true;
+            }
+            self.stream.bangs.extend(bang);
+        }
     }
     fn local_air(&self, p: Vec3) -> f32 {
         self.field.cell(p.x, p.z).map_or_else(|| self.wild_spot(vec2(p.x, p.z)).air, |c| self.field.air[c])
@@ -193,14 +230,28 @@ impl Sim {
             let wind = self.field.wind;
             lid && gaps.len() <= 1 && !gaps.iter().any(|d| -(d.x * wind.x + d.z * wind.y) > kiln::GUST)
         };
+        // 和 kiln.rs 里的 hearth 数的一样
+        let sides = |k: usize| {
+            let p = &self.parts[ids[k].0];
+            if p.t < kiln::DULL || p.burning || p.mix.is_none() && lib.get(p.mat).brk != Break::Ductile {
+                return 0;
+            }
+            let c = (spans[k].0 + spans[k].1) / 2.0;
+            let wall = |j: usize| j != k && lib.get(self.parts[ids[j].0].mat).k < WALL && !self.airy(ids[j].0);
+            let hit = |d: &Vec3| {
+                let to = c + *d * kiln::LID;
+                self.ground(to.x, to.z) > c.y || (0..spans.len()).any(|j| wall(j) && spans[j].0.cmple(c.max(to)).all() && spans[j].1.cmpge(c.min(to)).all())
+            };
+            [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().filter(|d| hit(d)).count()
+        };
         let make = |(k, &(i, from)): (usize, &(usize, f64))| {
             let p = &self.parts[i];
             let span = spans[k];
             let top = vec3((span.0.x + span.1.x) / 2.0, span.1.y + 0.03, (span.0.z + span.1.z) / 2.0);
             let air = self.local_air(top);
             let mut f = Fate {
-                i, from, span, air, open: rained && !covered(k) && self.open_sky(top), shut: shut(k), need: f32::INFINITY, got: 0.0, most: 0.0, seen: from,
-                gain: 0.0, lose: 0.0, lit: NEVER, out: NEVER, gone: false, spent: false, near: vec![], warms: vec![],
+                i, from, span, air, open: rained && !covered(k) && self.open_sky(top), shut: shut(k), sides: sides(k), need: f32::INFINITY, got: 0.0, most: 0.0, seen: from,
+                gain: 0.0, lose: 0.0, lit: NEVER, out: NEVER, gone: false, spent: false, done: false, near: vec![], warms: vec![],
                 wet: 0.0, baked: 0.0, base: 0.0, hold: 1.0, over: 0.0, warm: 0.0, toast: [0.0; 9],
             };
             if p.mix.is_some() {
@@ -361,7 +412,7 @@ impl Sim {
         let pg = self.pg.clone();
         let lib = &pg.lib;
         let mut heaps: Vec<(MatId, Vec3, f32, f64, bool)> = vec![];
-        for f in all {
+        for f in all.iter().filter(|f| !f.done) {
             let i = f.i;
             let at = (f.span.0 + f.span.1) / 2.0;
             let Some(rx) = lib.solo.get(&self.parts[i].mat).map(|r| &lib.reactions[*r]) else { continue };
@@ -371,7 +422,7 @@ impl Sim {
                 }
                 if rx.blast {
                     let kg = self.parts[i].mass;
-                    self.pending.push((at, kg * rx.heat));
+                    self.stream.bangs.push(Bang { at, e: kg * rx.heat, when: now });
                     self.remove(i);
                 } else {
                     // 烤熟、煅烧：够热以后多出来的热都用在分解上
@@ -439,6 +490,24 @@ impl Sim {
         let own: f32 = near.map(|(_, f)| self.warmth(all[k].i, a, f.i, f.span)).map(|w| w.0 + w.1).sum();
         0.6 * own / (own + p.area * 0.6)
     }
+    /// 锅里的东西和锅壁很快就一样热，再一起从锅壁散掉
+    fn settle_pot(&mut self, f: &Fate, walls: &[&Fate], now: f64, snug: f32) {
+        let r = self.parts[f.i].mix.as_ref().unwrap().r;
+        let caps: Vec<f32> = walls.iter().map(|w| w.i).chain([f.i]).map(|i| self.capacity(i)).collect();
+        let c: f32 = caps.iter().sum();
+        let heat: f32 = walls.iter().map(|w| w.i).chain([f.i]).zip(&caps).map(|(i, c)| self.parts[i].t * c).sum::<f32>() + walls.iter().map(|w| w.got).sum::<f32>();
+        let area = walls.iter().map(|w| self.parts[w.i].area * self.parts[w.i].scale.powi(2)).sum::<f32>() + 0.1 * r * r;
+        let m = self.lib().get(self.parts[f.i].mat).clone();
+        let shelter = if glassy(&m) && (f.shut || self.buried(f.i)) { SHELTER } else { 1.0 };
+        let (t, _) = cool(heat / c, f.air, (now - f.from) as f32, |t| {
+            let kept = if t > RADIANT { snug } else { 0.0 };
+            let kiln = if t > kiln::DULL { 1.0 - f.sides as f32 * 0.2 } else { 1.0 };
+            radiate(t, f.air) * area * SPEED * (1.0 - kept) * shelter * kiln / c
+        });
+        for i in walls.iter().map(|w| w.i).chain([f.i]) {
+            self.parts[i].t = t;
+        }
+    }
     /// 没在烧的：冷热回到当地气温，冰块化掉
     fn settle_heat(&mut self, f: &Fate, now: f64, snug: f32) {
         let i = f.i;
@@ -459,7 +528,7 @@ impl Sim {
             return;
         }
         let start = if f.lit < NEVER { f.out } else { f.from };
-        let mut left = (now - start) as f32;
+        let left = (now - start) as f32;
         let shelter = if glassy(self.lib().get(self.parts[i].mat)) && (f.shut || self.buried(i)) { SHELTER } else { 1.0 };
         if self.would_crack(i, f.air, shelter) {
             let at = self.pos(i);
@@ -469,25 +538,19 @@ impl Sim {
         }
         let m = self.lib().get(self.parts[i].mat).clone();
         let p = &self.parts[i];
-        let area = match &p.mix {
-            // 锅里的东西经过锅壁散热
-            Some(x) => p.bonds.iter().map(|b| self.parts[b.0].area).sum::<f32>() * 0.5 + 0.1 * x.r * x.r,
-            // 散开的粉末表面积更大
-            None => p.area * p.scale * p.scale * if m.phase == Phase::Powder { 4.0 } else { 1.0 },
-        };
-        let melts = m.melts.filter(|_| p.mix.is_none());
+        // 散开的粉末表面积更大
+        let area = p.area * p.scale * p.scale * if m.phase == Phase::Powder { 4.0 } else { 1.0 };
+        let melts = m.melts;
         let c = self.capacity(i);
-        let mut t = p.t;
-        for _ in 0..60 {
-            if left <= 0.0 || (t - f.air).abs() < 0.5 || melts.is_some() && t >= m.melt && f.air > m.melt {
-                break;
+        let (mut t, left) = cool(p.t, f.air, left, |t| {
+            // 冰化着的时候温度不动，下面另算
+            if melts.is_some() && t >= m.melt && f.air > m.melt {
+                return 0.0;
             }
             let kept = if t > RADIANT { snug } else { 0.0 };
-            let rate = airing(&m, t, f.air) * area * SPEED * (1.0 - kept) * shelter / c;
-            let dt = ((t - f.air) / rate * 0.3).clamp(0.01, left.max(0.01));
-            left -= dt;
-            t -= rate * dt;
-        }
+            let kiln = if t > kiln::DULL { 1.0 - f.sides as f32 * 0.2 } else { 1.0 };
+            airing(&m, t, f.air) * area * SPEED * (1.0 - kept) * shelter * kiln / c
+        });
         if let (Some(to), true) = (melts, t >= m.melt && f.air > m.melt) {
             t = m.melt;
             let p = &self.parts[i];
@@ -536,4 +599,21 @@ impl Sim {
         let soaked = (pg.lib.get(p.mat).absorb * p.mass).min(p.area * 1.2) * deep;
         p.wet = (p.wet - dry * (now - t).max(0.0) as f32).max(soaked);
     }
+}
+/// 从 t 度起放 secs 秒，变成多少度，还剩几秒没用上。rate：这么热的时候每秒降几度
+fn cool(mut t: f32, air: f32, mut secs: f32, rate: impl Fn(f32) -> f32) -> (f32, f32) {
+    for _ in 0..120 {
+        if secs <= 0.0 || (t - air).abs() < 0.5 {
+            break;
+        }
+        let first = rate(t);
+        if first == 0.0 {
+            break;
+        }
+        // 越烫散得越快，一大步跨过去要按半路上的温度算，不然凉过了头
+        let dt = ((t - air) / first * 0.15).clamp(0.01, secs.max(0.01));
+        secs -= dt;
+        t -= rate(t - first * dt / 2.0) * dt;
+    }
+    (t, secs)
 }

@@ -5,6 +5,7 @@ mod anneal;
 mod seep;
 mod cast;
 pub(crate) mod flow;
+mod fuse;
 mod kiln;
 mod haste;
 mod lapse;
@@ -12,6 +13,7 @@ mod melt;
 mod tools;
 mod vessel;
 
+pub(crate) use fuse::Bang;
 use crate::world::field::*;
 use anneal::{glassy, BROKEN, tops, COVERED, LOOSE, OVER, SHELTER};
 use melt::{icy, Spot};

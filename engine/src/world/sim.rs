@@ -699,6 +699,14 @@ impl Sim {
         v.dedup();
         v
     }
+    /// 同 near，但一件件看过去：刚放出来的东西，碰撞查询里还没有
+    pub(crate) fn close(&self, a: Vec3, b: Vec3) -> Vec<usize> {
+        let hit = |i: &usize| {
+            let (p, q) = self.part_aabb(*i);
+            p.cmple(b).all() && a.cmple(q).all()
+        };
+        (0..self.parts.len()).filter(|i| self.parts[*i].alive).filter(hit).collect()
+    }
     /// 射线命中：部件或地面
     pub fn ray(&self, o: Vec3, d: Vec3, max: f32) -> Option<(Option<usize>, Vec3, Vec3)> {
         self.ray_past(None, o, d, max)
