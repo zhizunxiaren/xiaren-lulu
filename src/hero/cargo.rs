@@ -91,6 +91,67 @@ pub fn sled(at: Vec3, yaw: f32) -> Vec<Extra> {
 /// 透镜的半径和半厚
 pub const LENS: (f32, f32) = (0.40, 0.085);
 const STRAW: [f32; 3] = [0.86, 0.72, 0.36];
+/// 赤砂烧出来的那块透镜：两面鼓，turn 的 y 轴是它的正面。big 是放大几倍，edge 是边的颜色
+fn glass(b: &mut Body, c: Vec3, turn: Quat, big: f32, edge: [f32; 3]) {
+    let (r, h) = (LENS.0 * big, LENS.1 * big);
+    b.put(1, c, turn, vec3(r, h * 0.45, r), [0.72, 0.90, 0.88], GLASS, 1.0);
+    for k in 0..20 {
+        let t = turn * Quat::from_rotation_y(k as f32 * TAU / 20.0);
+        b.block(c + t * vec3(0.0, 0.0, r), t, vec3(0.165 * r, h * 0.42, 0.012 * big), edge);
+    }
+    for s in [-1.0f32, 1.0] {
+        b.put(1, c + turn * (Vec3::Y * s * h * 0.68), turn, vec3(r * 0.74, h * 0.26, r * 0.74), [0.80, 0.94, 0.92], GLASS, 1.0);
+    }
+}
+/// 大灯的火在离地多高，透镜离火多远
+pub const FLAME: f32 = 1.42;
+pub const ORBIT: f32 = 0.82;
+/// 烬山的大灯：三根桦溪的木料撑着白牙山的旧灯轴，轴上伸出一臂，挂着赤砂的透镜，绕着雾沼灯油的火转。
+/// aim 是透镜朝哪（y 轴转角，0 朝 z），lit 是火着到几成
+pub fn lantern(at: Vec3, aim: f32, lit: f32) -> Vec<Extra> {
+    let mut b = Body { out: vec![] };
+    let w = |x: f32, y: f32, z: f32| at + vec3(x, y, z);
+    let iron = [0.34, 0.33, 0.35];
+    let brass = [0.80, 0.60, 0.26];
+    // 灯架：三根方木料，下面撑开，上面并拢，半腰拉三根横木
+    let leg = |k: usize, y: f32| {
+        let a = k as f32 * TAU / 3.0 + 1.57;
+        vec3(a.sin(), 0.0, a.cos()) * (1.42 - 0.36 * y) + Vec3::Y * y
+    };
+    for k in 0..3 {
+        let (a, c) = (at + leg(k, -0.12), at + leg(k, 3.35));
+        b.put(0, (a + c) / 2.0, frame(c - a, Vec3::Y.cross(leg(k, 0.0)).normalize()), vec3(0.105, a.distance(c) / 2.0, 0.105), PALE.map(|c| c * [1.0, 0.93, 1.05][k]), WOOD, 2.0);
+        let (a, c) = (at + leg(k, 0.62), at + leg((k + 1) % 3, 0.62));
+        b.limb(a, c, 0.045, 0.045, OAK, PLASTIC);
+        for y in [0.62, 3.05] {
+            b.drum(at + leg(k, y), Quat::IDENTITY, 0.15, 0.05, ROPE, 1.0);
+        }
+    }
+    // 灯轴：竖着从顶上的铁箍里穿下来，中间一段粗，和雪橇上那根是同一根
+    b.put(1, w(0.0, 3.12, 0.0), Quat::IDENTITY, vec3(0.34, 0.05, 0.34), iron, IRON, 1.0);
+    b.put(1, w(0.0, 2.96, 0.0), Quat::IDENTITY, vec3(0.075, 0.66, 0.075), iron, IRON, 1.0);
+    b.put(1, w(0.0, 2.80, 0.0), Quat::IDENTITY, vec3(0.13, 0.17, 0.13), iron, IRON, 1.0);
+    // 臂：一头挂透镜，一头是配重
+    let q = Quat::from_rotation_y(aim);
+    b.put(0, at + Vec3::Y * 2.36 + q * vec3(0.0, 0.0, 0.10), q, vec3(0.040, 0.040, ORBIT - 0.02), brass, IRON, 2.0);
+    b.put(1, at + Vec3::Y * 2.36 - q * vec3(0.0, 0.0, 0.62), Quat::IDENTITY, vec3(0.13, 0.12, 0.13), iron, IRON, 1.0);
+    let lens = at + Vec3::Y * FLAME + q * vec3(0.0, 0.0, ORBIT);
+    for s in [-1.0f32, 1.0] {
+        let top = at + Vec3::Y * 2.36 + q * vec3(s * 0.10, 0.0, ORBIT);
+        b.limb(top, lens + q * vec3(s * 0.36, 0.38, 0.0), 0.026, 0.026, brass, IRON);
+    }
+    glass(&mut b, lens, q * Quat::from_rotation_x(TAU / 4.0), 1.28, brass);
+    // 石墩上的油盆
+    for (y, r, c) in [(0.22, 0.46, 0.92), (0.62, 0.40, 1.0)] {
+        b.put(1, w(0.0, y, 0.0), Quat::IDENTITY, vec3(r, 0.20, r), [0.52, 0.49, 0.46].map(|v| v * c), STONE, 1.0);
+    }
+    b.put(1, w(0.0, 0.92, 0.0), Quat::IDENTITY, vec3(0.50, 0.10, 0.50), iron, IRON, 1.0);
+    let oil = [0.16, 0.10, 0.04];
+    let shine = [0, 1, 2].map(|k| oil[k] + ([1.0, 0.62, 0.20][k] - oil[k]) * lit);
+    b.out.push(Extra { kind: 1, pos: w(0.0, 1.015, 0.0), rot: Quat::IDENTITY, size: vec3(0.44, 0.012, 0.44), color: shine, look: 11, glow: 0.35 * lit, t: 20.0, wet: 0.0, char: 0.0, taper: 1.0 });
+    b.out
+}
+const STONE: u32 = 2;
 /// 垫着干草的木箱。lens 是透镜中心（箱子的坐标）和朝向，盖上以后不画；lid 是盖子合上了几成
 pub fn chest(at: Vec3, yaw: f32, lens: Option<(Vec3, Quat)>, lid: f32) -> Vec<Extra> {
     let mut b = Body { out: vec![] };
@@ -118,17 +179,7 @@ pub fn chest(at: Vec3, yaw: f32, lens: Option<(Vec3, Quat)>, lid: f32) -> Vec<Ex
         }
     }
     if let Some((p, turn)) = lens.filter(|_| lid < 1.0) {
-        let c = at + q * p;
-        // 两面鼓的玻璃：中间一层厚，上下各一层小一圈
-        b.put(1, c, turn, vec3(LENS.0, LENS.1 * 0.45, LENS.0), [0.72, 0.90, 0.88], GLASS, 1.0);
-        // 磨过的边，厚的地方发绿
-        for k in 0..20 {
-            let t = turn * Quat::from_rotation_y(k as f32 * TAU / 20.0);
-            b.block(c + t * vec3(0.0, 0.0, LENS.0), t, vec3(0.066, LENS.1 * 0.42, 0.012), [0.56, 0.74, 0.68]);
-        }
-        for s in [-1.0f32, 1.0] {
-            b.put(1, c + turn * (Vec3::Y * s * LENS.1 * 0.68), turn, vec3(LENS.0 * 0.74, LENS.1 * 0.26, LENS.0 * 0.74), [0.80, 0.94, 0.92], GLASS, 1.0);
-        }
+        glass(&mut b, at + q * p, turn, 1.0, [0.56, 0.74, 0.68]);
     }
     if lid > 0.0 {
         // 盖子从旁边抬过来放平
