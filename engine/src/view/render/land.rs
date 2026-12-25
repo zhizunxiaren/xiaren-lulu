@@ -4,6 +4,7 @@ use crate::content::matter::Break;
 use rayon::prelude::*;
 
 use super::*;
+use crate::view::guise;
 
 /// 要传给显卡的一块内存，切成每段 size 字节，好让几个核各写各的
 pub(in crate::view) fn cut(v: &mut wgpu::QueueWriteBufferView, size: usize) -> Vec<wgpu::WriteOnly<'_, [u8]>> {
@@ -47,11 +48,13 @@ impl Renderer {
         let f = &sim.field;
         let lib = sim.lib();
         let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), match lib.get(*m) {
+            // 化开的奶酪、蜡这些，每格照温度另算
+            _ if guise::paste(lib, *m) => 0.0,
             // 1 是烧化的玻璃、金属，2 是烧化的石头：面上结着黑壳
             m if m.freeze < 400.0 || !m.freeze.is_finite() => 0.0,
             m if m.freezes.is_none_or(|k| lib.get(k).brk == Break::Crumble) => 2.0,
             _ => 1.0,
-        })).collect();
+        }, guise::paste(lib, *m).then(|| lib.get(*m)))).collect();
         // 一个区块：先高低冷热，每格两个，再是液体，每格一个
         let fill = |b: usize, out: &mut [Vec4], zone: &mut [u32]| {
             let (land, pool) = out.split_at_mut(CELLS * 2);
@@ -61,13 +64,14 @@ impl Renderer {
                 // 十几种液体，一行里多半一种都没有：先挑出有的
                 let mut pools = [(Vec3::ZERO, 0.0); B];
                 let mut heat = [0.0; B];
-                for ((col, m), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
+                for ((col, m, paste), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
                     let l = &l[from..from + B];
                     if l.iter().any(|d| *d != 0.0) {
                         for (k, d) in l.iter().enumerate().filter(|(_, d)| **d != 0.0) {
                             pools[k].0 += *col * *d;
                             pools[k].1 += *d;
-                            heat[k] += *m * *d;
+                            // 浆写成负的，和烧红的分开
+                            heat[k] += paste.map_or(*m, |p| -guise::curd(p, f.t[from + k])) * *d;
                         }
                     }
                 }

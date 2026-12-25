@@ -353,6 +353,9 @@ struct Skin { s: Surf, h: f32 };
 fn surface(o: VO, foot: f32) -> Skin {
   var s: Surf; var h = 0.0;
   let look = plain(o.look); var wet = o.st.x; var ch = o.st.y; var seed = o.st.z;
+  // 由特性推出来的：焦了几成后面还带着石灰质、糖各占多少，见 guise.rs 的 scorch
+  var chalk = 0.0; var candy = 0.0;
+  if (look == 14u && ch > 1.5) { let q = floor(ch * 0.5 + 0.01); ch = clamp(ch - q * 2.0, 0.0, 1.0); candy = floor(q / 8.0) / 7.0; chalk = (q - floor(q / 8.0) * 8.0) / 7.0; }
   if (look == 13u) { ch = min(o.ln.x, 1.0); wet = clamp((length(o.n) - 1.0) * 2.2, 0.0, 1.0); }
   // 绳子的种子是绕到第几圈，不能拿来变颜色
   let turn = seed; if (look == 12u) { seed = 0.5; }
@@ -516,7 +519,7 @@ fn surface(o: VO, foot: f32) -> Skin {
       let gloss = guise(o.look, 0u); let fib = guise(o.look, 1u); let grit = guise(o.look, 2u); let lucid = guise(o.look, 3u); let met = f32((o.look >> 22u) & 3u) / 3.0; let slump = max(-o.st.w, 0.0);
       // 大块的深浅，谁都有
       let a = fbm(l * 3.1); let b = noise(l * 14.0);
-      c *= 0.80 + 0.36 * a;
+      c = matte(c) * (0.82 + 0.40 * a);
       // 丝纹顺着最长的方向走
       let long = select(select(vec3f(70.0, 70.0, 5.0), vec3f(70.0, 5.0, 70.0), o.sz.y > max(o.sz.x, o.sz.z)), vec3f(5.0, 70.0, 70.0), o.sz.x > max(o.sz.y, o.sz.z));
       let thread = noise(l * long + b * 1.5); c *= mix(1.0, 0.66 + 0.62 * thread, fib * mid);
@@ -544,7 +547,11 @@ fn surface(o: VO, foot: f32) -> Skin {
   if (ch > 0.0) {
     let burnt = noise(l * 9.0);
     k = smoothstep(burnt * 0.7, burnt * 0.7 + 0.3, ch);
-    c = mix(c, vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), k); s.metal *= 1.0 - k * 0.7;
+    // 糖熬成焦糖，越久越深；骨头里的胶先烧黑，再烧就只剩白灰一样的石灰质
+    let amber = mix(vec3f(0.42, 0.135, 0.018), vec3f(0.060, 0.016, 0.005), smoothstep(0.30, 1.0, ch + (burnt - 0.5) * 0.3));
+    let pale = smoothstep(0.58, 0.95, ch + (burnt - 0.5) * 0.4) * chalk;
+    c = mix(c, mix(mix(vec3f(0.022, 0.019, 0.017) * (0.7 + burnt), amber, candy), vec3f(0.62, 0.60, 0.56) * (0.75 + 0.4 * burnt), pale), k); s.metal *= 1.0 - k * 0.7;
+    s.rough = mix(s.rough, 0.22, candy * k);
   }
   var t = o.ct.w; if (look == 13u && o.ln.x > 1.0) { t = 480.0 + (o.ln.x - 1.0) * 900.0; }
   let acid = etched(o.look);
@@ -629,6 +636,8 @@ fn surface(o: VO, foot: f32) -> Skin {
     let puff = 0.45 + 0.55 * noise(vec3f(l.xz * 2.2, G.cam.w * 0.7 + l.y));
     e += vec3f(1.5, 0.13, 0.010) * vein * puff * k * smoothstep(120.0, 290.0, t);
   }
+  // 炭才通红；石灰质和糖自己不成炭，只透一点
+  e *= 1.0 - 0.88 * max(chalk, candy);
   s.emit = e + o.ct.xyz * max(o.st.w, 0.0) * 7.0;
   s.alb = c;
   return Skin(s, h);
@@ -1089,13 +1098,34 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   s.emit = core * max(seam, vein) + vec3f(0.30, 0.022, 0.003) * warm * (0.4 + 0.9 * grit);
   return vec4f(fog(light(p, n, s), p), 1.0);
 }
+// 材料表里的颜色是看上去的颜色。浅色的直接拿来受光，大太阳底下会顶到头，像自己在发光，先压一压
+fn matte(c: vec3f) -> vec3f { let y = dot(c, vec3f(0.35, 0.5, 0.15)); return mix(vec3f(y), c, 0.80) * vec3f(1.0, 0.95, 1.0) * (1.0 - 0.42 * smoothstep(0.12, 0.75, y)); }
+// 化开的奶酪、巧克力、蜡：自己的颜色，稠稠一层。c.w 是负的，见 guise.rs 的 curd：到 1 是多不透，再往上是凝得多哑
+fn curd(o: WO, v: vec3f, thick: f32, far: f32) -> vec4f {
+  let k = -o.c.w; let body = min(k, 1.0); let dull = clamp(k - 1.0, 0.0, 1.0);
+  // 稠，不起波纹，只有大块的鼓包；凝住时结出细细的皱皮
+  let q = o.p * 5.0; let e = 0.06; let fine = o.p * 34.0;
+  var n = vec3f(noise(q) - noise(q + vec3f(e, 0.0, 0.0)), 0.0, noise(q) - noise(q + vec3f(0.0, 0.0, e))) * 2.2;
+  if (far < 25.0) { n += vec3f(noise(fine) - 0.5, 0.0, noise(fine + 9.0) - 0.5) * 0.16 * dull; }
+  var s: Surf; s.metal = 0.0; s.emit = vec3f(0.0); s.trans = 0.35 * (1.0 - body);
+  let a = fbm(o.p * 3.1);
+  // 半透的凝住就发白，和它冷着的时候一样
+  s.alb = matte(o.c.xyz) * (0.80 + 0.40 * a) * mix(0.80, 0.92, body) * (1.0 - 0.10 * dull);
+  s.rough = mix(0.16, 0.80, dull);
+  let rim = smoothstep(0.0, 0.004, thick);
+  let cover = mix(1.0 - exp(-thick * 13.0), 1.0 - exp(-thick * 420.0), smoothstep(0.5, 1.0, body));
+  let nn = normalize(vec3f(n.x, 1.0, n.z)); let f = 0.03 + 0.97 * pow(1.0 - max(dot(nn, v), 0.0), 5.0);
+  let c = light(o.p, nn, s); let al = clamp(max(cover, mix(0.02, 0.9, body) * rim), f * rim, 0.985);
+  return vec4f(fog(c, o.p) * al, al);
+}
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
   let side = cross(dpdx(o.p), dpdy(o.p)); let slope = side / max(length(side), 1e-9);
   let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
-  let glow = min(o.c.w, 1.0);
+  let glow = clamp(o.c.w, 0.0, 1.0);
+  if (o.c.w < -0.05) { return curd(o, v, thick, far); }
   if (o.c.w > 1.4) { return lava(o.p, v, o.t, o.ice, far); }
   // 冰薄到几厘米就不是整片了：先从薄处化穿，再裂成一块块，最后散掉。冻的时候反过来，一片片连上
   var ice = smoothstep(0.001, 0.008, o.ice); var edge = 0.0;

@@ -1,6 +1,6 @@
 //! 材料没指定外观时，它的样子和声音由特性推出来：由什么构成、多硬、多重、含多少水、现在多软多脆。
 //! 指定了外观的照旧。没写成分的不知道是什么，也照旧。
-use crate::content::matter::{Break, Material, Phase};
+use crate::content::matter::{Break, MatId, Material, Matter, Phase};
 use crate::view::audio::{Ring, Stuff};
 
 /// 由特性画出来的外观编号，见 scene.wgsl
@@ -29,6 +29,35 @@ pub struct Guise {
 pub fn unknown(m: &Material) -> bool {
     m.look != 0 || !m.made.known()
 }
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+/// 里头有多浑，挡住多少光：蛋白、纤维、矿物本来就不透，油里混着水或糖也发白不透；纯的油、蜡、糖浆是清的
+fn murk(m: &Material) -> f32 {
+    let d = m.made;
+    (d.protein * 3.0 + d.fiber * 5.0 + (d.lime + d.rock + d.metal + d.carbon) * 4.0 + d.fat.min(d.water + d.sugar) * 2.0).clamp(0.0, 1.0)
+}
+/// 化开的这种液体该不该照它凝住以后的材料来画：样子由特性推出来的才算。
+/// 水、油、酸、铁水、玻璃液各有各的画法，不归这里
+pub fn paste(lib: &Matter, m: MatId) -> bool {
+    let m = lib.get(m);
+    m.phase == Phase::Liquid && m.freezes.is_some_and(|k| !unknown(lib.get(k)))
+}
+/// 一摊化开的浆在 t 度时怎么画，一个数带两件事：0 到 1 是有多不透，1 到 2 是表面凝得多哑。
+/// 离凝固还有十几度时开始挂不住光
+pub fn curd(m: &Material, t: f32) -> f32 {
+    let set = smooth(m.freeze + 14.0, m.freeze, t);
+    let thick = 0.5 + 0.5 * murk(m);
+    thick + (2.0 - thick) * set
+}
+/// 烧焦以后往哪变：石灰质多的先黑后白，糖多的熬成焦糖，别的成炭。加在焦了几成上，着色器里拆开
+pub fn scorch(m: &Material) -> f32 {
+    let d = m.made;
+    let dry = (1.0 - d.water).max(0.05);
+    let q = |x: f32| (x * 7.0).round();
+    2.0 * (q(smooth(0.25, 0.6, d.lime / dry)) + 8.0 * q(smooth(0.55, 0.9, d.sugar / dry)))
+}
 impl Guise {
     /// t 是温度，wet 是表面湿了几成
     pub fn of(m: &Material, t: f32, wet: f32) -> Guise {
@@ -47,7 +76,8 @@ impl Guise {
             gloss: (d.fat * 1.1 + water * 0.45 + d.sugar * 0.25 + if sleek { 0.7 } else { 0.0 } + slump * 0.6 - stiff * 0.3 - d.fiber * 0.3).clamp(0.0, 1.0),
             fiber: (d.fiber * 1.1 + d.protein * d.water * 0.5).clamp(0.0, 1.0) * (1.0 - slump),
             grain: if powder { 1.0 } else { (if sleek { 0.0 } else { mineral * 0.9 } + d.sugar * 0.35).clamp(0.0, 1.0) * (1.0 - slump) },
-            lucid: (water * 0.7 + d.fat * 0.5 + if sleek { 0.5 } else { 0.0 } - mineral * if sleek { 0.0 } else { 0.8 } - d.fiber * 0.6 - d.metal).clamp(0.0, 1.0),
+            // 浑的只有薄薄一层透光
+            lucid: (1.0 - 0.75 * murk(m)) * (water * 0.7 + d.fat * 0.5 + if sleek { 0.5 } else { 0.0 } - mineral * if sleek { 0.0 } else { 0.8 } - d.fiber * 0.6 - d.metal).clamp(0.0, 1.0),
             metal: d.metal.clamp(0.0, 1.0),
             slump,
             firm,
@@ -75,6 +105,10 @@ impl Guise {
         } else {
             0
         }
+    }
+    /// 盛在锅里的一摊浆：油亮的一面，不透的和半透的都照它自己的颜色
+    pub fn broth(m: &Material) -> Guise {
+        Guise { gloss: 1.0, lucid: 1.0 - murk(m), ..Default::default() }
     }
     /// 编进外观编号：第 10 位往上，前四样各 3 位，金属 2 位
     pub fn code(&self) -> u32 {
@@ -152,5 +186,45 @@ mod tests {
                 assert!(v & 31 == MADE && (v as f32 + 0.5) as u32 == v, "{v}");
             }
         }
+    }
+    /// 化开的浆：混着水、糖的不透，纯油脂的半透；快凝住时变哑。水、油、铁水不归这里管
+    #[test]
+    fn melts_are_thick_and_turn_dull() {
+        let mut l = Matter::default();
+        let mut add = |name: &str, liquid: bool, props: &[(&str, f64)]| {
+            let id = l.add(name, name);
+            props.iter().for_each(|(k, v)| l.set(id, k, &Val::Num(*v)).unwrap());
+            if liquid {
+                l.set(id, "phase", &Val::Str("liquid".into())).unwrap();
+            }
+            id
+        };
+        let cheese = [("water", 0.40), ("fat", 0.30), ("protein", 0.25), ("freeze", 61.0)];
+        let wax = [("fat", 1.0), ("freeze", 58.0)];
+        let (hard, solid) = (add("cheese", false, &cheese), add("wax", false, &wax));
+        let (soup, clear) = (add("cheese~melt", true, &cheese), add("wax~melt", true, &wax));
+        let (oil, water, ice) = (add("oil", true, &[("fat", 1.0)]), add("water", true, &[("freeze", 0.0)]), add("ice", false, &[]));
+        for (a, b) in [(soup, hard), (clear, solid), (water, ice)] {
+            l.mats[a.0 as usize].freezes = Some(b);
+        }
+        assert!(paste(&l, soup) && paste(&l, clear) && !paste(&l, oil) && !paste(&l, water) && !paste(&l, hard));
+        let at = |m: MatId, t: f32| curd(l.get(m), t);
+        assert!(at(soup, 95.0) > 0.95 && at(soup, 95.0) <= 1.0, "奶酪浆不透");
+        assert!(at(clear, 95.0) < 0.6, "化开的蜡半透");
+        for m in [soup, clear] {
+            assert!(at(m, 50.0) == 2.0 && at(m, 66.0) > at(m, 72.0), "凝住是全哑的，慢慢变过去");
+        }
+    }
+    /// 烧焦以后的颜色跟着成分走：骨头发白，糖成焦糖，皮革、木头成炭
+    #[test]
+    fn burning_shows_what_it_is_made_of() {
+        let q = |p: &[(&str, f64)]| {
+            let k = (scorch(&made(p, "crumble")) / 2.0).round() as u32;
+            (k % 8, k / 8)
+        };
+        assert_eq!(q(&[("lime", 0.6), ("protein", 0.3), ("water", 0.1)]), (7, 0));
+        assert_eq!(q(&[("sugar", 1.0)]), (0, 7));
+        assert_eq!(q(&[("protein", 0.8), ("fat", 0.1), ("water", 0.1)]), (0, 0));
+        assert_eq!(q(&[("fiber", 0.95), ("rock", 0.05)]), (0, 0));
     }
 }

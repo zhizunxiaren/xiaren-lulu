@@ -60,13 +60,15 @@ impl Renderer {
                 let c = x.items.iter().map(|(m, k)| vec3_of(lib.get(*m).color) * *k / s).sum::<Vec3>();
                 color = c.to_array();
                 // 锅里凝住的玻璃还是玻璃，不是一堆粉
-                look = if m.phase == Phase::Liquid { 10 } else if m.look == 4 { 4 } else { 8 };
+                look = if guise::paste(lib, p.mat) { Guise::broth(m).code() } else if m.phase == Phase::Liquid { 10 } else if m.look == 4 { 4 } else { 8 };
             }
+            let mut worn = worn;
             let mut glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
             // 没指定外观的：样子由特性推出来，编在外观编号里；软塌了几成写成负的亮度
             if look == 0 && p.mix.is_none() && !guise::unknown(m) {
                 let g = Guise::of(m, p.t, 0.0);
                 look = g.code();
+                worn = worn.min(1.0) + guise::scorch(m);
                 if !p.lamp {
                     glow = -g.slump;
                 }
