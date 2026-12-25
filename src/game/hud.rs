@@ -381,14 +381,16 @@ impl Game {
             // 从实验场回去要重新建岛，放到后台
             Some(3) if self.sim.land != "island" => self.begin(Goal::Title),
             Some(3) => self.to_title(),
-            Some(4) => {
-                self.save_now();
-                self.quit = true;
-            }
+            Some(4) => self.quit = true,
             _ => {}
         }
         if island {
-            u.label(x, h * 0.24 + 376.0, 15.0, [0.85, 0.84, 0.80, 1.0], if self.gm.used { "用过 GM 指令，这一局不存档" } else { "进度已自动保存" });
+            let (c, s) = match self.unsaved() {
+                _ if self.gm.used => ([0.85, 0.84, 0.80, 1.0], "用过 GM 指令，这一局不存档".into()),
+                Some(s) => ([1.0, 0.72, 0.5, 1.0], s),
+                None => ([0.85, 0.84, 0.80, 1.0], "进度已自动保存".into()),
+            };
+            u.label(x, h * 0.24 + 376.0, 15.0, c, &s);
         }
     }
     /// 世界坐标在屏幕上的位置；背后的点给出 None

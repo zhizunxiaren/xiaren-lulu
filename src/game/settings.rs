@@ -148,7 +148,7 @@ impl Game {
         let Some(p) = &self.page.path else { return };
         let dir = std::path::Path::new(p).parent().map_or(Ok(()), std::fs::create_dir_all);
         if let Err(e) = dir.and_then(|_| std::fs::write(p, self.settings.write())) {
-            self.say(format!("设置没存成：{e}"));
+            self.say(format!("设置没存成：{}", crate::save::plain(&e)));
         }
     }
     pub(super) fn apply_settings(&mut self) {

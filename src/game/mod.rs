@@ -162,6 +162,9 @@ pub struct Game {
     shift: bool,
     jog: bool,
     since: f32,
+    /// 上次没存成是为什么；已经为这个拦过一次要走的人
+    unsaved: Option<String>,
+    warned: bool,
     pub save_path: String,
     /// 正在玩的是选章节进来的那一份
     pub apart: bool,
@@ -265,6 +268,8 @@ impl Game {
             shift: false,
             jog: false,
             since: 0.0,
+            unsaved: None,
+            warned: false,
             save_path: "save/island.sav".into(),
             apart: false,
             picking: false,
@@ -363,8 +368,40 @@ impl Game {
         self.go(Goal::Lab);
     }
     pub fn to_title(&mut self) {
+        if self.leave() {
+            self.to_title_unsaved();
+        }
+    }
+    /// 存好再走。没存成就先留下，把原因摆在暂停菜单里；再走一次才真的走
+    pub fn leave(&mut self) -> bool {
         self.save_now();
-        self.to_title_unsaved();
+        let stuck = self.mode == Mode::Island && !self.gm.used && self.unsaved.is_some();
+        let go = !stuck || self.warned;
+        self.warned = stuck;
+        self.paused |= !go;
+        go
+    }
+    /// 上次没存成是为什么；要走的话再点一次
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        let why = self.unsaved.as_ref()?;
+        Some(format!("存档没写成：{why}{}", if self.warned { "。再点一次就不存，直接走" } else { "" }))
+    }
+    /// 程序要停了，告诉玩家进度怎么样
+    pub fn fate(&self) -> String {
+        match &self.unsaved {
+            _ if self.mode != Mode::Island => String::new(),
+            _ if self.gm.used => "用过 GM 指令的这一局不存档。".into(),
+            None => "进度已经存好，重新打开游戏，选“继续”就能接着玩。".into(),
+            Some(why) => format!("进度没能存下来：{why}。"),
+        }
+    }
+    /// 同上，但这次没有存，只有以前自动存的
+    pub fn fate_unsaved(&mut self) -> String {
+        let _ = self.desk.finish();
+        if self.mode != Mode::Island || self.gm.used {
+            return self.fate();
+        }
+        format!("最近一次自动存档在 {:.0} 秒以前，重新打开游戏，选“继续”就从那里接着玩。", self.since)
     }
     /// 不存档，直接回主菜单
     pub fn to_title_unsaved(&mut self) {
@@ -399,6 +436,8 @@ impl Game {
         if self.mode != Mode::Island || self.gm.used {
             return;
         }
+        // 上一份的结果先问清楚，不然它没写成，这一份也跟着不写了
+        self.saved(true);
         self.since = 0.0;
         // 拽着的那根是临时的，不写进存档；左键还按着，下一帧又攥住
         self.rope.ease(&mut self.sim);
@@ -406,13 +445,23 @@ impl Game {
         let d = save::draft(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         (self.me.bag, self.me.left) = (p.bag, p.left);
         if let Err(e) = self.desk.send(&self.file(self.apart), move || d.done()) {
-            self.say(format!("存档没写成：{e}"));
+            self.spoilt(e);
         }
     }
     fn saved(&mut self, wait: bool) {
-        if let Err(e) = if wait { self.desk.finish() } else { self.desk.check() } {
-            self.say(format!("存档没写成：{e}"));
+        let had = self.desk.busy();
+        match if wait { self.desk.finish() } else { self.desk.check() } {
+            Err(e) => self.spoilt(e),
+            Ok(()) if had && !self.desk.busy() => (self.unsaved, self.warned) = (None, false),
+            _ => {}
         }
+    }
+    /// 没存成：说原因，半分钟以后再试
+    fn spoilt(&mut self, e: std::io::Error) {
+        let why = save::plain(&e);
+        self.say(format!("存档没写成：{why}"));
+        self.unsaved = Some(why);
+        self.since = 60.0;
     }
     /// 需要鼠标指针的界面打开着
     pub fn free(&self) -> bool {
@@ -439,6 +488,10 @@ impl Game {
     }
     /// 屏幕上正显示着这句话
     pub fn said(&self, s: &str) -> bool {
+        self.toasts.iter().any(|t| t.text.contains(s))
+    }
+    /// 屏幕上现在的几句话里有没有提到
+    pub fn told(&self, s: &str) -> bool {
         self.toasts.iter().any(|t| t.text.contains(s))
     }
     pub fn say(&mut self, s: impl Into<String>) {

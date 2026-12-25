@@ -24,6 +24,7 @@ use crate::world::soft::{Sheet, Strand};
 mod boot;
 mod cache;
 mod clock;
+mod fault;
 mod land;
 pub(in crate::view) use land::cut;
 mod mesh;
@@ -41,6 +42,8 @@ pub use boot::Boot;
 use boot::Hands;
 use cache::Cache;
 use clock::Clock;
+pub use fault::Fault;
+use fault::Alarm;
 use land::Land;
 use mesh::{cells, meshes, share};
 pub use panel::Panel;
@@ -142,6 +145,8 @@ pub struct Renderer {
     vista: Vista,
     /// 草被踩倒的痕迹
     tread: wgpu::Buffer,
+    /// 痕迹整张传过一次了
+    laid: bool,
     /// 远处用的粗模型
     low: [Range<u32>; 3],
     shadow: wgpu::TextureView,
@@ -230,6 +235,9 @@ impl Renderer {
     }
     /// 草被踩倒的痕迹变了的几行
     pub fn lay(&mut self, t: &mut crate::view::tread::Tread) {
+        if !std::mem::replace(&mut self.laid, true) {
+            t.renew();
+        }
         t.send(|at, b| self.queue.write_buffer(&self.tread, at, b));
     }
     pub fn draw(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], out: &wgpu::TextureView, ow: u32, oh: u32) {

@@ -122,6 +122,8 @@ pub(super) fn hands(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out:
     // 计时和存盘只是锦上添花，开不了就不要
     let (dev, queue) = open(Clock::wants(&ad) | Cache::wants(&ad)).or_else(|_| open(wgpu::Features::empty()))
     .map_err(|e| format!("显卡初始化失败：{e}"))?;
+    let alarm = Alarm::default();
+    alarm.watch(&dev, surface.is_none());
     let buf = |n: usize, u: wgpu::BufferUsages| {
         dev.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -190,7 +192,7 @@ pub(super) fn hands(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out:
         cache: cache.as_ref().map(|c| &c.live),
     });
     let list = buf(MAX_UI * 64, U::VERTEX);
-    Ok((Hands { dev, queue, ad, fmt, smp, post, post_l, tex_l, globals, bg, atlas, tray, atlas_bg, list, pipe }, cache))
+    Ok((Hands { alarm, dev, queue, ad, fmt, smp, post, post_l, tex_l, globals, bg, atlas, tray, atlas_bg, list, pipe }, cache))
 }
 impl Renderer {
     pub fn new(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>) -> Result<Renderer, String> {
@@ -483,6 +485,7 @@ impl Renderer {
             zone,
             vista,
             tread,
+            laid: false,
             low,
             shadow,
             wide,
@@ -542,8 +545,15 @@ impl Renderer {
         r.settle();
         r
     }
+    /// 显卡掉线了、显存用完了：这个 Renderer 已经画不出东西，要重新开一个
+    pub fn fault(&self) -> Option<&Fault> {
+        self.hands.alarm.get()
+    }
     /// 等显卡把交过去的都做完，用过的内存还回去
     pub fn settle(&self) {
+        if self.fault().is_some() {
+            return;
+        }
         let _ = self.dev.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
     }
     /// 画面出来以后调用：在后台把编好的显卡程序存盘。没有可存的就是 None

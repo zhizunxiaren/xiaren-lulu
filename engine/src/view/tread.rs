@@ -112,6 +112,10 @@ impl Tread {
         let c = self.cells[slot((p.x / STEP).floor() as i32, (p.y / STEP).floor() as i32)];
         c[1].floor() / 255.0 * bent(now - c[0])
     }
+    /// 换了一块显卡，它什么都没有：整张重新传
+    pub(super) fn renew(&mut self) {
+        self.late.fill(true);
+    }
     /// 把变过的行交给显卡
     pub(super) fn send(&mut self, mut put: impl FnMut(u64, &[u8])) {
         for (z, late) in self.late.iter_mut().enumerate().filter(|l| *l.1) {

@@ -11,6 +11,7 @@ use super::*;
 /// 开机最先备好的东西，画界面只靠它们。里面都是引用，抄一份不费事
 #[derive(Clone)]
 pub(super) struct Hands {
+    pub alarm: Alarm,
     pub dev: wgpu::Device,
     pub queue: wgpu::Queue,
     pub ad: wgpu::Adapter,
@@ -90,6 +91,10 @@ impl Boot {
     }
     pub fn adapter(&self) -> &wgpu::Adapter {
         &self.hands.ad
+    }
+    /// 还没开完，显卡就出事了
+    pub fn fault(&self) -> Option<&Fault> {
+        self.hands.alarm.get()
     }
     pub fn format(&self) -> wgpu::TextureFormat {
         self.hands.fmt
