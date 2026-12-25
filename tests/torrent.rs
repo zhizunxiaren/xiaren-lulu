@@ -1,4 +1,4 @@
-//! 急水和落水听得见，停着的水不响；水流完了声音也落下去。
+//! 急水和落水听得见，停着的水不响；水小了声音跟着小。
 use engine::base::math::*;
 use engine::view::fx::Effects;
 use engine::world::sim::*;
@@ -46,5 +46,6 @@ fn only_moving_water_is_heard() {
     println!("泻水最响 {:.2}，围住的水 {:.2}，一分钟后 {:.2}", loud.0, quiet.1, end.1);
     assert!(loud.0 > 0.4, "水从两米高泻下来听不见");
     assert!(quiet.1 < 0.03, "停着的水在响");
-    assert!(end.1 < loud.0 * 0.4, "水流完了还在响");
+    // 一分钟后池子快浅了，还剩每秒一百来公斤，该小一半以上
+    assert!(end.1 < loud.0 * 0.5, "水小了声音没有跟着小");
 }

@@ -120,8 +120,8 @@ impl Torrent {
         for w in &self.falls {
             let (kw, d) = (power(w), w.at.distance(eye));
             let big = (kw / 20.0).sqrt().min(1.0);
-            // 越大的瀑布传得越远
-            let g = (0.25 + 0.75 * big) / (1.0 + (d / (5.0 + 22.0 * big)).powi(2));
+            // 越大的瀑布传得越远；不到一百瓦的只是滴答
+            let g = (0.25 + 0.75 * big) * (kw / 0.1).min(1.0) / (1.0 + (d / (5.0 + 22.0 * big)).powi(2));
             if g > most {
                 (most, at, thick) = (g, w.at, big);
             }
