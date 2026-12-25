@@ -39,3 +39,6 @@ reaction burn_sodium "钠燃烧" { sodium*1 + air*0.35 -> salt*1.35; at = 250; h
 reaction burn_sulfur_ore "硫磺矿燃烧" { sulfur_ore*1 + air*1 -> so2*2; at = 230; heat = 9300; rate = 0.006; flame = 700; }
 // 有 rate 的气不是一下炸光，是一团接一团烧过去
 reaction burn_marsh_gas "沼气爆燃" { marsh_gas*1 + air*4 -> co2*2.6 + steam*2.4; at = 450; heat = 12000; rate = 1; blast = true; }
+reaction burn_reed "芦苇燃烧" { cut_reed*1 + air*0.95 -> ash*0.05 + co2*1.30 + steam*0.60; at = 220; heat = 14000; rate = 0.014; flame = 850; }
+// 加水熬。七十度就出油，不用明火：生石灰遇水的热也够
+reaction render_reed "熬出芦苇油" { cut_reed*0.7 + water*0.3 -> oil*0.42 + reed_mash*0.58; at = 70; heat = -80; rate = 0.05; }

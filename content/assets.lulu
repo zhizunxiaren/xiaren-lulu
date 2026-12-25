@@ -36,6 +36,7 @@ asset rust_pile "铁锈堆"       () { rust() cylinder(h = 0.26, r1 = 0.22, r2 =
 asset aluminum_pile "铝粉堆"   () { aluminum() cylinder(h = 0.26, r1 = 0.20, r2 = 0.04); }
 asset quicklime_pile "生石灰堆" () { quicklime() cylinder(h = 0.30, r1 = 0.28, r2 = 0.07); }
 asset sand_pile "沙堆" () { sand() cylinder(h = 0.32, r1 = 0.32, r2 = 0.08); }
+asset reed_pile "芦苇段堆" () { cut_reed() cylinder(h = 0.40, r1 = 0.34, r2 = 0.16); }
 asset sodium_block "钠块"      () { sodium() translate([-0.08, -0.08, 0]) cube([0.16, 0.16, 0.12]); }
 
 // ── 简单物体 ──

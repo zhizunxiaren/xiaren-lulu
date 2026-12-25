@@ -144,9 +144,11 @@ fn it_burns_in_a_row() {
         if n > 0 {
             last = k;
         }
-        for (h, at) in hot.iter_mut().zip([near, far]) {
-            *h = h.max(s.touch(at, 1.75).heat);
+        // 火团落在哪儿不一定，泥里前后左右各站一处量
+        for (x, z) in [(0.0, 0.0), (1.2, 0.0), (-1.2, 0.0), (0.0, 1.2), (0.0, -1.2)] {
+            hot[0] = hot[0].max(s.touch(near + vec3(x, 0.0, z), 1.75).heat);
         }
+        hot[1] = hot[1].max(s.touch(far, 1.75).heat);
     }
     let left = thick(&s);
     eprintln!("{was:.2} 点着：烧了 {:.1} 秒，剩 {left:.2}；中间热 {:.0}，十四米外 {:.1}", last as f32 / 60.0, hot[0], hot[1]);
