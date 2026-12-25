@@ -2095,7 +2095,7 @@ impl Bot {
             self.dig(p.x, -p.z, false);
             return Ok(());
         }
-        if has("会有人补上") {
+        if has("先走开二十步") {
             // 往来路退开二十米
             let a = (0..12).map(|k| Vec2::from_angle(k as f32 * 0.52) * 20.0).map(|v| (me.x + v.x, -me.z + v.y));
             for (x, y) in a {

@@ -201,7 +201,7 @@ impl Player {
     pub fn right(&self) -> Vec3 {
         vec3(self.yaw.cos(), 0.0, -self.yaw.sin())
     }
-    /// 身边的水冻住了，或者游到冰边还往前：撑着冰面爬上来，不会被冻在里面动不了
+    /// 身边的水冻住了，或者游到、蹚到冰边还往前：撑着冰面爬上来，不会被冻在里面动不了
     fn out_of_ice(&mut self, sim: &Sim, want: Vec3, swim: bool, dt: f32) -> bool {
         let f = &sim.field;
         let top = |o: Vec3| {
@@ -211,10 +211,13 @@ impl Player {
             (self.pos.y - FEET < y - 0.03 && self.pos.y + 0.85 > y - f.ice[c].max(f.crust(c))).then_some(y)
         };
         let here = top(Vec3::ZERO);
-        let ahead = want.normalize_or_zero() * 0.4;
+        // 站在齐腰的水里，冰面高过一步也迈不上去。冰缘被身子顶着，要探到半米多
+        let go = want.normalize_or_zero();
+        let floor = f.ground(self.pos.x, self.pos.z);
+        let edge = [0.4, 0.75].into_iter().any(|r| top(go * r).is_some_and(|y| swim || y - floor > 0.4));
         let to = match here {
             Some(_) => Vec3::ZERO,
-            None if swim && top(ahead).is_some() => ahead * 4.0,
+            None if edge => go * 1.6,
             None => return false,
         };
         // 头顶有东西压着就上不去
