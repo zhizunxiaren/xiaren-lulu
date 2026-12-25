@@ -64,7 +64,7 @@ impl PhysicsHooks for Seams {
 const NEAR: i32 = 5;
 const GREEN: i32 = 3;
 /// 远一点的林子一步最多种几棵
-const SOW: usize = 5;
+const SOW: usize = 4;
 /// 树干离摆着的东西至少这么远（米）
 const ROOM: f32 = 0.6;
 const HALF_TILES: i32 = TILES as i32 / 2;

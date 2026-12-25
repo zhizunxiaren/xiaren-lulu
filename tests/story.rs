@@ -210,6 +210,10 @@ impl Bot {
                 self.note(format!("和{name}说完话"));
                 return Ok(());
             }
+            if self.g.facing().is_some() {
+                // 有别人站在中间，挡着了：往旁边绕开一点再找
+                (0..25).for_each(|_| self.tick(&Input { side: 1.0, ..Default::default() }));
+            }
             self.wait(0.3);
         }
         Err(format!("没能和 {name} 说上话"))

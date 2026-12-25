@@ -1,5 +1,5 @@
 //! 和操作系统商量：哪个线程先跑，这个线程到底跑了多久。
-//! 线程的先后在 Windows 上都管得到；Linux 上只能让不急的往后排；别处什么也不做。
+//! 线程的先后只在 Windows 上管得到，别处什么也不做。
 
 /// 画面和物理用的线程：别的程序在后台忙的时候，也先轮到它们
 pub fn first() {
@@ -34,18 +34,7 @@ fn rank(p: i32) {
     // 不成功也没关系，照原来的次序跑
     unsafe { SetThreadPriority(GetCurrentThread(), p) };
 }
-#[cfg(target_os = "linux")]
-extern "C" {
-    fn setpriority(which: i32, who: u32, nice: i32) -> i32;
-}
-#[cfg(target_os = "linux")]
-fn rank(p: i32) {
-    // Linux 上“进程 0”其实是当前线程。往前排要特权，只往后排
-    if p < 0 {
-        unsafe { setpriority(0, 0, 10) };
-    }
-}
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(windows))]
 fn rank(_: i32) {}
 
 /// 这个线程真正在处理器上跑掉的周期数。拿不到时是 None
