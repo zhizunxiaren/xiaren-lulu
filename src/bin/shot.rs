@@ -593,6 +593,16 @@ fn main() {
             "hurt" => g.me.state.hurt = n(1),
             "who" => println!("准星 {:?}", g.target()),
             "mouse" => last.mouse = vec2(n(1), n(2)),
+            // 在打开着的页面上点一下，坐标按 900 高的屏幕算
+            "press" => {
+                let k = h as f32 / 900.0;
+                (r.ui.size, r.ui.scale) = (vec2(w as f32, h as f32), k);
+                g.ui(&mut r.ui, &Input { mouse: vec2(n(1), n(2)) * k, lmb: true, lmb_down: true, ..idle.clone() });
+            }
+            // 换一个键：bind take KeyL
+            "bind" => {
+                g.settings.keys.bind(v[1], v[2]);
+            }
             "hud" => g.hud = n(1) > 0.0,
             "size" => (w, h) = (n(1) as u32, n(2) as u32),
             "spawn" => {

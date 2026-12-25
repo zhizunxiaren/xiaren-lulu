@@ -2,6 +2,7 @@
 use engine::view::audio::Volume;
 use engine::view::render::Ui;
 
+use super::keys::Keys;
 use super::camera::{ZOOM, ZOOMS};
 use super::skin::{self, CELL, DARK, DIM, HOT, INK, SMALL};
 use super::{Game, Input};
@@ -69,10 +70,12 @@ pub struct Settings {
     pub full: bool,
     /// 抗锯齿把前后十来帧叠在一起，走动时树叶和远处的线条不闪；关掉就每帧单独抹平
     pub steady: bool,
+    /// 每个动作用哪个键
+    pub keys: Keys,
 }
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false, full: true, steady: true }
+        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false, full: true, steady: true, keys: Keys::default() }
     }
 }
 impl Settings {
@@ -80,6 +83,10 @@ impl Settings {
     fn read(text: &str) -> Settings {
         let mut s = Settings::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+            if let Some(act) = k.trim().strip_prefix("key.") {
+                s.keys.read(act, v.trim());
+                continue;
+            }
             let Some(v) = v.trim().parse::<f32>().ok().filter(|v| v.is_finite()) else { continue };
             match k.trim() {
                 "music" => s.music = v.clamp(0.0, 1.0),
@@ -112,7 +119,7 @@ impl Settings {
             ("full", self.full as u8 as f32),
             ("steady", self.steady as u8 as f32),
         ];
-        rows.map(|(k, v)| format!("{k} = {v}\n")).concat()
+        rows.map(|(k, v)| format!("{k} = {v}\n")).concat() + &self.keys.write()
     }
 }
 /// 灵敏度的范围
@@ -172,6 +179,9 @@ impl Game {
         self.keep_settings();
     }
     pub(super) fn settings_page(&mut self, u: &mut Ui, input: &Input) {
+        if self.keypage.open {
+            return self.keys_page(u, input);
+        }
         let m = input.mouse / u.scale;
         let over = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
         let (bw, bh) = (640.0, 710.0);
@@ -263,9 +273,11 @@ impl Game {
             self.settings = new;
             self.keep_settings();
         }
-        u.rect(x + bw / 2.0 - 151.5, y + bh - 69.5, 303.0, 51.0, 10.0, CELL);
-        if self.buttons(u, input, x + bw / 2.0 - 150.0, y + bh - 68.0, &["返回".into()]).is_some() {
-            self.page.open = false;
+        for (bx, t, keys) in [(x + 14.0, "按键", true), (x + bw - 314.0, "返回", false)] {
+            u.rect(bx - 1.5, y + bh - 69.5, 303.0, 51.0, 10.0, CELL);
+            if self.buttons(u, input, bx, y + bh - 68.0, &[t.into()]).is_some() {
+                (self.keypage.open, self.page.open) = (keys, keys);
+            }
         }
     }
 }

@@ -360,7 +360,7 @@ fn settings_page_changes_and_remembers() {
     poke(&mut g, &mut u, x + 170.0 + 100.0, y + 594.0, true);
     g.settings.zoom = 6.0;
     g.keep_settings();
-    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard, zoom: 6.0, follow: false, invert: true, toggle_run: true, full: false, steady: false };
+    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard, zoom: 6.0, follow: false, invert: true, toggle_run: true, full: false, steady: false, keys: Default::default() };
     assert_eq!(g.settings, want);
     // Esc 先回暂停菜单，再按才回到游戏
     tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
