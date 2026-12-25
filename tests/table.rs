@@ -75,6 +75,7 @@ const TABLE: &[Row] = &[
     ("marsh_mud", [(Breaks, "一下就散"), (Heats, "烤热；冒出来的沼气见火就爆燃"), (Soaks, "吸水；盖在水下就不冒气了"), (Chills, "冻住了不冒气"), (Same, "没事")]),
     ("cut_reed", [(Same, "砸不散，还是一堆"), (Burns, "着火；加水在锅里熬能出油"), (Soaks, "吸水"), (Chills, "变冷"), (Burns, "着火")]),
     ("reed_mash", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
+    ("pulp", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
     ("brine", [(Same, "没变化"), (Turns("steam"), "水汽跑掉，盐留下来"), (Same, "冲淡了"), (Same, "变冷，不冻"), (Conducts, "和水一样带电")]),
     ("niter_water", [(Same, "没变化"), (Turns("steam"), "水汽跑掉，硝石留下来"), (Same, "冲淡了"), (Same, "变冷，不冻"), (Conducts, "和水一样带电")]),
     ("lava", [(Same, "溅不起来，一直滚烫"), (Same, "本来就比火烫"), (Same, "面上结一层黑壳，厚了能站人，过几分钟又化开"), (Same, "几秒就结出能站人的黑壳，过几分钟又化开"), (Same, "没事，靠近先被烫伤")]),

@@ -1410,6 +1410,12 @@ impl Program {
         for (file, b) in &mats {
             pg.lib.add(&b.name, &b.title);
             pg.mats_at.push((file.clone(), b.line));
+            // 写了成分的，化开、烤干以后的样子也占个名字，见 made.rs
+            let id = pg.lib.find(&b.name).unwrap();
+            let num = |k: &str| b.fields.iter().find(|f| f.0 == k).map(|f| pg.eval_const(&f.1, file).ok().and_then(|v| v.num()).map_or(0.0, |x| x as f32));
+            let nums: Vec<(&str, f32)> = crate::content::made::PARTS.into_iter().chain(["melt", "melts", "phase"]).filter_map(|k| Some((k, num(k)?))).collect();
+            let more = pg.lib.sprout(id, |k| nums.iter().find(|n| n.0 == k).map(|n| n.1));
+            pg.mats_at.extend(std::iter::repeat_n((file.clone(), b.line), more));
         }
         pg.lib.air = match pg.lib.find("air") {
             Some(a) => a,
@@ -1445,6 +1451,10 @@ impl Program {
             if let Some(msg) = bad {
                 errs.push(Error { file: file.clone(), line: b.line, msg });
             }
+        }
+        for (id, msg) in pg.lib.derive() {
+            let (file, line) = pg.mats_at[id.0 as usize].clone();
+            errs.push(Error { file, line, msg });
         }
         for (file, kind, b) in &defs {
             let mut fields = HashMap::new();

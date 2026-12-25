@@ -11,7 +11,7 @@ impl Sim {
         !self.clouds.iter().any(|c| Some(c.mat) == co2 && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
     }
     pub(super) fn under(&self, p: Vec3) -> bool {
-        self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c) != self.lib().find("oil") && !self.field.molten(c))
+        self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c).is_none_or(|m| self.lib().burns(m).is_none()) && !self.field.molten(c))
     }
     /// 液体与环境：油着火、铁水遇水、酸蚀
     pub(super) fn field_reacts(&mut self, ct: f32) {
@@ -21,12 +21,13 @@ impl Sim {
         }
         let pg = self.pg.clone();
         let lib = &pg.lib;
-        let oil = lib.find("oil").and_then(|m| self.field.slot(m));
-        // 铁水、玻璃液：到了凝固点以上都是红热的
-        let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| lib.get(self.field.kinds[*k]).freezes.is_some_and(|s| Some(s) != lib.find("ice"))).collect();
+        // 窗口里有的、烧得着的液体
+        let fuels: Vec<(usize, &Reaction, f32)> = self.field.kinds.iter().enumerate().filter(|(k, _)| !self.field.liq[*k].is_dry()).filter_map(|(k, m)| Some((k, lib.burns(*m)?, lib.get(*m).density))).collect();
+        // 会凝住的：铁水、玻璃液，化开的油脂
+        let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| !self.field.liq[*k].is_dry() && lib.get(self.field.kinds[*k]).freezes.is_some_and(|s| Some(s) != lib.find("ice"))).collect();
         let mut hot = Set::default();
         // 多半的格子什么都不会发生，先挑出来，不用一样样看
-        let quiet = |f: &Field, i: usize| f.fire[i] <= 0.3 && oil.is_none_or(|o| f.liq[o][i] <= 0.0004) && molten.iter().all(|m| f.liq[*m][i] <= 0.0) && !f.molten(i);
+        let quiet = |f: &Field, i: usize| f.fire[i] <= 0.3 && fuels.iter().all(|o| f.liq[o.0][i] <= 0.0004) && molten.iter().all(|m| f.liq[*m][i] <= 0.0) && !f.molten(i);
         let cells: Vec<usize> = cells.into_iter().filter(|i| !quiet(&self.field, *i)).collect();
         // 烧着的格子很多时，先记下哪些地方有东西，空地上的火不用去找
         let busy = (cells.len() > 300).then(|| self.crowded());
@@ -34,25 +35,25 @@ impl Sim {
             let p = self.field.pos(i);
             let at = vec3(p.x, self.field.h[i] + self.field.depth(i), p.y);
             let mut flame = 0.0;
-            if let Some(o) = oil {
+            for &(o, rx, rho) in &fuels {
                 let d = self.field.liq[o][i];
                 if d > 0.0004 {
-                    let hot = self.field.t[i] > 250.0 || self.field.fire[i] > 0.0;
+                    let hot = self.field.t[i] > rx.at || self.field.fire[i] > 0.0;
                     if hot && self.oxygen(at) {
-                        let x = (0.03 * AREA * ct).min(d * AREA * 850.0);
-                        self.field.liq[o][i] -= x / 850.0 / AREA;
-                        self.field.heat(lib, i, x * 42000.0 * 0.12);
+                        let x = (rx.rate * AREA * ct).min(d * AREA * rho);
+                        self.field.liq[o][i] -= x / rho / AREA;
+                        self.field.heat(lib, i, x * rx.heat * 0.12);
                         self.field.soot[i] = (self.field.soot[i] + 0.02).min(1.0);
                         self.field.fire[i] = 1.0;
-                        flame = x * 42000.0 * 0.3;
+                        flame += x * rx.heat * 0.3;
                         // 油面连着烧
                         for j in [i.wrapping_sub(1), i + 1, i.wrapping_sub(N), i + N] {
                             if j < N * N && self.field.liq[o][j] > 0.0004 && self.rng.f() < 0.25 {
-                                self.field.t[j] = self.field.t[j].max(300.0);
+                                self.field.t[j] = self.field.t[j].max(rx.at + 50.0);
                             }
                         }
-                        if self.happened.insert("burn_oil".into()) {
-                            self.log.push("油燃烧".into());
+                        if self.happened.insert(rx.name.clone()) {
+                            self.log.push(rx.title.clone());
                         }
                     } else if hot {
                         self.field.fire[i] = 0.0;
@@ -70,7 +71,10 @@ impl Sim {
                 let l = lib.get(self.field.kinds[m]);
                 let d = self.field.liq[m][i];
                 if d > 0.0 {
-                    flame += 60.0 * AREA * ct;
+                    // 红热的才烤得着旁边
+                    if l.freeze > 400.0 {
+                        flame += 60.0 * AREA * ct;
+                    }
                     // 冷却凝固
                     if self.field.t[i] < l.freeze && !self.cast(m, i, &mut hot) {
                         self.field.liq[m][i] = 0.0;

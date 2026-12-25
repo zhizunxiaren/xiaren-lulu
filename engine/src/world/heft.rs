@@ -106,7 +106,7 @@ impl Sim {
             let at = self.pose(h).inverse_transform_point(self.pos(head))[k];
             (at.abs() + half - 0.1).max(0.0)
         });
-        let hard = lib.get(self.parts[head].mat).hard;
+        let hard = lib.get(self.parts[head].mat).hard_at(self.parts[head].t);
         (head, Heft { kg, reach, hard, edge: self.keen(head) * (hard * 2.0).min(1.0) })
     }
     /// 部件 i 所在的这件东西当工具有多重、多长、头多硬、有没有刃
@@ -140,7 +140,7 @@ impl Sim {
         let red = if m.brk == Break::Ductile && p.t > 400.0 { temper(p.t, m.hard) } else { 1.0 };
         // 玻璃、冰虽硬却脆，木头也磕得裂
         let frail = (m.tough / FIRM).min(1.0);
-        let x = ((hard / (m.hard * red * frail).max(0.02) - 0.6) / 0.4).clamp(0.0, 1.0);
+        let x = ((hard / (m.hard_at(p.t) * red * frail).max(0.02) - 0.6) / 0.4).clamp(0.0, 1.0);
         let x = x * x * (3.0 - 2.0 * x);
         // 细长的金属条是砸弯砸断的，不靠对方有多硬
         if m.brk == Break::Ductile && self.is_bar(i) { x.max(0.6 * (hard / 0.45).min(1.0)) } else { x }
@@ -162,7 +162,7 @@ impl Sim {
             return Struck::default();
         }
         let (head, h) = self.head(with);
-        let to = self.lib().get(self.parts[i].mat).hard;
+        let to = self.lib().get(self.parts[i].mat).hard_at(self.parts[i].t);
         let mut out = self.wield(&h, i, at, dir);
         let own = self.lib().get(self.parts[head].mat);
         // 硬碰硬，软的那一边吃亏；韧的只卷不碎

@@ -69,7 +69,7 @@ impl Sim {
             if let Some(c) = self.field.cell(p.x, p.z) {
                 let f = &self.field;
                 let top = f.h[c] + f.depth(c);
-                if f.depth(c) > 0.03 && p.y < top && f.main_liquid(c) != pg.lib.find("oil") {
+                if f.depth(c) > 0.03 && p.y < top && f.main_liquid(c).is_none_or(|m| pg.lib.burns(m).is_none()) {
                     s.wet[k] = 1.0;
                     s.lit[k] = false;
                     s.t[k] += (f.t[c] - s.t[k]) * 0.5;

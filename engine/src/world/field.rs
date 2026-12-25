@@ -8,7 +8,9 @@ use crate::world::terrain::{Terrain, Tid, Tile};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
+mod layer;
 mod magma;
+pub use layer::Layer;
 pub(crate) use magma::calm;
 pub use magma::{CRUST, FEED};
 
@@ -60,7 +62,7 @@ pub struct Field {
     pub h: Vec<f32>,
     /// 液体种类与各自深度（米）
     pub kinds: Vec<MatId>,
-    pub liq: Vec<Vec<f32>>,
+    pub liq: Vec<Layer>,
     pub t: Vec<f32>,
     pub ice: Vec<f32>,
     pub grass: Vec<f32>,
@@ -179,7 +181,7 @@ impl Field {
         let mut f = Field {
             at: (corner.0 * T as i32, corner.1 * T as i32),
             h: vec![0.0; n],
-            liq: vec![vec![0.0; n]; kinds.len()],
+            liq: vec![Layer::default(); kinds.len()],
             kinds,
             t: vec![AMBIENT; n],
             ice: vec![0.0; n],
@@ -218,7 +220,7 @@ impl Field {
     pub(crate) fn refit(&mut self, lib: &Matter) -> Vec<Option<usize>> {
         let kinds: Vec<MatId> = (0..lib.mats.len() as u16).map(MatId).filter(|m| lib.get(*m).phase == Phase::Liquid).collect();
         let from: Vec<Option<usize>> = kinds.iter().map(|m| self.slot(*m)).collect();
-        self.liq = from.iter().map(|k| k.map_or(vec![0.0; N * N], |k| std::mem::take(&mut self.liq[k]))).collect();
+        self.liq = from.iter().map(|k| k.map_or(Layer::default(), |k| std::mem::take(&mut self.liq[k]))).collect();
         self.kinds = kinds;
         self.water = lib.find("water").and_then(|w| self.slot(w));
         self.lava = lib.find("lava").and_then(|w| self.slot(w));
@@ -261,8 +263,9 @@ impl Field {
         self.stir.fill(false);
         // 一共十几兆，各层互不相干，几个核一起挪
         let zone = &mut self.zone;
-        let mut list = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid];
-        list.extend(self.liq.iter_mut());
+        self.liq.iter_mut().for_each(Layer::tidy);
+        let mut list: Vec<&mut [f32]> = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid];
+        list.extend(self.liq.iter_mut().filter(|l| !l.is_dry()).map(|l| &mut l[..]));
         together(|| rayon::join(|| slide(zone, N, dx, dz), || list.into_par_iter().with_max_len(1).for_each(|v| slide(v, N, dx, dz))));
         slide(&mut self.awake, NB, dx / B as i32, dz / B as i32);
     }
@@ -277,7 +280,10 @@ impl Field {
             still.into_iter().for_each(|(a, b)| a[to.clone()].copy_from_slice(&b[k.clone()]));
             self.zone[to.clone()].copy_from_slice(&t.zone[k.clone()]);
             self.flow[to.clone()].fill(Vec2::ZERO);
-            for a in [&mut self.damp, &mut self.fire, &mut self.soot, &mut self.ice].into_iter().chain(&mut self.liq) {
+            for a in self.liq.iter_mut().filter(|l| !l.is_dry()) {
+                a[to.clone()].fill(0.0);
+            }
+            for a in [&mut self.damp, &mut self.fire, &mut self.soot, &mut self.ice] {
                 a[to.clone()].fill(0.0);
             }
             self.t[to.clone()].iter_mut().zip(k.clone()).for_each(|(a, k)| *a = calm(&t, k));
@@ -285,14 +291,18 @@ impl Field {
                 self.liq[w][to.clone()].copy_from_slice(&t.water[k.clone()]);
                 self.ice[to.clone()].iter_mut().zip(k.clone()).for_each(|(a, k)| *a = frozen(t.air[k], t.water[k]));
             }
-            if let Some(l) = self.lava {
+            // 多半的地方没有熔岩，别白白铺开一层
+            if let Some(l) = self.lava.filter(|_| t.lava[k.clone()].iter().any(|d| *d != 0.0)) {
                 self.liq[l][to].copy_from_slice(&t.lava[k]);
             }
         }
         let cells: Vec<usize> = if patch.is_some() { self.cells(c).collect() } else { vec![] };
         for (k, v) in patch.into_iter().flatten() {
             let i = cells[*k as usize];
-            for (a, x) in self.layers().into_iter().zip(v) {
+            for (a, x) in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot].into_iter().zip(v) {
+                a[i] = *x;
+            }
+            for (a, x) in self.liq.iter_mut().zip(&v[7..]).filter(|(a, x)| **x != 0.0 || !a.is_dry()) {
                 a[i] = *x;
             }
         }
@@ -301,11 +311,6 @@ impl Field {
             let (bx, bz) = ((c.0 - o.0) as usize * 2 + k % 2, (c.1 - o.1) as usize * 2 + k / 2);
             self.awake[bz * NB + bx] = if patch.is_some() { AWAKE } else { 1 };
         }
-    }
-    fn layers(&mut self) -> Vec<&mut Vec<f32>> {
-        let mut v = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot];
-        v.extend(self.liq.iter_mut());
-        v
     }
     /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样。pools 是水和熔岩各在第几种
     pub(crate) fn untouched(t: &Tile, k: usize, pools: [Option<usize>; 2], kinds: usize) -> Vec<f32> {
@@ -338,7 +343,7 @@ impl Field {
             for v in [&self.damp, &self.fire, &self.soot] {
                 d.iter_mut().zip(&v[at.clone()]).for_each(|(d, x)| *d |= !(*x < 1e-4));
             }
-            for (l, v) in self.liq.iter().enumerate() {
+            for (l, v) in self.liq.iter().enumerate().filter(|(l, v)| !v.is_dry() || Some(*l) == self.water || Some(*l) == self.lava) {
                 let raw = if Some(l) == self.water { Some(&t.water) } else if Some(l) == self.lava { Some(&t.lava) } else { None };
                 match raw {
                     Some(w) => differ(d, &v[at.clone()], 2e-3, |c| w[k.start + c]),
@@ -350,7 +355,7 @@ impl Field {
         for k in (0..T * T).filter(|k| diff[*k]) {
             let i = a + k / T * N + k % T;
             let mut v = vec![self.h[i], self.t[i], self.ice[i], self.grass[i], self.damp[i], self.fire[i], self.soot[i]];
-            v.extend(self.liq.iter().map(|l| l[i]));
+            v.extend(self.liq.iter().map(|l| l.at(i)));
             out.push((k as u16, v));
         }
         out
@@ -396,7 +401,7 @@ impl Field {
         self.kinds.iter().position(|k| *k == m)
     }
     pub fn depth(&self, i: usize) -> f32 {
-        self.liq.iter().map(|l| l[i]).sum()
+        self.liq.iter().map(|l| l.at(i)).sum()
     }
     pub fn ground(&self, x: f32, z: f32) -> f32 {
         let (u, v) = (
@@ -427,7 +432,7 @@ impl Field {
     }
     /// 这一格主要是哪种液体。溶液算它本来的那种：盐水也是水
     pub fn main_liquid(&self, i: usize) -> Option<MatId> {
-        let k = (0..self.kinds.len()).max_by(|a, b| self.liq[*a][i].total_cmp(&self.liq[*b][i]))?;
+        let k = (0..self.kinds.len()).max_by(|a, b| self.liq[*a].at(i).total_cmp(&self.liq[*b].at(i)))?;
         (self.liq[k][i] > 0.0).then(|| self.bases[k])
     }
     fn capacity(&self, i: usize, lib: &Matter) -> f32 {
@@ -438,6 +443,7 @@ impl Field {
             .kinds
             .iter()
             .zip(&self.liq)
+            .filter(|(_, l)| !l.is_dry())
             .map(|(m, l)| l[i] * k * AREA * lib.get(*m).density * lib.get(*m).cp)
             .sum();
         l + BED
@@ -511,11 +517,11 @@ impl Field {
             self.cells(c).collect::<Vec<_>>().into_iter().for_each(|i| self.temper(lib, i, THAW));
             last -= THAW;
         }
-        let oil = lib.find("oil").and_then(|m| self.slot(m));
+        let fuels: Vec<(usize, f32)> = (0..self.kinds.len()).filter(|k| !self.liq[*k].is_dry()).filter_map(|k| Some((k, lib.burns(self.kinds[k])?.rate * 8.0 / lib.get(self.kinds[k]).density))).collect();
         for i in self.cells(c).collect::<Vec<_>>() {
-            if let Some(o) = oil.filter(|o| self.fire[i] > 0.0 && self.liq[*o][i] > 0.0004) {
+            if let Some((o, rate)) = fuels.iter().copied().find(|o| self.fire[i] > 0.0 && self.liq[o.0][i] > 0.0004) {
                 // 和 field_reacts 里的油火一样快
-                self.liq[o][i] -= 0.03 * 8.0 / 850.0 * secs;
+                self.liq[o][i] -= rate * secs;
                 self.soot[i] = 1.0;
                 if self.liq[o][i] <= 0.0005 {
                     (self.liq[o][i], self.fire[i]) = (0.0, 0.0);
@@ -583,7 +589,7 @@ impl Field {
         for salty in [false, true] {
             for k in 0..self.kinds.len() {
                 let m = lib.get(self.kinds[k]);
-                let d = self.liq[k][i];
+                let d = self.liq[k].at(i);
                 if d <= 0.0 || m.boil > 105.0 || m.leaves.is_some() != salty {
                     continue;
                 }
@@ -615,7 +621,7 @@ impl Field {
         let mut steam = 0.0;
         for k in 0..self.kinds.len() {
             let m = lib.get(self.kinds[k]);
-            let d = self.liq[k][i];
+            let d = self.liq[k].at(i);
             if d <= 0.0 {
                 continue;
             }
@@ -627,7 +633,7 @@ impl Field {
                 steam += x * (1.0 - m.leave);
                 self.settle_out(m, i, x);
             }
-            if m.freeze > -100.0 && m.freeze < 100.0 {
+            if Some(k) == self.water {
                 // 水结成冰仍计入深度，ice 记录已冻厚度
                 if t < m.freeze && self.ice[i] < d.min(0.3) {
                     let x = ((m.freeze - t) * c / m.latent / m.density / AREA).min(d.min(0.3) - self.ice[i]);
@@ -726,7 +732,7 @@ impl Field {
             let (a, n) = (row[0].min(row[row.len() - 1]), row.len());
             let mut deep = [0.0; B];
             if row.iter().enumerate().all(|(k, i)| *i == a + k) || row.iter().enumerate().all(|(k, i)| *i == a + n - 1 - k) {
-                for l in &self.liq {
+                for l in self.liq.iter().filter(|l| !l.is_dry()) {
                     deep[..n].iter_mut().zip(&l[a..a + n]).for_each(|(d, l)| *d += l);
                 }
                 out.extend(row.iter().filter(|i| self.stirs(**i, deep[**i - a])));
@@ -812,6 +818,9 @@ impl Field {
                 }
                 let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
                 for k in 0..nk {
+                    if self.liq[k].is_dry() {
+                        continue;
+                    }
                     let q = self.liq[k][i] / a * mv;
                     self.liq[k][i] -= q;
                     self.liq[k][j] += q;

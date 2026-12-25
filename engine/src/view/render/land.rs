@@ -60,7 +60,7 @@ impl Renderer {
                 // 十几种液体，一行里多半一种都没有：先挑出有的
                 let mut pools = [(Vec3::ZERO, 0.0); B];
                 let mut heat = [0.0; B];
-                for ((col, m), l) in cols.iter().zip(&f.liq) {
+                for ((col, m), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
                     let l = &l[from..from + B];
                     if l.iter().any(|d| *d != 0.0) {
                         for (k, d) in l.iter().enumerate().filter(|(_, d)| **d != 0.0) {
@@ -89,7 +89,7 @@ impl Renderer {
             for z in z0.max(1) - 1..(z0 + B + 2).min(N) {
                 let row = z * N + left..z * N + right;
                 let mut deep = [0.0f32; B + 3];
-                for l in &f.liq {
+                for l in f.liq.iter().filter(|l| !l.is_dry()) {
                     deep.iter_mut().zip(&l[row.clone()]).for_each(|(a, d)| *a += d);
                 }
                 for (h, d) in f.h[row].iter().zip(deep) {

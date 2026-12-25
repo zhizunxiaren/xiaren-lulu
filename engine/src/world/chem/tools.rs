@@ -248,9 +248,11 @@ impl Sim {
             if let Some(c) = self.field.cell(at.x, at.z) {
                 self.field.ignite(c);
                 // 油面上落一点火星就着
-                if self.lib().find("oil").and_then(|m| self.field.slot(m)).is_some_and(|o| self.field.liq[o][c] > 0.0004) {
+                let (f, lib) = (&self.field, self.lib());
+                let hot = f.kinds.iter().zip(&f.liq).filter(|(_, l)| l.at(c) > 0.0004).filter_map(|(m, _)| lib.burns(*m)).map(|r| r.at + 50.0).reduce(f32::max);
+                if let Some(t) = hot {
                     self.field.wake(c);
-                    self.field.t[c] = self.field.t[c].max(300.0);
+                    self.field.t[c] = self.field.t[c].max(t);
                 }
             }
         }

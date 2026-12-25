@@ -129,7 +129,7 @@ impl Sim {
         // 烧焦、受热会变脆
         let weak = 1.0 - 0.7 * p.char;
         let m = self.pg.lib.get(p.mat);
-        let weak = if m.brk == Break::Ductile { weak * temper(p.t, m.hard) } else { weak };
+        let weak = if m.brk == Break::Ductile { weak * temper(p.t, m.hard) } else { weak } * m.firm(p.t);
         let e = e / weak;
         let light = e < p.hp0 * 0.12;
         if light && e < 400.0 {
@@ -254,7 +254,8 @@ impl Sim {
     pub(crate) fn burst(&mut self, i: usize, at: Vec3, most: usize) {
         let pose = self.pose(i);
         let p = &self.parts[i];
-        let m = self.pg.lib.get(p.mat).clone();
+        let mut m = self.pg.lib.get(p.mat).clone();
+        m.brk = m.brk_at(p.t);
         let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
         let vol = p.vol * p.scale.powi(3);
         let hit = pose.inverse_transform_point(at).clamp(-he, he);

@@ -1,6 +1,7 @@
 //! 材料与反应的数据表。单位：kg、m、s、℃、kJ。
 use crate::content::lang::Val;
 use std::collections::HashMap;
+pub use super::made::Made;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub struct MatId(pub u16);
@@ -61,6 +62,14 @@ pub struct Material {
     /// 相变潜热 kJ/kg（熔化、沸腾）
     pub latent: f32,
     pub latent_boil: f32,
+    /// 由什么做成，见 made.rs。没写的是全零
+    pub made: Made,
+    /// 几度开始变软
+    pub soften: f32,
+    /// 几度着火；没写的按成分算
+    pub ignite: f32,
+    /// 每平方米每秒烧掉几公斤；没写的按成分算
+    pub burn: f32,
     /// 0 普通 1 木纹 2 石 3 金属 4 玻璃 5 叶 6 布 7 砖 8 颗粒 9 冰
     pub look: u32,
     /// 不参与碰撞（树叶）
@@ -92,6 +101,8 @@ pub struct Matter {
     pub solo: HashMap<MatId, usize>,
     /// 两种材料接触的反应
     pub pair: HashMap<(MatId, MatId), usize>,
+    /// 每种材料自己写明了哪几项
+    pub(super) given: HashMap<MatId, Vec<String>>,
 }
 
 impl Matter {
@@ -100,6 +111,10 @@ impl Matter {
     }
     pub fn get(&self, m: MatId) -> &Material {
         &self.mats[m.0 as usize]
+    }
+    /// 着得起来的：怎么烧。会爆的、不用气的分解不算
+    pub fn burns(&self, m: MatId) -> Option<&Reaction> {
+        self.solo.get(&m).map(|r| &self.reactions[*r]).filter(|r| r.air > 0.0 && !r.blast)
     }
     /// 溶液本来是哪种液体；别的就是它自己
     pub fn base(&self, m: MatId) -> MatId {
@@ -138,6 +153,10 @@ impl Matter {
             leave: 0.0,
             latent: 300.0,
             latent_boil: 2257.0,
+            made: Made::default(),
+            soften: f32::INFINITY,
+            ignite: f32::INFINITY,
+            burn: 0.0,
             look: 0,
             soft: false,
         });
@@ -155,6 +174,7 @@ impl Matter {
             Val::Str(s) => Ok(s.to_string()),
             _ => Err(format!("`{key}` 要写一个词")),
         };
+        let share = || num().and_then(|x| if (0.0..=1.0).contains(&x) { Ok(x) } else { Err(format!("`{key}` 是占几成，要在 0 到 1 之间")) });
         match key {
             "color" => {
                 let Val::List(l) = v else { return Err("color 要写 [r,g,b]".into()) };
@@ -191,6 +211,19 @@ impl Matter {
             "melt" => m.melt = num()?,
             "boil" => m.boil = num()?,
             "freeze" => m.freeze = num()?,
+            "water" => m.made.water = share()?,
+            "fat" => m.made.fat = share()?,
+            "protein" => m.made.protein = share()?,
+            "fiber" => m.made.fiber = share()?,
+            "sugar" => m.made.sugar = share()?,
+            "salt" => m.made.salt = share()?,
+            "lime" => m.made.lime = share()?,
+            "rock" => m.made.rock = share()?,
+            "metal" => m.made.metal = share()?,
+            "soften" => m.soften = num()?,
+            "carbon" => m.made.carbon = share()?,
+            "ignite" => m.ignite = num()?,
+            "burn" => m.burn = num()?,
             "latent" => m.latent = num()?,
             "latent_boil" => m.latent_boil = num()?,
             "melts" => m.melts = target,
@@ -229,6 +262,7 @@ impl Matter {
             }
             _ => return Err(format!("材料没有属性 `{key}`")),
         }
+        self.given.entry(id).or_default().push(key.into());
         Ok(())
     }
     pub fn add_reaction(
@@ -284,6 +318,11 @@ impl Matter {
                 _ => return Err(format!("反应没有属性 `{k}`")),
             }
         }
+        self.react(r);
+        Ok(())
+    }
+    /// 登记一个反应
+    pub(super) fn react(&mut self, r: Reaction) {
         let id = self.reactions.len();
         match r.input[..] {
             [(a, _)] => {
@@ -296,6 +335,5 @@ impl Matter {
             _ => {}
         }
         self.reactions.push(r);
-        Ok(())
     }
 }

@@ -1,43 +1,55 @@
 // 材料表。单位：密度 kg/m³，比热 cp kJ/(kg·K)，温度 ℃，潜热 kJ/kg
+// 成分写各占几成，加起来不超过 1：water 水 fat 油脂 protein 蛋白 fiber 纤维 sugar 糖和淀粉 salt 盐 lime 石灰质 rock 矿物 metal 金属 carbon 炭。
+// 写了成分，再写几度变软 soften、几度化 melt，化开、凝住、烤干、烧、冻脆、怕酸、溶于水就都有了，不用另写反应，见 docs/lulu.md。
+// ignite 几度着火、burn 每平方米每秒烧几公斤，是可选的：不写就按成分算
 // tough 是打碎每公斤所需的能量（J），hard 是硬度 0..1（木头 0.3，铁 1），k 是接触导热 kW/(m²·K)
 
 // ── 固体 ──
 material wood "木头" {
   color = [0.56, 0.37, 0.21]; density = 600; cp = 1.7; k = 0.12;
   absorb = 0.3; tough = 90; friction = 0.7; break = splinter; look = wood_look;
+  fiber = 1;
 }
 material leaf "树叶" {
   color = [0.27, 0.39, 0.19]; density = 60; cp = 2.0; k = 0.05;
   absorb = 0.4; tough = 8; hard = 0; break = splinter; look = leafy; soft = true;
+  fiber = 0.95; rock = 0.05; ignite = 250;
 }
 material straw "干草" {
   color = [0.74, 0.60, 0.33]; density = 70; cp = 1.6; k = 0.08;
   absorb = 0.2; tough = 60; hard = 0; break = splinter; look = cloth;
+  fiber = 0.95; rock = 0.05; ignite = 220;
 }
 material cloth "布" {
   color = [0.72, 0.62, 0.47]; density = 260; cp = 1.4; k = 0.05;
   absorb = 0.8; tough = 60; hard = 0; break = splinter; look = cloth;
+  fiber = 0.95; rock = 0.05; ignite = 260;
 }
 material rope "绳子" {
   color = [0.70, 0.56, 0.34]; density = 500; cp = 1.4; k = 0.05;
   absorb = 0.5; tough = 900; hard = 0.05; break = splinter; look = cloth;
+  fiber = 0.95; rock = 0.05; ignite = 260; burn = 0.015;
 }
 material stone "石头" {
   color = [0.50, 0.50, 0.48]; density = 2500; cp = 0.85; k = 0.5;
   tough = 25; hard = 0.6; friction = 0.8; break = crumble; look = stone_look; melt = 1300;
+  rock = 1;
 }
 material brick "砖" {
   color = [0.62, 0.29, 0.20]; density = 1900; cp = 0.84; k = 0.4;
   tough = 18; hard = 0.45; friction = 0.8; break = crumble; look = brick;
+  rock = 1;
 }
 material limestone "石灰石" {
   color = [0.80, 0.77, 0.68]; density = 2600; cp = 0.9; k = 0.5;
   tough = 18; hard = 0.5; friction = 0.8; break = crumble; look = stone_look;
+  lime = 1;
 }
 material glass "玻璃" {
   color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4;
   tough = 1.2; hard = 0.55; friction = 0.4; break = shatter; look = glassy;
   melt = 1000; melts = molten_glass; latent = 120;
+  rock = 1;
 }
 material ice "冰" {
   color = [0.70, 0.87, 0.96]; density = 917; cp = 2.1; k = 0.6;
@@ -48,15 +60,18 @@ material iron "铁" {
   color = [0.42, 0.43, 0.46]; density = 7870; cp = 0.45; k = 3.0;
   tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1;
   melt = 1538; melts = molten_iron; latent = 247;
+  metal = 1;
 }
 material copper "铜" {
   color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0;
   tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085;
+  metal = 1;
 }
 
 // ── 粉末 ──
 material charcoal "木炭" {
   color = [0.10, 0.10, 0.11]; density = 400; cp = 1.0; absorb = 0.3; tough = 12; hard = 0; phase = powder; break = crumble; look = grain;
+  carbon = 1; ignite = 350; burn = 0.005;
 }
 material sulfur "硫磺" {
   color = [0.90, 0.78, 0.16]; density = 1900; cp = 0.71; tough = 12; hard = 0; phase = powder; look = grain;
@@ -99,6 +114,7 @@ material water "水" {
 }
 material oil "油" {
   color = [0.20, 0.13, 0.04]; density = 850; cp = 2.0; k = 0.2; phase = liquid; friction = 0.1;
+  fat = 1;
 }
 material acid "酸液" {
   color = [0.55, 0.80, 0.16]; density = 1100; cp = 3.2; k = 0.6; phase = liquid; conducts = true;
@@ -148,6 +164,7 @@ material rubber "橡胶" {
 material sand "沙子" {
   color = [0.80, 0.60, 0.38]; density = 1600; cp = 0.83; k = 0.3; absorb = 0.2; tough = 12; hard = 0; friction = 0.8; phase = powder; look = grain;
   melt = 1000; melts = molten_glass; latent = 200;
+  rock = 1;
 }
 material marsh_gas "沼气" { density = 1.25; cp = 1.6; phase = gas; color = [0.62, 0.70, 0.34]; }
 material marsh_mud "冒泡的烂泥" {
@@ -156,6 +173,7 @@ material marsh_mud "冒泡的烂泥" {
 }
 material cut_reed "芦苇段" {
   color = [0.62, 0.58, 0.32]; density = 180; cp = 1.6; k = 0.08; absorb = 1.0; tough = 20; hard = 0; friction = 0.8; phase = powder; look = grain;
+  fiber = 0.95; rock = 0.05; ignite = 220; burn = 0.014;
 }
 material reed_mash "苇渣" {
   color = [0.36, 0.30, 0.18]; density = 500; cp = 2.4; k = 0.2; absorb = 0.5; tough = 20; hard = 0; friction = 0.8; phase = powder; look = grain;
@@ -167,6 +185,7 @@ material lava "熔岩" {
 material fireclay "耐火泥" {
   color = [0.70, 0.56, 0.42]; density = 2000; cp = 0.9; k = 1.4;
   tough = 160; hard = 0.45; friction = 0.7; break = crumble; look = stone_look;
+  rock = 1;
 }
 
 // ── 溶液：base 是本来的液体，干了剩下 leaves，占 leave 这么多 ──
@@ -177,4 +196,9 @@ material brine "盐水" {
 material niter_water "硝水" {
   color = [0.12, 0.26, 0.26]; density = 1160; cp = 3.5; k = 0.6; phase = liquid; conducts = true;
   boil = 102; boils = steam; latent_boil = 1715; base = water; leaves = saltpeter; leave = 0.24;
+}
+
+// 酸泡烂的、泡散的，剩下一摊渣。规则推出来的反应用它，见 engine/src/content/made.rs
+material pulp "软渣" {
+  color = [0.46, 0.42, 0.34]; density = 900; cp = 2.4; absorb = 0.4; tough = 6; hard = 0; phase = powder; look = grain;
 }
