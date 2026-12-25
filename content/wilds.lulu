@@ -170,7 +170,7 @@ place marsh_mouth "瘴气洼的口子" { at = [-529, 176]; r = 3; }
 place marsh_isle "沼心岛" { at = [-545, 240]; r = 2.5; }
 place lamp_w "石台西边" { at = [487.6, -458.2]; r = 1; }
 place lamp_e "石台东边" { at = [492.4, -453.8]; r = 1; }
-place lamp_n "石台里头" { at = [488, -453.6]; r = 1; }
+place lamp_n "石台靠外的一边" { at = [493.1, -456.1]; r = 1; }
 place great_lamp "大灯的石台" { at = [490, -456]; r = 4.6; }
 place ash_dock "卸货处" { at = [506, -473]; r = 5; way = 1; }
 place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
@@ -449,7 +449,7 @@ quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; m
     "hold(lens) & near(lamp_n, 2.6) => 到了，{drop}轻轻放下，别压着别的{@lamp_n}",
     "hold(lamp_frame) & near(great_lamp, 9) => 放到石台左边的空地上，中间留给灯轴：{lamp_w}",
     "hold(oil_keg) & near(great_lamp, 9) => 放到石台右边的空地上，中间留给灯轴：{lamp_e}",
-    "hold(lens) & near(great_lamp, 9) => 放到石台里头的空地上，离别的东西远一点：{lamp_n}",
+    "hold(lens) & near(great_lamp, 9) => 放到石台靠外这边的空地上，离别的东西远一点：{lamp_n}",
     "hold() & near(great_lamp, 3.4) => 到石台中间了，{drop}放下{@great_lamp}",
     "hold() & !link(ash_dock, great_lamp) => 路又化开了，别踩上去。先在岸上放下：{drop}",
     "hold() => 端稳了，顺着黑壳走到石台中间：{great_lamp}",
@@ -472,6 +472,8 @@ quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; m
   done = ["齐了。我的人这就把灯架起来。", "你看石墩底下压着的这张纸……是你师父的字。先点灯，点着了我念给你听。"];
   finish = "clear great_lamp lamp_frame; clear great_lamp axle; clear great_lamp lamp_lens; clear great_lamp oil_keg; spawn lamp_bowl 490 -456"; }
 quest a3 "点亮大灯" { who = "captain"; after = "a2"; at = "great_lamp"; meet = "ash_dock";
+  before = ["near(great_lamp, 11) & !link(ash_dock, great_lamp) & !tool(cold) => 回去的路化开了。按 5 拿出寒气{@ash_dock}",
+    "near(great_lamp, 11) & !link(ash_dock, great_lamp) => 站在石台边上，朝卸货处喷出一条黑壳走回去：{ash_dock}"];
   say = ["三十年了。该你来点。", "用你从灰湾带来的火，把盆里的油点着。火杖也行，拿根木棍往熔岩里一戳，引着了再戳进油盆也行。"];
   stock = ["lamp_bowl 490 -456"];
   guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",

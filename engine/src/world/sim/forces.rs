@@ -47,7 +47,9 @@ impl Sim {
             // 几块石头卡在一起互相顶着时冲量极大，却几乎没动。石头耐压，只怕撞：能量不超过撞上来之前的动能。
             // 木板压弯了会断，照旧按冲量算
             let v = (toward(a) - toward(b)).abs() + 0.15;
-            let blow = e.min(v * v / w);
+            // 端在手里的，碰上了手会让一让：蹭一下不算什么，跑着撞上去才算
+            let hand = !self.wielded && self.held.is_some_and(|h| [a, b].iter().flatten().any(|i| self.parts[*i].body == h));
+            let blow = e.min(if hand { (v - 0.15).powi(2) * 0.25 / w } else { v * v / w });
             if e < 1.5 {
                 continue;
             }

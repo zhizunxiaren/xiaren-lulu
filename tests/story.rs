@@ -2042,6 +2042,9 @@ impl Bot {
             self.tool(n as usize - 1);
             return Ok(());
         }
+        if has("朝卸货处喷出") {
+            return self.pave_back();
+        }
         if has("从这一头扫到那一头") {
             let p = at.unwrap();
             self.walk(p.x, -p.z - 2.4, 0.4)?;
@@ -3393,8 +3396,11 @@ impl Bot {
     }
     /// 两大捆芦苇，三十多公斤水
     fn reeds_and_water(&mut self) -> R {
-        for _ in 0..2 {
-            self.load("reed_sheaf")?;
+        // 掉在锅外头的捡起来再倒
+        for _ in 0..5 {
+            if self.reeds_in() < 45.0 {
+                self.load("reed_sheaf")?;
+            }
         }
         let p = self.g.sim.pos(self.kettle());
         self.go(p, 2.4)?;
@@ -3410,8 +3416,14 @@ impl Bot {
         Ok(())
     }
     fn water_in(&self) -> f32 {
+        self.has_in("water")
+    }
+    fn reeds_in(&self) -> f32 {
+        self.has_in("cut_reed")
+    }
+    fn has_in(&self, mat: &str) -> f32 {
         let s = &self.g.sim;
-        let w = s.lib().find("water");
+        let w = s.lib().find(mat);
         s.parts[self.kettle()].mix.as_ref().unwrap().items.iter().filter(|q| Some(q.0) == w).map(|q| q.1).sum()
     }
     fn oiled(&mut self) -> R {
@@ -3612,6 +3624,26 @@ impl Bot {
         self.pic();
         Ok(())
     }
+    /// 从石台往外喷，回卸货处去
+    fn pave_back(&mut self) -> R {
+        for d in [10.4, 11.6, 12.8] {
+            let (x, y) = self.along(d - 1.4, 0.0);
+            if d < 11.0 {
+                self.go(self.ground(x, y), 0.5)?;
+            } else {
+                self.stand(x, y);
+            }
+            let (x, y) = self.along(d, 0.0);
+            let p = self.ground(x, y).with_y(self.g.sim.field.level(x, -y).map_or(8.7, |l| l.0));
+            self.spray(4, p, 5.0);
+        }
+        self.tool(0);
+        self.note(format!("铺回岸上，人伤 {:.2}", self.g.me.state.hurt));
+        self.pic();
+        let (x, y) = self.along(17.0, 0.0);
+        self.stand(x, y);
+        Ok(())
+    }
     fn laid_out(&self) -> String {
         ["lamp_frame", "axle", "lamp_lens", "oil_keg"].iter().map(|n| {
             let v = self.named(n);
@@ -3633,6 +3665,19 @@ impl Bot {
         let n = &mut self.g.people.npcs[k];
         (n.work, n.eve, n.home) = ("berth".into(), "berth".into(), "berth".into());
     }
+}
+/// 四样搬齐时黑壳刚好化了，人留在石台上：照着提示也回得去
+#[test]
+fn a2_melted_behind() {
+    at_ash("a2_melted", &["a1"], |b| {
+        b.g.story.finish(&mut b.g.sim, &mut b.g.people, "a2");
+        b.put(490.0, -451.0);
+        b.wait(6.0);
+        assert!(b.g.guide().contains("回去的路化开了"), "{}", b.g.guide());
+        b.led("a3", 400)?;
+        assert!(b.g.me.state.hurt < 0.3, "回来的路上烫伤了 {:.2}", b.g.me.state.hurt);
+        Ok(())
+    });
 }
 /// 前五章做完，去找船长，坐船到烬山
 fn at_ash(name: &str, done: &[&str], go: impl Fn(&mut Bot) -> R) {
