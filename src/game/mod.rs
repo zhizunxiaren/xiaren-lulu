@@ -30,6 +30,7 @@ mod fete;
 mod harbor;
 mod freight;
 mod clime;
+mod vigil;
 pub mod film;
 mod folk;
 mod guide;

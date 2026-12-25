@@ -1387,7 +1387,7 @@ fn chapter_two_by_prompts() {
 fn chapter_four_by_prompts() {
     let mut b = after_light("four", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5"]);
     b.put(-20.0, 648.0);
-    let r = b.led("w3", 200);
+    let r = b.led("d2", 400);
     run(&mut b, "第四章照着提示做", r);
     b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
 }
@@ -2162,7 +2162,55 @@ impl Bot {
             self.spray(3, p, 1.0);
             return Ok(());
         }
-        if has("抱起") {
+        // 旧窑那几步
+        if has("对准锅口上方") {
+            return self.feed(1.15, 0.1, 0.0);
+        }
+        if has("把木炭塞进窑膛") {
+            let n = self.named("charcoal_pile").into_iter().filter(|i| self.g.sim.pos(*i).with_y(0.0).distance(vec3(KILN.0, 0.0, -KILN.1)) < 1.0).count();
+            let (n, s) = [(0.0, 0.0), (0.0, 0.3), (0.0, -0.3), (0.45, 0.2), (0.45, -0.2)][n % 5];
+            return self.feed(0.15, n, s);
+        }
+        if has("退开两步") || has("还在烧（坩埚") {
+            let (x, y) = mouth(5.5);
+            self.stand(x, y);
+            self.wait(4.0);
+            return Ok(());
+        }
+        if has("对准坩埚底下的木炭") {
+            let (x, y) = mouth(3.0);
+            self.walk(x, y, 0.4)?;
+            self.spray(2, vec3(KILN.0 - 0.3, self.g.sim.ground(KILN.0, -KILN.1) + 0.1, -KILN.1), 5.0);
+            return Ok(());
+        }
+        if has("慢慢凉") {
+            self.wait(15.0);
+            return Ok(());
+        }
+        if has("按右键把里头的玻璃倒出来") {
+            self.walk(563.0, 141.0, 0.6)?;
+            self.face(me.with_y(self.g.me.pos.y - 0.9) + vec3(-6.0, 0.0, 0.0));
+            self.tick(&Input { rmb_down: true, ..Default::default() });
+            self.wait(2.0);
+            return Ok(());
+        }
+        if has("空锅了") {
+            self.stand(564.0, 145.0);
+            self.click();
+            self.wait(0.5);
+            return Ok(());
+        }
+        if has("对准玻璃按住左键") {
+            self.walk(p.x, -p.z, 2.0)?;
+            self.spray(3, p, 1.0);
+            return Ok(());
+        }
+        if has("轻轻放下") {
+            self.drop_at(p - Vec3::Y * 1.2);
+            self.wait(2.0);
+            return Ok(());
+        }
+        if has("抱起") || has("捧起来") || has("端起来") || has("端出来") {
             let near = |s: &engine::world::sim::Sim, i: usize| s.pos(i).distance(p);
             let sim = &self.g.sim;
             let i = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive && !sim.is_fixed(*i)).min_by(|a, b| near(sim, *a).total_cmp(&near(sim, *b)));

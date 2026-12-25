@@ -9,6 +9,10 @@ use crate::hero::smooth;
 
 /// 桦溪往外多远开始淡出、到多远没有
 const BIRCH: (f32, f32) = (130.0, 240.0);
+/// 火山口的中心（世界坐标 x、z），和 wilds.lulu 里烬山的湖同一处
+const CRATER: Vec2 = vec2(590.0, 570.0);
+/// 烟柱由多少团烟接成
+const PUFFS: u32 = 18;
 /// 落叶和雪末在镜头周围多大一块里循环：多宽、多高
 const ROOM: Vec3 = vec3(15.0, 8.0, 15.0);
 
@@ -210,6 +214,57 @@ impl Game {
             if a > 0.02 {
                 out.push(FxInst { ps: [p.x, p.y, p.z, 0.055], c: [2.2, 3.8, 0.6, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             }
+        }
+    }
+    /// 站在 p 处，烬山的火山灰有几成
+    pub fn scorch(&self, p: Vec3) -> f32 {
+        if self.mode == Mode::Island { self.sim.wild_spot(vec2(p.x, p.z)).zone[2] } else { 0.0 }
+    }
+    /// 烬山：灰片慢慢往下落，夹着几点没灭的火星
+    pub fn cinders(&self, eye: Vec3, out: &mut Vec<FxInst>) {
+        let k = self.scorch(eye);
+        if k < 0.05 {
+            return;
+        }
+        let (t, w) = (self.time, self.sim.field.wind);
+        let few = if self.fx.tier == 0 { 0.4 } else { 1.0 };
+        for n in 0..(k * few * 150.0) as u32 {
+            let h = |a| dice(n + 11000, a);
+            let turn = t * (0.4 + 0.5 * h(5)) + h(6) * 6.28;
+            let v = vec3(w.x * 0.5, -0.22 - 0.2 * h(4), w.y * 0.5);
+            let p = wrap(vec3(h(1), h(2), h(3)) * ROOM + v * t, eye) + vec3(turn.sin(), 0.0, turn.cos()) * 0.4;
+            let d = p.distance(eye);
+            if d < 1.4 || p.y < self.sim.field.ground(p.x, p.z) || p.y < self.roof(p) {
+                continue;
+            }
+            let a = (1.0 - d / (ROOM.x * 0.6)).clamp(0.0, 1.0);
+            let (c, solid) = if n % 9 == 0 { ([3.4, 0.9, 0.16], 0.0) } else { ([0.40, 0.38, 0.37], 0.5) };
+            let a = if n % 9 == 0 { a * (0.4 + 0.6 * (turn * 3.0).sin().max(0.0)) } else { a * 0.7 };
+            out.push(FxInst { ps: [p.x, p.y, p.z, 0.010 + 0.012 * h(7)], c: [c[0], c[1], c[2], a], k: [3.0, 0.0, solid, 0.0], vel: [0.0; 4] });
+        }
+    }
+    /// 火山口上一直冒着的烟柱，隔着半个岛也看得见；夜里底下映着红光
+    pub fn plume(&self, eye: Vec3, out: &mut Vec<FxInst>) {
+        let far = vec2(eye.x, eye.z).distance(CRATER);
+        // 结局的镜头就在火山口上，烟会糊住整个画面
+        if self.mode != Mode::Island || far > 1100.0 || self.reel() == Some(super::film::Reel::Great) {
+            return;
+        }
+        let (t, w, night) = (self.time, self.sim.field.wind, self.dusk());
+        let foot = vec3(CRATER.x, 46.0, CRATER.y);
+        for n in 0..PUFFS {
+            let age = (n as f32 / PUFFS as f32 + t * 0.010).fract();
+            let h = |a| dice(n + 12000, a);
+            // 越往上越散，顺着风斜过去；风再大也不把烟柱吹平
+            let bend = w.clamp_length_max(6.0) * 14.0 * age * age;
+            let p = foot + vec3(bend.x + (h(1) - 0.5) * 30.0 * age, 150.0 * age, bend.y + (h(2) - 0.5) * 30.0 * age);
+            let a = 0.85 * smooth(0.0, 0.08, age) * (1.0 - smooth(0.45, 1.0, age)) * (1.0 - 0.6 * smooth(500.0, 1100.0, far));
+            let red = (1.0 - age * 2.2).max(0.0) * (0.15 + 0.85 * night);
+            // 夜里底下的红光
+            if n == 0 && night > 0.05 {
+                out.push(FxInst { ps: [foot.x, foot.y + 22.0, foot.z, 62.0], c: [1.5, 0.30, 0.05, 0.40 * night], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            }
+            out.push(FxInst { ps: [p.x, p.y, p.z, 17.0 + 46.0 * age], c: [0.27 + 5.0 * red, 0.24 + 1.0 * red, 0.23 + 0.12 * red, a], k: [1.0, t * 0.02 + h(3), h(4), t * 0.25 + h(5) * 9.0], vel: [0.0, 0.0, 0.0, 0.25 + 0.4 * age] });
         }
     }
 }

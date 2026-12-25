@@ -1,8 +1,9 @@
 //! 交货：桦溪的木料装上车，白牙山的烽火一亮，北边海上的船就应一声。
+//! 赤砂的透镜垫着干草装箱，雾沼的灯油抬上车，都不见明火。
 //! 货摆在装箱处，做完了一直看得见，直到船来取走。只画出来，不动世界。
 use engine::base::math::*;
 use engine::view::audio::Stuff;
-use engine::view::render::Extra;
+use engine::view::render::{Extra, FxInst};
 
 use super::film::Reel;
 use super::{Game, Mode};
@@ -18,6 +19,18 @@ pub(super) const SEEN: f32 = 1.9;
 /// 从峰顶望过去，两座山之间看得见海的那个方向
 pub(super) const SEAWARD: Vec3 = vec3(-0.4226, 0.0, -0.9063);
 const FLASH: [f32; 3] = [2.5, 3.0, 3.5];
+
+/// 透镜从第几秒往下放，第几秒落进草窝；两颗钉子各在第几秒
+const EASE: (f32, f32) = (1.2, 2.2);
+const NAILS: [f32; 2] = [3.45, 3.85];
+/// 油桶第几秒落在车上，第几秒敲紧塞子
+const HEFT: f32 = 1.3;
+const PLUG: f32 = 2.1;
+/// 第 t 秒透镜在箱子上方的哪里、怎么斜着：先立起来对着太阳看一眼，再放平
+fn laid(t: f32) -> (Vec3, Quat) {
+    let k = smooth(EASE.0, EASE.1, t);
+    (vec3(0.0, 1.22 - 0.95 * k, 0.0), Quat::from_rotation_z((1.25 - 0.35 * smooth(0.3, 1.2, t)) * (1.0 - smooth(EASE.0 - 0.1, EASE.1 - 0.25, t))))
+}
 
 #[derive(Default)]
 pub(super) struct Freight {
@@ -41,6 +54,10 @@ impl Game {
         let lit = if FLASH.iter().any(|f| (0.0..0.26).contains(&(t - f))) { 1.0 } else { 0.25 };
         Some(Boat { at, yaw: -2.25, time: self.time, furl: 0.0, lit, rock: 1.0, plank: None })
     }
+    /// 货该摆在哪：正在放这一段，或者任务做完了、装箱处也有
+    fn shown(&self, reel: Reel, place: &str, quest: &str) -> Option<Vec3> {
+        if self.film.time(reel).is_some() { Some(self.scene_at(reel)) } else { self.stack(place).filter(|_| self.did(quest)) }
+    }
     /// 摆在装箱处的货，和正在搬的人
     pub(super) fn load_up(&mut self, dt: f32, out: &mut Vec<Extra>) {
         if self.mode != Mode::Island {
@@ -61,6 +78,23 @@ impl Game {
                 }
             }
         }
+        // 箱子和油桶在交货的那一刻才画，交完就一直在
+        if let Some(p) = self.shown(Reel::Lens, "sand_crate", "d2").filter(near) {
+            match self.film.time(Reel::Lens) {
+                Some(t) => self.case(p, t, dt, out),
+                None => out.extend(cargo::chest(p, CART, None, 1.0)),
+            }
+        }
+        if let Some(p) = self.shown(Reel::Oil, "marsh_crate", "f1").filter(near) {
+            match self.film.time(Reel::Oil) {
+                Some(t) => self.barrel(p, t, dt, out),
+                None => {
+                    let q = Quat::from_rotation_y(CART);
+                    out.extend(cargo::cart(p, CART, &[], false));
+                    out.extend(cargo::keg(p + q * cargo::KEG, q, true, true));
+                }
+            }
+        }
         if let Some(p) = self.stack("snow_crate").filter(near) {
             // 船取走以后就没有了
             if self.did("m1") && (!self.did("w5") || self.film.time(Reel::Axle).is_some()) {
@@ -71,22 +105,64 @@ impl Game {
     /// 两个水手一头一个，把木料抬上车，最后朝这边招招手
     fn haul(&mut self, at: Vec3, t: f32, logs: &[f32], dt: f32, out: &mut Vec<Extra>) {
         let q = Quat::from_rotation_y(CART);
+        let last = logs.len().wrapping_sub(1);
+        let done = LOADS[2] + 0.35;
+        let grip = |s: f32| (t <= done && !logs.is_empty()).then(|| at + q * (cargo::rest(last) + vec3(0.0, logs[last], s * (cargo::LOG + 0.02))));
+        self.pair(at, |s| vec3(0.10 * s, 0.0, s * (cargo::LOG + 0.42)), grip, t - done, dt, out);
+    }
+    /// 一箱透镜：两个人扶着放进干草窝里，盖上盖，钉两下
+    fn case(&mut self, at: Vec3, t: f32, dt: f32, out: &mut Vec<Extra>) {
+        let q = Quat::from_rotation_y(CART);
+        let (lens, turn) = laid(t);
+        out.extend(cargo::chest(at, CART, Some((lens, q * turn)), smooth(NAILS[0] - 1.0, NAILS[0] - 0.35, t)));
+        let grip = |s: f32| (t < EASE.1 + 0.25).then(|| at + q * (lens + vec3(0.0, 0.0, s * cargo::LENS.0)));
+        self.pair(at, |s| vec3(0.0, 0.0, 1.02 * s), grip, t - NAILS[1] - 0.15, dt, out);
+    }
+    /// 一桶灯油：两个人抬上车，塞子敲紧，捆上绳子
+    fn barrel(&mut self, at: Vec3, t: f32, dt: f32, out: &mut Vec<Extra>) {
+        let q = Quat::from_rotation_y(CART);
+        let up = 0.40 * (1.0 - smooth(HEFT - 0.9, HEFT, t));
+        let dip = if t > HEFT { (-(t - HEFT) * 9.0).exp() * ((t - HEFT) * 26.0).sin() * 0.035 } else { 0.0 };
+        out.extend(cargo::cart(at - Vec3::Y * dip, CART, &[], false));
+        out.extend(cargo::keg(at + q * cargo::KEG + Vec3::Y * (up - dip), q, t > PLUG, t > PLUG + 0.5));
+        let grip = |s: f32| (t < HEFT + 0.25).then(|| at + q * (cargo::KEG + vec3(s * 0.31, up - 0.12, 0.0)));
+        self.pair(at, |s| vec3(1.08 * s, 0.0, 0.0), grip, t - PLUG - 0.5, dt, out);
+    }
+    /// 两个水手面对面站着，foot 是各自站哪（货的坐标，s 是 -1 或 1），grip 是手扶在哪；free 是忙完多久了，忙完其中一个招招手
+    fn pair(&mut self, at: Vec3, foot: impl Fn(f32) -> Vec3, grip: impl Fn(f32) -> Option<Vec3>, free: f32, dt: f32, out: &mut Vec<Extra>) {
         self.freight.hands.resize_with(2, Hero::new);
         for (k, h) in self.freight.hands.iter_mut().enumerate() {
             let s = if k == 0 { -1.0f32 } else { 1.0 };
-            let p = at + q * vec3(0.10 * s, 0.0, s * (cargo::LOG + 0.42));
+            let off = foot(s);
+            let p = at + Quat::from_rotation_y(CART) * off;
             let feet = vec3(p.x, self.sim.ground(p.x, p.z), p.z);
-            let yaw = CART + if k == 0 { std::f32::consts::PI } else { 0.0 };
-            let last = logs.len().wrapping_sub(1);
-            let free = t > LOADS[2] + 0.35;
-            let held = (!free && !logs.is_empty()).then(|| at + q * (cargo::rest(last) + vec3(0.0, logs[last], s * (cargo::LOG + 0.02))));
-            let deed = (free && k == 1).then(|| (Deed::Wave, ((t - LOADS[2] - 0.35) / 1.9).min(1.0)));
+            // 朝着货
+            let yaw = CART + if off.x.abs() > 0.5 { s * std::f32::consts::FRAC_PI_2 } else if k == 0 { std::f32::consts::PI } else { 0.0 };
+            let held = grip(s);
+            let deed = (free > 0.0 && k == 1).then(|| (Deed::Wave, (free / 1.9).min(1.0)));
             let act = Act { held, load: if held.is_some() { 14.0 } else { 0.0 }, deed, ..Act::plain(feet, Vec3::ZERO, yaw) };
             h.look = Look { coat: [[0.62, 0.30, 0.22], [0.24, 0.38, 0.46]][k], hair: [0.14, 0.10, 0.08], hat: ["band", "none"][k].into(), wear: ["short stripe tan", "crop vest mustache"][k].into(), pack: false, scarf: None, ..Look::hero() };
             h.update(&act, dt);
             h.yaw = yaw;
             h.beats.clear();
             out.extend(h.build(&act, |_, _| feet.y, false));
+        }
+    }
+    /// 太阳照在透镜上的一闪：转过去的那一下最亮
+    pub(super) fn glint(&self, eye: Vec3, out: &mut Vec<FxInst>) {
+        let Some(t) = self.film.time(Reel::Lens) else { return };
+        let at = self.scene_at(Reel::Lens);
+        let p = at + Quat::from_rotation_y(CART) * laid(t).0;
+        let p = p + (eye - p).normalize_or(Vec3::Y) * 0.3;
+        let a = (-((t - 0.95) / 0.28).powi(2)).exp() * (1.0 - 0.6 * self.dusk());
+        if a > 0.01 {
+            for (s, k) in [(0.10, 1.0), (0.55, 0.45)] {
+                out.push(FxInst { ps: [p.x, p.y, p.z, s], c: [4.5, 4.0, 2.8, a * k], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            }
+            let side = (p - eye).cross(Vec3::Y).normalize_or(Vec3::X);
+            for d in [side, Vec3::Y] {
+                out.push(FxInst { ps: [p.x, p.y, p.z, 0.010], c: [4.5, 4.0, 2.8, a * 0.8], k: [3.0, 0.0, 0.0, 0.0], vel: [d.x, d.y, d.z, 0.75 * a] });
+            }
         }
     }
     /// 跟着画面走的声音：木料落在车上，船钟远远应一声
@@ -97,6 +173,18 @@ impl Game {
                 self.knock_near(Stuff::Wood, 0.85 - 0.08 * n as f32, 0.42, 0.0);
                 self.knock_near(Stuff::Wood, 0.40, 0.16, 0.09);
             }),
+            Reel::Lens => {
+                if hit(&EASE.1) {
+                    self.knock_near(Stuff::Glass, 1.15, 0.10, 0.0);
+                }
+                NAILS.iter().filter(|n| hit(n)).for_each(|_| self.knock_near(Stuff::Wood, 1.25, 0.34, 0.0));
+            }
+            Reel::Oil => {
+                if hit(&HEFT) {
+                    self.knock_near(Stuff::Wood, 0.62, 0.45, 0.0);
+                }
+                [PLUG, PLUG + 0.28].iter().filter(|n| hit(n)).for_each(|_| self.knock_near(Stuff::Wood, 1.35, 0.26, 0.0));
+            }
             Reel::Axle => FLASH.iter().filter(|f| hit(f)).for_each(|_| self.far_bell()),
             _ => {}
         }

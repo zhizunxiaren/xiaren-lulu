@@ -149,6 +149,10 @@ material sand "沙子" {
   color = [0.80, 0.60, 0.38]; density = 1600; cp = 0.83; k = 0.3; absorb = 0.2; tough = 12; hard = 0; friction = 0.8; phase = powder; look = grain;
   melt = 1000; melts = molten_glass; latent = 200;
 }
+material marsh_gas "沼气" { density = 1.25; cp = 1.6; phase = gas; color = [0.62, 0.70, 0.34]; }
+material marsh_mud "冒泡的烂泥" {
+  color = [0.20, 0.19, 0.13]; density = 1500; cp = 2.6; k = 0.4; absorb = 0.2; tough = 12; hard = 0; friction = 0.9; break = crumble;
+  seeps = marsh_gas; seep = 0.01;
 // 耐火泥：烧不化，磕碰也不容易碎，做坩埚用
 material fireclay "耐火泥" {
   color = [0.70, 0.56, 0.42]; density = 2000; cp = 0.9; k = 1.4;

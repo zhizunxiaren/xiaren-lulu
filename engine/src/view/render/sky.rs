@@ -135,6 +135,19 @@ impl Mood {
         };
         self.mix(&warm, autumn).mix(&cold, snow).mix(&dusty, desert).mix(&murky, marsh)
     }
+    /// 火山灰遮着的天：太阳发红发暗，天边一层棕红
+    fn ashen(self, k: f32) -> Mood {
+        let smoky = Mood {
+            sun: self.sun * vec3(0.72, 0.52, 0.36),
+            amb: self.amb * vec3(0.98, 0.80, 0.70),
+            zen: self.zen.lerp(vec3(0.27, 0.21, 0.17), 0.86),
+            hor: self.hor.lerp(vec3(0.62, 0.36, 0.25), 0.72),
+            tint: self.tint * vec3(1.03, 0.99, 0.96),
+            sat: self.sat - 0.06,
+            mist: self.mist + 0.30,
+        };
+        self.mix(&smoky, k)
+    }
 }
 /// 粗阴影盖住镜头周围多远（米）
 const WIDE: f32 = 115.0;
@@ -200,7 +213,7 @@ impl Frame {
     }
 }
 /// 算出这一帧的取景和传给着色器的全局量
-pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, air: [f32; 4], w: u32, h: u32) -> (Frame, Globals) {
+pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, scorch): ([f32; 4], f32), w: u32, h: u32) -> (Frame, Globals) {
     let up = Vec3::Y;
     let fwd = view.dir.normalize();
     let right = fwd.cross(up).normalize();
@@ -215,7 +228,7 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, air: [f3
     let low = (1.0 - (raw.y - 0.05) / 0.55).clamp(0.0, 1.0);
     let dawn = if view.hour < 12.0 { 1.0 } else { 0.0 };
     let day = Mood::NOON.mix(if dawn > 0.5 { &Mood::DAWN } else { &Mood::DUSK }, low * low * (3.0 - 2.0 * low));
-    let day = day.at(air, low * dawn);
+    let day = day.at(air, low * dawn).ashen(scorch);
     let mood = day.mix(&Mood::NIGHT, night);
     // 日月交替时直射光先暗下去再亮起来，影子换方向才不显眼
     let sc = if night > 0.5 { Mood::NIGHT.sun * ((night - 0.5) * 2.0) } else { day.sun * (1.0 - night * 2.0) };

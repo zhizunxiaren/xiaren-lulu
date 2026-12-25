@@ -385,9 +385,11 @@ pub enum Sting {
     /// 桦溪的灯架、白牙山的灯轴装上了船
     Frame,
     Axle,
+    Lens,
+    Oil,
 }
 impl Sting {
-    pub const ALL: [Sting; 14] = [Sting::Done, Sting::Wake, Sting::Fire, Sting::Bridge, Sting::Gate, Sting::Cast, Sting::Bolt, Sting::Quench, Sting::Light, Sting::Flock, Sting::Soup, Sting::Ashore, Sting::Frame, Sting::Axle];
+    pub const ALL: [Sting; 16] = [Sting::Done, Sting::Wake, Sting::Fire, Sting::Bridge, Sting::Gate, Sting::Cast, Sting::Bolt, Sting::Quench, Sting::Light, Sting::Flock, Sting::Soup, Sting::Ashore, Sting::Frame, Sting::Axle, Sting::Lens, Sting::Oil];
     /// 谱子：乐器、多响，后面是“第几秒 几秒长 音名”。最后是音乐让开几秒
     fn score(self) -> (&'static [(Tool, f32, &'static str)], f32) {
         match self {
@@ -486,6 +488,21 @@ impl Sting {
                 (Bass, 0.21, "0 1 B2 1.1 1 A2 2.2 2 D3"),
                 (Drum, 0.34, "2.2 .5 A1"),
             ], 4.4),
+            // 亮晶晶地转一圈，屏住气往下放，落稳了才松开
+            Sting::Lens => (&[
+                (Chime, 0.15, "0 .8 E5 .25 .8 A5 .5 .8 C#6 .75 1.4 E6 2.2 1 A5 2.35 1 C#6 2.5 1.6 E6"),
+                (Pad, 0.060, "0 2.1 A3 0 2.1 E4 2.2 2.4 D4 2.2 2.4 F#4 2.2 2.4 A4"),
+                (Flute, 0.13, "1.2 .5 E5 1.6 .5 D5 2.2 2 C#5"),
+                (Bass, 0.19, "0 1 A2 1.2 .8 E2 2.2 2 A2"),
+            ], 4.6),
+            // 沉、稳，最后松一口气
+            Sting::Oil => (&[
+                (Horn, 0.15, "0.2 .6 D4 .8 .5 E4 1.3 1.6 G4 3 1.2 A4"),
+                (Thumb, 0.13, "1.3 .5 G4 1.6 .5 B4 2.1 .5 D5 2.4 .5 E5 3 .8 A5"),
+                (Strings, 0.080, "0.2 1 D3 1.3 1.6 G3 1.3 1.6 B3 3 1.4 D4 3 1.4 A4"),
+                (Bass, 0.21, "0.2 .9 D2 1.3 1.5 G2 3 1.3 D2"),
+                (Drum, 0.30, "1.3 .5 G1"),
+            ], 4.6),
         }
     }
 }
