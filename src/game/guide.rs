@@ -18,7 +18,8 @@
 //!   lamp()          灯塔的灯此刻有电
 //!   tall(物体)      还高高地立着，没被放倒
 //!   worn(名称)      正穿着它
-//!   warm(名字, ℃)   灯轴比这还烫，目前只认 axle
+//!   warm(名字, ℃)   它比这还烫，认 axle（灯轴）和 lens（正在凉的那块玻璃，在锅里也算）
+//!   sunk()          那块玻璃埋在土里
 //!   made()          手里是自己绑成的工具
 //! 任务的 before 写法一样，在去找人接任务的路上说，教一样顺手的本事。不照做也行，说够 45 秒或者走远了就不再提。
 //! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
@@ -26,11 +27,12 @@
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
+//!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃
 //!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
-//! {dry} {water} {heat} {wet} {soak} {glow} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成、灯轴多烫。
+//! {dry} {water} {heat} {wet} {soak} {glow} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成、灯轴多烫。{cast} 单写时是正在凉的玻璃多烫。
 use std::collections::HashMap;
 
 use engine::base::math::*;
@@ -46,6 +48,8 @@ const TIERS: [f32; 2] = [25.0, 60.0];
 const LESSON: f32 = 45.0;
 /// 比这烫的铁先别抱（℃）
 const SCALD: f32 = 90.0;
+/// 多重的一块玻璃才够磨透镜（公斤）
+const WHOLE: f32 = 15.0;
 
 /// 隔多久重新想一次
 const STEP: f32 = 0.2;
@@ -171,6 +175,8 @@ impl Game {
                 let (p, at) = (&self.sim.parts[i], self.sim.pos(i));
                 p.alive && self.sim.ents[p.ent].name == first && self.sim.is_fixed(i) && at.y > self.sim.field.ground(at.x, at.z) + 4.0
             }),
+            "sunk" => self.lens().is_some_and(|i| self.sim.pos(i).y < self.sim.ground(self.sim.pos(i).x, self.sim.pos(i).z)),
+            "warm" if first == "lens" => self.lens().or_else(|| self.cast()).is_some_and(|i| self.sim.parts[i].t > num(1)),
             "warm" => self.axle().is_some_and(|i| self.sim.parts[i].t > num(1)),
             "worn" => self.me.bag.worn.iter().any(|p| p.title == first),
             "made" => self.me.held.as_ref().is_some_and(|h| h.wield.is_some() && self.sim.siblings(h.part).len() > 1),
@@ -192,7 +198,7 @@ impl Game {
             "late" => self.story.active.get(&q.name).is_some_and(|t| *t >= num(0)),
             "water" => self.pot(q).0 >= num(0),
             "hold" => self.me.held.as_ref().is_some_and(|h| {
-                first.is_empty() || first == "lump" && self.scrap(h.part) || self.sim.ents[self.sim.parts[h.part].ent].name == first
+                first.is_empty() || first == "lens" && self.held_glass(h.part) >= WHOLE || first == "shard" && (0.8..WHOLE).contains(&self.held_glass(h.part)) || first == "lump" && self.scrap(h.part) || self.sim.ents[self.sim.parts[h.part].ent].name == first
             }),
             _ => holds(&mut self.sim, &mut self.people, c),
         }
@@ -209,6 +215,7 @@ impl Game {
                 "water" => out += &format!("{:.0} 公斤", self.pot(q).0),
                 "heat" => out += &format!("{:.0} ℃", self.pot(q).1),
                 "glow" => out += &format!("{:.0} ℃", self.axle().map_or(0.0, |i| self.sim.parts[i].t)),
+                "cast" => out += &format!("{:.0} ℃", self.lens().or_else(|| self.cast()).map_or(0.0, |i| self.sim.parts[i].t)),
                 "soak" => out += &format!("{:.0}%", self.logs(q).iter().map(|l| l.1).next().unwrap_or(0.0) * 100.0),
                 "wet" => out += &format!("{:.0}%", self.damp(q) * 100.0),
                 _ => {
@@ -287,6 +294,9 @@ impl Game {
                 out.map(|n| n.pos).min_by(near)
             }
             "axle" => self.axle().map(|i| s.pos(i)),
+            "lens" => self.lens().map(|i| s.pos(i)),
+            "cast" => self.cast().map(|i| s.pos(i)),
+            "shard" => self.glass(|kg| (0.8..WHOLE).contains(&kg)).map(|i| s.pos(i)),
             "rime" => {
                 let i = self.axle()?;
                 let (c, ice) = (s.pos(i), s.lib().find("ice"));
@@ -335,6 +345,27 @@ impl Game {
         }
     }
     /// 最近的一根灯轴，说的是中间那根长铁
+    /// 离人最近的一块玻璃，不在锅里的；ok 挑公斤数
+    fn glass(&self, ok: impl Fn(f32) -> bool) -> Option<usize> {
+        let (s, glass) = (&self.sim, self.sim.lib().find("glass"));
+        let far = |i: &usize| s.pos(*i).distance(self.me.pos);
+        let fit = |i: &usize| s.parts[*i].alive && Some(s.parts[*i].mat) == glass && s.parts[*i].mix.is_none() && !s.is_fixed(*i) && ok(s.parts[*i].mass) && far(i) < 90.0;
+        (0..s.parts.len()).filter(fit).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+    fn held_glass(&self, i: usize) -> f32 {
+        let p = &self.sim.parts[i];
+        if p.mix.is_none() && Some(p.mat) == self.sim.lib().find("glass") { p.mass } else { 0.0 }
+    }
+    fn lens(&self) -> Option<usize> {
+        self.glass(|kg| kg >= WHOLE)
+    }
+    /// 盛着玻璃或玻璃液的锅
+    fn cast(&self) -> Option<usize> {
+        let s = &self.sim;
+        let is = [s.lib().find("glass"), s.lib().find("molten_glass")];
+        let full = |i: &usize| s.parts[*i].alive && s.pos(*i).distance(self.me.pos) < 90.0 && s.parts[*i].mix.as_ref().is_some_and(|x| x.items.iter().filter(|q| is.contains(&Some(q.0))).map(|q| q.1).sum::<f32>() >= WHOLE);
+        (0..s.parts.len()).find(full)
+    }
     fn axle(&self) -> Option<usize> {
         let (s, iron) = (&self.sim, self.sim.lib().find("iron"));
         let ok = |i: &usize| {

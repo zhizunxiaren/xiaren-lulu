@@ -93,7 +93,7 @@ fn restock(w: &mut Sim, list: &[String]) {
         let (name, x, y, far, core) = match v[..] {
             [name, x, y] => (name, x, y, 24.0, 0.0),
             [name, x, y, far] => (name, x, y, far.parse().unwrap_or(24.0), 0.0),
-            [name, x, y, far, core] => (name, x, y, far.parse().unwrap_or(24.0), core.parse().unwrap_or(0.0)),
+            [name, x, y, far, core] | [name, x, y, far, core, _] => (name, x, y, far.parse().unwrap_or(24.0), core.parse().unwrap_or(0.0)),
             _ => continue,
         };
         let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else { continue };
@@ -128,7 +128,9 @@ fn restock(w: &mut Sim, list: &[String]) {
             };
             let Some(d) = std::iter::once(Vec2::ZERO).chain(ring).find(free) else { continue };
             let p = vec3(x + d.x, w.ground(x + d.x, -y + d.y) + 0.1, -y + d.y);
-            let _ = w.spawn_asset(name, p, 0.4);
+            // 第六个数：朝向，和场景里 at 的 rot 一样是度
+            let turn = v.get(5).and_then(|r| r.parse::<f32>().ok()).map_or(0.4, f32::to_radians);
+            let _ = w.spawn_asset(name, p, turn);
         }
     }
 }
@@ -207,11 +209,26 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
         }
         "stuff" => {
             let (mat, wet) = (a.get(1).and_then(|m| w.lib().find(m)), if a.len() > 4 { num(4) } else { 1.0 });
+            // 第六个数：最多多烫
+            let cool = if a.len() > 5 { num(5) } else { f32::INFINITY };
             let good = |i: &usize| {
                 let p = &w.parts[*i];
-                Some(p.mat) == mat && p.mass >= num(3) && p.wet <= wet * p.mass && p.char < 0.5 && !p.burning && !w.is_fixed(*i) && Some(p.body) != w.held && flat(w.pos(*i)) < s.r
+                Some(p.mat) == mat && p.mix.is_none() && p.t <= cool && p.mass >= num(3) && p.wet <= wet * p.mass && p.char < 0.5 && !p.burning && !w.is_fixed(*i) && Some(p.body) != w.held && flat(w.pos(*i)) < s.r
             };
             ids().filter(good).count() >= num(2) as usize
+        }
+        // 这里的锅或桶里盛着这么多公斤某样东西，材料写 any 就是不管什么
+        "holds" => {
+            let mat = a.get(1).and_then(|m| w.lib().find(m));
+            let any = a.get(1) == Some(&"any");
+            let of = |i: usize| w.parts[i].mix.as_ref().map_or(0.0, |x| x.items.iter().filter(|q| any || Some(q.0) == mat).map(|q| q.1).sum::<f32>());
+            ids().any(|i| flat(w.pos(i)) < s.r && of(i) >= num(2))
+        }
+        // 这里散放着的某样东西一共有这么多公斤，手里的不算
+        "heap" => {
+            let mat = a.get(1).and_then(|m| w.lib().find(m));
+            let ok = |i: &usize| Some(w.parts[*i].mat) == mat && w.parts[*i].mix.is_none() && Some(w.parts[*i].body) != w.held && flat(w.pos(*i)) < s.r;
+            ids().filter(ok).map(|i| w.parts[i].mass).sum::<f32>() >= num(2)
         }
         "flock" => {
             let mut n = people.npcs.iter().filter(|n| n.beast).peekable();

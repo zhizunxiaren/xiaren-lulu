@@ -60,6 +60,8 @@ pub(crate) struct Held {
     pub stuck: f32,
     /// 拿起来多久了：刚拿起时慢慢收到手边，坛子不会一拽就碎
     pub age: f32,
+    /// 正端着锅往外倒，倒了多久
+    pub tip: Option<f32>,
 }
 pub struct Player {
     pub pos: Vec3,
@@ -118,6 +120,8 @@ pub struct Player {
     /// 放电的冷却
     pub zap: f32,
     pub(crate) held: Option<Held>,
+    /// 刚放下的易碎东西，手还扶着往下送：哪一件、扶了多久
+    pub(crate) ease: Option<(usize, f32)>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
     pub(crate) leash: Option<(Vec3, f32, f32)>,
     /// 正推着哪个部件，使几成劲
@@ -170,6 +174,7 @@ impl Player {
             dig: false,
             zap: 0.0,
             held: None,
+            ease: None,
             leash: None,
             push: None,
             lean: Lean::default(),
