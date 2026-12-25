@@ -341,3 +341,18 @@ fn saves_open_after_new_things_are_added() {
         assert_eq!(s.lib().get(s.parts[ids[0]].mat).name, n, "背包里的 {n} 变了");
     }
 }
+/// 玩到一半热换：末尾添新材料行；给旧材料添熔点要重新进入，话要说得让人看懂
+#[test]
+fn live_edits_say_what_needs_reentering() {
+    let build = |f: &[(String, String)]| lulu::content::compile(f).unwrap_or_else(|e| panic!("{}", e[0]));
+    let f = lulu::content::builtin();
+    let old = build(&f);
+    let mut more = f.clone();
+    more.push(("t.lulu".into(), NEW.into()));
+    assert!(engine::world::stream::renew::fits(&old, &build(&more), "island").is_empty());
+    let mut bent = more.clone();
+    let last = bent.last_mut().unwrap();
+    last.1 = last.1.replace("fat = 1; soften = 38; melt = 62;", "fat = 1;");
+    let say = engine::world::stream::renew::fits(&build(&more), &build(&bent), "island");
+    assert!(say[0].msg.contains("wax") && say[0].msg.contains("重新进入"), "{}", say[0].msg);
+}

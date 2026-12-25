@@ -35,11 +35,19 @@ pub struct Base {
 /// 有些改动不能在玩到一半时换，说明是哪一处
 pub fn fits(old: &Program, new: &Program, land: &str) -> Vec<Error> {
     let mut v = vec![];
-    // 世界和存档里的材料都按次序编号
+    // 世界里的材料按次序编号
     if let Some(i) = old.lib.mats.iter().enumerate().position(|(i, m)| new.lib.mats.get(i).is_none_or(|n| n.name != m.name)) {
         let (file, line) = new.mats_at.get(i).or(new.mats_at.last()).cloned().unwrap_or_default();
         let name = &old.lib.mats[i].name;
-        v.push(Error { file, line, msg: format!("这里原来是材料 `{name}`。材料不能删、不能改名、不能换次序，新材料写在最后") });
+        // 带 ~ 的是由成分自动添上的（化开的、烤干的……），写内容的人没写过这个名字
+        let grown = |p: &Program| p.lib.mats.get(i).is_some_and(|m| m.name.contains('~'));
+        let msg = if grown(old) || grown(new) {
+            let of = if grown(new) { &new.lib.mats[i].name } else { name };
+            format!("材料 `{}` 的成分或熔点改得多了或少了一种样子（化开的、烤干的……），要重新进入才行", of.split('~').next().unwrap_or(of))
+        } else {
+            format!("这里原来是材料 `{name}`。材料不能删、不能改名、不能换次序，新材料写在最后")
+        };
+        v.push(Error { file, line, msg });
     }
     let has = |p: &Program| p.lands.iter().any(|l| l.name == land);
     if has(old) != has(new) {
