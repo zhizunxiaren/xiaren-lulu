@@ -761,7 +761,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
     }
     cinder *= 1.0 - 0.55 * scorch;
     // 紧贴着熔岩的一圈结了灰白的硬皮：岸到哪里为止，一眼看得出
-    cinder = mix(cinder, vec3f(0.125, 0.112, 0.106) * (0.55 + 0.8 * b), smoothstep(0.88, 1.0, scorch + (b - 0.5) * 0.12) * 0.75);
+    cinder = mix(cinder, vec3f(0.086, 0.076, 0.072) * (0.45 + 1.0 * b), smoothstep(1.02, 1.13, s0.w + (b - 0.5) * 0.14) * 0.80);
     c = mix(c, cinder, ash);
   }
   // 草和泥地的交界：大的弯、小的缺口、零星的草根混在一起，边上先是一圈踩实的深色土和干草
@@ -769,7 +769,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let fringe = smoothstep(0.02, 0.22, ragged) * smoothstep(0.62, 0.30, ragged) * (1.0 - z.y) * (1.0 - ash);
   c = mix(c, mix(vec3f(0.150, 0.112, 0.066), vec3f(0.230, 0.205, 0.090), g) * (0.75 + 0.5 * a), fringe * 0.70);
   c = mix(c, grass, smoothstep(0.16, 0.48, ragged) * (1.0 - 0.85 * ash));
-  c = mix(c, mix(mix(rock, vec3f(0.400, 0.255, 0.155) * (0.72 + 0.36 * a + 0.20 * sin(p.y * 2.3 + a * 1.5)), z.y), vec3f(0.040, 0.036, 0.038) * (0.7 + 0.7 * b) * (0.6 + rock.x * 1.6), ash), steep);
+  c = mix(c, mix(mix(rock, vec3f(0.400, 0.255, 0.155) * (0.72 + 0.36 * a + 0.20 * sin(p.y * 2.3 + a * 1.5)), z.y), vec3f(0.054, 0.049, 0.051) * (0.7 + 0.7 * b) * (0.6 + rock.x * 1.6), ash), steep);
   // 崖脚：崩下来的碎石
   let slope = smoothstep(0.93, 0.80, n0.y) * (1.0 - steep) * (1.0 - z.y) * smoothstep(40.0, 20.0, distance(p, G.cam.xyz)) * (1.0 - smoothstep(0.35, 0.8, s0.x));
   if (slope > 0.0) {
