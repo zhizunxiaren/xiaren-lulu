@@ -72,16 +72,16 @@ impl Draft {
     }
 }
 fn differs(a: &Tile, b: &Tile) -> bool {
-    a.h != b.h || a.water != b.water || a.grass != b.grass || a.air != b.air || a.zone != b.zone
+    a.h != b.h || a.water != b.water || a.lava != b.lava || a.grass != b.grass || a.air != b.air || a.zone != b.zone
 }
 /// 地表的变化原来是对旧地形说的，改成对新地形说：挖过的坑还是那么深，烧过的还是焦的，没变过的几项跟着新地形
-fn rebase(p: &mut Patch, a: &Tile, b: &Tile, water: Option<usize>) {
+fn rebase(p: &mut Patch, a: &Tile, b: &Tile, [water, lava]: [Option<usize>; 2]) {
     for (k, v) in p {
         let k = *k as usize;
-        let base = |t: &Tile| [settled(t.air[k], t.water[k]), frozen(t.air[k], t.water[k]), t.grass[k], t.water[k]];
+        let base = |t: &Tile| [calm(t, k), frozen(t.air[k], t.water[k]), t.grass[k], t.water[k], t.lava[k]];
         let (x, y) = (base(a), base(b));
         v[0] += b.h[k] - a.h[k];
-        for (i, n, near) in [(1, 0, 0.6), (2, 1, 1e-4), (3, 2, 1e-4)].into_iter().chain(water.map(|w| (7 + w, 3, 2e-3))) {
+        for (i, n, near) in [(1, 0, 0.6), (2, 1, 1e-4), (3, 2, 1e-4)].into_iter().chain(water.map(|w| (7 + w, 3, 2e-3))).chain(lava.map(|l| (7 + l, 4, 2e-3))) {
             if (v[i] - x[n]).abs() < near {
                 v[i] = y[n];
             }
@@ -91,7 +91,7 @@ fn rebase(p: &mut Patch, a: &Tile, b: &Tile, water: Option<usize>) {
 /// 旱地上这一处升了多少
 fn rise(ta: &Terrain, tb: &Terrain, p: Vec3) -> f32 {
     let (a, b) = (ta.at(p.x, p.z), tb.at(p.x, p.z));
-    if a.water <= 0.0 && a.h > 0.0 { b.h - a.h } else { 0.0 }
+    if a.water.max(a.lava) <= 0.0 && a.h > 0.0 { b.h - a.h } else { 0.0 }
 }
 fn same_forms(a: &(String, Vec<Form>), b: &(String, Vec<Form>)) -> bool {
     a.0 == b.0 && a.1.len() == b.1.len() && a.1.iter().zip(&b.1).all(|(a, b)| a.built.alike(&b.built))
@@ -199,10 +199,10 @@ impl Sim {
     /// 换地形。返回眼前这一带有哪些区块变了
     fn regrade(&mut self, ta: &Arc<Terrain>, tb: &Arc<Terrain>, fresh: &Set<u64>) -> Set<Tid> {
         let bent: Set<Tid> = self.field.tiles().filter(|t| differs(&ta.tile(*t), &tb.tile(*t))).collect();
-        let water = self.pg.lib.find("water").and_then(|w| self.field.slot(w));
+        let pools = ["water", "lava"].map(|n| self.pg.lib.find(n).and_then(|w| self.field.slot(w)));
         self.stream.terrain = tb.clone();
         for (t, p) in &mut self.stream.patches {
-            rebase(p, &ta.tile(*t), &tb.tile(*t), water);
+            rebase(p, &ta.tile(*t), &tb.tile(*t), pools);
         }
         // 动过的东西随脚下的地一起升降；在水里的不动
         let own: Set<usize> = fresh.iter().map(|id| self.stream.src[id]).collect();
@@ -224,13 +224,13 @@ impl Sim {
         let field = &self.field;
         let patches: Vec<Patch> = together(|| order.par_iter().map(|t| field.patch(ta, *t)).collect());
         for (t, mut p) in order.into_iter().zip(patches) {
-            rebase(&mut p, &ta.tile(t), &tb.tile(t), water);
+            rebase(&mut p, &ta.tile(t), &tb.tile(t), pools);
             self.field.load(tb, t, Some(&p));
             self.stream.dug.insert(t);
             self.stream.thaw.insert(t);
             for i in self.field.cells(t).collect::<Vec<_>>() {
                 let g = self.field.global(i);
-                if self.field.ice[i] >= ICE_HOLD {
+                if self.field.holds(i) {
                     self.stream.iced.insert(g);
                 } else if !self.stream.iced.is_empty() {
                     self.stream.iced.remove(&g);

@@ -160,3 +160,6 @@ material cut_reed "芦苇段" {
 material reed_mash "苇渣" {
   color = [0.36, 0.30, 0.18]; density = 500; cp = 2.4; k = 0.2; absorb = 0.5; tough = 20; hard = 0; friction = 0.8; phase = powder; look = grain;
 }
+material lava "熔岩" {
+  color = [1.0, 0.36, 0.08]; density = 2600; cp = 1.0; k = 0.9; phase = liquid; freeze = 950;
+}
