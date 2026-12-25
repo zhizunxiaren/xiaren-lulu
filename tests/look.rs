@@ -235,3 +235,17 @@ fn a_field_of_marsh_gas_burns_cheaply() {
     assert!(fire && !white, "火 {fire} 白光 {white}");
     assert!(most < 3000 && ms < 8.0, "{most} 个，{ms:.2} 毫秒");
 }
+/// 画水面的程序靠颜色认水：蓝远多于红的才画浅滩、白沫和水底的光网。
+/// 从前改过一次水的颜色，这些就悄悄没了，好久没人发现。
+#[test]
+fn only_water_is_drawn_as_water() {
+    let g = Game::new(false);
+    let lib = g.sim.lib();
+    let blue = |n: &str| {
+        let c = lib.get(lib.id(n)).color.map(|v| v.powf(1.9));
+        c[2] / (c[0] + 0.002)
+    };
+    println!("水 {:.1}，油 {:.1}，酸 {:.1}，铁水 {:.1}，熔岩 {:.1}", blue("water"), blue("oil"), blue("acid"), blue("molten_iron"), blue("lava"));
+    assert!(blue("water") > 2.5);
+    ["oil", "acid", "molten_iron", "lava"].iter().for_each(|n| assert!(blue(n) < 1.2, "{n} 会被当成水来画"));
+}

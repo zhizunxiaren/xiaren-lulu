@@ -473,17 +473,34 @@ fn surface(o: VO, foot: f32) -> Skin {
     let x = smoothstep(140.0, 420.0, t); let n0 = noise(l * 4.0);
     c = mix(c, c * vec3f(1.02, 0.56, 0.38), x * (0.55 + 0.45 * n0)); c *= 1.0 - 0.55 * x * smoothstep(0.50, 0.75, noise(l * 6.0 + 21.0));
   }
-  let chill = smoothstep(2.0, -45.0, t) * select(1.0, 0.0, look == 9u || look == 10u);
+  let still = select(1.0, 0.0, look == 9u || look == 10u);
+  // 刚到零下：棱边和朝天的面先蒙一层半透明的细霜，底下的颜色还看得见
+  let rime = smoothstep(0.0, -8.0, t) * still * select(1.0, 0.0, look == 11u);
+  if (rime > 0.0) {
+    let fern = noise(l * vec3f(38.0, 9.0, 38.0) + noise(l * 5.0) * 6.0); let dust = noise(l * 60.0);
+    let r = rime * clamp(0.18 + 0.55 * smoothstep(0.10, 0.0, edge) + 0.32 * max(o.n.y, 0.0) + 0.35 * (fern - 0.5), 0.0, 1.0) * (0.75 + 0.5 * dust);
+    c = mix(c, vec3f(0.62, 0.72, 0.80), clamp(r, 0.0, 0.85)); s.metal *= 1.0 - 0.8 * min(r * 1.4, 1.0); s.rough = mix(s.rough, 0.62, min(r * 1.4, 1.0));
+  }
+  let chill = smoothstep(-6.0, -45.0, t) * still;
   if (chill > 0.0) {
     // 霜从朝天的面和棱角长起，越冷盖得越满，近看是一根根针
     var grow = chill * 0.82 + 0.22 * o.n.y * chill + 0.25 * smoothstep(0.05, 0.0, edge) * chill;
     // 人身上只在头顶、肩膀和棱边结一层
     if (look == 11u) { grow = chill * (0.42 + 2.4 * smoothstep(0.1, 0.8, o.n.y) + 1.2 * smoothstep(0.022, 0.004, edge)); }
-    let n0 = noise(l * 11.0) * 0.65 + 0.35 * noise(l * vec3f(70.0, 24.0, 70.0)); let f = smoothstep(n0, n0 + 0.22, grow);
+    let n0 = noise(l * 11.0) * 0.65 + 0.35 * noise(l * vec3f(70.0, 24.0, 70.0)); let f = smoothstep(n0 - 0.12, n0 + 0.34, grow);
     c = mix(c, vec3f(0.80, 0.90, 0.98) * (0.82 + 0.3 * n0), f * 0.74); s.metal *= 1.0 - f; s.rough = mix(s.rough, 0.55, f); h += f * 0.003 * near;
   }
   // 高温发光；木炭表面的余烬有明暗
   var e = blackbody(t);
+  if (look == 3u && t > 470.0) {
+    // 铁：棱边薄，凉得快，暗一截；面上结着一片片黑皮，皮和皮之间露出更烫的里子。快化时黑皮没了，一片通亮
+    let rim = smoothstep(0.045, 0.0, edge) * 150.0; let cloud = (noise(l * 3.1 + 5.0) - 0.5) * 130.0;
+    let flake = noise(l * 11.0) * 0.45 + noise(l * 29.0 + 9.0) * 0.35 + noise(l * 70.0 + 5.0) * 0.20; let old = smoothstep(1250.0, 650.0, t);
+    let skin = smoothstep(0.50, 0.68, flake) * old;
+    let seam = smoothstep(0.035, 0.0, abs(flake - 0.52)) * old * near;
+    e = blackbody(t + cloud - rim) * mix(1.0, 0.42, skin) * (1.0 + 0.35 * seam);
+    c = mix(c, vec3f(0.035, 0.030, 0.030), max(skin, 0.5)); s.metal *= 0.25; s.rough = mix(s.rough, 0.85, 0.8); h += skin * 0.0022 * near;
+  }
   if (t > 480.0 && look != 3u && look != 10u) {
     let g = noise(l * 13.0 + vec3f(0.0, -G.cam.w * 0.35, 0.0));
     // 石头和砖从裂缝里透出红光
@@ -589,6 +606,11 @@ fn cracks(p: vec2f) -> vec3f {
 }
 // 这一点的草木黄了几成
 fn golden(p: vec2f) -> f32 { return 1.0 - smoothstep(G.fall.z, max(G.fall.w, G.fall.z + 0.01), distance(p, G.fall.xy) + step(G.fall.w, 0.0) * 1e6); }
+// 秋草的颜色：偏黄，但压着，不和火混
+fn straw(c: vec3f, k: f32) -> vec3f {
+  let q = c * mix(vec3f(1.20, 0.98, 0.90), vec3f(1.52, 1.08, 1.05), k);
+  return mix(q, vec3f(dot(q, vec3f(0.30, 0.59, 0.11))) * vec3f(1.10, 1.0, 0.72), 0.36);
+}
 // 地面的样子，近处和远景共用。s：草 焦 湿 火；f：细节的疏密，远处细节放大免得闪
 fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f, 3> {
   let q = p * f;
@@ -605,7 +627,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let tuft = smoothstep(0.34, 0.70, mix(b, g, 0.45 * smoothstep(0.3, 0.6, f)));
   grass = mix(grass, mix(vec3f(0.058, 0.100, 0.026), mix(vec3f(0.160, 0.215, 0.060), vec3f(0.235, 0.235, 0.085), a), tuft), lawn * 0.75);
   let gold = golden(p.xz);
-  if (gold > 0.0) { grass = mix(grass, grass * mix(vec3f(1.22, 0.98, 0.52), vec3f(1.80, 1.12, 0.52), smoothstep(0.35, 0.65, a)), gold); }
+  if (gold > 0.0) { grass = mix(grass, straw(grass, smoothstep(0.30, 0.70, a)), gold); }
   grass = mix(grass, grass * vec3f(0.60, 0.58, 0.62), z.w);
   let steep = smoothstep(0.80, 0.62, n0.y + (a - 0.5) * 0.15);
   var rock = vec3f(0.30, 0.27, 0.23);
@@ -666,7 +688,20 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   n = normalize(mix(n, n0, snow * 0.6));
   c = mix(c, vec3f(0.03, 0.027, 0.025), clamp(s0.y * (0.7 + 0.6 * b), 0.0, 0.93));
   let w = clamp(max(s0.z, G.env.z * (1.0 - snow)), 0.0, 1.0); c *= 1.0 - (0.42 + 0.20 * (1.0 - smoothstep(0.1, 0.5, s0.x)) * (1.0 - snow)) * w;
-  return array<vec3f, 3>(c, n, vec3f(mix(0.95 - 0.2 * snow, 0.35, w * 0.7), 0.0, 0.0));
+  var rough = mix(0.95 - 0.2 * snow, 0.35, w * 0.7);
+  // 湿透了，平地的低处积起浅浅一层水：映着天，边上一圈泥色更深
+  let soaked = smoothstep(0.45, 0.95, w) * smoothstep(0.955, 0.99, n0.y) * (1.0 - snow) * (1.0 - z.y * 0.7) * smoothstep(70.0, 40.0, distance(p, G.cam.xyz));
+  if (soaked > 0.0) {
+    let dip = noise(vec3f(p.xz * 0.55, 2.0)) * 0.7 + noise(vec3f(p.xz * 1.9, 8.0)) * 0.3 + (0.5 - a) * 0.12 + 0.10 * smoothstep(0.5, 0.1, s0.x);
+    let lv = dip - mix(0.88, 0.635, soaked);
+    let pud = smoothstep(0.0, 0.022, lv);
+    c *= 1.0 - 0.35 * smoothstep(-0.09, 0.0, lv) * (1.0 - pud);
+    c = mix(c, c * 0.42, pud); rough = mix(rough, 0.03, pud);
+    var ring = vec2f(0.0);
+    if (G.env.y > 0.03 && pud > 0.0) { ring = rings(p.xz, G.cam.w) * 0.10 * min(G.env.y * 1.5, 1.0) * smoothstep(24.0, 6.0, distance(p, G.cam.xyz)); }
+    n = normalize(mix(n, vec3f(ring.x, 1.0, ring.y), pud));
+  }
+  return array<vec3f, 3>(c, n, vec3f(rough, 0.0, 0.0));
 }
 // 这一点的草被踩倒了几成
 fn trod(p: vec2f) -> f32 {
@@ -802,8 +837,7 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
 @fragment fn fs_grass(o: GO) -> @location(0) vec4f {
   var s: Surf;
   let c = mix(vec3f(0.050, 0.092, 0.022), mix(vec3f(0.165, 0.245, 0.062), vec3f(0.36, 0.34, 0.13), o.r.x * o.r.x), o.k);
-  let gold = mix(vec3f(1.0), mix(vec3f(1.25, 0.98, 0.50), vec3f(1.75, 1.10, 0.52), o.r.x), golden(o.p.xz));
-  s.alb = mix(c * gold * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
+  s.alb = mix(mix(c, straw(c, o.r.x), golden(o.p.xz)) * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
   return vec4f(fog(light(o.p, vec3f(0.0, 1.0, 0.0), s), o.p), 1.0);
 }
 
@@ -906,21 +940,25 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   var n = normalize(vec3f(w.x, 1.0, w.y));
   if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice * (1.0 - 0.9 * pool)); }
   let f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  let clear = 1.0 - step(o.c.z, 0.1);
+  // 水的蓝远多于红；油、酸、铁水都不是
+  let clear = smoothstep(1.2, 2.5, o.c.z / (o.c.x + 0.002)) * (1.0 - glow);
   // 浅处透着青绿，深处沉成墨蓝
   let deep = 1.0 - exp(-thick * 0.55);
   // 沼泽的水：浑，黄绿发黑，看不见底
   let bog = clamp(G.wind.w, 0.0, 1.0) * clear;
-  let shoal = mix(o.c.xyz * vec3f(1.0, 2.3, 1.9) + vec3f(0.0, 0.03, 0.03), vec3f(0.050, 0.056, 0.022), bog);
-  var s: Surf; s.alb = mix(o.c.xyz * 0.6, mix(shoal, mix(o.c.xyz * vec3f(0.35, 0.50, 0.75), vec3f(0.016, 0.021, 0.010), bog), deep), clear * step(o.c.x, 0.05)); s.rough = mix(0.05, 0.2, ice);
-  var a = clamp(1.0 - exp(-thick * mix(8.0, 1.5 + 5.0 * bog, clear)), 0.0, 0.96);
+  let shoal = mix(o.c.xyz * vec3f(1.0, 2.3, 1.9) + vec3f(0.0, 0.03, 0.03), vec3f(0.036, 0.056, 0.026), bog);
+  var s: Surf; s.alb = mix(o.c.xyz * 0.6, mix(shoal, mix(o.c.xyz * vec3f(0.65, 0.62, 0.64), vec3f(0.016, 0.021, 0.010), bog), deep), clear * step(o.c.x, 0.05)); s.rough = mix(0.05, 0.2, ice);
+  var a = clamp(1.0 - exp(-thick * mix(8.0, 0.95 + 5.5 * bog, clear)), 0.0, 0.96);
   a = max(a, 0.30 * film);
   var c = light(o.p, n, s);
+  // 靠近细算范围的边，慢慢换成远处海面的画法，接缝才看不出来
+  let l = o.p.xz - G.org.xy; let brink = min(min(l.x, l.y), min(SIZE - l.x, SIZE - l.y));
+  let out = smoothstep(34.0, 5.0, brink) * G.wind.z * clear * (1.0 - ice) * smoothstep(0.1, 0.6, o.d);
   // 岸边的泡沫：一圈圈往岸上推的细线，加上水边的碎沫
   let wave = noise(vec3f(o.p.xz * 1.1, t * 0.10));
-  let line = smoothstep(0.62, 0.95, sin(thick * 13.0 + t * 1.1 + wave * 7.0)) * (1.0 - smoothstep(0.05, 0.55, thick));
-  let rim = 1.0 - smoothstep(0.0, 0.10, thick);
-  let foam = clamp(max(line * 0.75, rim), 0.0, 1.0) * smoothstep(0.38, 0.62, noise(vec3f(o.p.xz * 6.0, t * 0.5))) * film * clear;
+  let line = smoothstep(0.62, 0.95, sin(thick * 9.0 + t * 1.1 + wave * 7.0)) * (1.0 - smoothstep(0.08, 0.80, thick));
+  let rim = 1.0 - smoothstep(0.02, 0.22 + 0.10 * wave, thick);
+  let foam = clamp(max(line * 0.75, rim), 0.0, 1.0) * smoothstep(0.38, 0.62, noise(vec3f(o.p.xz * 6.0, t * 0.5))) * film * clear * (1.0 - 0.92 * bog) * (1.0 - out);
   c = mix(c, vec3f(0.85) * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.35), foam * 0.65 * (1.0 - glow)); a = max(a, foam * 0.6);
   let crack = smoothstep(0.03, 0.0, abs(noise(o.p * 2.3) - 0.5)) + smoothstep(0.02, 0.0, abs(noise(o.p * 5.1 + 7.0) - 0.5)) * 0.5;
   if (ice > 0.0) {
@@ -932,7 +970,17 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   }
   if (glow > 0.0) { c = blackbody(1500.0) * (0.35 + 0.9 * pow(fbm(vec3f(o.p.xz * 3.0, t * 0.15)), 2.0) * 3.0) * glow; a = mix(a, 1.0, glow); }
   a = max(a, f * film);
-  return vec4f(fog(c, o.p) * a, a);
+  var net = vec3f(0.0);
+  // 浅水底下晃动的光网：太阳照进来才有，越深越淡
+  if (clear > 0.0 && ice < 0.5 && thick < 2.5 && far < 40.0 && G.sunc.w < 0.5) {
+    let g = o.p.xz - v.xz * thick * 0.6; let m = vec3f(g * 1.7, t * 0.35);
+    let w0 = abs(noise(m) - 0.5); let w1 = abs(noise(m * vec3f(1.6, 1.6, 1.0) + 13.0 - vec3f(0.0, 0.0, t * 0.6)) - 0.5);
+    let line = pow(1.0 - clamp(min(w0, w1 + 0.03) * 9.0, 0.0, 1.0), 3.0);
+    net = G.sunc.xyz * G.sun.w * vec3f(0.10, 0.13, 0.10) * line * exp(-thick * 1.3) * smoothstep(0.02, 0.25, thick) * smoothstep(40.0, 18.0, far) * (1.0 - bog) * (1.0 - ice) * shade_shadow(o.p, vec3f(0.0, 1.0, 0.0)) * (1.0 - f);
+  }
+  var col = fog(c, o.p) * a + net * (1.0 - a * 0.6);
+  if (out > 0.0) { col = mix(col, open_sea(o.p, o.d), out); a = mix(a, 1.0, out); }
+  return vec4f(col, a);
 }
 fn p2(p: vec2f, t: f32) -> vec2f {
   let a = vec3f(p * 1.6, t * 0.45); let b = vec3f(p * 4.3 + 7.0, t * 0.8);

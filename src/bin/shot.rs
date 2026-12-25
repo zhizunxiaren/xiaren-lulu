@@ -515,6 +515,8 @@ fn main() {
                 g.sim.sky.cloud = n(1);
                 g.sim.field.rain = n(2);
             }
+            // soak 0到1：地面湿到几成
+            "soak" => g.sim.field.soak = n(1).clamp(0.0, 1.0),
             "wait" => go(&mut g, &idle, n(1)),
             "hold" => go(&mut g, &Input { lmb: true, lmb_down: true, ..idle.clone() }, n(1)),
             "click" => go(&mut g, &Input { lmb_down: true, ..idle.clone() }, 0.5),
