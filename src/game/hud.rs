@@ -1,6 +1,6 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
 use super::skin::{self, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
-use super::{craft, film, Game, Goal, Input, Mode, TOOLS};
+use super::{craft, film, keys, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
 use crate::story::Stage;
@@ -12,11 +12,13 @@ const WRONG: &str = "content 里的文件有错，先不用它，世界照旧。
 impl Game {
     pub fn ui(&mut self, u: &mut Ui, input: &Input) {
         u.q.clear();
+        self.wording(u);
         self.screen(u, input);
         self.gm_mark(u);
         if self.mode != Mode::Title {
             self.gm_page(u, input);
         }
+        u.words = None;
     }
     fn screen(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
@@ -71,7 +73,8 @@ impl Game {
             let c = if on { DARK } else { INK };
             let tw = u.width(t.0, 19.0);
             u.label(x + bw / 2.0 - tw / 2.0 + 5.0, y0 + 13.0, 19.0, c, t.0);
-            u.label(x + 9.0, y0 + 4.0, 13.0, if on { c } else { DIM }, &format!("{}", i + 1));
+            let key = self.settings.keys.tool(i);
+            keys::plain(u, |u| u.label(x + 9.0, y0 + 4.0, 13.0, if on { c } else { DIM }, &key));
         }
         let mut tip = TOOLS[self.me.tool].1.to_string();
         if self.me.tool == 1 && self.me.soil > 0.05 {
@@ -636,15 +639,16 @@ impl Game {
         }
     }
     fn help_box(&self, u: &mut Ui) {
+        let (tools, which) = self.settings.keys.tools();
         let rows = [
             ("W A S D", "走动，Shift 跑，空格跳，面朝陡壁按住空格往上爬"),
             ("鼠标", "转镜头，左键使用工具"),
             ("方向键", "不用鼠标也能转镜头"),
             ("-  =", "调鼠标灵敏度，设置里也能调"),
-            ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
+            (tools, &which),
             ("E", "和人说话，拿起东西，从锅里取一份，对着水喝几口"),
             ("F", "把手里的，或对准的东西收进背包。对着密草拔一把干草"),
-            ("B", "打开背包，左键拿到手里，右键放到脚边"),
+            ("B", "打开背包，里面用鼠标点"),
             ("N", "打开见闻本，看见过的反应都记在里面"),
             ("G", "拿着一件、对准另一件，绑成一件。拿着干草或对着芦苇，搓成绳"),
             ("空手按 G", "系绳子，再到另一处按一下系上。按住左键拽着走，对着绳子按 G 解开"),
@@ -670,25 +674,30 @@ impl Game {
         for (k, (a, b)) in rows.iter().enumerate() {
             let yy = y + 62.0 + k as f32 * 27.0;
             u.label(x + 24.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
-            u.label(x + 150.0, yy, 16.0, INK, b);
+            // 工具那一行写的就是玩家自己的键
+            if std::ptr::eq(*b, which.as_str()) {
+                keys::plain(u, |u| u.label(x + 150.0, yy, 16.0, INK, b));
+            } else {
+                u.label(x + 150.0, yy, 16.0, INK, b);
+            }
         }
-        u.label(x + 24.0, y + bh - 36.0, 16.0, DIM, "按 F1 关闭");
+        u.label(x + 24.0, y + bh - 36.0, 16.0, DIM, "按 F1 关闭。不顺手的键，在 Esc 菜单的设置里换");
     }
 }
 pub(crate) fn wrap(u: &mut Ui, s: &str, px: f32, max: f32) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut w = 0.0;
-    for c in s.chars() {
-        let cw = u.width(c.encode_utf8(&mut [0; 4]), px);
-        // 行首不留标点
-        if w + cw > max && !"，。、：；）".contains(c) {
+    for c in super::keys::chunks(s) {
+        let cw = u.width(c, px);
+        // 行首不留标点，键名不拆成两行
+        if w + cw > max && w > 0.0 && !"，。、：；）".contains(c) {
             out.push(String::new());
             w = 0.0;
-            if c == '　' {
+            if c == "　" {
                 continue;
             }
         }
-        out.last_mut().unwrap().push(c);
+        out.last_mut().unwrap().push_str(c);
         w += cw;
     }
     out

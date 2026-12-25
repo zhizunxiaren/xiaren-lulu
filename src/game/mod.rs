@@ -38,6 +38,7 @@ mod guide;
 mod hands;
 mod hud;
 mod journal;
+pub mod keys;
 pub mod life;
 mod load;
 mod map;
@@ -130,6 +131,8 @@ pub struct Input {
     pub gm: bool,
     /// 控制台开着时敲的字；回车、退格、Tab 也在里面
     pub typed: String,
+    /// 换键页等着的时候按下的那个键，名字见 keys.rs
+    pub key: Option<String>,
     /// 菜单打开时的鼠标位置（像素）
     pub mouse: Vec2,
 }
@@ -188,6 +191,7 @@ pub struct Game {
     // ── 界面 ──
     pub settings: settings::Settings,
     page: settings::Page,
+    keypage: keys::Page,
     pub paused: bool,
     /// 玩家选了退出
     pub quit: bool,
@@ -288,6 +292,7 @@ impl Game {
             scene: Scene::default(),
             settings: Default::default(),
             page: Default::default(),
+            keypage: Default::default(),
             paused: false,
             quit: false,
             menu: false,
@@ -476,7 +481,11 @@ impl Game {
         self.ask_brief(i);
         self.toasts.retain(|t| t.age < 6.0);
         if i.esc && self.page.open {
-            self.page.open = false;
+            if self.keypage.open {
+                self.keypage = Default::default();
+            } else {
+                self.page.open = false;
+            }
             return;
         }
         if self.mode == Mode::Title {
