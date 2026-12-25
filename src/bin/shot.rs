@@ -325,6 +325,8 @@ fn main() {
                 g.sim.arrive(vec3(n(1), 0.0, -n(2)));
                 g.me.pos = vec3(n(1), g.sim.ground(n(1), -n(2)) + 0.95 + n(3), -n(2));
                 g.cam.pivot = g.me.pos.y;
+                // 新游戏是带着伤漂上岸的。换了地方拍的是平常的样子，不带伤
+                g.me.state.hurt = 0.0;
             }
             "look" => {
                 // 第三人称的准星从镜头出发，迭代几次对准
