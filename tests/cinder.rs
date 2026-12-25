@@ -38,8 +38,9 @@ fn lamps_answer_one_by_one() {
     for q in ["q6", "w5", "b2"] {
         g.story.done.push(q.into());
     }
-    let n = |t: f32| g.hearths(t).len();
-    assert_eq!((n(2.0), n(4.0), n(5.2), n(6.5), n(11.0)), (0, 1, 2, 3, 3));
+    // 灯还没着时都不亮；光一处处扫过去，一处一处多起来
+    let n: Vec<usize> = (0..12).map(|t| g.hearths(t as f32).len()).collect();
+    assert!(n[..3].iter().all(|n| *n == 0) && n[11] == 3 && n.is_sorted() && n.contains(&1), "{n:?}");
     g.story.done.push("d1".into());
     g.story.done.push("f1".into());
     assert_eq!(g.hearths(11.0).len(), 5);

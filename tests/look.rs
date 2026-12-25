@@ -206,3 +206,32 @@ fn moving_heavy_things_are_heard() {
     assert!(still == (0.0, 0.0) && ball.1 > 0.1 && box_.0 > 0.1);
     assert!(box_.0 > box_.1 * 2.0 && ball.1 > ball.0);
 }
+/// 一大片沼气连着烧过去：看得见火，没有炸药那样的白光；画的东西和每帧的时间都有个数
+#[test]
+fn a_field_of_marsh_gas_burns_cheaply() {
+    use engine::view::audio::Audio;
+    let mut s = Sim::empty(Game::lab(false).sim.pg.clone());
+    let gas = s.lib().find("marsh_gas").unwrap();
+    for n in 0..110 {
+        let (x, z) = ((n % 11) as f32 * 0.9 - 4.5, (n / 11) as f32 * 0.9 - 4.5);
+        s.clouds.push(engine::world::sim::Cloud { p: vec3(x, s.ground(x, z) + 0.5, z), v: Vec3::ZERO, r: 0.8, mat: gas, kg: 0.12, t: 20.0, age: 1.0 });
+    }
+    let (mut fx, au, eye) = (Effects::new(), Audio::new(false), vec3(0.0, 1.7, 9.0));
+    s.clouds[0].t = 900.0;
+    let (mut most, mut ms, mut fire, mut white) = (0, 0.0f32, false, false);
+    for k in 0..300 {
+        s.field.wind = Vec2::ZERO;
+        s.step();
+        let t = std::time::Instant::now();
+        fx.consume(&mut s, &au, eye, Vec3::X);
+        fx.update(&s, DT, k as f32 * DT, eye);
+        let v = fx.instances(&s, eye, (vec3(0.0, 0.4, 0.0) - eye).normalize());
+        ms = ms.max(t.elapsed().as_secs_f32() * 1000.0);
+        most = most.max(v.len());
+        fire |= v.iter().any(|i| i.k[0] == -1.0);
+        white |= v.iter().any(|i| i.k[0] == 2.0 && i.c[0] > 10.0);
+    }
+    println!("一百一十团沼气：最多画 {most} 个，最长 {ms:.2} 毫秒，还剩 {} 团", s.clouds.iter().filter(|c| c.mat == gas).count());
+    assert!(fire && !white, "火 {fire} 白光 {white}");
+    assert!(most < 3000 && ms < 8.0, "{most} 个，{ms:.2} 毫秒");
+}
