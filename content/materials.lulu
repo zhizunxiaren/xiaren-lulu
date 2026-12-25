@@ -154,3 +154,9 @@ material marsh_mud "冒泡的烂泥" {
   color = [0.20, 0.19, 0.13]; density = 1500; cp = 2.6; k = 0.4; absorb = 0.2; tough = 12; hard = 0; friction = 0.9; break = crumble;
   seeps = marsh_gas; seep = 0.01;
 }
+material cut_reed "芦苇段" {
+  color = [0.62, 0.58, 0.32]; density = 180; cp = 1.6; k = 0.08; absorb = 1.0; tough = 20; hard = 0; friction = 0.8; phase = powder; look = grain;
+}
+material reed_mash "苇渣" {
+  color = [0.36, 0.30, 0.18]; density = 500; cp = 2.4; k = 0.2; absorb = 0.5; tough = 20; hard = 0; friction = 0.8; phase = powder; look = grain;
+}

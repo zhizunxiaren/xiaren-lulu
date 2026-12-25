@@ -58,9 +58,14 @@ impl Sim {
         let cap = |x: &Mix| x.items.iter().map(|(m, k)| k * lib.get(*m).cp).sum::<f32>().max(0.05);
         let at = pose.translation + Vec3::Y * h * 0.5;
         let mut boom = 0.0;
+        // 泡在水里的烧不着；油浮在上面，照样烧
+        let soaked = lib.find("water").map_or(0.0, |w| x.items.iter().find(|q| q.0 == w).map_or(0.0, |q| q.1)) > 0.08 * x.mass();
         for (ri, rx) in lib.reactions.iter().enumerate() {
             let have = |m: MatId| x.items.iter().find(|q| q.0 == m).map_or(0.0, |q| q.1);
             if t < rx.at || rx.air > 0.0 && !open || rx.input.iter().any(|(m, _)| have(*m) <= 1e-4) {
+                continue;
+            }
+            if soaked && rx.air > 0.0 && !rx.blast && rx.input.iter().all(|(m, _)| lib.get(*m).phase == Phase::Powder) {
                 continue;
             }
             let most = rx.input.iter().map(|(m, k)| have(*m) / k).fold(f32::INFINITY, f32::min);

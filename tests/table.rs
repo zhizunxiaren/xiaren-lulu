@@ -72,6 +72,8 @@ const TABLE: &[Row] = &[
     ("niter", [(Breaks, "先碎成块，再敲成硝石粉"), (Heats, "变烫，自己不会着"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("sand", [(Same, "砸不散，还是一堆"), (Heats, "烧红；火杖不够热，要在迎风的炉子里才化成玻璃液"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
     ("marsh_mud", [(Breaks, "一下就散"), (Heats, "烤热；冒出来的沼气见火就爆燃"), (Soaks, "吸水；盖在水下就不冒气了"), (Chills, "冻住了不冒气"), (Same, "没事")]),
+    ("cut_reed", [(Same, "砸不散，还是一堆"), (Burns, "着火；加水在锅里熬能出油"), (Soaks, "吸水"), (Chills, "变冷"), (Burns, "着火")]),
+    ("reed_mash", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
     ("rubber", [(Same, "软韧，砸不坏"), (Heats, "变烫，点不着"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
 ];
 /// 拴着的绳子和张开的布，和成捆的不一样
