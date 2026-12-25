@@ -88,8 +88,10 @@ impl Rec<'_> {
 impl Renderer {
     /// 录制并提交一帧。timed 时给每个通道计时
     pub(super) fn record(&mut self, s: &Scene, out: &wgpu::TextureView, timed: bool) {
+        let mut enc = self.dev.create_command_encoder(&Default::default());
+        self.relay(&mut enc);
         let clock = self.clock.as_ref().filter(|c| timed && c.ready());
-        let mut r = Rec { enc: self.dev.create_command_encoder(&Default::default()), clock, names: vec![] };
+        let mut r = Rec { enc, clock, names: vec![] };
         self.shadows(&mut r, s);
         self.solid(&mut r, s);
         self.clear(&mut r, s);

@@ -213,6 +213,10 @@ impl Bot {
                 self.note(format!("和{name}说完话"));
                 return Ok(());
             }
+            if self.g.facing().is_some() {
+                // 有别人站在中间，挡着了：往旁边绕开一点再找
+                (0..25).for_each(|_| self.tick(&Input { side: 1.0, ..Default::default() }));
+            }
             self.wait(0.3);
         }
         Err(format!("没能和 {name} 说上话"))
@@ -586,6 +590,15 @@ impl Bot {
         }
         self.note(format!("拿着 {:?}", self.g.sim.describe(i)));
         self.walk(29.8, 0.0, 0.6)?;
+        // 半路被东西挂掉了，就回头捡起来再走
+        for _ in 0..3 {
+            if self.g.holding().is_some() {
+                break;
+            }
+            self.note(format!("掉在 {:?}", self.g.sim.pos(i)));
+            self.grab(i)?;
+            self.walk(29.8, 0.0, 0.6)?;
+        }
         let p = self.ground(30.6, 1.2);
         self.drop_at(p);
         self.around(p, 5.0);
@@ -2348,7 +2361,7 @@ impl Bot {
         // 烬山那几步
         if ["a1", "a2", "a3"].iter().any(|q| self.g.story.active.contains_key(*q)) && self.dist(LAMP.0, LAMP.1) < 60.0 {
             let far = self.dist(LAMP.0, LAMP.1);
-            if has("对准脚前的熔岩") {
+            if has("对准脚前的熔岩") || has("喷宽一点") {
                 return self.pave(4, &[-0.8, 0.8], 5.0);
             }
             if has("走到熔岩边上") || has("别踩上去。走到") {
