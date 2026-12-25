@@ -2,6 +2,7 @@
 use crate::view::audio::{Audio, Crunch, Knock, Puff, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light, WEAK};
+use crate::world::field;
 use crate::world::sim::{Cloud, Fx, Part, Sim};
 use std::collections::{HashMap, HashSet};
 
@@ -801,7 +802,32 @@ impl Effects {
         let near = self.cords(sim, dt, eye, fast, &mut fires);
         (loud, from) = (loud + near.0, from + near.1);
         let f = &sim.field;
+        // 熔岩照亮四周，但不是火：不出大股的火烟。一大池有几千格，每两米取一格就够
+        let mut glow: Vec<(Vec3, f32, Vec3)> = vec![];
         for i in f.live() {
+            if f.molten(i) {
+                let (x, z) = (i % field::N, i / field::N);
+                let open = smooth(700.0, 1050.0, f.t[i]);
+                if x % 4 != 1 || z % 4 != 1 || open <= 0.0 {
+                    continue;
+                }
+                let q = f.pos(i);
+                let p = vec3(q.x, f.h[i] + f.depth(i), q.y);
+                let d = p.distance(eye);
+                if d > 70.0 {
+                    continue;
+                }
+                glow.push((p + Vec3::Y * 0.9, 3.0 * open, vec3(1.7, 0.50, 0.11)));
+                let few = if self.tier == 0 { 0.4 } else { 1.0 } * if d > 25.0 { 0.4 } else { 1.0 } * open * dt;
+                let j = self.rng.v();
+                if self.rng.f() < 0.10 * few {
+                    self.ember(p + vec3(j.x, 0.05, j.z));
+                }
+                if self.rng.f() < 0.05 * few {
+                    self.smoke(p + vec3(j.x, 0.2, j.z), 0.35, vec3(0.1, 0.7, 0.0), vec3(0.30, 0.20, 0.16), 0.10, 4.0);
+                }
+                continue;
+            }
             let b = f.fire[i];
             let hot = f.t[i] > 700.0 && f.depth(i) > 0.004;
             let at = || {
@@ -852,6 +878,7 @@ impl Effects {
                 self.plume(p + Vec3::Y * 0.7, (w / 2.0).sqrt().min(2.2), f.wind);
             }
         }
+        fires.extend(glow);
         // 雨点砸在眼前的地面和水面上
         let mut drops = f.rain * 70.0 * dt;
         while drops > self.rng.f() {

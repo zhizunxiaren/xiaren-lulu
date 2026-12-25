@@ -25,6 +25,7 @@ struct Globals {
 @group(0) @binding(5) var<storage, read> zones: array<u32>;    // 每格地貌：雪 沙漠 灰 沼泽
 @group(0) @binding(6) var<storage, read> far: array<vec4f>;    // 远景每 4 米一点：地面 水面 草与树 地貌
 @group(0) @binding(7) var wide_tex: texture_depth_2d;
+@group(0) @binding(8) var<storage, read> tread: array<vec2f>;  // 草被踩倒：什么时候 | 多重和往哪边（见 tread.rs）
 @group(1) @binding(0) var depth_tex: texture_depth_2d;
 
 const N = 416;
@@ -577,6 +578,10 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   if (bump > 0.0) { n = normalize(n0 + vec3f(noise(q * 9.0 + vec3f(e * 9.0, 0, 0)) - b, 0.0, noise(q * 9.0 + vec3f(0, 0, e * 9.0)) - b) * bump); }
   let dirt = mix(vec3f(0.235, 0.165, 0.105), vec3f(0.36, 0.275, 0.185), a) * (0.8 + 0.3 * g);
   var grass = mix(vec3f(0.066, 0.118, 0.030), vec3f(0.165, 0.198, 0.058), a) * (0.70 + 0.5 * b);
+  // 草叶画不到的远处，地面自己带上草丛的样子：一簇簇亮的叶尖，中间是暗的草根
+  let lawn = smoothstep(14.0, 55.0, distance(p, G.cam.xyz));
+  let tuft = smoothstep(0.34, 0.70, mix(b, g, 0.45 * smoothstep(0.3, 0.6, f)));
+  grass = mix(grass, mix(vec3f(0.058, 0.100, 0.026), mix(vec3f(0.160, 0.215, 0.060), vec3f(0.235, 0.235, 0.085), a), tuft), lawn * 0.75);
   grass = mix(grass, grass * vec3f(0.60, 0.58, 0.62), z.w);
   let steep = smoothstep(0.80, 0.62, n0.y + (a - 0.5) * 0.15);
   var rock = vec3f(0.30, 0.27, 0.23);
@@ -639,9 +644,21 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let w = clamp(max(s0.z, G.env.z * (1.0 - snow)), 0.0, 1.0); c *= 1.0 - (0.42 + 0.20 * (1.0 - smoothstep(0.1, 0.5, s0.x)) * (1.0 - snow)) * w;
   return array<vec3f, 3>(c, n, vec3f(mix(0.95 - 0.2 * snow, 0.35, w * 0.7), 0.0, 0.0));
 }
+// 这一点的草被踩倒了几成
+fn trod(p: vec2f) -> f32 {
+  if (any(abs(p - G.cam.xz) > vec2f(31.0))) { return 0.0; }
+  let u = p / 0.25 - 0.5; let i = vec2i(floor(u)); let f = fract(u); var k: array<f32, 4>;
+  for (var n = 0; n < 4; n++) {
+    let q = (i + vec2i(n & 1, n >> 1)) & vec2i(255); let m = tread[q.y * 256 + q.x];
+    k[n] = floor(m.y) / 255.0 * (1.0 - smoothstep(5.0, 29.0, G.cam.w - m.x));
+  }
+  return mix(mix(k[0], k[1], f.x), mix(k[2], k[3], f.x), f.y);
+}
 @fragment fn fs_ground(o: TO) -> @location(0) vec4f {
   let k = soil(o.p, normalize(o.n), o.s, o.z, o.t, 1.0);
   var s: Surf; s.alb = k[0]; s.rough = k[2].x; s.emit = blackbody(o.t) * 0.6;
+  // 倒下的草铺在地上，叶子的背面发白
+  if (o.s.x > 0.2) { s.alb = mix(s.alb, vec3f(0.190, 0.215, 0.085) * (1.0 - 0.9 * clamp(o.s.y, 0.0, 1.0)), 0.55 * trod(o.p.xz) * smoothstep(0.2, 0.6, o.s.x) * (1.0 - o.z.x)); }
   return vec4f(fog(light(o.p, k[1], s), o.p), 1.0);
 }
 
@@ -694,36 +711,68 @@ fn open_sea(p: vec3f, d: f32) -> vec3f {
   let wood = o.s.z * smoothstep(380.0, 520.0, dist) * (1.0 - max(o.z.y, o.z.z)) * smoothstep(1.0, 2.5, o.p.y) * smoothstep(0.7, 0.85, o.n.y);
   var s: Surf; s.alb = mix(k[0], vec3f(0.045, 0.075, 0.03) * (0.7 + 0.6 * noise(o.p * 0.11)) + vec3f(0.25, 0.27, 0.30) * o.z.x, wood * 0.8);
   s.rough = 0.95;
+  // 焦痕比烧透还多一档的是熔岩：黑壳中间透着红
+  let pool = smoothstep(0.90, 1.07, o.s.y);
+  if (pool > 0.0) {
+    let v = noise(vec3f(o.p.xz * 0.16, G.cam.w * 0.02)); let web = smoothstep(0.10, 0.02, abs(noise(vec3f(o.p.xz * 0.34, 3.0)) - 0.5));
+    s.emit = (vec3f(0.42, 0.040, 0.005) + vec3f(1.5, 0.36, 0.04) * max(web * 0.7, smoothstep(0.55, 0.80, v))) * pool;
+  }
   return vec4f(fog(light(o.p, k[1], s), o.p), 1.0);
 }
 
 // ───────── 草 ─────────
+// 两层：近处一根根，25 米以外一丛丛，叶子宽一些。两层都偏在镜头前面，背后看不见的地方不浪费。
+// 交界处每根草按自己的号码一根根地少下去、矮下去，看不出一条线
 struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) k: f32, @location(2) r: vec2f };
 @vertex fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> GO {
-  var o: GO; let W = 150; let sp = 0.23;
-  let g = vec2f(f32(i32(ii) % W - W / 2), f32(i32(ii) / W - W / 2));
-  let b = (floor(G.cam.xz / sp) + g) * sp;
+  var o: GO; o.clip = vec4f(0, 0, -9, 1);
+  let tuft = ii >= 8100u;
+  let W = select(90, 78, tuft); let sp = select(0.23, 0.72, tuft); let n = i32(ii) - select(0, 8100, tuft);
+  let g = vec2f(f32(n % W - W / 2), f32(n / W - W / 2));
+  let ahead = cross(G.up.xyz, G.right.xyz).xz;
+  let half = f32(W) * sp * 0.5; let mid = G.cam.xz + ahead * half * 0.78;
+  let b = (floor(mid / sp) + g) * sp;
   let r = h31(vec3f(b.x * 7.1, b.y * 5.3, 1.0)); let r2 = h31(vec3f(b.y * 9.7, b.x * 3.1, 7.0));
   let xz = b + (vec2f(r, r2) - 0.5) * sp * 1.6;
+  let to = xz - G.cam.xz; let d = length(to);
+  // 离这一层的边还有多远，离镜头多远，合起来决定这根草长不长
+  let off = abs(xz - mid); let edge = half - max(off.x, off.y);
+  var grow = clamp(edge / (half * 0.35) * 1.5 - r2 * 0.5, 0.0, 1.0);
+  if (tuft) { grow *= smoothstep(0.0, 0.25, smoothstep(7.0, 17.0, d) - r * 0.75) * smoothstep(0.0, 0.3, 1.0 - smoothstep(24.0, 50.0, d) - r2 * 0.7); }
+  else { grow *= smoothstep(0.0, 0.3, 1.0 - smoothstep(8.0, 18.0, d) - r2 * 0.7); }
+  // 背后的不用查地形
+  if (grow <= 0.0 || (d > 3.0 && dot(to, ahead) < 0.0 && dot(ahead, ahead) > 0.5)) { return o; }
   let u = (xz - G.org.xy) / CELL; let c = vec2i(floor(u)); let f = fract(u);
-  if (any(c < vec2i(0)) || any(c >= vec2i(N - 1))) { o.clip = vec4f(0, 0, -9, 1); return o; }
+  if (any(c < vec2i(0)) || any(c >= vec2i(N - 1))) { return o; }
   let i0 = at(c.x, c.y); let i1 = at(c.x + 1, c.y); let i2 = at(c.x, c.y + 1); let i3 = at(c.x + 1, c.y + 1);
-  let h = mix(mix(field[i0 * 2].x, field[i1 * 2].x, f.x), mix(field[i2 * 2].x, field[i3 * 2].x, f.x), f.y);
-  let gr = mix(mix(field[i0 * 2 + 1].x, field[i1 * 2 + 1].x, f.x), mix(field[i2 * 2 + 1].x, field[i3 * 2 + 1].x, f.x), f.y);
-  let d = distance(xz, G.cam.xz);
+  let a0 = field[i0 * 2]; let a1 = field[i1 * 2]; let a2 = field[i2 * 2]; let a3 = field[i3 * 2]; let s0 = field[i0 * 2 + 1];
+  let h = mix(mix(a0.x, a1.x, f.x), mix(a2.x, a3.x, f.x), f.y);
+  let gr = mix(mix(s0.x, field[i1 * 2 + 1].x, f.x), mix(field[i2 * 2 + 1].x, field[i3 * 2 + 1].x, f.x), f.y);
+  // 从高处往下看，一丛丛的立不起来，不画
+  if (tuft) { grow *= 1.0 - smoothstep(6.0, 14.0, G.cam.y - h); }
   // 烫到两百多度的地方，草早就没了
-  let sear = 1.0 - smoothstep(160.0, 280.0, max(max(field[i0 * 2].z, field[i1 * 2].z), max(field[i2 * 2].z, field[i3 * 2].z)));
-  let hgt = sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * (1.0 - smoothstep(13.0, 17.0, d));
-  if (hgt < 0.02) { o.clip = vec4f(0, 0, -9, 1); return o; }
+  let sear = 1.0 - smoothstep(160.0, 280.0, max(max(a0.z, a1.z), max(a2.z, a3.z)));
+  let hgt = sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * grow;
+  if (hgt < 0.02) { return o; }
+  // 被踩过：先躺着，再慢慢起来，各根快慢不一
+  var lie = 0.0; var fall = vec2f(0.0);
+  if (all(abs(to) < vec2f(31.0))) {
+    let q = vec2i(floor(xz / 0.25)) & vec2i(255); let m = tread[q.y * 256 + q.x];
+    if (m.y > 0.0) {
+      lie = floor(m.y) / 255.0 * (1.0 - smoothstep(5.0, 29.0, (G.cam.w - m.x) * (1.0 + 0.5 * r2)));
+      let w = fract(m.y) * 6.2832 + (r - 0.5) * 1.1; fall = vec2f(cos(w), sin(w)) * lie;
+    }
+  }
   let blade = i32(vi) / 3; let v = i32(vi) % 3;
   let ang = r2 * 6.28 + f32(blade) * 2.1;
   let dir = vec2f(cos(ang), sin(ang)); let side = vec2f(-dir.y, dir.x);
-  let wind = sin(G.cam.w * 1.7 + xz.x * 0.6 + xz.y * 0.4) * 0.3 + sin(G.cam.w * 3.1 + r * 9.0) * 0.12 + G.wind.x * 0.05 + sin(G.cam.w * 4.0 + xz.x * 0.35) * length(G.wind.xy) * 0.04;
-  var p = vec3f(xz.x, h, xz.y) + vec3f(dir.x, 0.0, dir.y) * 0.03;
-  if (v == 2) { p += vec3f(dir.x * 0.35 + wind, 1.0, dir.y * 0.35 + wind * 0.4) * hgt; o.k = 1.0; }
-  else { let w = (f32(v) - 0.5) * 0.032; p += vec3f(side.x * w, -0.01, side.y * w); o.k = 0.0; }
+  var p = vec3f(xz.x, h, xz.y) + vec3f(dir.x, 0.0, dir.y) * select(0.03, 0.12, tuft);
+  if (v == 2) {
+    let wind = (1.0 - lie) * (sin(G.cam.w * 1.7 + xz.x * 0.6 + xz.y * 0.4) * 0.3 + sin(G.cam.w * 3.1 + r * 9.0) * 0.12 + G.wind.x * 0.05 + sin(G.cam.w * 4.0 + xz.x * 0.35) * length(G.wind.xy) * 0.04);
+    p += vec3f(dir.x * 0.35 + wind + fall.x * 1.0, 1.0 - 0.92 * lie, dir.y * 0.35 + wind * 0.4 + fall.y * 1.0) * hgt; o.k = 1.0;
+  } else { let w = (f32(v) - 0.5) * select(0.032, 0.07 + 0.0026 * d, tuft); p += vec3f(side.x * w, -0.01, side.y * w); o.k = 0.0; }
   o.sw = unpack4x8unorm(zones[i0]).w;
-  o.p = p; o.r = vec2f(r, field[i0 * 2 + 1].y); o.clip = G.vp * vec4f(p, 1.0);
+  o.p = p; o.r = vec2f(r, s0.y); o.clip = G.vp * vec4f(p, 1.0);
   return o;
 }
 @fragment fn fs_grass(o: GO) -> @location(0) vec4f {
@@ -787,17 +836,20 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   let big = cracks(q); var small = vec3f(1.0);
   // 远了看不清细缝，不算
   if (far < 45.0) { small = cracks(q * 2.7 + 31.0); }
+  // 壳到八厘米就站得住人。没到之前缝里一直透着红，一到就合上、蒙一层灰白，一眼看得出能不能踩
+  let firm = smoothstep(0.077, 0.087, shell - noise(p * 3.1 + 41.0) * 0.006);
   let hot = smoothstep(780.0, 1250.0, t) * (1.0 - smoothstep(0.0, 0.08, shell));
   // 底下翻上来的地方没有壳，一片亮
   let well = smoothstep(0.36, 0.22, noise(vec3f(p.xz * 0.33 + 5.0, slow * 1.5)) + 0.30 * (1.0 - hot));
   let wide = mix(0.012, 0.085, hot) * (0.4 + 1.2 * rough) + 0.30 * well * hot;
   let e = big.x + (grit - 0.5) * 0.05;
-  let seam = smoothstep(wide * 1.5, wide * 0.35, e);
-  let vein = smoothstep(0.05, 0.005, small.x + (grit - 0.5) * 0.03) * mix(0.10, 0.65, hot) * smoothstep(0.42, 0.62, rough + 0.25 * hot);
+  let seam = smoothstep(wide * 1.5, wide * 0.35, e) * (1.0 - firm);
+  let vein = smoothstep(0.05, 0.005, small.x + (grit - 0.5) * 0.03) * mix(0.10, 0.65, hot) * smoothstep(0.42, 0.62, rough + 0.25 * hot) * (1.0 - firm);
   // 靠近缝的壳还烫，发暗红
-  let warm = smoothstep(wide * 1.5 + 0.22, wide, e) * mix(0.25, 1.0, hot);
+  let warm = smoothstep(wide * 1.5 + 0.22, wide, e) * mix(0.35, 1.0, hot) * (1.0 - firm);
   let n = normalize(vec3f((noise(p * 5.0) - 0.5) * 0.9 - big.y * 0.5 * smoothstep(0.16, 0.05, e), 1.0, (noise(p * 5.0 + 9.0) - 0.5) * 0.9 - big.z * 0.5 * smoothstep(0.16, 0.05, e)));
   var s: Surf; s.alb = mix(vec3f(0.005, 0.005, 0.005), vec3f(0.026, 0.023, 0.022), rough) * (0.4 + 1.2 * grit); s.rough = 0.97;
+  s.alb = mix(s.alb, mix(vec3f(0.050, 0.048, 0.047), vec3f(0.105, 0.100, 0.097), rough) * (0.65 + 0.6 * grit) * mix(0.35, 1.0, smoothstep(0.0, 0.05, e)), firm);
   // 缝中间橙黄，往边上转深红；翻上来的地方最亮，但不发白，看得出流动的纹路
   let heart = clamp(smoothstep(wide * 1.1, 0.0, e) * 0.75 + well * 0.35 + (rough - 0.5) * 0.9, 0.0, 1.0) * mix(0.25, 1.0, hot);
   let core = mix(vec3f(0.95, 0.075, 0.008), vec3f(2.3, 0.80, 0.10), heart);

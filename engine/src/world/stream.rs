@@ -1043,9 +1043,9 @@ impl Sim {
         }
         (0..16).map(|i| (i % 4, i / 4)).map(|(x, z)| {
             let k = z * 8 * T + x * 8;
-            // 远处的熔岩画成焦黑的地面
+            // 远处的熔岩：焦痕多出一档，见 terrain.rs 的 far_of
             if base.lava[k] > 0.0 {
-                return (x, z, [base.h[k] + base.lava[k], base.h[k] + base.lava[k] - 0.5, 0.0, 1.0]);
+                return (x, z, [base.h[k] + base.lava[k], base.h[k] + base.lava[k] - 0.5, 0.0, 9.0 / 8.0]);
             }
             (x, z, [h[k], lv[k], grass[k], soot[k]])
         }).collect()
