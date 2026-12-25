@@ -633,6 +633,17 @@ fn main() {
                 }
                 g.sim.field.awake.fill(9);
             }
+            // 点着最靠近这里的一团沼气：spark 东 北
+            "spark" => {
+                let p = vec2(n(1), -n(2));
+                let far = |c: &engine::world::sim::Cloud| vec2(c.p.x, c.p.z).distance(p);
+                let gas = g.sim.lib().find("marsh_gas");
+                let near = g.sim.clouds.iter_mut().filter(|c| Some(c.mat) == gas).min_by(|a, b| far(a).total_cmp(&far(b)));
+                if let Some(c) = near {
+                    println!("点着 {:.2} 公斤，半径 {:.1}，离得 {:.1} 米", c.kg, c.r, far(c));
+                    c.t = 900.0;
+                }
+            }
             // 摆一块圆饼：disc 材料 东 北 半径 半厚 度 [绷了几成]
             "disc" => {
                 let m = g.sim.lib().find(v[1]).unwrap();
