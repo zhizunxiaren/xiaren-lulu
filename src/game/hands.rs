@@ -1,7 +1,7 @@
 //! 手和工具：抓起、端着、扔出、锤砸、放电、放置、从锅里舀。
 //! 只通过引擎公开的操作改变世界，结果由物理和化学决定。
 use engine::base::math::*;
-use engine::content::matter::Phase;
+use engine::content::matter::{Break, Phase};
 use engine::world::sim::{groups, DT, G_SOLID, G_TERRAIN};
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::prelude::QueryFilter;
@@ -16,6 +16,8 @@ use crate::hero::Deed;
 pub(super) const LIGHT: f32 = 130.0;
 /// 扶着易碎的东西往下送，一秒最多几米
 const SETTLE: f32 = 0.7;
+/// 平常的东西往下送得快些
+const LOWER: f32 = 2.2;
 /// 端着锅倒一次要多久（秒），前七成翻过去，后面端正
 const POUR: f32 = 1.4;
 /// 端着东西时，东西表面和身体中轴之间留多少：身体半径加一点空
@@ -45,20 +47,29 @@ impl Game {
             self.sim.held = None;
         }
     }
-    /// 放下玻璃这类一摔就碎的，手扶着送到地上才松开，不是从腰那么高撒手
+    /// 松手放下。端得动的由手送下去，太沉的本来就没离地
+    fn let_down(&mut self) {
+        let Some(p) = self.me.held.take().map(|h| h.part) else { return };
+        self.me.ease = (self.sim.body_mass(p) < LIGHT).then_some((p, 0.0));
+    }
+    /// 放下的东西，手扶着送到地上才松开，不是从腰那么高撒手。玻璃这类一摔就碎的送得更慢
     fn set_down(&mut self) {
         let Some((i, t)) = self.me.ease else { return };
-        let gone = !self.sim.parts[i].alive || self.me.held.is_some();
+        // 手够不着了就只好让它掉下去
+        let far = self.sim.pos(i) - self.me.pos;
+        let gone = !self.sim.parts[i].alive || self.me.held.is_some() || far.y < -1.6 || vec2(far.x, far.z).length() > 4.0;
         // 落稳了，或者掉下去够不着了，才撒手；举得高也一路扶到底
         let slow = !gone && t > 0.2 && self.sim.phys.bodies[self.sim.parts[i].body].linvel().length() < 0.05;
         self.me.ease = (!gone && !slow && t < 5.0).then_some((i, t + DT));
         if !gone {
             // 快挨着地时更慢，是搁上去，不是磕上去
             let room = self.brake(i, Vec3::NEG_Y * 1.2).map_or(1.2, |(_, most)| (most - GENTLE).powi(2) / (2.0 * BRAKE));
-            let most = (0.12 + 2.0 * room).min(SETTLE);
+            let frail = |j: &usize| self.sim.lib().get(self.sim.parts[*j].mat).brk == Break::Shatter;
+            let most = if self.sim.siblings(i).iter().any(frail) { (0.12 + 2.0 * room).min(SETTLE) } else { (0.5 + 5.0 * room).min(LOWER) };
             let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
             let v = b.linvel();
             b.set_linvel(vec3(v.x * 0.9, v.y.max(-most), v.z * 0.9), true);
+            b.set_angvel(b.angvel() * 0.9, true);
         }
     }
     pub(super) fn carry(&mut self) {
@@ -135,7 +146,9 @@ impl Game {
         b.wake_up(true);
         if m < LIGHT {
             // 轻的东西跟着手走，手只有这么大的力气
-            let want = (d * 11.0).clamp_length_max((2.5 + h.age * 16.0).min(9.0));
+            // 越轻收得越利落，沉的慢慢上手
+            let deft = 1.0 - (m / 60.0).min(1.0);
+            let want = (d * (11.0 + 5.0 * deft)).clamp_length_max((2.5 + 1.5 * deft + h.age * (16.0 + 14.0 * deft)).min(9.0 + 2.0 * deft));
             // 只收朝着墙去的那一份，贴着边滑过去不受影响
             let want = room.map_or(want, |(n, most)| want - n * (want.dot(n) - most).max(0.0));
             let v = b.linvel();
@@ -248,32 +261,27 @@ impl Game {
                         b.set_linvel(dir * v + Vec3::Y * rise, true);
                         self.me.held = None;
                         self.me.hero.throw();
+                        // 越沉的甩出去身子晃得越厉害
+                        self.fx.shake = self.fx.shake.max(0.04 + 0.10 * (m / 80.0).min(1.0));
                     } else if h.wield.is_some() {
-                        self.wield(i.lmb_down);
+                        self.wield(i);
                     } else if i.lmb_down {
-                        let p = h.part;
-                        let frail = |j: &usize| self.sim.lib().get(self.sim.parts[*j].mat).brk == engine::content::matter::Break::Shatter;
-                        self.me.ease = (self.sim.body_mass(p) < LIGHT && self.sim.siblings(p).iter().any(frail)).then_some((p, 0.0));
-                        self.me.held = None;
+                        self.let_down();
                     }
                 } else if i.lmb_down {
                     self.grab();
                 }
             }
-            1 if i.lmb_down && self.me.swing > 0.8 => {
-                self.me.swing = 0.0;
-                self.me.strike = true;
+            1 if !self.me.strike => {
+                if let Some(dig) = self.again(i, 0.8) {
+                    (self.me.swing, self.me.strike, self.me.dig) = (0.0, true, dig);
+                }
             }
-            1 if i.rmb_down && self.me.swing > 0.8 => {
-                self.me.swing = 0.0;
-                self.me.strike = true;
-                self.me.dig = true;
-            }
-            1 if self.me.strike && self.me.dig && self.me.swing > 0.48 => {
+            1 if self.me.dig && self.me.swing > 0.48 => {
                 (self.me.strike, self.me.dig) = (false, false);
                 self.dig(self.shift);
             }
-            1 if self.me.strike && self.me.swing > 0.48 => {
+            1 if self.me.swing > 0.48 => {
                 // 锤头落到身前的那一刻才算砸中
                 self.me.strike = false;
                 let front = self.me.pos + dir * 1.3;
@@ -290,7 +298,7 @@ impl Game {
                         let set = self.set_in(p);
                         let hit = self.sim.tool_hit(p, at, dir);
                         self.after_blow(mat, set, hit);
-                        self.fx.shake = self.fx.shake.max(0.16);
+                        self.thump(1.0);
                     }
                     _ => self.cue(Cue::Miss),
                 }
@@ -344,7 +352,7 @@ impl Game {
                 self.regain(k);
             } else if self.eat() {
             } else if self.me.held.is_some() {
-                self.me.held = None;
+                self.let_down();
             } else if !self.take_out() && !self.drink() {
                 self.grab();
             }
@@ -471,7 +479,7 @@ impl Game {
         }
         self.me.held = Some(held);
         self.me.tool = 0;
-        self.me.strike = false;
+        (self.me.strike, self.me.on, self.me.again) = (false, false, None);
         self.cue(Cue::Grab);
     }
     /// 从身体这边看过去，物体的半厚和半高

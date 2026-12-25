@@ -175,20 +175,70 @@ place great_lamp "大灯的石台" { at = [490, -456]; r = 4.6; }
 place ash_dock "卸货处" { at = [506, -473]; r = 5; way = 1; }
 place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
 place reef "礁屿" { at = [-430, -420]; r = 10; way = 1; }
+// 村民一天里待的地方
+place birch_pail "水井" { at = [60, 390]; r = 1; }
+place birch_bench "长凳边" { at = [63.6, 383.4]; r = 1.8; }
+place sand_stall "茶摊" { at = [565.4, 148.4]; r = 1.2; }
+place sand_tea "茶摊的台面" { at = [568, 147]; r = 1; }
+place sand_well "驿站的井边" { at = [560, 147.6]; r = 1.4; }
+place sand_pail "驿站的井" { at = [560, 150]; r = 1; }
+place sand_bench "驿站的长凳" { at = [554.6, 145.6]; r = 1.4; }
+place fire_snow "营地的火堆" { at = [-20, 653]; r = 2.4; }
+place fire_marsh "雾婆家的火堆" { at = [-503, 206]; r = 2.4; }
 
 // ───────── 岛外的人 ─────────
+// day 是一天里几点去哪、做什么、脸朝哪，前面写“任务 =>”就是做完它以后才这样，写法见 src/people/daily.rs。
+// now 是做完某个任务以后多出来的话，玩家走近时先招呼一声；越往后写的越新
 npc huabo "桦伯" { home = "birch_home1"; work = "birch_edge"; eve = "birch"; coat = [0.42, 0.44, 0.26]; hair = [0.62, 0.60, 0.56]; hat = "straw"; wear = "beard vest";
-  lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"]; }
+  lines = ["湖就在田边上，可水不会自己爬过坎来。", "锤子的另一头是镐，右键就能刨地。", "鹿喜欢来啃田边的草，一闻到烟味就跑没影了。"];
+  day = ["6 birch_edge pick birch_field", "11 birch_well drink birch_pail", "13 birch_edge pick birch_field", "b2 => 13 birch_crate lash birch_yard",
+    "18 birch_bench rest birch_pail", "a3 => 18 birch_bench rest great_lamp"];
+  now = ["w1 => 田喝饱了水，苗一天一个样。你来看看！", "b2 => 灯架做好了。这几天手闲不下来，又打了条板凳。", "w5 => 昨晚白牙山顶上有火！那老头还硬朗着呢。", "a3 => 南边海上那盏大灯，我坐在长凳上就看得见！"]; }
 npc huaniang "桦娘" { home = "birch_home2"; work = "birch_well"; eve = "birch"; size = 0.95; coat = [0.60, 0.30, 0.28]; hair = [0.20, 0.12, 0.08]; hat = "none"; wear = "braid apron robe blush";
-  lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"]; }
+  lines = ["林子里一着火，风往哪吹，火就往哪跑。", "狼怕火，也怕炸响。手里有火它们就不敢靠近。", "北边雪山上的老人，年轻时从山顶一直飘到了海边。"];
+  day = ["6 birch_well bag birch_pail", "13 birch_edge pick birch_field", "18 birch_bench rest birch_pail", "a3 => 18 birch_bench rest great_lamp"];
+  now = ["w1 => 井边排队的人少了，都跑去看那条水渠了。", "w2 => 昨晚一声狼叫都没有，我一觉睡到天亮。", "b2 => 火没烧过来，草坡边上那几棵树也都还在。", "a3 => 夜里南边亮着一颗星，桦伯说那是你点的灯。"]; }
 npc captain "船长" { home = "reef_camp"; size = 1.06; coat = [0.40, 0.12, 0.14]; hair = [0.52, 0.50, 0.48]; hat = "tricorn"; wear = "whisker greatcoat tan";
-  lines = ["风不对，浪也不对。等看得见灯，船才敢动。", "你师父在我船上坐过三天，把一张图纸看了三天。", "欠人的命，得一样一样还。"]; }
+  lines = ["风不对，浪也不对。等看得见灯，船才敢动。", "你师父在我船上坐过三天，把一张图纸看了三天。", "欠人的命，得一样一样还。"];
+  now = ["a3 => 我掌了一辈子舵，头一回不用数着浪头认路。"]; }
 npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [0.70, 0.52, 0.28]; hair = [0.24, 0.16, 0.10]; hat = "band"; wear = "long poncho robe tan";
-  lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"]; }
+  lines = ["沙子里点不着火，渴起来倒是像火烧。", "红石头是砂岩，山口那些灰白的才是石灰岩，怕酸。"];
+  day = ["6 sand_stall bag sand_tea", "11 sand_well drink sand_pail", "13 sand_stall bag sand_tea", "18 sand_bench rest sand_well", "a3 => 18 sand_bench rest great_lamp"];
+  now = ["w3 => 路一通，风都是凉的。茶给你留着，头一碗。", "d2 => 那块玻璃我照了一早上，连沙子都好看了。", "a3 => 商队说海上有灯，夜里也敢赶路了。是你点的吧？"]; }
 npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "fur"; wear = "beard fur";
-  lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按住空格，风会托着你。"]; }
+  lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按住空格，风会托着你。"];
+  day = ["6 snow lash snow_home", "11 fire_snow eat fire_snow", "13 snow lash snow_home", "18 fire_snow rest fire_snow", "w5 => 18 fire_snow rest summit", "a3 => 18 fire_snow rest great_lamp"];
+  now = ["w4 => 鱼烤上了，闻见没有？给你留了条大的。", "m1 => 那根轴在冰里躺了三十年，今天总算见着太阳了。", "w5 => 峰顶的火，山下几个村子都看见了。", "a3 => 三十年了。我坐在火边，又看见那盏灯了。"]; }
 npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw"; wear = "bun shawl robe";
-  lines = ["沼泽看着浅，脚下全是空的。", "芦苇一点就着，雾天也一样。"]; }
+  lines = ["沼泽看着浅，脚下全是空的。", "芦苇一点就着，雾天也一样。"];
+  day = ["6 marsh pick marsh_yard", "11 fire_marsh eat fire_marsh", "13 marsh pick marsh_yard", "18 fire_marsh rest fire_marsh", "f2 => 15 marsh_bank rest marsh_isle", "a3 => 18 fire_marsh rest great_lamp"];
+  now = ["w6 => 碑还在，字也没花。谢谢你替我去看他。", "f2 => 雾散了，坐在岸边就能看见沼心岛。我天天都去。", "a3 => 我跟他说了，灯亮了。他要是听见，准得笑。"]; }
+
+// 凑到一起时的闲话。只有一个人的是自言自语
+chat birch_dry { who = ["huabo", "huaniang"]; until = "w1";
+  lines = ["huaniang 今天这桶水，又比昨天浅了。", "huabo 湖里的水满满的，就是过不来。", "huaniang 你那把锄头，挖得动那道土坎吗？", "huabo 年轻时候挖得动。"]; }
+chat birch_wet { who = ["huabo", "huaniang"]; after = "w1"; until = "b2";
+  lines = ["huabo 你听，水渠里有响声。", "huaniang 是青蛙。两年没听见了。", "huabo 等木料干透了，我给渠上搭座小桥。"]; }
+chat birch_wood { who = ["huaniang", "huabo"]; after = "b2"; until = "a3";
+  lines = ["huaniang 灯架送走了，你怎么还在敲？", "huabo 剩了几块料，打条板凳。", "huaniang 三条腿的？", "huabo ……第四条还没想好。"]; }
+chat birch_lamp { who = ["huaniang", "huabo"]; after = "a3";
+  lines = ["huaniang 你看南边，今晚也亮着。", "huabo 那架子是我做的，结实着呢。", "huaniang 说了二十遍了。", "huabo 那就再说一遍。"]; }
+chat birch_wolf { who = ["huabo", "huaniang"]; after = "w2";
+  lines = ["huabo 昨晚狼没来。", "huaniang 两头的火都亮着，它们不敢。", "huabo 今晚轮到我添柴。"]; }
+chat sand_wait { who = ["shashen"]; until = "w3";
+  lines = ["二十八天了，一支商队也没过来。", "茶叶都要晒成沙子了。"]; }
+chat sand_glass { who = ["shashen"]; after = "d2"; until = "a3";
+  lines = ["爹，你那口窑，又烧出好玻璃了。", "一个泡都没有，你信不信？"]; }
+chat sand_lamp { who = ["shashen"]; after = "a3";
+  lines = ["天一黑，它就亮了。", "不知道海那边的人，看不看得见我这碗茶。"]; }
+chat snow_net { who = ["xueweng"]; until = "w4";
+  lines = ["网啊网，你可别冻断了。", "早知道昨晚就不贪那一口酒。"]; }
+chat snow_song { who = ["xueweng"]; after = "w5";
+  lines = ["那年我从山顶跳下去，一直飘到了海边。", "落在人家晾鱼的架子上。", "那个味道，三个月都没洗掉。"]; }
+chat marsh_fog { who = ["wupo"]; until = "f2";
+  lines = ["今天的雾，比昨天又厚了一指。", "鱼也不来，鸟也不来。"]; }
+chat marsh_clear { who = ["wupo"]; after = "f2";
+  lines = ["老头子，今天天好，看得见你。", "有个孩子把雾吹散了，胆子比你还大。"]; }
 
 // ───────── 岛外的支线 ─────────
 quest w1 "干渴的田" { who = "huabo"; at = "birch_field";
@@ -477,6 +527,7 @@ quest a3 "点亮大灯" { who = "captain"; after = "a2"; at = "great_lamp"; meet
   say = ["三十年了。该你来点。", "用你从灰湾带来的火，把盆里的油点着。火杖也行，拿根木棍往熔岩里一戳，引着了再戳进油盆也行。"];
   stock = ["lamp_bowl 490 -456"];
   guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
+    "!any(lamp_bowl) => 油盆没了。船长会再摆一盆，走远一点等一等：{ash}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & !tool(cold) => 路化开了。按 5 拿出寒气，重新喷出一条{@great_lamp}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & near(great_lamp, 14.5) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp}",
     "!near(great_lamp, 9) & !link(ash_dock, great_lamp) => 路化开了，别踩上去。走到熔岩边上，重新喷：{great_lamp}",
