@@ -165,17 +165,19 @@ impl Sim {
             let ragged = (p.x * 17.3 + p.y * 5.1).sin() + (p.y * 14.9 - p.x * 7.7).sin() + (p.x * 31.0 + p.y * 27.0).sin();
             // 离边还有多远：零是边上，半格往里就是整个厚度
             let edge = d.y - 0.43 + ragged * 0.03;
-            if edge <= 0.0 { 0.0 } else { d.x / d.y * (0.3 + edge * 2.5).min(1.0) }
+            // 边从一小格中间穿过去的，按盖住几成算，边才是顺的，不是一级级的台阶
+            let cover = (0.5 + edge / (0.8 * step.max_element() / CELL)).clamp(0.0, 1.0);
+            if cover <= 0.0 { (0.0, 0.0) } else { (d.x / d.y * (0.3 + edge.max(0.0) * 2.5).min(1.0), cover) }
         };
         let spot = |x: usize, z: usize| lo + (vec2(x as f32, z as f32) + 0.5) * step;
-        let mut grid: Vec<(f32, f32, f32)> = (0..n[0] * n[1]).map(|k| spot(k % n[0], k / n[0])).map(|p| (self.field.ground(p.x, p.y), depth(&self.field, p))).map(|(g, d)| (g, d, g)).collect();
+        let mut grid: Vec<(f32, f32, f32, f32)> = (0..n[0] * n[1]).map(|k| spot(k % n[0], k / n[0])).map(|p| (self.field.ground(p.x, p.y), depth(&self.field, p))).map(|(g, (d, c))| (g, d, g, c)).collect();
         // 坡上一格比一格低，底下垫到旁边那格的高度，才连得成一张
         for k in 0..grid.len() {
             let (x, z) = (k % n[0], k / n[0]);
             let by = [(x > 0, k.wrapping_sub(1)), (x + 1 < n[0], k + 1), (z > 0, k.wrapping_sub(n[0])), (z + 1 < n[1], k + n[0])];
             grid[k].2 = by.into_iter().filter(|b| b.0 && grid[b.1].1 > 0.0).fold(grid[k].0, |a, b| a.min(grid[b.1].0));
         }
-        let all = grid.iter().map(|g| g.1.max(0.0)).sum::<f32>() * step.element_product();
+        let all = grid.iter().map(|g| g.1 * g.3).sum::<f32>() * step.element_product();
         if all <= 0.0 {
             self.drip(solid, kg, heart, t);
             return true;
@@ -187,12 +189,14 @@ impl Sim {
         let tall = (((top - base) / (mean * 0.5)).ceil() as usize).clamp(4, MOST);
         let cell = vec3(step.x, (top - base) / tall as f32, step.y);
         let mut fill = vec![0.0f32; n[0] * tall * n[1]];
-        for (k, (g, d, low)) in grid.iter().enumerate().filter(|g| g.1.1 > 0.0) {
+        for (k, (g, d, low, cover)) in grid.iter().enumerate().filter(|g| g.1.1 > 0.0) {
             // 太薄的一层也要画得出来
             let up = g + (d * scale).max(cell.y * 0.9);
+            // 底下垫满一层，不然薄薄一片正好跨在两层中间，哪层都不到一半，就成了洞
+            let low = base + ((low - base) / cell.y + 1e-3).floor() * cell.y;
             for h in 0..tall {
                 let f = base + h as f32 * cell.y;
-                fill[(k / n[0] * tall + h) * n[0] + k % n[0]] = ((up.min(f + cell.y) - low.max(f)) / cell.y).clamp(0.0, 1.0);
+                fill[(k / n[0] * tall + h) * n[0] + k % n[0]] = ((up.min(f + cell.y) - low.max(f)) / cell.y).clamp(0.0, 1.0) * cover;
             }
         }
         let mid = vec3((lo.x + hi.x) / 2.0, (base + top) / 2.0, (lo.y + hi.y) / 2.0);
