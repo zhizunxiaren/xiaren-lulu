@@ -78,6 +78,8 @@ fn lens_and_oil_get_packed() {
     for (reel, quest, place, x, z) in [(Reel::Lens, "d2", "sand_crate", 548.0, -139.0), (Reel::Oil, "f1", "marsh_crate", -508.0, -196.0)] {
         let mut g = island(x + 3.0, z);
         let run = |g: &mut Game, i: &Input, s: f32| (0..(s * 60.0) as usize).for_each(|_| g.update(i, 1.0 / 60.0));
+        // 站稳了才放
+        run(&mut g, &Input::default(), 1.0);
         g.roll(reel);
         run(&mut g, &Input::default(), 2.0);
         assert_eq!(g.reel(), Some(reel));
