@@ -19,7 +19,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId};
 
 mod glass;
-use glass::Glass;
+mod tell;
+use glass::{Early, Glass};
 
 /// 各档画质的内部分辨率，名字在 settings.rs
 const QUALITY: [f32; 4] = [1.0, 1.0, 0.75, 0.5];
@@ -48,12 +49,15 @@ struct App {
     load: Option<Boot>,
     glass: Option<Glass>,
     /// 这几种走法开得了显卡，却没准备成，下次先试别的
+    /// 不等窗口先在后台开的显卡，和它花了多少毫秒
+    early: Option<Early>,
+    ahead: Option<f32>,
     skip: wgpu::Backends,
     hurt: Option<Hurt>,
     /// 最近几次是什么时候掉线的
     falls: Vec<Instant>,
     /// 实在玩不下去了，退出以后要告诉玩家的话
-    over: Option<String>,
+    over: Option<(String, String)>,
     /// 正在推进世界。这时出错，世界停在半步上，不能拿去存档
     stepping: bool,
     /// 上次看显示器是什么时候，全屏对不上它有几次了
@@ -176,12 +180,12 @@ impl App {
                 }
             }
         };
-        self.give_up(el, "显卡停止了工作，重新打开几次都不行。请重启电脑，或者更新显卡驱动再试。", &why);
+        self.give_up(el, &format!("显卡停止了工作，重新打开几次都不行。{}", tell::advice()), &why);
         false
     }
     /// 玩不下去了：说清楚存档怎么样、为什么
     fn give_up(&mut self, el: &ActiveEventLoop, what: &str, why: &str) {
-        self.over = Some(format!("{what}\n{}\n\n原因：{why}", self.game.fate()));
+        self.over = Some((format!("{what}\n{}", self.game.fate()), why.into()));
         el.exit();
     }
     /// 显卡还没准备好：窗口里画上进度，好了就接着开机。返回还要不要等
@@ -200,7 +204,7 @@ impl App {
                 self.game.say("显卡刚才停了一下，已经重新打开，可以接着玩");
             }
             if power == Power::None {
-                self.game.say("没找到能用的显卡，正在用处理器画，会很慢。装好显卡驱动再打开就好了");
+                self.game.say(format!("没找到能用的显卡，正在用处理器画，会很慢。{}", tell::advice()));
             }
             self.last = Instant::now();
             self.step("后台准备");
@@ -307,7 +311,11 @@ impl App {
             b.push(("第一帧", self.mark.elapsed().as_secs_f32() * 1000.0));
             let all: f32 = b.iter().map(|x| x.1).sum();
             let list = b.iter().map(|x| format!("{} {:.0}", x.0, x.1)).collect::<Vec<_>>().join("  ");
-            self.panel.started(&format!("启动到出画面 {all:.0} 毫秒：{list}　显卡程序{}", if r.kept { "用上次存的" } else { "重新生成" }));
+            self.panel.started(&format!("启动到出画面 {all:.0} 毫秒：{list}　显卡程序{}　{}", if r.kept { "用上次存的" } else { "重新生成" }, match self.ahead {
+                Some(ms) => format!("后台先开显卡 {ms:.0}"),
+                None => "显卡没有先开".into(),
+            }));
+            tell::seen();
             // 第一帧传的地形和树林特别多，趁还没开始动，等它传完、收拾干净
             r.settle();
             g.ahead(&r.dev);
@@ -356,14 +364,15 @@ impl ApplicationHandler for App {
         let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
         self.step("建窗口");
-        let (g, b) = match Glass::open(&win, el, self.skip) {
+        let (g, b, ms) = match Glass::first(self.early.take(), &win, el, self.skip) {
             Ok(x) => x,
             Err(why) => {
-                self.over = Some(format!("显卡无法运行这个程序，请先更新显卡驱动。\n\n原因：{why}"));
+                self.over = Some((format!("这台电脑的显卡现在打不开这个游戏。\n\n{}", tell::advice()), why));
                 return el.exit();
             }
         };
-        self.step("开显卡");
+        self.ahead = ms;
+        self.step("等显卡");
         (self.glass, self.load) = (Some(g), Some(b));
         self.win = Some(win);
         self.last = Instant::now();
@@ -503,35 +512,15 @@ fn letter(c: KeyCode) -> Option<char> {
     })
 }
 
-const LOG: &str = "lulu-error.log";
 /// 这一次运行里出过的错
 static NOTES: Mutex<String> = Mutex::new(String::new());
 
-/// 出错时把原因写到程序旁边，并弹窗告诉玩家
-fn report(msg: &str) {
-    let _ = std::fs::write(LOG, msg);
-    #[cfg(windows)]
-    {
-        #[link(name = "user32")]
-        extern "system" {
-            fn MessageBoxW(h: *mut std::ffi::c_void, t: *const u16, c: *const u16, u: u32) -> i32;
-        }
-        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let (t, c) = (w(&format!("{msg}\n\n详情已写入 lulu-error.log")), w("Lulu 遇到问题"));
-        unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
-    }
-    #[cfg(not(windows))]
-    eprintln!("{msg}");
-}
-
 fn main() {
     let mark = Instant::now();
-    // 双击启动时工作目录不一定是程序所在目录
-    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
-        if d.join("content").is_dir() {
-            let _ = std::env::set_current_dir(d);
-        }
+    if lulu::home::fleeting() {
+        return tell::show("你是在压缩包里直接打开的，这样进度存不下来。\n\n请先关掉这个窗口，在压缩包上点右键，选“全部解压缩”，再打开解压出来的文件夹里的 lulu.exe。");
     }
+    let moved = lulu::home::settle();
     std::panic::set_hook(Box::new(|i| {
         // 试着读新内容时出的错不影响正在玩的世界
         if std::thread::current().name().is_some_and(|n| QUIET.contains(&n)) {
@@ -539,17 +528,29 @@ fn main() {
         }
         // 先记下来。主线程出的错会一路退到 main，在那里存档、告诉玩家；后台的活出错，由等它的人处理
         let s = format!("{i}\n");
-        let _ = std::fs::OpenOptions::new().create(true).append(true).open(LOG).and_then(|mut f| f.write_all(s.as_bytes()));
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(tell::LOG).and_then(|mut f| f.write_all(s.as_bytes()));
         if let Ok(mut n) = NOTES.lock() {
             n.push_str(&s);
         }
     }));
+    tell::guard();
     engine::base::os::full_speed();
+    let skip = if tell::avoid() { glass::FIRST } else { wgpu::Backends::empty() };
+    let early = Early::start(skip);
+    if catch_unwind(AssertUnwindSafe(|| play(mark, moved, skip, early))).is_err() {
+        tell::report("程序没能打开。", &notes());
+        std::process::exit(1);
+    }
+}
+fn notes() -> String {
+    NOTES.lock().map(|n| n.clone()).unwrap_or_default()
+}
+fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Option<Early>) {
     engine::base::os::first();
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
     let mut game = Game::new(true);
-    game.watch(lulu::content::DIR.as_ref());
+    game.watch(lulu::content::dir());
     let mut app = App {
         boot: Some(vec![]),
         mark,
@@ -557,7 +558,9 @@ fn main() {
         r: None,
         load: None,
         glass: None,
-        skip: wgpu::Backends::empty(),
+        early,
+        ahead: None,
+        skip,
         hurt: None,
         falls: vec![],
         over: None,
@@ -583,16 +586,19 @@ fn main() {
     };
     app.step("读内容和建岛");
     app.game.load_settings("save/settings.txt");
+    if let Some(s) = moved {
+        app.game.say(s);
+    }
     let ran = catch_unwind(AssertUnwindSafe(|| el.run_app(&mut app)));
-    let notes = NOTES.lock().map(|n| n.clone()).unwrap_or_default();
-    let why = match (ran, app.over.take()) {
+    let notes = notes();
+    let (what, why) = match (ran, app.over.take()) {
         (Ok(_), Some(m)) => m,
         (Ok(Ok(())), None) => return,
-        (Ok(Err(e)), None) => format!("窗口异常退出。\n{}\n\n原因：{e}", app.last_words()),
-        (Err(_), _) => format!("程序出错，只能停在这里。\n{}\n\n原因：{notes}", app.last_words()),
+        (Ok(Err(e)), None) => (format!("窗口异常退出。\n{}", app.last_words()), e.to_string()),
+        (Err(_), _) => (format!("程序出错，只能停在这里。\n{}", app.last_words()), notes),
     };
     // 全屏的窗口会盖住说明
     (app.glass, app.load, app.r, app.win) = (None, None, None, None);
-    report(&why);
+    tell::report(&what, &why);
     std::process::exit(1);
 }

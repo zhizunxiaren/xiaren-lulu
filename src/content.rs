@@ -36,9 +36,18 @@ pub const DIR: &str = "content";
 /// 内容文件的后缀
 pub const EXT: &str = "lulu";
 
+static AT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// 内容文件夹在哪。没说过就在当前目录下
+pub fn dir() -> &'static std::path::Path {
+    AT.get().map_or(DIR.as_ref(), |p| p)
+}
+/// 存档放在别处时，内容仍然从程序旁边读。启动时说一次
+pub fn at(p: std::path::PathBuf) {
+    let _ = AT.set(p);
+}
 /// 内置内容。程序旁边有 content 文件夹时优先读那里的文件，方便直接改。
 pub fn sources() -> Vec<(String, String)> {
-    let v = engine::host::watch::read(DIR.as_ref(), EXT);
+    let v = engine::host::watch::read(dir(), EXT);
     if !v.is_empty() {
         return v;
     }
