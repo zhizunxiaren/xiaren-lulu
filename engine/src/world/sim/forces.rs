@@ -91,7 +91,13 @@ impl Sim {
                 let Some(i) = i.filter(|i| !safe(self, *i)) else { continue };
                 let brittle = matches!(self.lib().get(self.parts[i].mat).brk, Break::Crumble | Break::Shatter);
                 // 撞裂石头要看每公斤摊到多少：几吨的大石头晃一下、磕一下裂不了
-                let e = if brittle { blow * (SOLID_KG / self.parts[i].mass).min(1.0) } else { e };
+                // 刚放下的和石头挤在一起，被顶开的那一下不算撞
+                let put = self.let_go.is_some_and(|(b, at)| b == self.parts[i].body && self.ticks < at + 30);
+                // 还卡在一起互相顶着，就接着不算
+                if put && e > blow * 3.0 {
+                    self.let_go = Some((self.parts[i].body, self.ticks));
+                }
+                let e = if brittle { blow * (SOLID_KG / self.parts[i].mass).min(1.0) } else if put { e.min(blow * 3.0) } else { e };
                 self.damage(i, e * share, at);
             }
         }
@@ -178,6 +184,10 @@ impl Sim {
                 continue;
             }
             let Some(rb) = self.phys.bodies.get_mut(*h) else { continue };
+            // 填土埋住的，留在下面
+            if !rb.is_enabled() {
+                continue;
+            }
             if rb.is_sleeping() {
                 // 记住它睡前就晃个不停，被邻居吵醒时不用再等一遍
                 (b.slow, b.stay, b.calm) = (0, 0, b.calm || b.stay > 240);

@@ -568,6 +568,7 @@ impl Sim {
         let (a, b) = (at - Vec3::splat(r + 0.5), at + Vec3::splat(r + 0.5));
         let t = self.settled();
         self.nav.touch(a, b, t);
+        self.bury(a, b);
         self.wake_box(a - Vec3::Y, b + Vec3::Y * 2.0);
         vol
     }
@@ -670,7 +671,13 @@ impl Sim {
                     }
                 }
             }
+            let kept = self.stream.asleep.contains_key(&t);
             self.rouse(&[t], vec![], vec![]);
+            if kept {
+                // 填土埋住的东西，回来时还埋着
+                let a = vec3(t.0 as f32, 0.0, t.1 as f32) * TILE;
+                self.bury(a, a + vec3(TILE, 0.0, TILE));
+            }
         }
         self.stream.mark(t);
         self.rebuild();
