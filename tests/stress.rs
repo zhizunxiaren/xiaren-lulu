@@ -58,7 +58,7 @@ impl Log {
     /// 合格线。时间放得很宽，慢机器也过得去，只拦成倍变慢；好坏看打印出来的数字
     fn pass(&self, name: &str, awake: usize) {
         let slow = self.report(name);
-        assert!(slow < 40.0, "{name}：99% 的步要 {slow:.1} 毫秒");
+        assert!(slow < 14.0, "{name}：99% 的步要 {slow:.1} 毫秒");
         assert!(self.sunk < 0.3, "{name}：有东西陷进地里 {:.2} 米", self.sunk);
         assert!(self.fast < 60.0, "{name}：有东西飞到 {:.0} 米/秒", self.fast);
         let end = *self.busy.last().unwrap();

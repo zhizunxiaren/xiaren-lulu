@@ -45,7 +45,8 @@ impl PhysicsHooks for Seams {
             }
             // 很薄的一边擦着地面时，碰撞库偶尔会多算出一个不在那件东西身上的点，陷进地里老深，不能当真
             let other = if h == c.collider1 { c.collider2 } else { c.collider1 };
-            if let Some(o) = c.colliders.get(other).map(|o| o.compute_aabb().loosened(0.01)) {
+            let deep = m.solver_contacts.iter().any(|s| s.dist < -0.02);
+            if let Some(o) = c.colliders.get(other).filter(|_| deep).map(|o| o.compute_aabb().loosened(0.01)) {
                 m.solver_contacts.retain(|s| o.contains_local_point(if sign > 0.0 { s.anchor2 } else { s.anchor1 }));
             }
             let Some(n) = k.shape().as_heightfield().and_then(|f| f.triangle_at_id(tri)).and_then(|t| t.normal()) else { continue };

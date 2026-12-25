@@ -159,3 +159,63 @@ fn leaves_rest_on_the_ground() {
     eprintln!("剩 {} 团枝叶，最低的比地面低 {deep:.2} 米", of(&s, true).len());
     assert!(!of(&s, true).is_empty() && deep < 0.3);
 }
+/// 碎石、方块、长木料散落在高低不平的坡地上：停得下来，不陷进去，也不悬着
+#[test]
+fn things_settle_on_rough_ground() {
+    let mut s = Sim::vacant(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()), "island");
+    let mid = vec3(-147.0, 0.0, -302.0);
+    s.arrive(mid);
+    s.sky.hold = true;
+    // 赶走这里原有的东西，只看新放下的
+    let all: Vec<usize> = (0..s.parts.len()).filter(|i| s.parts[*i].alive).collect();
+    all.into_iter().for_each(|i| s.remove(i));
+    // 坑坑洼洼
+    for k in 0..12 {
+        let p = mid + Quat::from_rotation_y(k as f32 * 2.4) * vec3(3.0 + k as f32, 0.0, 0.0);
+        s.reshape(vec3(p.x, s.ground(p.x, p.z), p.z), 1.5, if k % 2 == 0 { -0.6 } else { 0.5 });
+    }
+    s.run(0.8);
+    let stone = s.lib().find("stone").unwrap();
+    for k in 0..48 {
+        let p = mid + vec3((k % 8) as f32 * 3.2 - 11.0, 0.0, (k / 8) as f32 * 3.6 - 9.0);
+        let half = [Vec3::splat(0.3), vec3(0.8, 0.12, 0.5), vec3(1.6, 0.08, 0.08), vec3(0.25, 0.5, 0.35)][k % 4];
+        let turn = Quat::from_euler(rapier3d::glamx::EulerRot::XYZ, k as f32 * 0.7, k as f32 * 1.3, k as f32 * 0.4);
+        let at = vec3(p.x, s.ground(p.x, p.z) + 1.6, p.z);
+        let kg = 2400.0 * 8.0 * half.x * half.y * half.z;
+        let i = s.spawn_piece(stone, engine::content::geom::Shape::Box, half, rapier3d::prelude::Pose::from_parts(at, turn), kg, Vec3::ZERO, 18.0);
+        // 一半敲成碎块
+        if k % 2 == 1 {
+            s.damage(i, 1e6, at);
+        }
+    }
+    s.run(10.0);
+    let (mut n, mut deep, mut high, mut fast) = (0, 0.0f32, 0.0f32, 0.0f32);
+    for i in (0..s.parts.len()).filter(|i| s.parts[*i].alive) {
+        let (p, pose) = (&s.parts[i], s.pose(i));
+        let he = engine::content::geom::half_extents(&p.geo, p.size * p.scale);
+        let tips: Vec<Vec3> = match &p.geo {
+            engine::content::geom::Shape::Hull(h) => h.verts.clone(),
+            // 方块沿着表面密密地量，中间架在土坎上也看得出来
+            _ => (0..11 * 11 * 11).map(|k| (vec3((k % 11) as f32, (k / 11 % 11) as f32, (k / 121) as f32) / 5.0 - 1.0) * he).collect(),
+        };
+        let low = tips.iter().map(|v| pose.transform_point(*v)).map(|v| v.y - s.ground(v.x, v.z)).fold(f32::MAX, f32::min);
+        // 小碎屑按盒子算，不比
+        if p.mass < 15.0 {
+            continue;
+        }
+        n += 1;
+        deep = deep.max(-low);
+        // 架在别的石头上的可以离地，只挨着地的不许悬着
+        let c = p.col.unwrap();
+        let propped = s.phys.narrow_phase.contact_pairs_with(c).filter(|q| q.has_any_active_contact()).any(|q| {
+            let other = if q.collider1 == c { q.collider2 } else { q.collider1 };
+            s.phys.colliders[other].shape().as_heightfield().is_none()
+        });
+        if !propped {
+            high = high.max(low);
+        }
+        fast = fast.max(s.phys.bodies[p.body].linvel().length());
+    }
+    eprintln!("{n} 块：最深陷 {deep:.3} 米，最高悬 {high:.3} 米，最快 {fast:.2} 米/秒");
+    assert!(n > 40 && deep < 0.05 && high < 0.05 && fast < 0.1);
+}

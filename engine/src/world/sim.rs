@@ -2,9 +2,11 @@
 //! 不依赖画面，可以直接在测试里运行。
 mod assembly;
 mod bury;
+mod ground;
 pub(crate) mod forces;
 pub(crate) mod fracture;
 
+use rapier3d::parry::query::{DefaultQueryDispatcher, QueryDispatcher};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -272,6 +274,7 @@ impl Sim {
         let terrain = Terrain::of(shape);
         let field = Field::new(&pg.lib, &terrain, (0, 0));
         let mut phys = PhysicsWorld::new();
+        phys.narrow_phase = NarrowPhase::with_query_dispatcher(ground::Rubble.chain(DefaultQueryDispatcher));
         phys.gravity = vec3(0.0, -9.81, 0.0);
         phys.integration_parameters.dt = DT;
         // 合并接触面会让斜坡上的碎块一直轻轻摇，睡不着
