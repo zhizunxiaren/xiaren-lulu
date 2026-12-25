@@ -2,9 +2,10 @@ struct Globals {
   vp: mat4x4f, ivp: mat4x4f, svp: mat4x4f, cam: vec4f, sun: vec4f, sunc: vec4f, amb: vec4f, screen: vec4f,
   right: vec4f, up: vec4f, env: vec4f, wind: vec4f, org: vec4f, lp: array<vec4f, 16>, lc: array<vec4f, 16>,
   svp2: mat4x4f, mood: vec4f, zen: vec4f, hor: vec4f, grade: vec4f,
+  loft: vec4f, fall: vec4f,
   was: mat4x4f,    // 这一帧画布上的点（带抖动）→ 上一帧画布上的点，只算镜头的移动
   old: mat4x4f,    // 上一帧的投影，不带抖动
-  still: vec4f,    // 这一帧抖了多少（画布的几成），z 是画面动得多快，w 是有没有上一帧可用
+  still: vec4f,    // 这一帧抖了多少（画布的几成），w 是有没有上一帧可用
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(1) @binding(0) var tex: texture_2d<f32>;

@@ -196,6 +196,8 @@ pub struct Renderer {
     pub air: [f32; 4],
     /// 火山灰和烟熏的天有几成
     pub scorch: f32,
+    /// 草木发黄的地方：中心，黄到多远、多远以外不黄。都是 0 就没有
+    pub fall: Vec4,
     pub scale: f32,
     /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
     pub tier: Option<u8>,
@@ -248,7 +250,7 @@ impl Renderer {
         }
         let fresh = self.target.as_mut().and_then(|t| t.still.as_mut()).is_none_or(|s| std::mem::take(&mut s.fresh));
         let step = self.trail.step(self.steady, fresh, view, sim.stream.uid, w, h);
-        let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch), &step, w, h);
+        let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch, self.fall), &step, w, h);
         g.up.w = self.dim.clamp(0.0, 1.0);
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);

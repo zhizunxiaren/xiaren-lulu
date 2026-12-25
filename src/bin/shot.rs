@@ -436,6 +436,11 @@ fn main() {
                 g.me.yaw = yaw + std::f32::consts::PI;
             }
             "rec" => rec = Some((v[1].into(), g.audio.tape(), vec![])),
+            // 打印耳朵周围有什么
+            "ear" => {
+                let a = g.audio.heard();
+                println!("海 {:.2} 溪 {:.2} 宽 {:.2} 急 {:.2} 顶 {:.0} 屋 {:.2} 谷 {:.2} 回声 {:.2} 秒 火 {:.2} 大 {:.2} 远 {:.0} 米", a.sea.gain, a.brook.gain, a.wide, a.rapid, a.roof, a.room, a.vale, a.gap, a.fire.gain, a.blaze, a.blaze_far);
+            }
             "mix" => g.audio.volume(Volume { all: 1.0, music: n(1), sound: n(2) }),
             "tune" => {
                 tune = Some(match v[1] {
@@ -515,6 +520,8 @@ fn main() {
                 g.sim.sky.cloud = n(1);
                 g.sim.field.rain = n(2);
             }
+            // soak 0到1：地面湿到几成
+            "soak" => g.sim.field.soak = n(1).clamp(0.0, 1.0),
             "wait" => go(&mut g, &idle, n(1)),
             "hold" => go(&mut g, &Input { lmb: true, lmb_down: true, ..idle.clone() }, n(1)),
             "click" => go(&mut g, &Input { lmb_down: true, ..idle.clone() }, 0.5),

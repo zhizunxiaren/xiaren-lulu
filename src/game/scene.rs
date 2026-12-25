@@ -49,20 +49,26 @@ const WAYS: usize = 12;
 #[derive(Default)]
 struct Ears {
     turn: usize,
-    /// 每个方向上：海有多响、溪水和水塘有多响、树有多密
-    ways: [[f32; 3]; WAYS],
+    /// 每个方向上：海有多响、溪水和水塘有多响、树有多密，
+    /// 水是不是一直铺到远处、有多急、墙有多近、山壁有多陡、山壁多远
+    ways: [[f32; 8]; WAYS],
     /// 头顶有没有东西挡着
     roof: f32,
 }
 /// 踩在什么上面
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Floor {
     Water,
     Snow,
     Mud,
     Grass,
     Sand,
+    /// 树底下厚厚的落叶，火山灰和碎渣
+    Leaves,
+    Ash,
     Dirt,
+    /// 架空的木板：底下是空的，嗡嗡地响
+    Deck,
     On(Stuff),
 }
 impl Scene {
@@ -334,13 +340,24 @@ impl Game {
         }
         t.weigh(&self.sim, eye, now);
     }
+    /// 从这一点往下踩，踩到的是什么地面
+    pub fn underfoot(&self, from: Vec3) -> String {
+        let (part, at) = self.sim.ray(from, Vec3::NEG_Y, 6.0).map_or((None, from), |h| (h.0, h.1));
+        format!("{:?}", self.floor(part, at))
+    }
     fn floor(&self, part: Option<usize>, at: Vec3) -> Floor {
         let f = &self.sim.field;
         if f.level(at.x, at.z).is_some_and(|l| l.0 - at.y > 0.02) {
             return Floor::Water;
         }
         if let Some(p) = part {
-            return Floor::On(Stuff::of(self.sim.lib().get(self.sim.parts[p].mat).look));
+            let s = Stuff::of(self.sim.lib().get(self.sim.parts[p].mat).look);
+            // 木板底下半米以内没有东西，就是架空的
+            let thin = at - Vec3::Y * 0.02;
+            if s == Stuff::Wood && self.sim.ray_past(Some(self.sim.parts[p].body), thin, Vec3::NEG_Y, 0.55).is_none() {
+                return Floor::Deck;
+            }
+            return Floor::On(s);
         }
         let cell = f.cell(at.x, at.z);
         if cell.is_some_and(|c| f.ice[c] > 0.08) {
@@ -349,10 +366,14 @@ impl Game {
         let s = self.sim.wild_spot(vec2(at.x, at.z));
         if s.zone[0] > 0.5 {
             Floor::Snow
-        } else if s.zone[3] > 0.5 || cell.is_some_and(|c| f.moist(c) > 0.5) {
+        } else if s.zone[3] > 0.5 || cell.is_some_and(|c| f.damp[c] > 0.5) {
             Floor::Mud
         } else if s.zone[1] > 0.5 || (self.sim.sea && s.h < 1.2 && s.grass < 0.3) {
             Floor::Sand
+        } else if s.zone[2] > 0.5 {
+            Floor::Ash
+        } else if s.woods * (1.0 - s.bare) > 0.55 || self.clime(at)[0] > 0.5 && s.grass > 0.4 {
+            Floor::Leaves
         } else if s.grass > 0.4 {
             Floor::Grass
         } else {
@@ -370,18 +391,22 @@ impl Game {
         let own = self.scene.torches.iter().map(|(p, k)| k * 0.55 / (1.0 + p.distance_squared(eye) * 0.05)).sum::<f32>();
         let fire = (fire + own).min(1.0);
         let side = |(gain, at): (f32, Vec3)| Src { gain, pan: (at - eye).dot(right) / (at.distance(eye) + 1.0) };
+        // 三处以内是小火，四十来处就是一片火海
+        let big = ((self.fx.pyre.0 - 3.0).max(0.0) / 40.0).sqrt().min(1.0);
         let (buzz, fizz) = (side(self.fx.hum), side(self.fx.fizz));
         let (drag, roll) = (side(self.fx.drag), side(self.fx.roll));
         // 室内实验场没有野外
         if !sim.sea {
             let fire = Src { gain: fire, pan: 0.0 };
-            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, drag, roll, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
+            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, drag, roll, blaze: big, blaze_far: self.fx.pyre.1, room: 0.6, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
             return;
         }
         let way = |k: usize| Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
         let mut look = |sim: &engine::world::sim::Sim, k: usize| {
-            let mut w = [0.0f32; 3];
-            for d in [4.0, 11.0, 24.0, 48.0, 90.0] {
+            let mut w = [0.0f32; 8];
+            // 上一处水面有多高，这一处低了多少
+            let mut was: Option<(f32, f32)> = None;
+            for d in [4.0, 11.0, 24.0, 48.0, 90.0, 150.0, 240.0] {
                 let p = vec2(eye.x, eye.z) + way(k) * d;
                 let s = sim.wild_spot(p);
                 let far = vec2(d, eye.y - s.h.max(0.0)).length();
@@ -390,9 +415,25 @@ impl Game {
                     let sea = s.h + s.water < 0.12;
                     let near = if sea { 1.0 / (1.0 + (far / 17.0).powi(2)) } else { 1.0 / (1.0 + (far / 6.0).powi(2)) };
                     w[!sea as usize] = w[!sea as usize].max(near);
+                    w[3] += (d > 40.0) as u8 as f32 / 4.0;
+                    let top = s.h + s.water;
+                    if let Some((h, at)) = was {
+                        w[4] = w[4].max(smooth(0.02, 0.14, (h - top).abs() / (d - at)) * near);
+                    }
+                    was = Some((top, d));
+                } else {
+                    was = None;
+                }
+                // 又高又陡的坡能把声音挡回来
+                let steep = smooth(0.18, 0.55, (s.h - eye.y) / d) * smooth(4.0, 10.0, s.h - eye.y);
+                if steep > w[6] {
+                    (w[6], w[7]) = (steep, d);
                 }
                 w[2] = w[2].max(s.woods * (1.0 - s.bare) * (1.0 - d / 70.0).max(0.0));
             }
+            // 一人高的墙，八米以内才算屋里
+            let to = way(k);
+            w[5] = sim.ray(eye, vec3(to.x, 0.0, to.y), 8.0).map_or(0.0, |h| 1.0 - 0.6 * h.1.distance(eye) / 8.0);
             e.ways[k] = w;
         };
         if e.turn == 0 {
@@ -417,7 +458,22 @@ impl Game {
             }
             Src { gain: most, pan: side / (sum + 0.05) }
         };
-        let (sea, brook) = (water(0), water(1));
+        let (mut sea, mut brook) = (water(0), water(1));
+        let mean = |i: usize| e.ways.iter().map(|w| w[i]).sum::<f32>() / WAYS as f32;
+        // 看得见一大片水才有浪；夹在两岸中间的，水面再平也是条河，慢慢地流
+        let open = smooth(0.06, 0.24, mean(3));
+        let river = sea.gain * (1.0 - open) * 0.45;
+        if river > brook.gain {
+            brook = Src { gain: river, pan: sea.pan };
+        }
+        sea.gain *= open;
+        let wide = if river >= brook.gain { 0.8 } else { smooth(0.1, 0.5, mean(1)) };
+        let rapid = e.ways.iter().map(|w| w[4]).fold(0.0, f32::max) / brook.gain.max(0.05);
+        // 头顶有遮挡，四面又有墙，才是屋里
+        let room = e.roof * smooth(0.25, 0.7, mean(5));
+        let cliff = mean(6);
+        let vale = smooth(0.04, 0.40, cliff) * (1.0 - 0.8 * e.roof);
+        let gap = e.ways.iter().map(|w| w[6] * w[7]).sum::<f32>() / (cliff * WAYS as f32).max(0.01) * 2.0 / 340.0;
         let trees = e.ways.iter().map(|w| w[2]).sum::<f32>() / WAYS as f32;
         let s = sim.wild_spot(vec2(eye.x, eye.z));
         let [snow, sand, ash, marsh] = s.zone;
@@ -460,6 +516,13 @@ impl Game {
             mud: marsh * (1.0 - 0.6 * e.roof),
             ice: snow * (1.0 - 0.5 * day),
             frogs: marsh.max(brook.gain * 0.35 * wild) * (0.25 + 0.75 * night),
+            blaze: big,
+            blaze_far: self.fx.pyre.1,
+            wide,
+            rapid: rapid.min(1.0),
+            room,
+            vale,
+            gap,
         });
     }
     /// 量出脚底下真正的高度，让靴子贴着它；返回踩着的部件
@@ -475,6 +538,9 @@ impl Game {
     /// 一只脚踩下去。返回会不会扬尘
     fn tread(&mut self, part: Option<usize>, at: Vec3, gain: f32, pan: f32) -> bool {
         let floor = self.floor(part, at);
+        // 水有多深；下过雨地面吸了多少水
+        let deep = if floor == Floor::Water { self.sim.field.level(at.x, at.z).map_or(0.0, |l| l.0 - at.y) } else { 0.0 };
+        let soak = self.sim.field.cell(at.x, at.z).map_or(0.0, |c| smooth(0.25, 0.7, self.sim.field.moist(c)));
         // 每一步都略有不同，不像机器
         let (tune, gain) = (self.fx.roll(0.86, 1.16), gain * self.fx.roll(0.8, 1.15));
         let au = &self.audio;
@@ -482,8 +548,10 @@ impl Game {
         let crunch = |freq: f32, grains, time, k: f32, wait| au.crunch(Crunch { freq: freq * tune, grains, time, gain: gain * k, pan, far: 1.2, wait });
         match floor {
             Floor::Water => {
-                crunch(650.0, 2600.0, 0.20, 1.5, 0.0);
-                crunch(1900.0, 300.0, 0.28, 0.7, 0.05);
+                // 浅的溅得脆，没过小腿以后是沉沉地推水
+                let k = smooth(0.10, 0.45, deep);
+                crunch(850.0 - 430.0 * k, 2600.0, 0.16 + 0.16 * k, 1.4 + 0.5 * k, 0.0);
+                crunch(2300.0 - 900.0 * k, 300.0, 0.24 + 0.12 * k, 0.8 - 0.3 * k, 0.05);
             }
             // 雪嘎吱响，先压实再滑一下
             Floor::Snow => {
@@ -504,6 +572,23 @@ impl Game {
                 knock(Stuff::Soft, 0.45, 0.1, 0.7);
                 crunch(1150.0, 5000.0, 0.18, 1.0, 0.0);
             }
+            // 落叶一脚踩下去碎一片，抬脚又带起几片
+            Floor::Leaves => {
+                knock(Stuff::Soft, 0.40, 0.2, 0.8);
+                crunch(3600.0 - 1500.0 * soak, 420.0, 0.20, 1.25 - 0.6 * soak, 0.0);
+                crunch(2300.0, 160.0, 0.13, 0.6 - 0.3 * soak, 0.12);
+            }
+            // 火山渣又轻又脆，像踩碎玻璃碴
+            Floor::Ash => {
+                knock(Stuff::Grain, 0.28, 0.6, 0.9);
+                crunch(2500.0, 330.0, 0.15, 1.2, 0.0);
+                crunch(900.0, 1600.0, 0.12, 0.7, 0.02);
+            }
+            Floor::Deck => {
+                knock(Stuff::Wood, 1.05, 0.35, 1.25);
+                knock(Stuff::Wood, 2.0, 0.10, 0.75);
+                knock(Stuff::Soft, 0.30, 0.3, 0.5);
+            }
             Floor::Dirt => {
                 knock(Stuff::Grain, 0.35, 0.4, 0.9);
                 crunch(1500.0, 240.0, 0.12, 0.8, 0.015);
@@ -521,7 +606,13 @@ impl Game {
                 knock(Stuff::Soft, 0.30, 0.3, 0.6);
             }
         }
-        matches!(floor, Floor::Grass | Floor::Dirt | Floor::Sand)
+        // 地湿了，底下多一声吧唧，也不再扬尘
+        let earth = matches!(floor, Floor::Grass | Floor::Dirt | Floor::Sand | Floor::Leaves | Floor::Ash);
+        if earth && soak > 0.05 {
+            crunch(520.0, 2400.0, 0.12, 1.1 * soak, 0.01);
+            crunch(1250.0, 200.0, 0.08, 0.5 * soak, 0.10);
+        }
+        earth && soak < 0.5
     }
     /// 使劲时的喘气和闷哼。刚出过声就不再出，免得一直哼
     fn grunt(&mut self, pitch: f32, time: f32, throat: f32, gain: f32) {
@@ -744,6 +835,7 @@ impl Game {
         r.lay(&mut self.scene.tread);
         r.air = self.clime(v.eye);
         r.scorch = self.scorch(v.eye);
+        r.fall = self.golden();
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);
         self.beams(&mut fx);

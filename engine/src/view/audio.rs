@@ -124,6 +124,11 @@ struct Synth {
     nature: nature::Nature,
     music: music::Music,
     hall: Hall,
+    /// 屋里的墙，外面的山
+    walls: Hall,
+    cliff: Cliff,
+    /// 刚刚有没有声音要回，没有就省着
+    ring: [f32; 2],
     limit: Limit,
     around: Ambient,
     /// 音乐和音效各自的音量，已经乘上总音量
@@ -146,6 +151,9 @@ impl Synth {
             nature: nature::Nature::new(),
             music: music::Music::new(),
             hall: Hall::new(rate),
+            walls: Hall::small(rate),
+            cliff: Cliff::new(rate),
+            ring: [0.0; 2],
             limit: Limit::new(),
             around: Ambient::default(),
             level: [g(v.music), g(v.sound)],
@@ -201,6 +209,8 @@ impl Synth {
         let dt = 1.0 / self.rate;
         let mut out = [0.0f32; 2];
         let mut wet = 0.0;
+        // 送给四面墙的，和送给远处山壁的：离得近的小声音传不到山上
+        let (mut near, mut wide) = (0.0, 0.0);
         for p in &mut self.on {
             p.t += dt;
             let env = (-p.t / p.v.decay).exp() * (p.t * 900.0).min(1.0);
@@ -211,12 +221,16 @@ impl Synth {
             out[0] += s * (1.0 - p.v.pan.max(0.0) * 0.7);
             out[1] += s * (1.0 + p.v.pan.min(0.0) * 0.7);
             wet += s * 0.06;
+            near += s;
+            wide += s * 0.35;
         }
         self.on.retain(|p| p.t < p.v.decay * 7.0);
         for p in &mut self.puffs {
             let s = p.next(self.rng.r(-1.0, 1.0), dt);
             out[0] += s * (1.0 - p.p.pan.max(0.0) * 0.7);
             out[1] += s * (1.0 + p.p.pan.min(0.0) * 0.7);
+            near += s;
+            wide += s * if p.p.throat.is_some() { 0.5 } else { 0.1 };
         }
         self.puffs.retain(|p| p.t < p.p.time);
         for p in &mut self.struck {
@@ -228,13 +242,29 @@ impl Synth {
             out[0] += s * g[0];
             out[1] += s * g[1];
             wet += s * struck::echo(p.s.far());
+            near += s;
+            wide += s * (p.s.gain() * 2.0).min(1.0);
         }
         self.struck.retain(|p| !p.s.over());
         let (n, nw) = self.nature.next(&mut self.rng, dt);
         let (m, mw) = self.music.next(&mut self.rng, dt);
         let [gm, gs] = [self.level[0].go(0.08, dt), self.level[1].go(0.08, dt)];
         let h = self.hall.go((wet + nw * 1.3) * gs + mw * gm, dt);
-        let mix = |i: usize| ((out[i] + n[i] * 1.3) * gs + m[i] * gm + h[i]) * 0.7;
+        let [room, vale, gap] = self.nature.walls();
+        let mut back = [0.0f32; 2];
+        // 墙和山不在，又没有余音的时候不算
+        for (i, (on, keep)) in [(room, 1.0), (vale, 4.0)].into_iter().enumerate() {
+            self.ring[i] = if on > 0.01 { keep } else { self.ring[i] - dt };
+        }
+        if self.ring[0] > 0.0 {
+            let r = self.walls.go((near + nw * 0.4) * room, dt);
+            back = [0, 1].map(|i| back[i] + r[i] * 0.80);
+        }
+        if self.ring[1] > 0.0 {
+            let r = self.cliff.go((wide + nw * 0.8) * vale, gap, dt);
+            back = [0, 1].map(|i| back[i] + r[i] * 0.60);
+        }
+        let mix = |i: usize| ((out[i] + n[i] * 1.3 + back[i]) * gs + m[i] * gm + h[i]) * 0.7;
         self.limit.go([mix(0), mix(1)], dt)
     }
 }
@@ -337,6 +367,10 @@ impl Audio {
         if let Ok(mut s) = self.shared.lock() {
             s.around = a;
         }
+    }
+    /// 上一次说的周围是什么样，给测试和截图程序看
+    pub fn heard(&self) -> Ambient {
+        self.shared.lock().map(|s| s.around).unwrap_or_default()
     }
     /// 现在该放哪段音乐。每帧调用也没关系，和上次相同就什么都不变
     pub fn music(&self, t: Tune) {
@@ -526,6 +560,50 @@ mod tests {
         println!("安静 {none:.5}，拖 {rub:.4} 音高 {rough:.0}，滚 {rumble:.4} 音高 {low:.0}");
         assert!(none < 1e-4 && (0.01..0.2).contains(&rub) && (0.01..0.2).contains(&rumble));
         assert!(low < 500.0 && rough > low * 2.0);
+    }
+    /// 敲一下：空地上响完就完，屋里跟着一小片回声，山谷里隔一会儿还回来一声
+    #[test]
+    fn walls_and_cliffs_answer() {
+        let one = |a: Ambient| {
+            let au = Audio::new(false);
+            au.around(a);
+            let mut t = au.tape();
+            // 先让耳朵适应一下周围
+            t.roll(4.0);
+            au.knock(Knock { stuff: Stuff::Stone, size: 0.4, hard: 0.8, gain: 0.8, pan: 0.0, far: 1.0, wait: 0.0 });
+            let v: Vec<f32> = t.roll(2.5).into_iter().map(|x| x[0]).collect();
+            [(0.0, 0.08), (0.12, 0.30), (0.34, 0.50), (0.53, 0.75), (2.2, 2.5)].map(|(a, b)| loud(&v[(a * 48000.0) as usize..(b * 48000.0) as usize]))
+        };
+        let open = one(Ambient::default());
+        let room = one(Ambient { room: 1.0, roof: 1.0, ..Default::default() });
+        let vale = one(Ambient { vale: 1.0, gap: 0.56, ..Default::default() });
+        println!("空地 {open:.4?}\n屋里 {room:.4?}\n山谷 {vale:.4?}");
+        assert!(room[1] > open[1] * 2.5 && room[1] < room[0] * 0.5, "屋里听不出墙，或者回声盖过了本来的声音");
+        assert!(vale[3] > open[3] * 3.0 && vale[3] > vale[2] * 2.0 && vale[3] < vale[0] * 0.5, "山谷没有隔一会儿的回声");
+        assert!(room[4] < 1e-3 && vale[4] < 2e-3, "回声停不下来");
+    }
+    /// 火越大越沉越响，隔远了发闷；急水比平水亮，宽河比小溪沉
+    #[test]
+    fn size_and_distance_change_the_sound() {
+        let one = |a: Ambient| {
+            let au = Audio::new(false);
+            au.around(a);
+            let v = hear(&au, 9.0).split_off(4 * 48000);
+            // 一千五百赫兹上下各有多少
+            let mut low = Soft::default();
+            let l: Vec<f32> = v.iter().map(|x| low.go(*x, 1500.0, 1.0 / 48000.0)).collect();
+            let h: Vec<f32> = v.iter().zip(&l).map(|(x, l)| x - l).collect();
+            (loud(&v), loud(&h) / loud(&l))
+        };
+        let fire = |blaze, blaze_far| one(Ambient { fire: Src { gain: 0.5, pan: 0.0 }, blaze, blaze_far, ..Default::default() });
+        let brook = |gain, wide, rapid| one(Ambient { brook: Src { gain, pan: 0.0 }, wide, rapid, ..Default::default() });
+        let (small, big, away) = (fire(0.0, 2.0), fire(1.0, 2.0), fire(0.0, 60.0));
+        println!("小火 {small:.4?}，大火 {big:.4?}，远处 {away:.4?}");
+        assert!(big.0 > small.0 * 1.15 && big.1 < small.1 * 0.7 && away.1 < small.1 * 0.8);
+        let (calm, river, rush, far) = (brook(0.8, 0.0, 0.0), brook(0.8, 1.0, 0.0), brook(0.8, 0.0, 1.0), brook(0.05, 0.0, 0.0));
+        println!("小溪 {calm:.4?}，大河 {river:.4?}，急水 {rush:.4?}，远处的溪 {far:.4?}");
+        assert!(river.1 < calm.1 * 0.8 && rush.0 > calm.0 * 1.4 && far.1 < calm.1);
+        assert!([small.0, big.0, calm.0, river.0, rush.0].iter().all(|v| (0.004..0.3).contains(v)));
     }
     /// 换曲时声音不断开、不跳变
     #[test]

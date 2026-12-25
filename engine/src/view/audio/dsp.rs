@@ -52,11 +52,18 @@ pub(super) struct Hall {
     pre: Vec<f32>,
     k: usize,
     keep: f32,
+    /// 每转一圈磨掉多少高音
+    cut: f32,
 }
 impl Hall {
     pub fn new(rate: f32) -> Hall {
         let l = |s: f32| vec![0.0; (s * rate) as usize | 1];
-        Hall { lines: [l(0.0437), l(0.0531), l(0.0613), l(0.0719)], at: [0; 4], dull: Default::default(), pre: l(0.021), k: 0, keep: 0.80 }
+        Hall { lines: [l(0.0437), l(0.0531), l(0.0613), l(0.0719)], at: [0; 4], dull: Default::default(), pre: l(0.021), k: 0, keep: 0.80, cut: 3600.0 }
+    }
+    /// 小屋子：墙近，回声又密又短，半秒就没了
+    pub fn small(rate: f32) -> Hall {
+        let l = |s: f32| vec![0.0; (s * rate) as usize | 1];
+        Hall { lines: [l(0.0113), l(0.0149), l(0.0187), l(0.0233)], pre: l(0.004), keep: 0.76, cut: 5200.0, ..Hall::new(rate) }
     }
     pub fn go(&mut self, x: f32, dt: f32) -> [f32; 2] {
         let n = self.pre.len();
@@ -64,7 +71,7 @@ impl Hall {
         self.k = self.k.wrapping_add(1);
         let mut y = [0.0; 4];
         for i in 0..4 {
-            y[i] = self.dull[i].go(self.lines[i][self.at[i]], 3600.0, dt);
+            y[i] = self.dull[i].go(self.lines[i][self.at[i]], self.cut, dt);
         }
         // 哈达玛矩阵：互相混合又不增加能量
         let (a, b, c, d) = (y[0] + y[1], y[0] - y[1], y[2] + y[3], y[2] - y[3]);
@@ -74,6 +81,43 @@ impl Hall {
             self.at[i] = (self.at[i] + 1) % self.lines[i].len();
         }
         [y[0] + y[2], y[1] + y[3]].map(|v| v * 0.45)
+    }
+}
+/// 对面山壁的回声：喊一声，过一会儿远远地还回来。
+/// 几个固定的远近，按山有多远各出多少，走动时回声只会淡入淡出，不会变调
+pub(super) struct Cliff {
+    line: Vec<f32>,
+    k: usize,
+    dull: [Soft; 2],
+    rate: f32,
+}
+/// 回声隔多少秒回来
+const BACK: [f32; 4] = [0.18, 0.32, 0.56, 0.95];
+impl Cliff {
+    pub fn new(rate: f32) -> Cliff {
+        Cliff { line: vec![0.0; (rate * 1.0) as usize], k: 0, dull: Default::default(), rate }
+    }
+    /// gap 是回声来回要多少秒
+    pub fn go(&mut self, x: f32, gap: f32, dt: f32) -> [f32; 2] {
+        let n = self.line.len();
+        let at = (gap.clamp(BACK[0], BACK[3]) / BACK[0]).ln() / (BACK[3] / BACK[0]).ln() * 3.0;
+        let mut o = [0.0; 2];
+        for (i, s) in BACK.iter().enumerate() {
+            let w = (1.0 - (at - i as f32).abs()).max(0.0);
+            if w > 0.0 {
+                // 左右两边的山壁不一样远
+                for (o, side) in o.iter_mut().zip([1.0, 0.91]) {
+                    *o += w * self.line[(self.k + n - (s * side * self.rate) as usize) % n];
+                }
+            }
+        }
+        for i in 0..2 {
+            o[i] = self.dull[i].go(o[i], 1500.0, dt);
+        }
+        // 回来的声音撞上这边的山，再走一趟
+        self.line[self.k] = x + (o[0] + o[1]) * 0.21;
+        self.k = (self.k + 1) % n;
+        o
     }
 }
 /// 限幅：平时不动声音，快要过头时把整体压下来，不会削出杂音
