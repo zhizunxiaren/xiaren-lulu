@@ -3609,7 +3609,9 @@ fn f1_carried_away() {
 fn f1_fire_goes_off() {
     at_kettle("f1_boom", |b| {
         b.go(b.ground(-534.8, 181.0), 0.6)?;
-        b.wait(40.0);
+        // 伤多重看气积了多少，等得越久越重。从 40 秒起每隔 3 秒点一次，共十六次：
+        // 43 到 52 秒这一段是 0.43 到 0.67，之后多在 0.75 以上，最后三次炸昏。取这一段的中间
+        b.wait(49.0);
         let p = b.g.sim.pos(b.kettle());
         b.note(format!("锅边多浓 {:.2}", b.g.sim.fumes(p, 1.5)));
         for _ in 0..8 {

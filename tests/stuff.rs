@@ -45,10 +45,11 @@ fn put(name: &str, w: f32) -> (Sim, usize) {
     s.run(1.0);
     (s, i)
 }
-/// 世界上现在有多少公斤这种东西
+/// 试验点二十米以内现在有多少公斤这种东西。岛上别处摆着的奶酪、糖不算
 fn kg(s: &Sim, name: &str) -> f32 {
     let Some(m) = s.lib().find(name) else { return 0.0 };
-    let solid: f32 = s.parts.iter().filter(|p| p.alive && p.mat == m).map(|p| p.mass).sum();
+    let here = |p: Vec3| vec2(p.x - 9.0, p.z + 28.0).length() < 20.0;
+    let solid: f32 = s.parts.iter().enumerate().filter(|(i, p)| p.alive && p.mat == m && here(s.pos(*i))).map(|(_, p)| p.mass).sum();
     let pool = s.field.slot(m).map_or(0.0, |k| s.field.liq[k].iter().sum::<f32>() * 0.25 * s.lib().get(m).density);
     solid + pool
 }

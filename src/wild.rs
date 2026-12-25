@@ -503,8 +503,11 @@ impl Wild {
             } else if speed > 0.0 {
                 let u = d.normalize();
                 let ok = [0.0f32, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3].into_iter().map(|a| Vec2::from_angle(a).rotate(u)).find(|u| {
-                    let q = here + *u * (0.8 + speed * 0.12);
-                    w.pace(q).is_some_and(|y| (y - b.pos.y).abs() < 1.1) && !w.too_hot(vec3(q.x, b.pos.y, q.y))
+                    // 近处也探：紧挨着的窄树根、石头，只看远处会漏掉，一直撞着不动
+                    [0.4, 0.8 + speed * 0.12].into_iter().all(|r| {
+                        let q = here + *u * r;
+                        w.pace(q).is_some_and(|y| (y - b.pos.y).abs() < 1.1) && !w.too_hot(vec3(q.x, b.pos.y, q.y))
+                    })
                 });
                 match ok {
                     Some(u) => want = u * speed.min(d.length() * 2.5 + 0.6),
