@@ -236,7 +236,7 @@ impl Game {
             ("上下转头", ["正常", "反转"], new.invert, "反转后鼠标往上推是往下看"),
             ("奔跑", ["按住", "切换"], new.toggle_run, "切换：按一下 Shift 一直跑，停步为止"),
             ("显示", ["全屏", "窗口"], !new.full, "也可以按 F11 切换"),
-            ("抗锯齿", ["多帧", "单帧"], !new.steady, "多帧：走动时树叶和远处不闪；单帧：略省显卡"),
+            ("抗锯齿", ["多帧", "单帧"], !new.steady, "多帧：走动时树叶和远处不闪"),
         ];
         for (r, (name, list, second, about)) in rows.into_iter().enumerate() {
             let ry = y + 394.0 + r as f32 * 46.0;
