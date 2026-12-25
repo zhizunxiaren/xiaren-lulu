@@ -15,6 +15,8 @@ struct Bot {
     axe: bool,
     /// 上山时为躲断崖偏开了多少
     lean: f32,
+    /// 照这一句做的时候昏倒过
+    swoon: bool,
 }
 type R = Result<(), String>;
 impl Bot {
@@ -35,7 +37,7 @@ impl Bot {
         let eyes = std::env::var("BOT_PIC").ok().map(|_| {
             Renderer::new(None, &instance(None, engine::view::render::all()), Some(engine::view::render::shot_format())).unwrap()
         });
-        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false, lean: 0.0 }
+        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false, lean: 0.0, swoon: false }
     }
     fn pic(&mut self) {
         let Some(r) = &mut self.eyes else { return };
@@ -113,6 +115,7 @@ impl Bot {
     fn tick(&mut self, i: &Input) {
         let had = self.g.holding().is_some() && !i.lmb_down && !i.rmb_down && i.tool.is_none();
         self.g.update(i, 1.0 / 60.0);
+        self.swoon |= self.g.fainted();
         if had && self.g.holding().is_none() {
             self.note("路上脱手");
         }
@@ -1292,8 +1295,10 @@ fn b2_haul() {
     yard_work("b2_haul", "b2", |b| {
         for (k, i) in b.timbers().into_iter().enumerate() {
             b.grab(i)?;
-            b.stand(110.2, 377.0 - k as f32 * 0.8);
-            b.drop_at(vec3(111.4, b.g.sim.ground(111.4, -377.0) + 0.3, -377.0 + k as f32 * 0.8));
+            // 离草料五步以外：再近，头一根搬完、第三根还没搬，前面的已经烤着了
+            let y = 381.0 - k as f32 * 0.8;
+            b.stand(112.8, y);
+            b.drop_at(vec3(114.0, b.g.sim.ground(114.0, -y) + 0.3, -y));
         }
         b.led("b2", 400)?;
         match b.timbers().iter().any(|i| b.g.sim.parts[*i].char > 0.01) {
@@ -2019,7 +2024,12 @@ impl Bot {
                 self.pic();
                 seen.push(s.clone());
             }
-            self.obey(&s).map_err(|e| format!("{s}：{e}"))?;
+            self.swoon = false;
+            match self.obey(&s) {
+                // 路上被狼咬昏了，醒来在灯塔：照着新的提示重新走
+                Err(_) if self.swoon => continue,
+                r => r.map_err(|e| format!("{s}：{e}"))?,
+            }
         }
         Err(format!("照着提示做没走通：{:#?}", &seen[seen.len().saturating_sub(14)..]))
     }
@@ -2269,15 +2279,25 @@ impl Bot {
             self.push(p, 0.4);
             return Ok(());
         }
-        if has("接着喷") || self.g.me.tool == 4 && (has("把火浇灭") || has("一处一处灭")) {
+        if has("接着喷") || matches!(self.g.me.tool, 3 | 4) && (has("把火浇灭") || has("一处一处灭")) {
+            let k = if self.g.me.tool == 3 { 3 } else { 4 };
             // 真人是按着不松手，圆点挪到哪就喷到哪；松开一下，冒烟的又会着
             for _ in 0..25 {
                 let t = self.g.guide().to_string();
                 let Some(p) = self.g.guide_at() else { break };
-                if !["接着喷", "把火浇灭", "一处一处灭"].iter().any(|k| t.contains(k)) || self.g.me.pos.distance(p) > 5.0 {
+                if !["接着喷", "把火浇灭", "一处一处灭"].iter().any(|k| t.contains(k)) {
                     break;
                 }
-                self.spray(4, p, 0.4);
+                // 太远了浇不着，再走近两步
+                if self.g.me.pos.distance(p) > 4.5 {
+                    self.push(p, 0.4);
+                }
+                // 贴得太近，镜头低着头瞄不准，先退开半步
+                let off = (self.g.me.pos - p).with_y(0.0);
+                if off.length() < 1.0 {
+                    self.push(p + off.normalize_or(Vec3::X) * 1.6, 0.4);
+                }
+                self.spray(k, p, 0.4);
             }
             return Ok(());
         }
@@ -2520,7 +2540,7 @@ impl Bot {
         } else if has("站在羊圈") {
             self.stand(54.0, -1.2);
             self.wait(8.0);
-        } else if has("山脊") || has("石脊") || has("白牙峰") || has("陡壁") {
+        } else if (has("山脊") || has("石脊") || has("白牙峰") || has("陡壁")) && self.dist(p.x, -p.z) < 150.0 {
             // 朝着山顶走，陡的地方按住空格爬，气短了就停下来歇。前面是断崖就偏开，像真人一样不往下跳
             for k in 0..240 {
                 let me = self.g.me.pos;

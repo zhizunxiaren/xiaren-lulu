@@ -7,7 +7,7 @@ pub(crate) mod forces;
 pub(crate) mod fracture;
 
 use rapier3d::parry::query::{DefaultQueryDispatcher, QueryDispatcher};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rapier3d::prelude::*;
@@ -232,6 +232,8 @@ pub struct Sim {
     pub(crate) smears: Vec<crate::world::chem::flow::Smear>,
     /// 正被大电流烧着的导体。每次供电重新算，不存档
     pub(crate) wires: HashSet<usize>,
+    /// 正被水浇着的部件，和最后浇着它是第几步。水盖着的面火烤不进去
+    pub(crate) doused: HashMap<usize, u64>,
     pub(crate) pending: Vec<(Vec3, f32)>,
     /// 一片气烧过去，往外推一把，不会在地上炸出坑
     pub(crate) puffs: Vec<(Vec3, f32)>,
@@ -325,6 +327,7 @@ impl Sim {
             cleave: false,
             smears: vec![],
             wires: HashSet::new(),
+            doused: HashMap::default(),
             pending: vec![],
             puffs: vec![],
             cracks: 0,

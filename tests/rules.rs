@@ -112,16 +112,20 @@ fn hut_collapses_without_posts() {
     let v = put(&mut s, "hut", 0.0, 0.0, 0.0);
     s.run(2.0);
     assert!(s.is_fixed(v[0]));
-    let top = |s: &Sim| v.iter().filter(|i| s.parts[**i].alive).map(|i| s.pos(*i).y).fold(0.0, f32::max);
-    let h0 = top(&s);
+    // 看整座屋子平均塌下去多少：最高的那一块常常碰巧搭在还立着的柱子上
+    let high = |s: &Sim| {
+        let y: Vec<f32> = v.iter().filter(|i| s.parts[**i].alive).map(|i| s.pos(*i).y).collect();
+        y.iter().sum::<f32>() / y.len() as f32
+    };
+    let h0 = high(&s);
     for i in &v[0..2] {
         let p = s.pos(*i);
         s.fracture(*i, p);
     }
     s.rebuild();
     s.run(4.0);
-    eprintln!("屋顶 {h0:.2} -> {:.2}", top(&s));
-    assert!(top(&s) < h0 - 0.5);
+    eprintln!("平均多高 {h0:.2} -> {:.2}", high(&s));
+    assert!(high(&s) < h0 - 0.8);
     assert!(s.happened.contains("collapse"));
 }
 #[test]

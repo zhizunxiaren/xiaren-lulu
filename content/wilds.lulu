@@ -288,6 +288,7 @@ quest b2 "顺风的火" { who = "huabo"; after = "b1"; at = "birch_grove"; wait 
     "hold(timber) => 把木料搬到东边，离烧着的草料五步以外，{drop}放下{@birch_ring} | 往东走几步再放，别搁进火塘里",
     "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",
     "tool(cold) & any(smoke) & near(smoke, 4.5) => 明火压灭了，里头还闷着，停手又会着。按着别松手，接着喷到不冒烟，再换下一处{@smoke}",
+    "tool(water) & any(smoke) & near(smoke, 4.5) => 明火压灭了，里头还闷着，停手又会着。按着别松手，接着喷到不冒烟，再换下一处{@smoke}",
     "tool(cold) & any(fire) & !near(fire, 4.5) => 寒气够不着，再走近两步：{fire}",
     "!any(fire) => 还有草料在冒烟，过一会儿又会着：{smoke}",
     "!near(fire, 6) => 走近还在烧的地方，站在上风头：{fire}",
