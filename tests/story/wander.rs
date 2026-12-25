@@ -53,8 +53,8 @@ impl Fool {
     fn march(&mut self, b: &mut Bot, to: Vec2, near: f32, secs: f32) -> bool {
         let (mut mark, mut lean, mut tries) = ((0, b.g.me.pos), 0.0f32, 0);
         for k in 0..(secs.max(12.0) * 60.0) as usize {
-            // 有人在说话就看完，和玩家一样按 E
-            if b.g.story.talk.is_some() {
+            // 有人在说话、在放片子就看完，和玩家一样按 E
+            if b.g.story.talk.is_some() || b.g.rolling() {
                 self.wait(b, 0.4);
                 self.tick(b, &Input { take: true, ..Default::default() });
                 mark = (k, b.g.me.pos);
@@ -177,7 +177,11 @@ impl Fool {
     /// 乱来这么多分钟
     fn play(&mut self, b: &mut Bot, minutes: f32) {
         let end = b.g.story.played + minutes * 60.0;
+        let (mut same, mut last) = (0, 0.0);
         while b.g.story.played < end {
+            same = if b.g.story.played == last { same + 1 } else { 0 };
+            last = b.g.story.played;
+            assert!(same < 40, "时间不走了：{}，菜单 {} 晕 {} 片 {} 说话 {} 在 {:?} 提示 {}", b.g.story.played, b.g.menu, b.g.fainted(), b.g.rolling(), b.g.story.talk.is_some(), b.g.me.pos, b.g.guide());
             if b.g.fainted() || b.g.rolling() {
                 self.wait(b, 0.5);
                 continue;
@@ -206,8 +210,33 @@ impl Fool {
             self.tick(b, &i);
             self.wait(b, 1.0);
         }
+        // 话说到一半的说完
+        for _ in 0..60 {
+            if b.g.story.talk.is_none() && !b.g.rolling() {
+                break;
+            }
+            self.tick(b, &Input { take: true, ..Default::default() });
+            self.wait(b, 0.2);
+        }
         self.t.done.dedup();
     }
+}
+/// 找路只看地面，看不见塔外的石阶。人在塔顶就照着上来的路绕下去
+fn down(b: &mut Bot) {
+    let me = b.g.me.pos;
+    if b.dist(5.0, 71.0) > 6.0 || me.y - b.g.sim.ground(2.0, -71.0) < 2.5 {
+        return;
+    }
+    let from = (0..14).min_by(|a, c| b.dist(step(*a).0, step(*a).1).total_cmp(&b.dist(step(*c).0, step(*c).1))).unwrap();
+    for k in (0..=from).rev() {
+        b.push(vec3(step(k).0, 0.0, -step(k).1), 2.0);
+    }
+    b.push(vec3(1.0, 0.0, -71.0), 1.0);
+}
+/// 塔外第几级石阶在哪，从下往上数
+fn step(k: usize) -> (f32, f32) {
+    let a = (200.0 + k as f32 * 18.0f32).to_radians();
+    (5.0 + 2.85 * a.cos(), 71.0 + 2.85 * a.sin())
 }
 /// 先乱来几分钟，再照提示做到某个任务
 fn mess(b: &mut Bot, seed: u64, minutes: f32, q: &str, steps: usize) -> Result<Tale, String> {
@@ -217,13 +246,18 @@ fn mess(b: &mut Bot, seed: u64, minutes: f32, q: &str, steps: usize) -> Result<T
     }
     f.play(b, minutes);
     b.note(format!("乱来完了 {:?}", f.t));
+    // 斧子要去对岸找老宋学，乱走的人照字面自己绑
+    b.axe = true;
     let at = b.g.story.played;
     let mut r = b.led(q, steps);
     for _ in 0..4 {
         // 找路只会走干地。隔着水就和玩家一样朝圆点直着过去
+        down(b);
         let Some(p) = r.as_ref().err().filter(|e| e.contains("走不到")).and_then(|_| b.g.guide_at()) else { break };
         f.march(b, vec2(p.x, p.z), 3.0, 60.0);
-        r = b.led(q, steps);
+        // 乱来时可能先点亮了灯塔，第一章就算过了，往后走一步也算走通
+        let to = if b.g.story.done.iter().any(|d| d == "q6") { "o1" } else { q };
+        r = b.led(to, steps);
     }
     r.map_err(|e| format!("种子 {seed} 乱来 {minutes} 分钟：{:?}\n{e}", f.t))?;
     b.note(format!("照提示又用了 {:.0} 秒做完 {q}", b.g.story.played - at));
