@@ -320,7 +320,13 @@ impl Game {
                 (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
             }
             "cast" => self.cast().map(|i| s.pos(i)),
-            "shard" => self.glass(|kg| (0.8..WHOLE).contains(&kg)).map(|i| s.pos(i)),
+            // 摆好的大捆，或者自己砍下来的
+            "reeds" => self.thing("reed_sheaf", false).or_else(|| self.thing("reed_pile", false)),
+            // 只管旧窑这一片的，别处的窗玻璃不算
+            "shard" => {
+                let kiln = self.people.spot("sand_kiln")?.at;
+                self.glass(|kg| (0.8..WHOLE).contains(&kg)).map(|i| s.pos(i)).filter(|p| vec2(p.x, p.z).distance(kiln) < 30.0)
+            }
             "rime" => {
                 let i = self.axle()?;
                 let (c, ice) = (s.pos(i), s.lib().find("ice"));
@@ -360,7 +366,7 @@ impl Game {
             // 先指身前够得着的，脚边的留到最后，免得把自己站的地方砸开
             "ice" => {
                 let ice = |c: usize| s.field.ice[c] >= 0.02;
-                let p = cells(&|c| ice(c) && self.off(s.field.pos(c)) > 1.5, 0.0).or_else(|| cells(&ice, 0.0))?;
+                let p = cells(&|c| ice(c) && self.off(s.field.pos(c)) > 2.0, 0.0).or_else(|| cells(&ice, 0.0))?;
                 Some(vec3(p.x, s.field.level(p.x, p.y)?.0, p.y))
             }
             "pot" => self.pots(q).map(|i| s.pos(i)).next(),

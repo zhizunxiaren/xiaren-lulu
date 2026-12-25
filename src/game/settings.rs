@@ -67,10 +67,12 @@ pub struct Settings {
     pub toggle_run: bool,
     /// 占满整个屏幕。窗口要和桌面上别的东西一起合成，会时不时少换一次画面
     pub full: bool,
+    /// 抗锯齿把前后十来帧叠在一起，走动时树叶和远处的线条不闪；关掉就每帧单独抹平
+    pub steady: bool,
 }
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false, full: true }
+        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false, full: true, steady: true }
     }
 }
 impl Settings {
@@ -90,6 +92,7 @@ impl Settings {
                 "invert" => s.invert = v > 0.5,
                 "toggle_run" => s.toggle_run = v > 0.5,
                 "full" => s.full = v > 0.5,
+                "steady" => s.steady = v > 0.5,
                 _ => {}
             }
         }
@@ -107,6 +110,7 @@ impl Settings {
             ("invert", self.invert as u8 as f32),
             ("toggle_run", self.toggle_run as u8 as f32),
             ("full", self.full as u8 as f32),
+            ("steady", self.steady as u8 as f32),
         ];
         rows.map(|(k, v)| format!("{k} = {v}\n")).concat()
     }
@@ -170,7 +174,7 @@ impl Game {
     pub(super) fn settings_page(&mut self, u: &mut Ui, input: &Input) {
         let m = input.mouse / u.scale;
         let over = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
-        let (bw, bh) = (640.0, 664.0);
+        let (bw, bh) = (640.0, 710.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
         skin::shade(u);
         skin::page(u, x, y, bw, bh, "设置");
@@ -228,6 +232,7 @@ impl Game {
             ("上下转头", ["正常", "反转"], new.invert, "反转后鼠标往上推是往下看"),
             ("奔跑", ["按住", "切换"], new.toggle_run, "切换：按一下 Shift 一直跑，停步为止"),
             ("显示", ["全屏", "窗口"], !new.full, "也可以按 F11 切换"),
+            ("抗锯齿", ["多帧", "单帧"], !new.steady, "多帧：走动时树叶和远处不闪"),
         ];
         for (r, (name, list, second, about)) in rows.into_iter().enumerate() {
             let ry = y + 394.0 + r as f32 * 46.0;
@@ -243,7 +248,8 @@ impl Game {
                         0 => new.follow = k == 0,
                         1 => new.invert = k == 1,
                         2 => new.toggle_run = k == 1,
-                        _ => new.full = k == 0,
+                        3 => new.full = k == 0,
+                        _ => new.steady = k == 0,
                     }
                 }
             }

@@ -37,6 +37,10 @@ pub(super) struct Globals {
     pub loft: Vec4,
     /// 草木发黄的地方：中心，黄到多远、多远以外不黄
     pub fall: Vec4,
+    /// 多帧合成用的，见 steady.rs
+    pub was: Mat4,
+    pub old: Mat4,
+    pub still: Vec4,
 }
 /// 一个时刻的天光。画面的气氛全在这张表里调
 struct Mood {
@@ -242,14 +246,25 @@ impl Frame {
         self.tier > 0 && r > 0.25 && q.x.abs().max(q.y.abs()) < 1.0 + r / WIDE
     }
 }
-/// 算出这一帧的取景和传给着色器的全局量
-pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, scorch, fall): ([f32; 4], f32, Vec4), w: u32, h: u32) -> (Frame, Globals) {
-    let up = Vec3::Y;
+/// 镜头的投影，用双精度算：两帧之间差得很小，单精度会抖
+pub(super) fn lens(view: &View, aspect: f32) -> DMat4 {
     let fwd = view.dir.normalize();
-    let right = fwd.cross(up).normalize();
+    let right = fwd.cross(Vec3::Y).normalize();
+    let (r, u, f, e) = (right.as_dvec3(), right.cross(fwd).as_dvec3(), fwd.as_dvec3(), view.eye.as_dvec3());
+    let look = DMat4::from_cols(
+        dvec4(r.x, u.x, -f.x, 0.0),
+        dvec4(r.y, u.y, -f.y, 0.0),
+        dvec4(r.z, u.z, -f.z, 0.0),
+        dvec4(-r.dot(e), -u.dot(e), f.dot(e), 1.0),
+    );
+    proj::perspective(view.fov.to_radians(), aspect, 0.05, FAR).as_dmat4() * look
+}
+/// 算出这一帧的取景和传给着色器的全局量
+pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, scorch, fall): ([f32; 4], f32, Vec4), step: &Step, w: u32, h: u32) -> (Frame, Globals) {
+    let fwd = view.dir.normalize();
+    let right = fwd.cross(Vec3::Y).normalize();
     let cup = right.cross(fwd);
-    let pers = proj::perspective(view.fov.to_radians(), w as f32 / h as f32, 0.05, FAR);
-    let vp = pers * look_to_mat4(view.eye, fwd, up);
+    let vp = step.vp.as_mat4();
     let a = (view.hour - 6.0) / 12.0 * std::f32::consts::PI;
     let raw = vec3(a.cos() * 0.8, a.sin(), 0.45).normalize();
     let night = (1.0 - (raw.y + 0.06) / 0.16).clamp(0.0, 1.0);
@@ -298,6 +313,9 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, sc
         fall,
         vp,
         ivp: vp.inverse(),
+        was: step.was.as_mat4(),
+        old: step.old.as_mat4(),
+        still: step.still,
         svp,
         cam: view.eye.extend(view.time),
         sun: sun.extend(3.3),

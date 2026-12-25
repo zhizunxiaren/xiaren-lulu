@@ -8,7 +8,7 @@ use engine::base::math::*;
 use engine::base::meter::time;
 use engine::base::detail::{Detail, Load};
 use engine::base::pace::Pace;
-use engine::view::render::{instance, Panel, Renderer, Ui};
+use engine::view::render::{instance, Boot, Panel, Renderer, Ui};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -30,6 +30,8 @@ struct App {
     surface: Option<wgpu::Surface<'static>>,
     cfg: Option<wgpu::SurfaceConfiguration>,
     r: Option<Renderer>,
+    /// 显卡还在准备：窗口里先画个进度
+    load: Option<Boot>,
     /// 下一帧要画的画布。画完一帧就先等好，等的时候不占着按键
     next: Option<wgpu::SurfaceTexture>,
     game: Game,
@@ -55,12 +57,12 @@ struct App {
     panel: Panel,
 }
 /// 等一张能画的画布。窗口刚变过就重新设置，这一帧先不画
-fn canvas(s: &wgpu::Surface, r: &Renderer, cfg: &wgpu::SurfaceConfiguration) -> Option<wgpu::SurfaceTexture> {
+fn canvas(s: &wgpu::Surface, dev: &wgpu::Device, cfg: &wgpu::SurfaceConfiguration) -> Option<wgpu::SurfaceTexture> {
     use wgpu::CurrentSurfaceTexture as C;
     match time("等画布", || s.get_current_texture()) {
         C::Success(t) | C::Suboptimal(t) => Some(t),
         C::Outdated | C::Lost => {
-            s.configure(&r.dev, cfg);
+            s.configure(dev, cfg);
             None
         }
         _ => None,
@@ -91,7 +93,36 @@ impl App {
         self.keys.clear();
         self.lmb = false;
     }
+    /// 显卡还没准备好：窗口里画上进度，好了就接着开机。返回还要不要等
+    fn loading(&mut self) -> bool {
+        let Some(b) = &mut self.load else { return false };
+        if let Some(r) = b.ready() {
+            self.panel.say(&format!("{}，送显走{}，{}", r.adapter, engine::view::render::route(), if r.timed() { "支持计时" } else { "不支持计时" }));
+            self.r = Some(r);
+            self.load = None;
+            // 等的时候乱按的键不算数
+            self.input = Input { mouse: self.input.mouse, ..Default::default() };
+            self.lmb = false;
+            self.step("后台准备");
+            return false;
+        }
+        let shown = match (&self.surface, &self.cfg, &self.win) {
+            (Some(s), Some(cfg), Some(win)) if win.inner_size().width > 0 => canvas(s, b.dev(), cfg).map(|t| {
+                b.draw(&t.texture.create_view(&Default::default()), cfg.width, cfg.height);
+                win.pre_present_notify();
+                b.queue().present(t);
+            }),
+            _ => None,
+        };
+        if shown.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        true
+    }
     fn frame(&mut self, el: &ActiveEventLoop) {
+        if self.loading() {
+            return;
+        }
         // 第一帧之前的等待算启动，不算一帧
         let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
         self.step("窗口准备好");
@@ -130,6 +161,7 @@ impl App {
             }
         }
         r.scale = if quality == 0 { self.auto.scale } else { QUALITY[quality] };
+        r.steady = self.game.settings.steady;
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
@@ -148,7 +180,7 @@ impl App {
             self.last = self.left;
             return;
         }
-        let Some(tex) = self.next.take().or_else(|| canvas(s, r, cfg)) else { return };
+        let Some(tex) = self.next.take().or_else(|| canvas(s, &r.dev, cfg)) else { return };
         let v = tex.texture.create_view(&Default::default());
         r.ui.size = vec2(cfg.width as f32, cfg.height as f32);
         r.ui.scale = (cfg.height as f32 / 900.0).max(0.6);
@@ -170,7 +202,7 @@ impl App {
             self.panel.started(&format!("启动到出画面 {all:.0} 毫秒：{list}　显卡程序{}", if r.kept { "用上次存的" } else { "重新生成" }));
             // 第一帧传的地形和树林特别多，趁还没开始动，等它传完、收拾干净
             r.settle();
-            self.next = canvas(s, r, cfg);
+            self.next = canvas(s, &r.dev, cfg);
             self.last = Instant::now();
             self.left = self.last;
             return;
@@ -180,11 +212,11 @@ impl App {
             r.keep();
         }
         // 等屏幕放在一帧的最后：等完马上读按键、算、画，屏幕上看到的就是刚按下的
-        self.next = canvas(s, r, cfg);
+        self.next = canvas(s, &r.dev, cfg);
         self.left = Instant::now();
         let shape = if win.fullscreen().is_some() { "全屏" } else { "窗口" };
         self.panel.frame(r, raw, &|| {
-            format!("{shape} {}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
+            format!("{shape} {}×{} 内部 {:.0}%　抗锯齿{}　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, if self.game.settings.steady { "多帧" } else { "单帧" }, view.hour, at.x, -at.z, fx.len())
         });
         // 设置页和 F11 都只改设置，这里照着换
         if win.fullscreen().is_some() != self.game.settings.full {
@@ -217,14 +249,14 @@ impl ApplicationHandler for App {
             let r = inst
                 .create_surface(win.clone())
                 .map_err(|e| e.to_string())
-                .and_then(|s| Renderer::open(Some(&s), &inst, None, Some(STORE.as_ref())).map(|r| (s, r)));
+                .and_then(|s| Boot::open(Some(&s), &inst, None, Some(STORE.as_ref())).map(|r| (s, r)));
             r.map_err(|e| why += &format!("{b:?}：{e}\n")).ok()
         });
         let Some((s, r)) = found else { panic!("显卡无法运行这个程序，请先更新显卡驱动。\n{why}") };
         let size = win.inner_size();
-        let caps = s.get_capabilities(&r.adapter_h);
-        let mut cfg = s.get_default_config(&r.adapter_h, size.width.max(1), size.height.max(1)).expect("显示器不支持");
-        cfg.format = r.format;
+        let caps = s.get_capabilities(r.adapter());
+        let mut cfg = s.get_default_config(r.adapter(), size.width.max(1), size.height.max(1)).expect("显示器不支持");
+        cfg.format = r.format();
         cfg.view_formats = vec![];
         cfg.desired_maximum_frame_latency = 2;
         cfg.present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
@@ -232,12 +264,11 @@ impl ApplicationHandler for App {
         } else {
             wgpu::PresentMode::AutoVsync
         };
-        self.panel.say(&format!("{}，送显走{}，{}", r.adapter, engine::view::render::route(), if r.timed() { "支持计时" } else { "不支持计时" }));
-        s.configure(&r.dev, &cfg);
-        self.step("显卡");
+        s.configure(r.dev(), &cfg);
+        self.step("开显卡");
         self.surface = Some(s);
         self.cfg = Some(cfg);
-        self.r = Some(r);
+        self.load = Some(r);
         self.win = Some(win);
         self.last = Instant::now();
     }
@@ -248,13 +279,14 @@ impl ApplicationHandler for App {
                 el.exit()
             }
             WindowEvent::Resized(s) => {
-                if let (Some(cfg), Some(sf), Some(r)) = (&mut self.cfg, &self.surface, &self.r) {
+                let dev = self.r.as_ref().map(|r| r.dev.clone()).or_else(|| self.load.as_ref().map(|b| b.dev().clone()));
+                if let (Some(cfg), Some(sf), Some(dev)) = (&mut self.cfg, &self.surface, dev) {
                     if s.width > 0 && s.height > 0 {
                         // 换大小之前要先放开旧的画布
                         self.next = None;
                         cfg.width = s.width.min(8192);
                         cfg.height = s.height.min(8192);
-                        sf.configure(&r.dev, cfg);
+                        sf.configure(&dev, cfg);
                     }
                 }
             }
@@ -431,6 +463,7 @@ fn main() {
         surface: None,
         cfg: None,
         r: None,
+        load: None,
         next: None,
         game,
         input: Input::default(),

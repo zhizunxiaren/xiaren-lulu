@@ -40,6 +40,31 @@ fn every_quest() {
         assert!(g.story.done.len() >= done && g.story.done.len() <= done + 1, "{}：{:?}", q.name, g.story.done);
     }
 }
+/// 跳过去的任务留下的东西都在：桥走得过去，矿口、山口开着，坩埚里有玻璃
+#[test]
+fn what_is_left() {
+    let mut g = begin("left");
+    let pg = g.sim.pg.clone();
+    let all: Vec<_> = pg.defs("quest").collect();
+    let mut n = 0;
+    for (k, q) in all.iter().enumerate().filter(|(_, q)| !q.str("left").is_empty()) {
+        ok(&mut g, &format!("quest {}", all[k + 1].name));
+        // 到那儿去看，那一片才是醒着的
+        let at = g.people.spot(q.str("at")).unwrap().at;
+        g.me.pos = vec3(at.x, g.sim.ground(at.x, at.y) + 0.9, at.y);
+        let to = g.me.pos;
+        g.sim.arrive(to);
+        // 路通没通隔一阵才看一回
+        let was = q.str("when");
+        let holds = (0..20).any(|_| {
+            run(&mut g, &Input::default(), 0.5);
+            lulu::story::holds(&mut g.sim, &mut g.people, was)
+        });
+        assert!(holds, "跳过 {} 以后不成立：{was}", q.name);
+        n += 1;
+    }
+    assert!(n >= 4, "只有 {n} 个任务写了做完以后的样子");
+}
 /// 一路按“当前任务算做完”，能从头走到最后一个
 #[test]
 fn done_to_the_end() {
