@@ -409,6 +409,7 @@ impl Renderer {
             reveal: None,
             dim: 0.0,
             air: [0.0; 4],
+            scorch: 0.0,
             globals,
             globals_ui,
             tex_l,

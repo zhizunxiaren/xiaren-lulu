@@ -930,6 +930,10 @@ impl Effects {
                 marsh(c, i, m.color, c.p.distance(eye)).into_iter().for_each(&mut put);
                 continue;
             }
+            if m.name == "so2" {
+                fumes(c, i, c.p.distance(eye)).into_iter().for_each(&mut put);
+                continue;
+            }
             // 视觉浓度取自单位截面上的气体质量
             let a = (c.kg / (c.r * c.r) * if m.name == "hydrogen" { 0.8 } else { 1.0 }).min(0.42);
             let a = a * (c.age * 3.0).min(1.0);
@@ -971,6 +975,24 @@ impl Effects {
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
+}
+/// 毒烟（二氧化硫）：比空气重，黄绿发脏的一层贴着地淌，边上卷起一缕缕；和白烟、黑烟一眼分得开
+pub fn fumes(c: &Cloud, i: usize, far: f32) -> Vec<FxInst> {
+    let a = (c.kg / (c.r * c.r) * 1.5).min(0.55) * (c.age * 2.0).min(1.0);
+    if a < 0.010 {
+        return vec![];
+    }
+    let puff = |j: usize| {
+        let s = i as f32 * 0.37 + j as f32 * 1.257;
+        let turn = s + c.age * 0.12;
+        // 五团铺在底下，两团是卷起来的边
+        let curl = j >= 5;
+        let o = vec3(turn.cos() * 0.75, if curl { 0.10 + 0.18 * (s * 3.1 + c.age * 0.6).sin() } else { -0.38 }, turn.sin() * 0.75) * c.r;
+        let (p, k) = (c.p + o, if curl { 0.6 } else { 1.0 });
+        let col = vec3(0.62, 0.52, 0.15).lerp(vec3(0.42, 0.40, 0.17), (s * 1.9).sin() * 0.5 + 0.5);
+        FxInst { ps: [p.x, p.y, p.z, c.r * if curl { 0.45 } else { 0.72 }], c: [col.x, col.y, col.z, a * k], k: [1.0, s + c.age * 0.10, (s * 0.71).fract(), c.age * 0.8], vel: [0.0, 0.0, 0.0, 0.35] }
+    };
+    (0..7).step_by(if far > 25.0 { 2 } else { 1 }).map(puff).collect()
 }
 /// 沼气：贴着地和水面摊开的一层黄绿，边上化成一缕缕；烧着的时候先蓝后黄，火从里往外滚。远处的少画几团
 pub fn marsh(c: &Cloud, i: usize, color: [f32; 3], far: f32) -> Vec<FxInst> {

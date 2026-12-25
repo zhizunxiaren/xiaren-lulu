@@ -35,6 +35,12 @@ pub enum Reel {
     Frame,
     /// 峰顶的烽火亮了，海上的船应声来取灯轴
     Axle,
+    /// 赤砂的透镜装箱
+    Lens,
+    /// 雾沼的灯油装车
+    Oil,
+    /// 烬山的大灯亮了，各处的灯火一处处跟着亮
+    Great,
 }
 impl Reel {
     pub fn of(name: &str) -> Option<Reel> {
@@ -46,6 +52,9 @@ impl Reel {
             "ashore" => Reel::Ashore,
             "frame" => Reel::Frame,
             "axle" => Reel::Axle,
+            "lens" => Reel::Lens,
+            "oil" => Reel::Oil,
+            "great" => Reel::Great,
             _ => return None,
         })
     }
@@ -58,11 +67,14 @@ impl Reel {
             Reel::Ashore => super::harbor::END,
             Reel::Frame => 4.4,
             Reel::Axle => 5.0,
+            Reel::Lens => 5.0,
+            Reel::Oil => 4.4,
+            Reel::Great => super::vigil::END,
         }
     }
     /// 在哪发生
     fn spot(self) -> &'static str {
-        ["gap", "bars", "anvil", "hayfield", "berth", "birch_crate", "summit"][self as usize]
+        ["gap", "bars", "anvil", "hayfield", "berth", "birch_crate", "summit", "sand_crate", "marsh_crate", "great_lamp"][self as usize]
     }
 }
 /// 正在放的一段
@@ -109,12 +121,14 @@ fn sting(quest: &str) -> Sting {
         "q3" => Sting::Gate,
         "q4" => Sting::Cast,
         "q5" => Sting::Quench,
-        "q6" => Sting::Light,
+        "q6" | "a3" => Sting::Light,
         "s1" => Sting::Flock,
         "s2" => Sting::Soup,
         "o1" => Sting::Ashore,
         "b2" => Sting::Frame,
         "w5" => Sting::Axle,
+        "d2" => Sting::Lens,
+        "f1" => Sting::Oil,
         _ => Sting::Done,
     }
 }
@@ -141,7 +155,7 @@ impl Game {
             _ => Vec3::X,
         };
         let mut side = if to.dot(axis) > 0.0 { -1.0 } else { 1.0 };
-        if matches!(reel, Reel::Bridge | Reel::Cast | Reel::Frame) {
+        if matches!(reel, Reel::Bridge | Reel::Cast | Reel::Frame | Reel::Lens | Reel::Oil) {
             // 从镜头前后两个位置看中间和两边，数一数有几处被挡
             let shut = |s: f32| {
                 let wide = if reel == Reel::Cast { vec3(1.1, 0.0, 0.0) } else { vec3(0.0, 0.0, 6.0) };
@@ -159,7 +173,10 @@ impl Game {
         self.film.on = Some(Play { reel, t: 0.0, held: self.film.busy, turned: 0.0, side, hurt: self.me.state.hurt });
     }
     /// 这一段的场地中心，贴着地面或水面
-    fn scene_at(&self, reel: Reel) -> Vec3 {
+    pub(super) fn scene_at(&self, reel: Reel) -> Vec3 {
+        if reel == Reel::Great {
+            return self.altar();
+        }
         let at = self.people.spot(reel.spot()).map_or(vec2(self.me.pos.x, self.me.pos.z), |s| s.at);
         if reel == Reel::Cast {
             // 铁砧能搬走，按它现在的位置
@@ -220,6 +237,9 @@ impl Game {
                 "q4" => Reel::Cast,
                 "b2" if self.stack("birch_crate").is_some() => Reel::Frame,
                 "w5" => Reel::Axle,
+                "d2" if self.stack("sand_crate").is_some() => Reel::Lens,
+                "f1" if self.stack("marsh_crate").is_some() => Reel::Oil,
+                "a3" => Reel::Great,
                 "o1" => {
                     self.moor();
                     Reel::Ashore
@@ -328,6 +348,22 @@ impl Game {
                 let e = p + vec3(a.sin(), 0.0, a.cos()) * (5.4 - 0.6 * k) + Vec3::Y * (1.5 + 0.5 * k);
                 shot(above(e, 0.9), p + Vec3::Y * (0.95 + 0.1 * k), 46.0)
             }
+            // 箱子边上，迎着光看透镜一点点放下去
+            Reel::Lens => {
+                let a = super::freight::CART + side * (1.30 - 0.25 * k);
+                let e = p + vec3(a.sin(), 0.0, a.cos()) * (3.3 - 0.5 * k) + Vec3::Y * (1.35 + 0.25 * k);
+                shot(above(e, 0.9), p + Vec3::Y * (1.05 - 0.45 * k), 44.0)
+            }
+            // 低低地跟着油桶上车
+            Reel::Oil => {
+                let a = super::freight::CART + side * (0.62 - 0.25 * k);
+                let e = p + vec3(a.sin(), 0.0, a.cos()) * (4.9 - 0.6 * k) + Vec3::Y * (1.2 + 0.5 * k);
+                shot(above(e, 0.8), p + Vec3::Y * 0.95, 46.0)
+            }
+            Reel::Great => {
+                let (eye, to, fov) = self.overlook(t);
+                shot(above(eye, 1.2), to, fov)
+            }
             // 先看火，再越过火望到北边的海上：开头看得见天边，远远一点灯火在闪，慢慢推近
             Reel::Axle => {
                 use super::freight::{SEAWARD, SEEN};
@@ -400,6 +436,11 @@ impl Game {
     }
     /// 玩家正好站在镜头和铁砧之间，这一段先不画玩家
     pub(super) fn hidden(&self) -> bool {
+        // 人正好站在箱子、车停的地方，也先不画
+        if let Some(p) = self.film.on.as_ref().filter(|p| matches!(p.reel, Reel::Frame | Reel::Lens | Reel::Oil)) {
+            let d = self.me.pos - self.scene_at(p.reel);
+            return vec2(d.x, d.z).length() < 1.5;
+        }
         let Some(c) = self.film.on.as_ref().filter(|p| p.reel == Reel::Cast).and(self.cine()) else { return false };
         let to = self.scene_at(Reel::Cast) - c.eye;
         let k = ((self.me.pos - c.eye).dot(to) / to.length_squared()).clamp(-0.3, 1.0);
@@ -419,7 +460,7 @@ impl Game {
         let mut own = std::mem::take(&mut self.scene.lights);
         self.trim_lights(self.cam.at, &mut own);
         self.scene.lights = own;
-        for l in [self.ship_light(), l].into_iter().flatten() {
+        for l in [self.ship_light(), self.great_light(), l].into_iter().flatten() {
             self.scene.lights.insert(0, l);
             self.scene.lights.truncate(16);
         }
