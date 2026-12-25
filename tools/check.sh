@@ -13,6 +13,7 @@ cargo test --release --test rules coming_back_is_smooth >"$out/rules-timed" 2>&1
 # 内容更新那一帧也计时
 cargo test --release --test renew big_changes_are_quick >"$out/renew-timed" 2>&1 || bad=1
 cargo test --release --test pocket in_and_out_is_quick >"$out/pocket-timed" 2>&1 || bad=1
+cargo test --release --test marsh a_big_burst_is_quick >"$out/marsh-timed" 2>&1 || bad=1
 cargo test --release --test flow >"$out/flow" 2>&1 || bad=1
 cargo test --release -p lulu-engine --lib stone_hammer_points_up_right >"$out/icon-timed" 2>&1 || bad=1
 # 其余的不计时，一起跑
@@ -22,7 +23,7 @@ cargo test --release -p lulu-engine --lib -- --skip stone_hammer_points_up_right
 for f in tests/*.rs; do
   t=$(basename "$f" .rs)
   case $t in world | stress | flow) continue ;; esac
-  cargo test --release --test $t -- --skip coming_back_is_smooth --skip big_changes_are_quick --skip in_and_out_is_quick >"$out/$t" 2>&1 & pids+=($!)
+  cargo test --release --test $t -- --skip coming_back_is_smooth --skip big_changes_are_quick --skip in_and_out_is_quick --skip a_big_burst_is_quick >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
 for f in "$out"/*; do echo "$(basename "$f")：$(grep 'test result' "$f" || echo 没有跑完)"; done
