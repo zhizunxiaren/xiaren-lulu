@@ -137,6 +137,11 @@ impl Matter {
         let l = self.get(m);
         l.phase == Phase::Liquid && (l.made.water >= 0.5 || self.find("water") == Some(self.base(m)))
     }
+    /// 冻成的东西比自己轻一点，浮在面上：水、牛奶、酒从面上往下一层层结冰。别的一凉就缩，沉在底下，从底往上凝
+    pub fn crusts(&self, m: MatId) -> bool {
+        let l = self.get(m);
+        l.phase == Phase::Liquid && !l.congeals() && l.freezes.is_some_and(|s| self.get(s).density < l.density)
+    }
     pub fn add(&mut self, name: &str, title: &str) -> MatId {
         let id = MatId(self.mats.len() as u16);
         self.names.insert(name.into(), id);

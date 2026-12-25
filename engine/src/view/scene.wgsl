@@ -1243,6 +1243,8 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
     s.alb = mix(vec3f(0.34, 0.50, 0.60), vec3f(0.70, 0.80, 0.86), clamp(crack + fbm(o.p * 3.0) * 0.5, 0.0, 1.0)); s.trans = 0.25;
     // 薄冰透亮，看得见底下的水；化开的地方颜色沉、反光强；断口一圈发白
     s.alb = mix(s.alb, vec3f(0.08, 0.24, 0.30), max(thin * 0.70, pool * 0.60)); s.alb = mix(s.alb, vec3f(0.72, 0.82, 0.88), edge * 0.7);
+    // 牛奶、酒结的冰是它自己的颜色，蒙一层霜
+    let own = mix(mix(o.c.xyz, vec3f(0.85), 0.25), vec3f(0.85), 0.55 * clamp(crack + edge * 0.5, 0.0, 1.0)); s.alb = mix(own * (1.0 - 0.25 * pool), s.alb, clear);
     s.rough = mix(s.rough, 0.04, max(pool, melt * 0.5));
     c = mix(c, light(o.p, n, s), ice); a = mix(a, mix(0.93, 0.60, thin * (1.0 - edge)), ice);
   }

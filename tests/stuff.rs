@@ -50,7 +50,12 @@ fn kg(s: &Sim, name: &str) -> f32 {
     let Some(m) = s.lib().find(name) else { return 0.0 };
     let solid: f32 = s.parts.iter().filter(|p| p.alive && p.mat == m).map(|p| p.mass).sum();
     let pool = s.field.slot(m).map_or(0.0, |k| s.field.liq[k].iter().sum::<f32>() * 0.25 * s.lib().get(m).density);
-    solid + pool
+    // 面上结的冰，记在那种液体的格子里
+    let ice = name.strip_suffix("~ice").and_then(|n| s.lib().find(n)).map_or(0.0, |k| {
+        let main = |i: usize| s.field.main_liquid(i) == Some(k);
+        (0..s.field.ice.len()).filter(|i| s.field.ice[*i] > 0.0 && main(*i)).map(|i| s.field.ice[i]).sum::<f32>() * 0.25 * s.lib().get(k).density
+    });
+    solid + pool + ice
 }
 fn fire(s: &mut Sim, i: usize, secs: f32, mut stop: impl FnMut(&Sim) -> bool) -> f32 {
     let at = s.pos(i);
@@ -599,5 +604,45 @@ fn puddles_set_slowly_and_in_place() {
         println!("{n} 湿 {damp}：摊开 {wet} 平方米，{t:.0} 秒凝住，{:.1} 公斤，{size:.2}", p.mass);
         assert!(t < 60.0 && p.mass > 29.0, "{n}");
         assert!(size.y < 0.25 && size.x * size.z > 0.8 * wet && size.x * size.z < 2.5 * wet, "{n} {size}，原来 {wet}");
+    }
+}
+/// 铁水、玻璃液、奶酪、蜡、糖凝住是同一条规则：摊在平地上的凝成一张，倒在坑里的凝成坑的样子、面上是平的，一点不少；倒得越多凝得越久
+#[test]
+fn metal_glass_and_wax_set_alike() {
+    let mut mold = None;
+    for n in ["molten_iron", "molten_glass", "cheese~melt", "wax~melt", "sugar_lump~melt"] {
+        let go = |pit: bool, litres: f32| {
+            let mut s = world();
+            let mut at = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+            if pit {
+                s.reshape(at, 1.0, -0.35);
+                at.y = s.ground(at.x, at.z);
+            }
+            let k = s.lib().find(n).unwrap();
+            let l = s.lib().get(k).clone();
+            let (slot, want) = (s.field.slot(k).unwrap(), l.density * litres / 1000.0);
+            let pg = s.pg.clone();
+            let old: Vec<usize> = (0..s.parts.len()).filter(|i| s.parts[*i].alive).collect();
+            s.field.add_liquid(&pg.lib, at, k, want, l.freeze + 30.0);
+            let mut t = 0.0;
+            while s.field.liq[slot].iter().sum::<f32>() > 0.0 && t < 120.0 {
+                s.run(0.25);
+                t += 0.25;
+            }
+            let v: Vec<usize> = (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == l.freezes.unwrap() && !old.contains(i)).collect();
+            let kg: f32 = v.iter().map(|i| s.parts[*i].mass).sum();
+            let (lo, hi) = s.part_aabb(v[0]);
+            println!("{n} {litres} 升 {}：{t} 秒，{} 块 {kg:.1} 公斤，{:.2?}", if pit { "坑里" } else { "平地" }, v.len(), hi - lo);
+            assert!(v.len() == 1 && (kg / want - 1.0).abs() < 0.02, "{n}：{} 块，{kg:.1} 公斤，应该是 {want:.1}", v.len());
+            (t, hi - lo)
+        };
+        let (thin, pool, more) = (go(false, 10.0), go(true, 10.0), go(true, 25.0));
+        assert!(thin.0 <= pool.0 && pool.0 < more.0, "{n}：厚的该凝得更久");
+        assert!(more.0 < 90.0, "{n}");
+        // 糖浆太稠，平地上也堆着不摊开；别的都比坑里摊得开
+        assert!(thin.1.x * thin.1.z > pool.1.x * pool.1.z || n == "sugar_lump~melt", "{n}：平地上的该摊得更开");
+        // 坑是一样的坑，倒什么进去凝出来都是一样的形状
+        let mold = *mold.get_or_insert(pool.1);
+        assert!((pool.1 - mold).abs().max_element() < 0.02, "{n}：坑里凝成 {}，铁是 {mold}", pool.1);
     }
 }

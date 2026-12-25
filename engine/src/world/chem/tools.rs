@@ -223,7 +223,7 @@ impl Sim {
         for i in self.field.around(vec2(at.x, at.z), 1.5) {
             let d = self.field.pos(i).distance(vec2(at.x, at.z));
             // 水面冻厚了就不再往下降温，寒气都花在结冰上
-            let floor = if self.field.ice[i] > 0.0 { -15.0 } else { -40.0 };
+            let floor = if self.field.ice[i] > 0.0 { self.field.frost_at(i) - 15.0 } else { -40.0 };
             if d < 1.5 && self.field.t[i] > floor {
                 self.field.fire[i] = 0.0;
                 // 寒气对水面的功率特别大，几秒内就能冻出承重冰层
@@ -284,13 +284,7 @@ impl Sim {
     pub fn crack(&mut self, at: Vec3, r: f32) -> bool {
         let mut hit = false;
         for i in self.field.around(vec2(at.x, at.z), r) {
-            if self.field.ice[i] > 0.0 {
-                // 碎冰被推开，露出底下的活水
-                self.field.ice[i] = 0.0;
-                self.field.t[i] = self.field.t[i].max(2.0);
-                self.field.wake(i);
-                hit = true;
-            }
+            hit |= self.field.chip(i);
         }
         hit
     }
