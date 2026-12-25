@@ -838,6 +838,7 @@ impl Game {
         r.fall = self.golden();
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);
+        r.extra.extend(self.fx.rubble.bits());
         self.beams(&mut fx);
         self.answer(v.eye, &mut fx);
         self.glint(v.eye, &mut fx);

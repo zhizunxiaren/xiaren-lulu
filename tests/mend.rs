@@ -53,7 +53,7 @@ fn a_broken_save_falls_back() {
     spoil(&path);
     g.to_title_unsaved();
     g.resume();
-    assert!(g.mode == Mode::Island && g.told("上一份"), "没有用上一份存档");
+    assert!(g.mode == Mode::Island && g.said("上一份"), "没有用上一份存档");
     assert!((g.me.pos.x - first.x).abs() < 0.5);
     assert!(std::path::Path::new(&format!("{path}.bad")).is_file(), "坏的那份没有留着");
     // 断电留下的空文件也一样
@@ -70,7 +70,7 @@ fn a_broken_save_falls_back() {
     spoil(&bak);
     g.to_title_unsaved();
     g.resume();
-    assert!(g.mode == Mode::Title && g.told("存档已损坏"));
+    assert!(g.mode == Mode::Title && g.said("存档已损坏"));
 }
 /// 存不进去：说原因，要走的时候先拦一次；能写了就接着存
 #[test]
@@ -80,7 +80,7 @@ fn a_full_disk_is_told_before_leaving() {
     let wall = std::env::temp_dir().join(format!("lulu-mend-wall-{}", std::process::id()));
     std::fs::write(&wall, b"x").unwrap();
     g.save_path = wall.join("a.sav").to_string_lossy().into();
-    assert!(!g.leave() && g.paused && g.told("存档没写成"), "没存成就让人走了");
+    assert!(!g.leave() && g.paused && g.said("存档没写成"), "没存成就让人走了");
     assert!(g.leave(), "第二次还拦着");
     g.save_path = good;
     g.save_now();

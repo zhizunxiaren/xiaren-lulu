@@ -47,6 +47,7 @@ mod renew;
 pub mod player;
 pub mod rope;
 mod scene;
+mod skin;
 pub mod settings;
 
 use std::collections::HashSet;
@@ -488,10 +489,6 @@ impl Game {
     }
     /// 屏幕上正显示着这句话
     pub fn said(&self, s: &str) -> bool {
-        self.toasts.iter().any(|t| t.text.contains(s))
-    }
-    /// 屏幕上现在的几句话里有没有提到
-    pub fn told(&self, s: &str) -> bool {
         self.toasts.iter().any(|t| t.text.contains(s))
     }
     pub fn say(&mut self, s: impl Into<String>) {

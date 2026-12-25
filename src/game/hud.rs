@@ -1,4 +1,5 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
+use super::skin::{self, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
 use super::{craft, film, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
@@ -19,10 +20,6 @@ impl Game {
     }
     fn screen(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
-        let ink = [0.96, 0.95, 0.92, 1.0];
-        let dim = [0.78, 0.78, 0.75, 1.0];
-        let bg = [0.05, 0.055, 0.065, 0.62];
-        let gold = [0.98, 0.76, 0.36, 1.0];
         if self.mode == Mode::Title {
             return self.title(u, input);
         }
@@ -34,7 +31,9 @@ impl Game {
             self.frame_bars(u);
             return self.over(u, input);
         }
-        if story {
+        // 开着一页时，准星、工具栏、提示这些先收起来，不和页面叠在一起
+        let busy = self.busy();
+        if story && !busy {
             self.signs(u);
         }
         if self.story.talk.is_some() {
@@ -44,6 +43,15 @@ impl Game {
         if self.cam.shot.is_some() {
             self.chapter(u);
             return self.over(u, input);
+        }
+        if busy {
+            // 开 GM 面板时任务框留着，跳任务时看得见跳到了哪
+            if self.gm.open && story {
+                self.journal(u);
+            }
+            self.news(u);
+            self.over(u, input);
+            return self.wrong(u);
         }
         // 准星
         if !self.menu && !self.packing {
@@ -59,11 +67,11 @@ impl Game {
             let t = TOOLS[i];
             let x = x0 + k as f32 * bw;
             let on = i == self.me.tool;
-            u.rect(x + 3.0, y0, bw - 6.0, 46.0, 8.0, if on { [0.93, 0.70, 0.30, 0.95] } else { bg });
-            let c = if on { [0.10, 0.08, 0.05, 1.0] } else { ink };
+            u.rect(x + 3.0, y0, bw - 6.0, 46.0, 8.0, if on { HOT } else { PLATE });
+            let c = if on { DARK } else { INK };
             let tw = u.width(t.0, 19.0);
             u.label(x + bw / 2.0 - tw / 2.0 + 5.0, y0 + 13.0, 19.0, c, t.0);
-            u.label(x + 10.0, y0 + 5.0, 12.0, if on { c } else { dim }, &format!("{}", i + 1));
+            u.label(x + 9.0, y0 + 4.0, 13.0, if on { c } else { DIM }, &format!("{}", i + 1));
         }
         let mut tip = TOOLS[self.me.tool].1.to_string();
         if self.me.tool == 1 && self.me.soil > 0.05 {
@@ -82,16 +90,16 @@ impl Game {
         if let (Some(s), true) = (self.rope_tip(), self.rope.holding()) {
             tip = s;
         }
-        self.shadow_text(u, y0 - 28.0, 16.0, ink, &tip);
+        self.shadow_text(u, y0 - 28.0, 16.0, INK, &tip);
         // 体力：用掉一些才显示
         if self.me.breath < 0.995 {
             let (bw, y) = (180.0, y0 - 42.0);
-            u.rect(w / 2.0 - bw / 2.0 - 2.0, y - 2.0, bw + 4.0, 10.0, 5.0, [0.05, 0.055, 0.065, 0.62]);
+            u.rect(w / 2.0 - bw / 2.0 - 2.0, y - 2.0, bw + 4.0, 10.0, 5.0, PLATE);
             let c = if self.me.breath < 0.25 { [0.90, 0.34, 0.22, 1.0] } else { [0.62, 0.82, 0.42, 1.0] };
             u.rect(w / 2.0 - bw / 2.0, y, bw * self.me.breath.max(0.0), 6.0, 3.0, c);
         }
         if !story && self.time < 25.0 && !self.help && !self.menu {
-            self.shadow_text(u, y0 - 66.0, 18.0, gold, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
+            self.shadow_text(u, y0 - 66.0, 18.0, GOLD, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
         }
         // 现在该做什么：放在画面上方，不挡人物
         if story && !self.help && !self.menu && !self.guide().is_empty() {
@@ -100,7 +108,7 @@ impl Game {
             let rows = (u.width(self.guide(), px) / room).ceil().max(1.0);
             let max = (u.width(self.guide(), px) / rows + px).min(room);
             for (k, l) in wrap(u, self.guide(), px, max).iter().enumerate() {
-                self.shadow_text(u, 26.0 + k as f32 * (px + 11.0), px, gold, l);
+                self.shadow_text(u, 26.0 + k as f32 * (px + 11.0), px, GOLD, l);
             }
         }
         if story {
@@ -111,13 +119,13 @@ impl Game {
         // 能说话的人
         if let Some(k) = self.facing().filter(|_| !self.menu && !self.paused) {
             let s = format!("E　和{}说话", self.people.npcs[k].title);
-            self.shadow_text(u, h * 0.62, 18.0, gold, &s);
+            self.shadow_text(u, h * 0.62, 18.0, GOLD, &s);
         }
         // 身上怎么样了
         self.plight(u, y0 - 74.0);
         let rope = if self.menu || self.packing || self.paused { None } else { self.rope_tip() };
         if let (Some(s), false) = (&rope, self.rope.holding()) {
-            self.shadow_text(u, h * 0.62, 17.0, gold, s);
+            self.shadow_text(u, h * 0.62, 17.0, GOLD, s);
         }
         // 眼前物体
         if !self.menu && !self.packing && self.me.held.is_none() {
@@ -129,7 +137,7 @@ impl Game {
                 // 够得着又搬得动的东西，说明怎么拿
                 let hand = |p: usize| self.me.tool == 0 && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
                 if let (Some(_), Some(n), None, None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing(), &rope) {
-                    self.shadow_text(u, h * 0.62, 17.0, ink, &format!("左键　拿起{}　F 收进背包", n.split('　').next().unwrap_or(n)));
+                    self.shadow_text(u, h * 0.62, 17.0, INK, &format!("左键　拿起{}　F 收进背包", n.split('　').next().unwrap_or(n)));
                 }
                 let mut lines = vec![];
                 for l in &v {
@@ -137,71 +145,80 @@ impl Game {
                 }
                 let bw = lines.iter().map(|l| u.width(l, 15.0)).fold(0.0, f32::max) + 28.0;
                 let (x, y) = (w - bw - 18.0, h / 2.0 - lines.len() as f32 * 11.5 - 10.0);
-                u.rect(x, y, bw, lines.len() as f32 * 23.0 + 18.0, 10.0, bg);
+                u.rect(x, y, bw, lines.len() as f32 * 23.0 + 18.0, 10.0, PLATE);
                 for (k, l) in lines.iter().enumerate() {
-                    u.label(x + 14.0, y + 9.0 + k as f32 * 23.0, 15.0, if k == 0 { gold } else { ink }, l);
+                    u.label(x + 14.0, y + 9.0 + k as f32 * 23.0, 15.0, if k == 0 { GOLD } else { INK }, l);
                 }
             }
         }
-        // 发生了什么
+        self.news(u);
+        let r = format!("{}　F1 帮助", self.stats);
+        let tw = u.width(&r, SMALL);
+        u.rect(w - tw - 40.0, 18.0, tw + 22.0, 27.0, 7.0, PLATE);
+        u.label(w - tw - 29.0, 23.0, SMALL, DIM, &r);
+        if let Some((t, age)) = self.cheer.clone() {
+            let a = (age * 4.0).min(1.0) * (4.0 - age).min(1.0);
+            let tw = u.width(&t, 28.0);
+            u.rect(w / 2.0 - tw / 2.0 - 30.0, h * 0.18, tw + 60.0, 58.0, 12.0, [0.05, 0.055, 0.065, 0.78 * a]);
+            u.label(w / 2.0 - tw / 2.0, h * 0.18 + 14.0, 28.0, [GOLD[0], GOLD[1], GOLD[2], a], &t);
+        }
+        self.over(u, input);
+        if !self.notice.is_empty() {
+            let n = self.notice.clone();
+            self.shadow_text(u, h * 0.11, 18.0, GOLD, &n);
+        }
+        self.wrong(u);
+    }
+    /// 有一页开着
+    fn busy(&self) -> bool {
+        self.menu || self.packing || self.map || self.help || self.paused || self.page.open || self.gm.open
+    }
+    /// 左下角：刚发生了什么
+    fn news(&self, u: &mut Ui) {
+        let h = u.h();
         for (k, t) in self.toasts.iter().rev().enumerate() {
             let a = ((6.0 - t.age) / 1.0).min(1.0) * (1.0 - k as f32 * 0.13);
             let s = if t.n > 1 { format!("{} ×{}", t.text, t.n) } else { t.text.clone() };
             let tw = u.width(&s, 16.0);
             let y = h - 128.0 - k as f32 * 30.0;
             u.rect(18.0, y - 5.0, tw + 24.0, 27.0, 7.0, [0.05, 0.055, 0.065, 0.55 * a]);
-            u.label(30.0, y - 1.0, 16.0, [ink[0], ink[1], ink[2], a], &s);
+            u.label(30.0, y - 1.0, 16.0, [INK[0], INK[1], INK[2], a], &s);
         }
-        let r = format!("{}　F1 帮助", self.stats);
-        let tw = u.width(&r, 13.0);
-        u.rect(w - tw - 38.0, 14.0, tw + 22.0, 25.0, 7.0, [0.05, 0.055, 0.065, 0.45]);
-        u.label(w - tw - 27.0, 18.0, 13.0, dim, &r);
-        if let Some((t, age)) = self.cheer.clone() {
-            let a = (age * 4.0).min(1.0) * (4.0 - age).min(1.0);
-            let tw = u.width(&t, 28.0);
-            u.rect(w / 2.0 - tw / 2.0 - 30.0, h * 0.18, tw + 60.0, 58.0, 12.0, [0.05, 0.055, 0.065, 0.78 * a]);
-            u.label(w / 2.0 - tw / 2.0, h * 0.18 + 14.0, 28.0, [gold[0], gold[1], gold[2], a], &t);
-        }
-        self.over(u, input);
-        if !self.notice.is_empty() {
-            let n = self.notice.clone();
-            self.shadow_text(u, h * 0.11, 18.0, gold, &n);
-        }
+    }
+    /// content 写错了，盖在最上面说
+    fn wrong(&self, u: &mut Ui) {
+        let w = u.w();
         if !self.errors.is_empty() {
             let n = self.errors.len().min(8);
             u.rect(w / 2.0 - 380.0, 90.0, 760.0, 70.0 + n as f32 * 23.0, 12.0, [0.20, 0.05, 0.04, 0.92]);
-            u.label(w / 2.0 - 356.0, 104.0, 18.0, gold, WRONG);
+            u.label(w / 2.0 - 356.0, 104.0, 18.0, GOLD, WRONG);
             for (k, e) in self.errors.iter().take(n).enumerate() {
-                u.label(w / 2.0 - 356.0, 138.0 + k as f32 * 23.0, 15.0, ink, e);
+                u.label(w / 2.0 - 356.0, 138.0 + k as f32 * 23.0, 15.0, INK, e);
             }
         }
     }
     /// 实验清单
     fn trials(&self, u: &mut Ui) {
-        let ink = [0.96, 0.95, 0.92, 1.0];
-        let dim = [0.78, 0.78, 0.75, 1.0];
-        let bg = [0.05, 0.055, 0.065, 0.62];
-        let gold = [0.98, 0.76, 0.36, 1.0];
         let pg = self.sim.pg.clone();
         let n = pg.defs("experiment").count();
         let (px, py) = (18.0, 18.0);
-        u.rect(px, py, 226.0, 42.0 + n as f32 * 25.0, 10.0, bg);
-        u.label(px + 14.0, py + 10.0, 16.0, gold, &format!("实验　{} / {}", self.done.len(), n));
+        u.rect(px, py, 226.0, 42.0 + n as f32 * 25.0, 10.0, PLATE);
+        u.label(px + 14.0, py + 10.0, 16.0, GOLD, &format!("实验　{} / {}", self.done.len(), n));
         for (k, e) in pg.defs("experiment").enumerate() {
             let y = py + 38.0 + k as f32 * 25.0;
             let ok = self.done.contains(&e.name);
             u.rect(px + 14.0, y + 4.0, 12.0, 12.0, 6.0, if ok { [0.45, 0.80, 0.42, 1.0] } else { [1.0, 1.0, 1.0, 0.22] });
-            u.label(px + 34.0, y, 15.0, if ok { dim } else { ink }, &e.title);
+            u.label(px + 34.0, y, 15.0, if ok { DIM } else { INK }, &e.title);
         }
         // 没做完的第一个实验给出做法
         let next = pg.defs("experiment").find(|e| !self.done.contains(&e.name));
         if let Some(e) = next {
             let lines = wrap(u, e.str("hint"), 15.0, 198.0);
             let y = py + 52.0 + n as f32 * 25.0;
-            u.rect(px, y, 226.0, 38.0 + lines.len() as f32 * 21.0, 10.0, bg);
-            u.label(px + 14.0, y + 9.0, 15.0, gold, &e.title);
+            u.rect(px, y, 226.0, 38.0 + lines.len() as f32 * 21.0, 10.0, PLATE);
+            u.label(px + 14.0, y + 9.0, 15.0, GOLD, &e.title);
             for (k, l) in lines.iter().enumerate() {
-                u.label(px + 14.0, y + 31.0 + k as f32 * 21.0, 15.0, ink, l);
+                u.label(px + 14.0, y + 31.0 + k as f32 * 21.0, 15.0, INK, l);
             }
         }
     }
@@ -219,7 +236,7 @@ impl Game {
         let on: Vec<_> = all.into_iter().filter(|a| a.0 > 0.2).collect();
         let mut x = u.w() / 2.0 - on.len() as f32 * 39.0 + 3.0;
         for (v, name, c) in on {
-            u.rect(x, y, 72.0, 24.0, 7.0, [0.05, 0.055, 0.065, 0.62]);
+            u.rect(x, y, 72.0, 24.0, 7.0, PLATE);
             u.rect(x + 7.0, y + 19.0, 58.0 * v.min(1.0), 2.5, 1.2, c);
             u.label(x + 21.0, y + 2.0, 14.5, c, name);
             x += 78.0;
@@ -254,8 +271,8 @@ impl Game {
         for (i, n) in names.iter().enumerate() {
             let y = y + i as f32 * 58.0;
             let hot = m.x >= x && m.x < x + 300.0 && m.y >= y && m.y < y + 48.0;
-            u.rect(x, y, 300.0, 48.0, 9.0, if hot { [0.93, 0.70, 0.30, 0.96] } else { [0.05, 0.055, 0.065, 0.72] });
-            u.label(x + 22.0, y + 13.0, 20.0, if hot { [0.10, 0.08, 0.05, 1.0] } else { [0.96, 0.95, 0.92, 1.0] }, n);
+            u.rect(x, y, 300.0, 48.0, 9.0, if hot { HOT } else { [0.115, 0.125, 0.145, 0.90] });
+            u.label(x + 22.0, y + 13.0, 20.0, if hot { DARK } else { INK }, n);
             if hot && input.lmb_down {
                 pick = Some(i);
             }
@@ -359,13 +376,13 @@ impl Game {
     }
     fn pause_menu(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
-        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.45]);
+        skin::shade(u);
         let x = w / 2.0 - 150.0;
-        u.label(x, h * 0.24, 40.0, [0.99, 0.95, 0.86, 1.0], "暂停");
+        skin::page(u, x - 30.0, h * 0.24, 360.0, 410.0, "暂停");
         let back = if self.going() == Some(Goal::Title) { LOADING } else { "回主菜单" };
         let names = ["继续", "设置", "操作说明", back, "退出游戏"].map(String::from);
         let island = self.mode == Mode::Island;
-        match self.buttons(u, input, x, h * 0.24 + 76.0, &names) {
+        match self.buttons(u, input, x, h * 0.24 + 72.0, &names) {
             Some(0) => {
                 self.stay();
                 self.paused = false;
@@ -386,11 +403,11 @@ impl Game {
         }
         if island {
             let (c, s) = match self.unsaved() {
-                _ if self.gm.used => ([0.85, 0.84, 0.80, 1.0], "用过 GM 指令，这一局不存档".into()),
+                _ if self.gm.used => (DIM, "用过 GM 指令，这一局不存档".into()),
                 Some(s) => ([1.0, 0.72, 0.5, 1.0], s),
-                None => ([0.85, 0.84, 0.80, 1.0], "进度已自动保存".into()),
+                None => (DIM, "进度已自动保存".into()),
             };
-            u.label(x, h * 0.24 + 376.0, 15.0, c, &s);
+            u.label(x, h * 0.24 + 370.0, 16.0, c, &s);
         }
     }
     /// 世界坐标在屏幕上的位置；背后的点给出 None
@@ -405,7 +422,6 @@ impl Game {
     }
     /// 头顶的气泡、感叹号，和任务地点的指引
     fn signs(&self, u: &mut Ui) {
-        let gold = [0.98, 0.76, 0.36, 1.0];
         for n in &self.people.npcs {
             let far = n.pos.distance(self.me.pos);
             if far > 45.0 {
@@ -433,12 +449,12 @@ impl Game {
             if d > 1.8 {
                 self.point(u, l.at, [0.86, 0.72, 0.62, 1.0], &format!("背包 {d:.0} 米"));
             } else {
-                self.shadow_text(u, u.h() * 0.62, 17.0, gold, "E　捡回背包");
+                self.shadow_text(u, u.h() * 0.62, 17.0, GOLD, "E　捡回背包");
             }
         }
         // 眼前的事指着“下一步”说的那个地方，别的事指着任务地点
-        let now = self.story.focus(&self.sim).map(|q| (q.0, gold, self.guide_at()));
-        let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, [0.62, 0.82, 0.95, 1.0], None));
+        let now = self.story.focus(&self.sim).map(|q| (q.0, GOLD, self.guide_at()));
+        let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, SKY, None));
         for (q, c, at) in now.into_iter().chain(rest) {
             let at_guide = at.is_some();
             let Some(at) = at.or_else(|| self.story.target(&self.sim, &self.people, q)) else { continue };
@@ -471,16 +487,14 @@ impl Game {
         for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
             u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
         }
-        let tw = u.width(s, 14.0);
-        u.label(p.x - tw / 2.0 + 1.0, p.y + 13.0, 14.0, [0.0, 0.0, 0.0, 0.65], s);
-        u.label(p.x - tw / 2.0, p.y + 12.0, 14.0, c, s);
+        if !s.is_empty() {
+            let tw = u.width(s, SMALL);
+            u.rect(p.x - tw / 2.0 - 7.0, p.y + 11.0, tw + 14.0, 23.0, 6.0, PLATE);
+            u.label(p.x - tw / 2.0, p.y + 13.0, SMALL, c, s);
+        }
     }
     /// 左上角的任务
     fn journal(&self, u: &mut Ui) {
-        let ink = [0.96, 0.95, 0.92, 1.0];
-        let dim = [0.78, 0.78, 0.75, 1.0];
-        let bg = [0.05, 0.055, 0.065, 0.62];
-        let gold = [0.98, 0.76, 0.36, 1.0];
         let pg = self.sim.pg.clone();
         let mut y = 18.0;
         let name = |n: &str| pg.def("npc", n).map_or(String::new(), |d| d.title.clone());
@@ -494,10 +508,10 @@ impl Game {
         let title = main.map_or("尾声".to_string(), |m| m.0.title.clone());
         let lines = wrap(u, &text, 16.0, 262.0);
         let hh = 48.0 + lines.len() as f32 * 23.0;
-        u.rect(18.0, y, 290.0, hh, 10.0, bg);
-        u.label(32.0, y + 11.0, 18.0, gold, &title);
+        u.rect(18.0, y, 290.0, hh, 10.0, PLATE);
+        u.label(32.0, y + 11.0, 18.0, GOLD, &title);
         for (k, l) in lines.iter().enumerate() {
-            u.label(32.0, y + 39.0 + k as f32 * 23.0, 16.0, ink, l);
+            u.label(32.0, y + 39.0 + k as f32 * 23.0, 16.0, INK, l);
         }
         y += hh + 8.0;
         let rest = self.story.others(&self.sim);
@@ -508,39 +522,40 @@ impl Game {
                 Stage::Active => q.str("hint").to_string(),
                 _ => format!("去找{}聊聊。", name(q.str("who"))),
             };
-            let mut lines = if text.is_empty() { vec![] } else { wrap(u, &text, 14.0, 262.0) };
+            let mut lines = if text.is_empty() { vec![] } else { wrap(u, &text, SMALL, 262.0) };
             if k + 1 == rest.len().min(4) {
                 lines.push("按 J 换一个任务看".into());
             }
-            let hh = 38.0 + lines.len() as f32 * 20.0;
-            u.rect(18.0, y, 290.0, hh, 10.0, bg);
-            u.label(32.0, y + 9.0, 15.0, [0.62, 0.82, 0.95, 1.0], &q.title);
+            let hh = 40.0 + lines.len() as f32 * 21.0;
+            u.rect(18.0, y, 290.0, hh, 10.0, PLATE);
+            u.label(32.0, y + 9.0, 16.0, SKY, &q.title);
             for (k, l) in lines.iter().enumerate() {
-                u.label(32.0, y + 31.0 + k as f32 * 20.0, 14.0, dim, l);
+                u.label(32.0, y + 33.0 + k as f32 * 21.0, SMALL, DIM, l);
             }
             y += hh + 8.0;
         }
         let t = self.sim.hour;
         let s = format!("{:02}:{:02}　{}", t as u32, (t.fract() * 60.0) as u32, self.sim.sky.sky.title());
-        u.label(33.0, y + 5.0, 15.0, [0.0, 0.0, 0.0, 0.6], &s);
-        u.label(32.0, y + 4.0, 15.0, ink, &s);
+        let tw = u.width(&s, 16.0);
+        u.rect(18.0, y, tw + 28.0, 29.0, 8.0, PLATE);
+        u.label(32.0, y + 5.0, 16.0, INK, &s);
     }
     fn dialogue(&self, u: &mut Ui) {
         let Some(t) = &self.story.talk else { return };
         let (w, h) = (u.w(), u.h());
         let bw = 760.0f32.min(w - 60.0);
         let (x, y) = (w / 2.0 - bw / 2.0, h - 190.0);
-        u.rect(x, y, bw, 142.0, 14.0, [0.05, 0.055, 0.065, 0.86]);
-        u.label(x + 28.0, y + 18.0, 20.0, [0.98, 0.76, 0.36, 1.0], &self.people.npcs[t.npc].title);
+        u.rect(x, y, bw, 142.0, 12.0, [0.045, 0.050, 0.060, 0.90]);
+        u.label(x + 28.0, y + 18.0, 20.0, GOLD, &self.people.npcs[t.npc].title);
         let n = (t.age * 28.0) as usize;
         let mut left = n;
         for (k, l) in wrap(u, &t.lines[t.at], 20.0, bw - 56.0).iter().enumerate() {
             let part: String = l.chars().take(left).collect();
             left = left.saturating_sub(l.chars().count());
-            u.label(x + 28.0, y + 52.0 + k as f32 * 29.0, 20.0, [0.96, 0.95, 0.92, 1.0], &part);
+            u.label(x + 28.0, y + 52.0 + k as f32 * 29.0, 20.0, INK, &part);
         }
         if n >= t.lines[t.at].chars().count() {
-            u.label(x + bw - 90.0, y + 112.0, 15.0, [0.78, 0.78, 0.75, 1.0], "E 继续");
+            u.label(x + bw - 90.0, y + 112.0, 15.0, DIM, "E 继续");
         }
     }
     fn finale(&self, u: &mut Ui) {
@@ -569,7 +584,7 @@ impl Game {
     fn shadow_text(&self, u: &mut Ui, y: f32, px: f32, c: [f32; 4], s: &str) {
         let tw = u.width(s, px);
         let x = u.w() / 2.0 - tw / 2.0;
-        u.rect(x - 12.0, y - 4.0, tw + 24.0, px + 11.0, 7.0, [0.05, 0.055, 0.065, 0.5]);
+        u.rect(x - 12.0, y - 4.0, tw + 24.0, px + 11.0, 7.0, PLATE);
         u.label(x, y, px, c, s);
     }
     fn ground_info(&self, at: Vec3) -> Vec<String> {
@@ -594,28 +609,24 @@ impl Game {
         v
     }
     fn palette(&mut self, u: &mut Ui, input: &Input) {
-        let (cols, cw, ch) = (6usize, 150.0, 44.0);
+        // 列数跟着东西的多少走，整页都放得下
+        let (cw, ch) = (146.0, 42.0);
+        let most = ((u.h() - 150.0) / ch) as usize;
+        let cols = self.placeable.len().div_ceil(most).max(6);
         let n = self.placeable.len();
         let rows = n.div_ceil(cols);
-        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 74.0);
-        let (x0, y0) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 20.0);
-        u.rect(x0, y0, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
-        u.label(x0 + 20.0, y0 + 16.0, 20.0, [0.98, 0.76, 0.36, 1.0], "选一个物体放进世界");
+        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 78.0);
+        let (x0, y0) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
+        skin::shade(u);
+        skin::page(u, x0, y0, bw, bh, "选一个物体放进世界");
         let m = input.mouse / u.scale;
         let mut pick = None;
         for (i, (_, t)) in self.placeable.iter().enumerate() {
-            let (x, y) = (x0 + 16.0 + (i % cols) as f32 * cw, y0 + 56.0 + (i / cols) as f32 * ch);
+            let (x, y) = (x0 + 16.0 + (i % cols) as f32 * cw, y0 + 62.0 + (i / cols) as f32 * ch);
             let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + ch;
-            let c = if hot {
-                [0.93, 0.70, 0.30, 0.95]
-            } else if i == self.place {
-                [1.0, 1.0, 1.0, 0.24]
-            } else {
-                [1.0, 1.0, 1.0, 0.08]
-            };
-            u.rect(x + 3.0, y + 3.0, cw - 6.0, ch - 6.0, 7.0, c);
+            let c = skin::cell(u, (x + 3.0, y + 3.0, cw - 6.0, ch - 6.0), hot, i == self.place);
             let tw = u.width(t, 16.0);
-            u.label(x + cw / 2.0 - tw / 2.0, y + 12.0, 16.0, if hot { [0.1, 0.08, 0.05, 1.0] } else { [0.96, 0.95, 0.92, 1.0] }, t);
+            u.label(x + cw / 2.0 - tw / 2.0, y + 11.0, 16.0, c, t);
             if hot && input.lmb_down {
                 pick = Some(i);
             }
@@ -654,16 +665,16 @@ impl Game {
             ("~", "GM 控制台：跳过任务、传送、拿东西、改时间天气，用过就不写存档"),
             ("Esc", "暂停，也能回主菜单"),
         ];
-        let (bw, bh) = (740.0, rows.len() as f32 * 27.0 + 114.0);
+        let (bw, bh) = (740.0, rows.len() as f32 * 27.0 + 112.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
-        u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
-        u.label(x + 28.0, y + 20.0, 24.0, [0.98, 0.76, 0.36, 1.0], "操作");
+        skin::shade(u);
+        skin::page(u, x, y, bw, bh, "操作");
         for (k, (a, b)) in rows.iter().enumerate() {
             let yy = y + 62.0 + k as f32 * 27.0;
-            u.label(x + 28.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
-            u.label(x + 150.0, yy, 16.0, [0.96, 0.95, 0.92, 1.0], b);
+            u.label(x + 24.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
+            u.label(x + 150.0, yy, 16.0, INK, b);
         }
-        u.label(x + 28.0, y + bh - 38.0, 16.0, [0.78, 0.78, 0.75, 1.0], "按 F1 关闭");
+        u.label(x + 24.0, y + bh - 36.0, 16.0, DIM, "按 F1 关闭");
     }
 }
 pub(crate) fn wrap(u: &mut Ui, s: &str, px: f32, max: f32) -> Vec<String> {

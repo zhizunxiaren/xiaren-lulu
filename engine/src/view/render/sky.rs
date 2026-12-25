@@ -146,8 +146,8 @@ impl Mood {
     /// 火山灰遮着的天：太阳发红发暗，天边一层棕红
     fn ashen(self, k: f32) -> Mood {
         let smoky = Mood {
-            sun: self.sun * vec3(0.70, 0.42, 0.28),
-            amb: self.amb * vec3(1.12, 0.80, 0.72),
+            sun: self.sun * vec3(1.15, 0.78, 0.56),
+            amb: self.amb * vec3(2.30, 1.55, 1.25),
             zen: self.zen.lerp(vec3(0.115, 0.085, 0.085), 0.92),
             hor: self.hor.lerp(vec3(0.62, 0.21, 0.10), 0.88),
             tint: self.tint * vec3(1.06, 0.97, 0.94),
