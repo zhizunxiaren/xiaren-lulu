@@ -174,7 +174,9 @@ impl Renderer {
                 }),
                 ("草", &|ps| {
                     on(ps, &self.p.grass);
-                    ps.draw(0..9, 0..150 * 150);
+                    // 近处一根根的，远处一丛丛的。个数和 vs_grass 里的一致
+                    ps.draw(0..9, 0..90 * 90);
+                    ps.draw(0..6, 90 * 90..90 * 90 + 78 * 78);
                 }),
                 ("天空", &|ps| {
                     on(ps, &self.p.sky);

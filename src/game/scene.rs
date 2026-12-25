@@ -5,6 +5,7 @@ use engine::base::math::*;
 use engine::base::pace::Glide;
 use engine::view::audio::{Ambient, Crunch, Knock, Puff, Src, Stuff};
 use engine::view::fx::Effects;
+use engine::view::tread::Tread;
 use engine::view::render::{Extra, FxInst, Light, Renderer, Ui, View};
 use engine::world::sim::DT;
 use engine::world::soft::Strand;
@@ -37,6 +38,8 @@ pub(super) struct Scene {
     ears: Ears,
     /// 身上着着火的人：在哪、多大
     pub torches: Vec<(Vec3, f32)>,
+    /// 草被踩倒的痕迹
+    pub tread: Tread,
     /// 手里正牵着、还没系好的绳子
     pub cord: Option<Strand>,
 }
@@ -169,6 +172,7 @@ impl Game {
     }
     /// 村民和羊的身体
     pub(super) fn bodies(&mut self, dt: f32) {
+        self.trample();
         let eye = if self.mode == Mode::Title || self.cine().is_some() { self.view().eye } else { self.cam.at };
         let (smith, mut lamp, landing) = (self.smith(), vec![], self.aboard("captain"));
         self.casting(&mut lamp);
@@ -303,6 +307,32 @@ impl Game {
             }
             self.scene.crowd.extend(body);
         }
+    }
+    /// 这里的草被踩倒了几成
+    pub fn trod(&self, p: Vec2) -> f32 {
+        self.scene.tread.at(p, self.time)
+    }
+    /// 人、牲口和重东西走过的地方，草倒下去
+    fn trample(&mut self) {
+        let (eye, now) = (self.view().eye, self.time);
+        let t = &mut self.scene.tread;
+        t.follow(eye);
+        let f = &self.sim.field;
+        let mut foot = |feet: Vec3, r: f32, hard: f32, go: Vec2| {
+            if feet.distance_squared(eye) < 900.0 && (feet.y - f.ground(feet.x, feet.z)).abs() < 0.3 {
+                t.press(vec2(feet.x, feet.z), r, hard, go, now);
+            }
+        };
+        if self.me.grounded && self.mode != Mode::Title {
+            foot(self.me.pos - Vec3::Y * 0.87, 0.32, 0.95, vec2(self.me.vel.x, self.me.vel.z));
+        }
+        for n in &self.people.npcs {
+            foot(n.pos - Vec3::Y * 0.87, 0.32, 0.9, vec2(n.vel.x, n.vel.z));
+        }
+        for b in &self.wild.beasts {
+            foot(b.pos, 0.22 + 0.12 * self.wild.kinds[b.kind].size, 0.75, b.vel);
+        }
+        t.weigh(&self.sim, eye, now);
     }
     fn floor(&self, part: Option<usize>, at: Vec3) -> Floor {
         let f = &self.sim.field;
@@ -711,6 +741,7 @@ impl Game {
         self.miasma(v.eye, &mut fx);
         self.cinders(v.eye, &mut fx);
         self.plume(v.eye, &mut fx);
+        r.lay(&mut self.scene.tread);
         r.air = self.clime(v.eye);
         r.scorch = self.scorch(v.eye);
         self.leaves(v.eye, &mut r.extra);
