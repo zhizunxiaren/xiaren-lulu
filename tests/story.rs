@@ -1414,6 +1414,29 @@ fn chapter_four_by_prompts() {
     b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
 }
 /// 第五章只看提示：从赤砂过来，找到雾婆，走上沼心岛，熬出灯油，把瘴气散掉
+/// 玻璃留在窑里凉着，人去雾沼把灯油、瘴气都做完，回来玻璃是整的，差不多能上手了
+#[test]
+fn chapter_five_while_it_cools() {
+    at_kiln("cools", "d2", |b| {
+        b.led("d1", 300)?;
+        b.talk("shashen")?;
+        b.wait(0.5);
+        b.talk("shashen")?;
+        b.active("d2")?;
+        // 等炭烧完、火自己灭了再走
+        b.wait(60.0);
+        for (q, title) in [("w6", "沼心岛"), ("f1", "不见火的灯油"), ("f2", "吹散瘴气")] {
+            b.pick(title);
+            b.led(q, 500)?;
+            b.note(format!("做完 {q}：{:.0} 秒", b.g.story.played));
+        }
+        b.pick("不裂的透镜");
+        let back = b.g.story.played;
+        b.led("d2", 400)?;
+        b.note(format!("回来以后又用了 {:.0} 秒", b.g.story.played - back));
+        Ok(())
+    });
+}
 #[test]
 fn chapter_five_by_prompts() {
     let mut b = after_light("five", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2"]);

@@ -5,7 +5,7 @@ pub const SCHEMA: Schema = Schema {
     kinds: &[
         ("place", &["at", "r", "way", "item", "lure", "den"]),
         ("npc", &["home", "work", "eve", "coat", "hair", "hat", "wear", "size", "beast", "lines", "sad"]),
-        ("quest", &["who", "after", "hint", "when", "say", "done", "gift", "begin", "finish", "side", "at", "wait", "stock", "open", "before", "guide", "early", "aside", "also", "hold", "meet"]),
+        ("quest", &["who", "after", "hint", "when", "say", "done", "gift", "begin", "finish", "side", "at", "wait", "stock", "open", "before", "guide", "early", "aside", "also", "hold", "meet", "fork"]),
         (
             "animal",
             &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],

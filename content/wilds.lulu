@@ -348,7 +348,7 @@ quest d2 "不裂的透镜" { who = "shashen"; after = "d1"; at = "sand_crate";
     "any(lens) & warm(lens, 60) & !tool(water) => 不怕水了（{cast}）。按 4 拿出水{@lens}",
     "any(lens) & warm(lens, 60) => 对准玻璃按住左键，浇到不烫手（{cast}，要 60 ℃ 以下）{@lens}",
     "any(lens) => 凉透了，对准它按左键端起来，送到装箱处：{lens}",
-    "any(cast) & warm(lens, 100) => 让它留在窑里，火自己灭了慢慢凉（{cast}，一百度以下再动）。先去别处忙一圈：雾沼的雾婆也有活，从桦溪村往西走{@cast} | 还在慢慢凉（{cast}，一百度以下再动）。按 M 打开地图可以去别处，按 J 换着看别的任务{@cast}",
+    "any(cast) & warm(lens, 100) => 让它留在窑里，火自己灭了慢慢凉（{cast}，一百度以下再动）。先去别处忙一圈：按 J 换个任务看，雾沼的雾婆也有活{@cast} | 还在慢慢凉（{cast}，一百度以下再动）。按 M 打开地图可以去别处，按 J 换着看别的任务{@cast}",
     "any(cast) => 坩埚凉了（{cast}）。到窑口对准它按左键，端出来：{crucible} | 对准坩埚按左键端起来，端到空地上按右键倒出来{@cast}",
     "!near(sand_kiln, 9) => 去旧窑那边，再烧一锅：{sand_kiln}",
     "any(shard) & !holds(sand_kiln, any, 18) => 裂了也不要紧，把碎玻璃一块块放回坩埚，再烧一回{@shard}",
@@ -358,7 +358,7 @@ quest d2 "不裂的透镜" { who = "shashen"; after = "d1"; at = "sand_crate";
     "=> 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}"];
   hint = "把一整块十五公斤以上的玻璃，凉到六十度以下，放在驿站院子西南边的装箱处。留在窑里慢慢凉，或者倒进沙坑盖上沙，都不会裂；敞着放、泼水、吹寒气会裂。";
   when = "stuff(sand_crate, glass, 1, 15, 1, 60)";
-  done = ["透亮，一个泡都没有。我爹要是看见，得喝三碗。", "雾沼那边的气呛人，这副面罩你带上。去找雾婆，灯油的事只有她懂。"]; finish = "spawn mask 553 146; load sand_crate glass 1 15"; }
+  done = ["透亮，一个泡都没有。我爹要是看见，得喝三碗。", "雾沼那边的气呛人，这副面罩你带上。灯油的事，只有雾婆懂。"]; finish = "spawn mask 553 146; load sand_crate glass 1 15"; }
 quest w6 "沼心岛" { who = "wupo"; at = "marsh_isle";
   say = ["年轻人，你走路轻一点，别惊了水。", "沼心岛上有我老伴的碑。栈道去年烂掉了，我这把年纪游不过去。", "给我弄条能走的路吧，什么路都行。"];
   before = ["!near(marsh, 600) & !north(95, 60) => 下一样去雾沼找雾婆。先去村子东北角的沙堤，从那儿过到北岸：{sand_bar}",
@@ -374,7 +374,7 @@ quest w6 "沼心岛" { who = "wupo"; at = "marsh_isle";
   when = "link(marsh, marsh_isle)";
   done = ["谢谢你。等天晴了，我就去跟他说会儿话。"]; finish = ""; }
 
-quest f1 "不见火的灯油" { who = "wupo"; after = "w6"; also = ["d2"]; meet = "marsh"; at = "marsh_yard";
+quest f1 "不见火的灯油" { who = "wupo"; after = "w6"; also = ["o2"]; meet = "marsh"; at = "marsh_yard";
   say = ["大灯要的油？芦苇就熬得出来。切成段，加水煮，油自己浮上来。", "难就难在，我那口熬油锅支在西南边的洼地口上，如今那儿全是瘴气，见了明火就炸。我年轻时候眉毛就是这么没的。", "有人跟我说过，生石灰遇水自己会烫起来，一点火星都没有。"];
   stock = ["kettle -533 179.2 40", "reed_pile -523.4 180.6", "reed_pile -522.6 180.9", "reed_pile -523.6 181.5", "reed_pile -522.8 181.8", "reed_pile -523.2 182.5",
     "lime_heap -524.6 183.4", "lime_heap -523.8 183.7", "charcoal_pile -522.2 183.4", "charcoal_pile -521.8 182.6"];
@@ -418,7 +418,7 @@ quest f2 "吹散瘴气" { who = "wupo"; after = "f1"; at = "marsh_pool"; hold = 
   done = ["闻着了吗？是草的味道，不是烂泥的味道。", "船能靠岸了。你师父最后一封信，就是从南边那座火山寄来的……去吧，孩子。"]; finish = "sky clear free"; }
 
 // ── 烬山 ──
-quest a1 "断了的旧路" { who = "captain"; after = "f2"; also = ["w5", "b2"]; at = "great_lamp";
+quest a1 "断了的旧路" { who = "captain"; after = "f2"; also = ["w5", "b2", "d2"]; at = "great_lamp";
   say = ["灯架、灯轴、透镜、灯油，四样都在我舱里了。上船吧，我送你去烬山。", "大灯的石台就在海边的高台上。可这些年山里淌出一圈熔岩，把石台围在了中间。", "你师父去年就是到了这儿，没能过去。熔岩怕冷，也怕土，你想想办法。"];
   begin = "sail ash_dock; bring captain ash_dock";
   before = ["!near(dock, 60) => 四样东西齐了，回灰湾的码头去找船长。按 M 打开地图，点一下灰湾的路碑就能回去：{dock}"];
@@ -508,7 +508,7 @@ scene island {
   at([-523.4, 180.6]) reed_pile(); at([-522.6, 180.9]) reed_pile(); at([-523.6, 181.5]) reed_pile(); at([-522.8, 181.8]) reed_pile(); at([-523.2, 182.5]) reed_pile();
   at([-524.6, 183.4]) lime_heap(); at([-523.8, 183.7]) lime_heap(); at([-522.2, 183.4]) charcoal_pile(); at([-521.8, 182.6]) charcoal_pile();
   // ── 没有人住的地方 ──
-  at([528, -496]) way_stone(); at([510, -478]) way_stone(); at([509, -474.6], rot = 40) stick(); at([509.6, -473.8], rot = 60) stick(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
+  at([528, -496]) way_stone(); at([510, -478]) way_stone(); at([497.6, -472.6], rot = 90) stick(); at([496.8, -473], rot = 90) stick(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
   // 上白牙峰的山脊，一路插着小旗
   for (p = [[17, 684], [25, 705], [33, 724], [41, 746], [45, 764], [47, 782]]) at(p) flag();
 }

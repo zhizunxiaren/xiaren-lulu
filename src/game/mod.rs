@@ -478,7 +478,7 @@ impl Game {
         }
         if i.next && !lab {
             match self.story.next_focus(&mut self.sim) {
-                Some(t) if !self.story.others(&self.sim).is_empty() => self.say(format!("现在看：{t}")),
+                Some(t) => self.say(format!("现在看：{t}")),
                 _ => self.say("手上只有这一件事"),
             }
             self.guide.hurry();

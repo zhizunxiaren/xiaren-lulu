@@ -295,9 +295,17 @@ impl Story {
         let pg = sim.pg.clone();
         let mut list: Vec<String> = self.others(sim).iter().map(|o| o.0.name.clone()).collect();
         let now = self.focus(sim)?.0.name.clone();
+        // 过了岔路口，几章先做哪个都行，还没接的主线也能换着看
+        if pg.defs("quest").any(|q| q.num("fork", 0.0) > 0.0 && self.done.contains(&q.name)) {
+            list.extend(pg.defs("quest").filter(|q| q.num("side", 0.0) == 0.0 && self.stage(q) == Stage::Open).map(|q| q.name.clone()));
+        }
         list.push(now.clone());
         let order = |n: &String| pg.defs("quest").position(|q| q.name == *n);
         list.sort_by_key(order);
+        list.dedup();
+        if list.len() < 2 {
+            return None;
+        }
         let k = list.iter().position(|n| *n == now)?;
         let to = list[(k + 1) % list.len()].clone();
         mark(sim, PIN, Some(&to));
