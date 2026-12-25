@@ -25,7 +25,7 @@ const DIR: [(i32, i32); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1
 impl Blaze {
     fn new(base: &Tile, patch: Option<&Patch>) -> Blaze {
         let zero = || vec![0.0; T * T];
-        let pool = base.water.iter().map(|w| *w >= 0.01).collect();
+        let pool = base.water.iter().zip(&base.lava).map(|(w, l)| w.max(*l) >= 0.01).collect();
         let mut b = Blaze { grass: base.grass.clone(), fire: zero(), soot: zero(), damp: zero(), pool, lit: vec![], fresh: vec![] };
         for (k, v) in patch.into_iter().flatten() {
             let i = *k as usize;
@@ -74,15 +74,15 @@ impl Sim {
         fresh.sort_unstable();
         fresh.dedup();
         let base = self.stream.terrain.tile(t);
-        let water = self.lib().find("water").and_then(|w| self.field.slot(w));
+        let [water, lava] = ["water", "lava"].map(|n| self.lib().find(n).and_then(|w| self.field.slot(w)));
         let kinds = self.field.liq.len();
         let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).map(Arc::unwrap_or_clone).unwrap_or_default().into_iter().collect();
         let b = &self.stream.blazes[&t];
         for k in fresh {
             let i = k as usize;
             let v = all.entry(k).or_insert_with(|| {
-                let mut v = vec![base.h[i], base.air[i], 0.0, 0.0, 0.0, 0.0, 0.0];
-                v.extend((0..kinds).map(|l| if Some(l) == water { base.water[i] } else { 0.0 }));
+                let mut v = vec![base.h[i], calm(&base, i), 0.0, 0.0, 0.0, 0.0, 0.0];
+                v.extend((0..kinds).map(|l| if Some(l) == water { base.water[i] } else if Some(l) == lava { base.lava[i] } else { 0.0 }));
                 v
             });
             (v[GRASS], v[FIRE], v[SOOT]) = (b.grass[i], b.fire[i], b.soot[i]);

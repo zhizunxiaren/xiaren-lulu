@@ -3,8 +3,12 @@
 use crate::base::math::*;
 use crate::content::matter::*;
 pub use crate::world::terrain::{AMBIENT, CELL, T, TILE};
-use crate::world::terrain::{Terrain, Tid};
+use crate::world::terrain::{Terrain, Tid, Tile};
 use rayon::prelude::*;
+
+mod magma;
+pub(crate) use magma::calm;
+pub use magma::{CRUST, FEED};
 
 /// 活动窗口：玩家周围这么多格是实时计算的，窗口跟着玩家走
 pub const TILES: usize = 13;
@@ -44,6 +48,8 @@ pub struct Field {
     pub bound: f32,
     /// 水是第几种液体
     water: Option<usize>,
+    /// 熔岩是第几种液体
+    lava: Option<usize>,
     /// 每个区块还要保持活动多少步
     pub awake: Vec<u8>,
     /// 离开期间水该流、还没补上的秒数
@@ -140,12 +146,14 @@ impl Field {
             soak: 0.0,
             bound: terrain.bound(),
             water: None,
+            lava: None,
             awake: vec![AWAKE; NB * NB],
             owed: 0.0,
             id: 0,
             tick: 0,
         };
         f.water = lib.find("water").and_then(|w| f.slot(w));
+        f.lava = lib.find("lava").and_then(|w| f.slot(w));
         f
     }
     /// 换了材料表：液体可能多了几种。返回新的每一种原来排第几
@@ -155,6 +163,7 @@ impl Field {
         self.liq = from.iter().map(|k| k.map_or(vec![0.0; N * N], |k| std::mem::take(&mut self.liq[k]))).collect();
         self.kinds = kinds;
         self.water = lib.find("water").and_then(|w| self.slot(w));
+        self.lava = lib.find("lava").and_then(|w| self.slot(w));
         from
     }
     /// 窗口里的区块
@@ -192,7 +201,7 @@ impl Field {
     pub fn load(&mut self, terrain: &Terrain, c: Tid, patch: Option<&Patch>) {
         let t = terrain.tile(c);
         for (k, i) in self.cells(c).enumerate() {
-            (self.h[i], self.grass[i], self.air[i], self.t[i], self.zone[i]) = (t.h[k], t.grass[k], t.air[k], settled(t.air[k], t.water[k]), t.zone[k]);
+            (self.h[i], self.grass[i], self.air[i], self.t[i], self.zone[i]) = (t.h[k], t.grass[k], t.air[k], calm(&t, k), t.zone[k]);
             self.arid[i] = t.arid[k];
             self.liq.iter_mut().for_each(|l| l[i] = 0.0);
             (self.damp[i], self.fire[i], self.soot[i]) = (0.0, 0.0, 0.0);
@@ -200,6 +209,9 @@ impl Field {
             if let Some(w) = self.water {
                 self.liq[w][i] = t.water[k];
                 self.ice[i] = frozen(t.air[k], t.water[k]);
+            }
+            if let Some(l) = self.lava {
+                self.liq[l][i] = t.lava[k];
             }
         }
         let cells: Vec<usize> = if patch.is_some() { self.cells(c).collect() } else { vec![] };
@@ -220,17 +232,20 @@ impl Field {
         v.extend(self.liq.iter_mut());
         v
     }
-    /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样
-    pub(crate) fn untouched(t: &crate::world::terrain::Tile, k: usize, water: Option<usize>, kinds: usize) -> Vec<f32> {
-        let mut v = vec![t.h[k], settled(t.air[k], t.water[k]), if water.is_some() { frozen(t.air[k], t.water[k]) } else { 0.0 }, t.grass[k], 0.0, 0.0, 0.0];
+    /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样。pools 是水和熔岩各在第几种
+    pub(crate) fn untouched(t: &Tile, k: usize, pools: [Option<usize>; 2], kinds: usize) -> Vec<f32> {
+        let mut v = vec![t.h[k], calm(t, k), if pools[0].is_some() { frozen(t.air[k], t.water[k]) } else { 0.0 }, t.grass[k], 0.0, 0.0, 0.0];
         v.resize(7 + kinds, 0.0);
-        if let Some(w) = water {
-            v[7 + w] = t.water[k];
+        for (l, d) in pools.into_iter().zip([t.water[k], t.lava[k]]) {
+            if let Some(l) = l {
+                v[7 + l] = d;
+            }
         }
         v
     }
-    pub(crate) fn water(&self) -> Option<usize> {
-        self.water
+    /// 水和熔岩各是第几种液体
+    pub(crate) fn pools(&self) -> [Option<usize>; 2] {
+        [self.water, self.lava]
     }
     /// 区块里和原样不同的格子
     pub fn patch(&self, terrain: &Terrain, c: Tid) -> Patch {
@@ -238,9 +253,9 @@ impl Field {
         let mut out = vec![];
         for (k, i) in self.cells(c).enumerate() {
             let e = |x: f32, y: f32| (x - y).abs() < 1e-4;
-            let w = |l: usize| if Some(l) == self.water { t.water[k] } else { 0.0 };
+            let w = |l: usize| if Some(l) == self.water { t.water[k] } else if Some(l) == self.lava { t.lava[k] } else { 0.0 };
             let same = e(self.h[i], t.h[k])
-                && (self.t[i] - settled(t.air[k], t.water[k])).abs() < 0.6
+                && (self.t[i] - calm(&t, k)).abs() < 0.6
                 && e(self.ice[i], frozen(t.air[k], t.water[k]))
                 && e(self.grass[i], t.grass[k])
                 && self.damp[i].max(self.fire[i]).max(self.soot[i]) < 1e-4
@@ -372,6 +387,9 @@ impl Field {
     /// 一格现在散掉多少热（kW，吸热为负）。冰的底下和侧面也受热：活水不断把热带过来，土地慢一些。
     /// 边上的冰两面挨着水，所以从边往里一圈圈化。化多少冰就要吸多少热，不会凭空化掉
     fn loss(&self, i: usize) -> f32 {
+        if self.molten(i) {
+            return self.rise(i);
+        }
         let (t, d) = (self.t[i], self.depth(i));
         let air = settled(self.air[i], d);
         let k = |t: f32| (t + 273.0).max(0.0).powi(4);
@@ -432,7 +450,7 @@ impl Field {
         let mut left = secs;
         for _ in 0..80 {
             let deep = w.map_or(0.0, |w| self.liq[w][i]);
-            let (t, air, q) = (self.t[i], settled(self.air[i], self.depth(i)), self.loss(i));
+            let (t, air, q) = (self.t[i], self.rest(i), self.loss(i));
             let melting = deep > 0.0 && self.ice[i] > 0.0 && q < 0.0;
             let icing = self.freezing(i);
             if left <= 0.0 || !melting && !icing && (t - air).abs() <= 0.5 {
@@ -465,7 +483,7 @@ impl Field {
                 self.t[i] = to;
             }
         }
-        self.t[i] = settled(self.air[i], self.depth(i));
+        self.t[i] = self.rest(i);
     }
     /// 给一格加热（kJ，可为负），处理沸腾和结冰；返回蒸发的蒸汽质量
     pub fn heat(&mut self, lib: &Matter, i: usize, q: f32) -> f32 {
@@ -546,7 +564,7 @@ impl Field {
     /// 条件要和 step 里的一样，少一条就会有格子停住不动
     fn stirs(&self, i: usize) -> bool {
         let d = self.depth(i);
-        if self.sprouting(i) || self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - settled(self.air[i], d)).abs() > 0.5 {
+        if self.sprouting(i) || self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - self.rest(i)).abs() > 0.5 {
             return true;
         }
         if d < 0.006 {
@@ -557,8 +575,8 @@ impl Field {
         }
         let (x, z) = (i % N, i / N);
         let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
-        !edge && self.ice[i] < ICE_HOLD && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| {
-            self.ice[j] < ICE_HOLD && self.h[i] + d - self.h[j] - self.depth(j) > 0.002
+        !edge && !self.holds(i) && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| {
+            !self.holds(j) && self.h[i] + d - self.h[j] - self.depth(j) > 0.002
         })
     }
     /// 先挑出会变的格子。刚读档、刚走进一片新地方时十几万格都醒着，真有变化的没几格，几个核一起挑很快
@@ -604,17 +622,20 @@ impl Field {
     /// 一格的液体向更低的邻格流一步。返回流走多深
     fn pour(&mut self, lib: &Matter, i: usize, stir: &mut [bool]) -> f32 {
         let (nk, mut gone) = (self.kinds.len(), 0.0);
-        if self.depth(i) <= 0.005 || self.ice[i] >= ICE_HOLD {
+        if self.depth(i) <= 0.005 || self.holds(i) {
             return gone;
         }
         for j in [i - 1, i + 1, i - N, i + N] {
-            if self.ice[j] >= ICE_HOLD {
+            if self.holds(j) {
                 continue;
             }
             let (a, b) = (self.depth(i), self.depth(j));
             let diff = self.h[i] + a - self.h[j] - b;
             if diff > 0.002 && a > 0.005 {
-                let mv = (diff * 0.22).min((a - 0.004) * 0.25);
+                let mv = self.ooze(i, j, diff, (diff * 0.22).min((a - 0.004) * 0.25));
+                if mv <= 0.0 {
+                    continue;
+                }
                 gone += mv;
                 let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
                 for k in 0..nk {
@@ -673,8 +694,8 @@ impl Field {
         self.cells(c).any(|i| {
             let d = self.depth(i);
             let (x, z) = (i % N, i / N);
-            d > 0.02 && self.ice[i] < ICE_HOLD && x > 0 && z > 0 && x < N - 1 && z < N - 1
-                && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| self.ice[j] < ICE_HOLD && self.h[i] + d - self.h[j] - self.depth(j) > 0.03)
+            d > 0.02 && !self.holds(i) && x > 0 && z > 0 && x < N - 1 && z < N - 1
+                && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| !self.holds(j) && self.h[i] + d - self.h[j] - self.depth(j) > 0.03)
         })
     }
     /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
@@ -710,7 +731,7 @@ impl Field {
                 self.damp[i] = (self.damp[i] - 0.01 * dt).max(0.0);
                 self.ice[i] = 0.0;
             }
-            let air = settled(self.air[i], d);
+            let air = self.rest(i);
             let icing = self.freezing(i);
             if icing || (self.t[i] - air).abs() > 0.5 {
                 let (c, loss) = (self.capacity(i, lib), self.loss(i));

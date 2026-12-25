@@ -228,7 +228,7 @@ impl Sim {
     /// 从高处落到 feet，落地时每秒 v 米：身上受多重 J。落进水里、草垛和枝叶上轻得多
     pub fn landing(&self, feet: Vec3, v: f32) -> f32 {
         let e = 0.5 * forces::BODY * v * v;
-        let deep = self.field.cell(feet.x, feet.z).filter(|c| self.field.ice[*c] < ICE_HOLD).map_or(0.0, |c| (self.field.h[c] + self.field.depth(c) - feet.y).clamp(0.0, self.field.depth(c)));
+        let deep = self.field.cell(feet.x, feet.z).filter(|c| !self.field.holds(*c)).map_or(0.0, |c| (self.field.h[c] + self.field.depth(c) - feet.y).clamp(0.0, self.field.depth(c)));
         let q = Vec3::new(0.25, 0.35, 0.25);
         let lib = self.lib();
         let cushion = self.near(feet - q, feet + q.with_y(0.1)).into_iter().map(|i| lib.get(self.parts[i].mat)).any(|m| m.soft || m.density < 300.0 && m.phase == Phase::Solid);
@@ -244,7 +244,8 @@ impl Sim {
         let Some(c) = self.field.cell(feet.x, feet.z) else { return t };
         let f = &self.field;
         let top = f.h[c] + f.depth(c);
-        if top > feet.y {
+        // 踩在熔岩的硬壳上，脚没进去
+        if top > feet.y && !(f.molten(c) && f.holds(c)) {
             (t.depth, t.liquid, t.liquid_t) = ((top - feet.y).min(f.depth(c)), f.main_liquid(c), f.t[c]);
         }
         let low = |c: usize| feet.y < f.h[c] + f.depth(c) + 0.5;
@@ -261,7 +262,9 @@ impl Sim {
                 t.heat += 1.5 * f.fire[c].min(1.0);
                 t.smoke += 0.03 * f.fire[c].min(1.0);
             } else if f.t[c] > 200.0 {
-                t.heat += f.t[c] * 0.004;
+                // 熔岩结了黑壳，烤人就差多了
+                let dim = if f.molten(c) { ((f.t[c] + 273.0) / (FEED + 273.0)).powi(4) } else { 1.0 };
+                t.heat += f.t[c] * 0.004 * dim;
             }
         }
         if f.rain > 0.05 && self.open_sky(feet + Vec3::Y * (tall + 0.1)) {

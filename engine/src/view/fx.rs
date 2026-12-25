@@ -64,6 +64,8 @@ pub struct Effects {
     ps: Vec<P>,
     bolts: Vec<Bolt>,
     flashes: Vec<Flash>,
+    /// 刚才哪里有沼气在烧、过去多久了：那里的爆响是呼的一下，不是炸药
+    gas: Vec<(Vec3, f32)>,
     rng: Rng,
     /// 爆炸带来的镜头震动
     pub shake: f32,
@@ -92,7 +94,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -539,6 +541,23 @@ impl Effects {
                         self.drop(p + o, v, c * 0.7, 0.018);
                     }
                 }
+                Fx::Boom { p, r } if self.gas.iter().any(|g| g.0.distance(p) < 2.6) => {
+                    // 沼气烧过去：一团团火往上翻，声音闷，没有白光、土块和尘圈
+                    let (_, pan, far, wait) = Self::ear(eye, right, p);
+                    au.rumble(Rumble { gain: 0.55 * (r / 2.5).clamp(0.4, 1.4) / (1.0 + far * 0.05), pan, far, time: 0.7, crack: 0.12, wait });
+                    let near = (r / ((eye - p).length() + 1.0)).min(1.0);
+                    self.shake = self.shake.max(near * 0.18);
+                    let k = (r / 5.0).clamp(0.2, 0.6);
+                    for _ in 0..if self.ps.len() > 1800 { 3 } else { 7 } {
+                        let u = self.rng.v();
+                        let (s, life) = (self.rng.r(0.7, 1.3) * k, self.rng.r(0.7, 1.3));
+                        self.blast(p + vec3(u.x, u.y.abs() * 0.4, u.z) * 1.6 * k, vec3(u.x * 1.6, 2.2 + 2.0 * u.y.abs(), u.z * 1.6) * (0.5 + k), s, life);
+                    }
+                    for _ in 0..8 {
+                        let v = (self.rng.v() + Vec3::Y * 0.9) * 3.0;
+                        self.spark(p, v, vec3(8.0, 3.2, 0.7), 0.8);
+                    }
+                }
                 Fx::Boom { p, r } => {
                     // 爆炸传得远，几百米外还听得见闷响，而且比火光晚到
                     let (_, pan, far, wait) = Self::ear(eye, right, p);
@@ -698,6 +717,13 @@ impl Effects {
         let lib = sim.lib();
         (self.hum, self.fizz) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
         self.trundle(sim, eye);
+        self.gas.iter_mut().for_each(|g| g.1 += dt);
+        self.gas.retain(|g| g.1 < 0.35);
+        // 正在烧的沼气：记下在哪，照亮四周
+        for c in sim.clouds.iter().filter(|c| c.age < 0.0) {
+            self.gas.push((c.p, 0.0));
+            fires.push((c.p, 1.5, vec3(1.7, 0.75, 0.26)));
+        }
         self.froth.0 *= (1.0 - 3.0 * dt).max(0.0);
         // 一帧里最多添这么多，大火时不会越积越多
         let mut left = if fast { 0 } else { 14 };
@@ -927,7 +953,9 @@ impl Effects {
         for (i, c) in sim.clouds.iter().enumerate() {
             let m = lib.get(c.mat);
             if m.name == "marsh_gas" {
-                marsh(c, i, m.color, c.p.distance(eye)).into_iter().for_each(&mut put);
+                // 一大片的时候每团少画几个，叠在一起看不出来
+                let far = c.p.distance(eye).max(if sim.clouds.len() > 60 { 26.0 } else { 0.0 });
+                marsh(c, i, m.color, far).into_iter().for_each(&mut put);
                 continue;
             }
             if m.name == "so2" {
@@ -997,8 +1025,10 @@ pub fn fumes(c: &Cloud, i: usize, far: f32) -> Vec<FxInst> {
 /// 沼气：贴着地和水面摊开的一层黄绿，边上化成一缕缕；烧着的时候先蓝后黄，火从里往外滚。远处的少画几团
 pub fn marsh(c: &Cloud, i: usize, color: [f32; 3], far: f32) -> Vec<FxInst> {
     let mut out = vec![];
-    let a = (c.kg / (c.r * c.r) * 1.3).min(0.40) * (c.age * 2.0).min(1.0);
-    let hot = ((c.t - 350.0) / 500.0).clamp(0.0, 1.0);
+    // 着了以后 age 是负的，数到零就烧完；最后一小会儿火散开、淡下去
+    let grown = if c.age < 0.0 { (-c.age * 6.0).min(1.0) } else { (c.age * 2.0).min(1.0) };
+    let a = (c.kg / (c.r * c.r) * 3.4).min(0.46) * grown;
+    let hot = ((c.t - 350.0) / 500.0).clamp(0.0, 1.0) * grown;
     if a < 0.010 {
         return out;
     }
@@ -1007,8 +1037,8 @@ pub fn marsh(c: &Cloud, i: usize, color: [f32; 3], far: f32) -> Vec<FxInst> {
         let turn = s + c.age * 0.09;
         let o = vec3(turn.cos() * 0.62, -0.22 + 0.16 * (s * 5.1 + c.age * 0.5).sin(), turn.sin() * 0.62) * c.r * if j == 0 { 0.1 } else { 1.0 };
         let p = c.p + o;
-        let col = vec3(color[0], color[1], color[2]) * 0.8;
-        out.push(FxInst { ps: [p.x, p.y, p.z, c.r * 0.62], c: [col.x, col.y, col.z, a * (1.0 - hot) * 0.75], k: [1.0, s + c.age * 0.07, (s * 0.71).fract(), 0.30], vel: [0.0, 0.0, 0.0, 0.30] });
+        let col = vec3(color[0] * 1.02, color[1], color[2] * 0.62) * 0.9;
+        out.push(FxInst { ps: [p.x, p.y, p.z, c.r * 0.78], c: [col.x, col.y, col.z, a * (1.0 - hot) * 0.75], k: [1.0, s + c.age * 0.07, (s * 0.71).fract(), 0.30], vel: [0.0, 0.0, 0.0, 0.30] });
         if hot > 0.02 {
             // 一团团翻滚的火：芯子橙黄，外沿和贴水的一层发蓝
             let (up, big) = (c.r * 0.22 * (j % 3) as f32, 0.55 + 0.20 * (c.age * 7.0 + s * 3.0).sin());

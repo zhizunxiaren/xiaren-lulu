@@ -546,7 +546,7 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
     if b.pools.is_empty() {
         b.pools = (0..s.field.liq.len()).collect();
     }
-    let mut far = Far { naps, patches, terrain: s.terrain(), water: s.field.water(), kinds: s.field.liq.len(), clock };
+    let mut far = Far { naps, patches, terrain: s.terrain(), pools: s.field.pools(), kinds: s.field.liq.len(), clock };
     if b.lazy {
         let pools = b.pools.clone();
         b.later = Some((b.d.len(), Box::new(move || {
@@ -566,7 +566,8 @@ struct Far {
     naps: Vec<(Tid, Nap)>,
     patches: Vec<(Tid, f64, Arc<Patch>)>,
     terrain: Arc<Terrain>,
-    water: Option<usize>,
+    /// 水和熔岩各是第几种液体
+    pools: [Option<usize>; 2],
     kinds: usize,
     clock: bool,
 }
@@ -601,7 +602,7 @@ impl Far {
             if b.write {
                 let base = self.terrain.tile(*t);
                 for (k, v) in p.iter() {
-                    pack_cell(b, *k, v, &Field::untouched(&base, *k as usize, self.water, self.kinds));
+                    pack_cell(b, *k, v, &Field::untouched(&base, *k as usize, self.pools, self.kinds));
                 }
                 continue;
             }
@@ -612,7 +613,7 @@ impl Far {
                     return;
                 }
                 cells.push(match &base {
-                    Some(base) => open_cell(b, |k| Field::untouched(base, k, self.water, self.kinds)),
+                    Some(base) => open_cell(b, |k| Field::untouched(base, k, self.pools, self.kinds)),
                     None => wordy_cell(b, 7 + self.kinds),
                 });
             }
