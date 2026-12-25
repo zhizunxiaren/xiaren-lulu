@@ -277,6 +277,18 @@ impl Bot {
             self.tick(&Input { wheel: 1.0, ..Default::default() });
             self.wait(0.3);
         }
+        // 被锅沿挡着时推多了，翻过去以后就偏到那头：看见过了就收回来
+        for _ in 0..if short { 6 } else { 0 } {
+            for _ in 0..40 {
+                self.face(p);
+                self.tick(&Input::default());
+            }
+            let me = flat(self.g.me.pos);
+            if self.g.holding().is_none_or(|h| flat(h).distance(me) < flat(p).distance(me) + 0.25) {
+                break;
+            }
+            self.tick(&Input { wheel: -1.0, ..Default::default() });
+        }
         for _ in 0..60 {
             self.face(p);
             self.tick(&Input::default());

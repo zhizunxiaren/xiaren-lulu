@@ -108,8 +108,8 @@ impl Game {
         }
         // 低头时也不往地里按
         to.y = to.y.max(self.sim.field.ground(to.x, to.z) + low);
-        // 要放的地方有锅沿、有别的东西垫着：抬到上面去，松手正好落在里头、叠在上头
-        if h.bulk.is_some() && m < LIGHT && !self.fits(i, to - at) {
+        // 对着一口锅、一只桶，锅沿或里头的东西顶着放不进去：抬到上面，松手正好落在里头
+        if h.bulk.is_some() && m < LIGHT && self.over_pot(to) && !self.fits(i, to - at) {
             to.y += (1..=6).map(|n| n as f32 * 0.15).find(|up| self.fits(i, to - at + Vec3::Y * *up)).unwrap_or(0.0);
         }
         let d = to - at;
@@ -219,6 +219,11 @@ impl Game {
         let eye = self.me.eye();
         let d = to - eye;
         d.length() < 0.1 || self.sim.ray_past(self.sim.held, eye, d.normalize(), d.length()).is_none()
+    }
+    /// 这个位置正下方是不是一件盛得了东西的家伙
+    fn over_pot(&self, at: Vec3) -> bool {
+        let hit = self.sim.ray_past(self.sim.held, at + Vec3::Y * 0.9, Vec3::NEG_Y, 1.8).and_then(|h| h.0);
+        hit.is_some_and(|i| self.sim.parts[i].mix.is_some())
     }
     /// 整个物体平移 d 之后会不会撞到别的东西
     fn fits(&self, i: usize, d: Vec3) -> bool {
