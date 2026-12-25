@@ -142,8 +142,9 @@ fn sting(quest: &str) -> Sting {
 }
 /// 铁生站在离铁砧多远
 const REACH: f32 = 1.08;
-/// 片尾的字放几秒
-const CODA: f32 = 13.0;
+/// 片尾两页字：第一页收尾，第二页名单和统计，各到第几秒
+pub(super) const PAGE: f32 = 11.0;
+const CODA: f32 = 26.0;
 /// 抡三锤，每一锤落下的时刻
 const BLOWS: [f32; 3] = [0.55, 1.25, 1.95];
 
@@ -214,6 +215,10 @@ impl Game {
             if press && t > GRACE || holding && t > 2.5 || t > CODA || !self.fit() {
                 self.film.coda = None;
                 self.veil = self.veil.max(0.5);
+                let (got, all) = self.tale_of_notes();
+                if got < all {
+                    self.say(format!("还有 {} 样反应没见过，见闻本里各留了一句线索（按 N 看）", all - got));
+                }
             }
         }
         if let Some(p) = &mut self.film.on {
