@@ -647,6 +647,26 @@ fn main() {
                 g.sim.field.add_liquid(&pg.lib, at.with_y(low), pg.lib.find("molten_glass").unwrap(), n(3), n(4));
             }
             // 身边的锅里装上东西：fill 材料 公斤 度
+            // 一池高处的水往东泻进低沟：weir 东 北 [落差] [水深]
+            "weir" => {
+                let (drop, deep) = (if v.len() > 3 { n(3) } else { 1.6 }, if v.len() > 4 { n(4) } else { 0.6 });
+                let c = vec2(n(1), -n(2));
+                let base = g.sim.ground(c.x, c.y);
+                let water = g.sim.lib().find("water").unwrap();
+                let f = &mut g.sim.field;
+                let k = f.kinds.iter().position(|k| *k == water).unwrap();
+                for i in f.around(c, 16.0) {
+                    let p = f.pos(i) - c;
+                    let up = p.x < 0.0 && p.x > -11.0 && p.y.abs() < 3.0;
+                    let low = p.x >= 0.0 && p.x < 14.0 && p.y.abs() < 3.0;
+                    if up || low || p.x.abs() < 11.5 && p.y.abs() < 4.0 {
+                        f.h[i] = base + if up { 0.0 } else if low { -drop - p.x * 0.05 } else { 0.7 };
+                        f.grass[i] = 0.0;
+                        f.liq[k][i] = if up { deep } else { 0.0 };
+                        f.wake(i);
+                    }
+                }
+            }
             "fill" => {
                 let m = g.sim.lib().find(v[1]).unwrap();
                 for i in 0..g.sim.parts.len() {

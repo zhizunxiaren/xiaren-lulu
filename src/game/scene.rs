@@ -489,7 +489,13 @@ impl Game {
         }
         sea.gain *= open;
         let wide = if river >= brook.gain { 0.8 } else { smooth(0.1, 0.5, mean(1)) };
-        let rapid = e.ways.iter().map(|w| w[4]).fold(0.0, f32::max) / brook.gain.max(0.05);
+        let mut rapid = e.ways.iter().map(|w| w[4]).fold(0.0, f32::max) / brook.gain.max(0.05);
+        // 当场变出来的急水和落水，比远处的溪水响就听它的
+        let (rush, at, fast, thick) = self.fx.torrent.sound(eye);
+        let mut wide = wide;
+        if rush > brook.gain {
+            (brook, rapid, wide) = (side((rush, at)), rapid.max(fast), wide.max(thick));
+        }
         // 头顶有遮挡，四面又有墙，才是屋里
         let room = e.roof * smooth(0.25, 0.7, mean(5));
         let cliff = mean(6);
