@@ -37,3 +37,5 @@ reaction burn_roast "烤焦了" { roast*1 + air*0.9 -> charcoal*0.25 + co2*1.10 
 // ── 后来添的 ──
 reaction burn_sodium "钠燃烧" { sodium*1 + air*0.35 -> salt*1.35; at = 250; heat = 9000; rate = 0.012; flame = 880; }
 reaction burn_sulfur_ore "硫磺矿燃烧" { sulfur_ore*1 + air*1 -> so2*2; at = 230; heat = 9300; rate = 0.006; flame = 700; }
+// 有 rate 的气不是一下炸光，是一团接一团烧过去
+reaction burn_marsh_gas "沼气爆燃" { marsh_gas*1 + air*4 -> co2*2.6 + steam*2.4; at = 450; heat = 12000; rate = 1; blast = true; }

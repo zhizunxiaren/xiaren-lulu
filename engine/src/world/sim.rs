@@ -225,6 +225,8 @@ pub struct Sim {
     /// 沾在东西上、正在蚀的酸，见 chem/flow.rs
     pub(crate) smears: Vec<crate::world::chem::flow::Smear>,
     pub(crate) pending: Vec<(Vec3, f32)>,
+    /// 一片气烧过去，往外推一把，不会在地上炸出坑
+    pub(crate) puffs: Vec<(Vec3, f32)>,
     /// 这一步已经碎了几件；多出来的排到后面几步，免得一下卡住
     cracks: usize,
     cracking: Vec<(usize, Vec3)>,
@@ -312,6 +314,7 @@ impl Sim {
             cleave: false,
             smears: vec![],
             pending: vec![],
+            puffs: vec![],
             cracks: 0,
             cracking: vec![],
             blast: false,
