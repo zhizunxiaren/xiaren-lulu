@@ -60,6 +60,8 @@ pub struct Spot {
     pub grass: f32,
     /// 水深（米）
     pub water: f32,
+    /// 熔岩深（米）。有熔岩的地方没有水
+    pub lava: f32,
     pub air: f32,
     pub zone: [f32; 4],
     /// 树林的茂密程度，和不许长树的程度
@@ -73,6 +75,7 @@ pub struct Tile {
     pub h: Vec<f32>,
     pub grass: Vec<f32>,
     pub water: Vec<f32>,
+    pub lava: Vec<f32>,
     pub air: Vec<f32>,
     pub zone: Vec<u32>,
     pub arid: Vec<f32>,
@@ -174,7 +177,7 @@ impl Terrain {
             used.store(self.now(), Relaxed);
             return t.clone();
         }
-        let mut t = Tile { h: vec![], grass: vec![], water: vec![], air: vec![], zone: vec![], arid: vec![] };
+        let mut t = Tile { h: vec![], grass: vec![], water: vec![], lava: vec![], air: vec![], zone: vec![], arid: vec![] };
         let near = self.near(c, 1);
         for z in 0..T as i32 {
             for x in 0..T as i32 {
@@ -183,6 +186,7 @@ impl Terrain {
                 t.h.push(s.h);
                 t.grass.push(s.grass);
                 t.water.push(s.water);
+                t.lava.push(s.lava);
                 t.air.push(s.air);
                 t.zone.push(pack(s.zone));
                 t.arid.push(s.arid);
@@ -272,7 +276,9 @@ impl Terrain {
     }
     fn far_of(s: &Spot) -> [f32; 4] {
         let lv = if s.water > 0.0 { s.h + s.water } else { s.h - 0.5 };
-        [s.h, lv, s.grass * 0.99 + (s.woods * (1.0 - s.bare) * 8.0).floor(), f32::from_bits(pack(s.zone))]
+        // 远处的熔岩画成焦黑的地面
+        let char = if s.lava > 0.0 { 16.0 * 8.0 } else { 0.0 };
+        [s.h + s.lava, lv + s.lava, char + s.grass * 0.99 + (s.woods * (1.0 - s.bare) * 8.0).floor(), f32::from_bits(pack(s.zone))]
     }
     pub fn plants(&self, c: Tid) -> &[Plant] {
         let side = 2 * WIDE;
@@ -292,7 +298,7 @@ impl Terrain {
             let r = |k: i32| hash(gx * 7 + k * 1031, gz * 13 - k * 577);
             let p = vec2(gx as f32 + 0.12 + 0.76 * r(1), gz as f32 + 0.12 + 0.76 * r(2)) * side;
             let s = self.eval(p, near);
-            if s.water > 0.0 || s.bare > 0.25 || p.x.abs().max(p.y.abs()) > l.bound - 6.0 {
+            if s.water.max(s.lava) > 0.0 || s.bare > 0.25 || p.x.abs().max(p.y.abs()) > l.bound - 6.0 {
                 continue;
             }
             let e = 1.0;
@@ -327,7 +333,7 @@ fn reach((k, a): &(String, Vec<f32>)) -> (Vec2, Vec2) {
     let ball = |x: f32, y: f32, r: f32| (vec2(x - r, y - r), vec2(x + r, y + r));
     match k.as_str() {
         "isle" => ball(g(2), g(3), g(0) * if a.len() > 2 { 1.35 } else { 1.0 } + 30.0),
-        "hill" | "flat" | "bare" | "mount" | "dune" | "lake" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
+        "hill" | "flat" | "bare" | "mount" | "dune" | "lake" | "lava" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
         "glade" | "arid" | "woods" | "snow" | "desert" | "ash" | "swamp" => ball(g(0), g(1), g(2) * 1.25 + 1.0),
         _ => {
             let w = g(0) * 1.4 + 1.0;
@@ -345,6 +351,7 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
     let (mut h, mut bare, mut lv, mut glade) = (-3.4, 0.0f32, 0.0, 0.0f32);
     let mut zone = [0.0f32; 4];
     let mut arid = 0.0f32;
+    let mut hot = false;
     let mut woods = smooth(0.42, 0.66, noise(p * 0.017 + 41.0) * 0.75 + noise(p * 0.06 + 2.0) * 0.25);
     for i in near {
         let (k, a) = &l.brushes[*i];
@@ -393,15 +400,18 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
                 let d = round() + n2 * 0.12;
                 h += (g(3) + bump * 0.4 - h) * (1.0 - smooth(0.62, 1.05, d));
             }
-            // 湖：水面高度和深度。周围不够高的地方自动垫出湖岸
-            "lake" => {
+            // 湖、熔岩池：液面高度和深度。周围不够高的地方自动垫出岸
+            "lake" | "lava" => {
                 let d = round() + n1 * 0.24;
-                let k = 1.0 - smooth(0.55, 1.0, d);
+                let bed = 1.0 - smooth(0.55, 1.0, d);
                 let shore = g(3) + 0.5 + bump;
                 h += (h.max(shore) - h) * (1.0 - smooth(1.05, 1.24, d));
-                h += (g(3) - g(4) - h) * k;
+                h += (g(3) - g(4) - h) * bed;
                 if d < 1.0 {
-                    lv = g(3);
+                    (lv, hot) = (g(3), k == "lava");
+                }
+                if k == "lava" {
+                    bare = bare.max(1.0 - smooth(1.1, 1.4, d));
                 }
             }
             "bare" => bare = bare.max(1.0 - smooth(0.5, 1.0, round() + n2 * 0.35)),
@@ -435,7 +445,8 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
             }
         }
     }
-    let water = if h < lv { lv - h } else { 0.0 };
+    let deep = if h < lv { lv - h } else { 0.0 };
+    let (water, lava) = if hot { (0.0, deep) } else { (deep, 0.0) };
     // 高处更冷，山顶积雪
     let high = smooth(46.0, 62.0, h + n1 * 14.0) * (1.0 - zone[2]);
     zone[0] = zone[0].max(high);
@@ -443,9 +454,9 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
     let g = noise(p * 0.11 + 31.0) * 0.55 + noise(p * 0.7 + 3.0) * 0.45;
     let dry = 1.0 - zone[0].max(zone[1]).max(zone[2]) * 0.92;
     // 沙滩和水边不长草
-    let shore = h - if water > 0.0 { lv } else { 0.0 };
+    let shore = h - if deep > 0.0 { lv } else { 0.0 };
     let grass = (smooth(0.22, 0.45, g) * smooth(0.55, 1.3, shore + n2 * 0.6) * (1.0 - bare) * dry * (1.0 - 0.94 * arid)).clamp(0.0, 1.0);
-    Spot { h, grass, water, air, zone, woods: woods.clamp(0.0, 1.0), bare: bare.max(glade), arid }
+    Spot { h, grass, water, lava, air, zone, woods: woods.clamp(0.0, 1.0), bare: bare.max(glade), arid }
 }
 /// 没有地形定义时的场地：一块平地，一个水池，四周是坡
 fn yard(p: Vec2) -> Spot {

@@ -170,8 +170,11 @@ impl Sim {
             return None;
         }
         let (g, d) = (self.field.h[i], self.field.depth(i));
-        // 以铺好的冰面为准。冰厚在界线上来回时，看厚度会和冰面对不上，记下来的就一直是错的
+        // 以铺好的冰面（或者熔岩上的壳）为准。冰厚在界线上来回时，看厚度会和冰面对不上，记下来的就一直是错的
         let ice = self.stream.iced.contains(&self.field.global(i));
+        if self.field.molten(i) && !ice {
+            return None;
+        }
         let level = g + d;
         let f = self.footing(G_TERRAIN | G_SOLID);
         let top = g.max(level) + 2.05;

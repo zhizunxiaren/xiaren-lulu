@@ -121,6 +121,11 @@ impl Sim {
             }
         }
         if kg > 0.0 {
+            // 浇在熔岩上，嘶的一声全成了汽
+            if self.field.cell(at.x, at.z).is_some_and(|c| self.field.molten(c) && self.field.t[c] > 120.0) {
+                self.fx.push(Fx::Steam { p: at, kg });
+                self.event("lava_quench");
+            }
             self.field.add_liquid(&pg.lib, at, w, kg, warm);
         }
         for (x, z) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5f32)] {
