@@ -11,7 +11,7 @@ const LAY: f32 = 7.0;
 
 /// 被酸蚀了几成：没烧焦、没融化，却比原来轻了的铁和石头
 pub(super) fn etch(p: &Part, m: &Material) -> f32 {
-    if !matches!(m.look, 2 | 3) || p.mix.is_some() || p.char > 0.0 || p.t > m.melt - 5.0 {
+    if !matches!(crate::view::guise::like(m, 18.0), 2 | 3) || p.mix.is_some() || p.char > 0.0 || p.t > m.melt - 5.0 {
         return 0.0;
     }
     ((1.0 - p.mass / p.mass0) * 2.6).clamp(0.0, 1.0)

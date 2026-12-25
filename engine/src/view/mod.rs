@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod fx;
+pub mod guise;
 pub mod icon;
 pub mod render;
 pub mod rubble;

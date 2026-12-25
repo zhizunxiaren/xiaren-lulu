@@ -2,6 +2,7 @@
 //! 长相由内容里的 animal 决定（颜色、大小、腿长、脖子、耳朵、角、驼峰、尾巴），这里只管怎么拼。
 //! 看效果：shot "island; at 0 58; zoo 图.png 25"
 use super::brick::{frame, tone, INK};
+use super::clip::Pose;
 use super::{joint, mix, smooth, Body, Hero};
 use engine::base::math::*;
 use engine::view::render::Extra;
@@ -115,27 +116,35 @@ impl Hero {
         let go = gait.go;
         let ph = self.phase * TAU;
         let hop = gait.run.max(gait.trot * 0.4);
+        let clip = self.clips.pose(false);
+        let set = clip.hips * SHEEP;
+        let tip = (-clip.chest.x).tan();
         let bob = ((ph * 2.0).cos() * 0.008 * (1.0 - gait.run) + ph.sin() * 0.040 * hop) * go;
         for (k, (x, z)) in [(-0.135, -0.23), (0.135, -0.23), (-0.135, 0.25), (0.135, 0.25)].into_iter().enumerate() {
             let (at, up) = gait.foot(k, self.phase);
             let foot = w(x, 0.035 + up * SHEEP, z + at);
-            b.paw(w(x, 0.38 + bob, z), foot, q * vec3(0.0, 0.0, if k < 2 { -1.0 } else { 1.0 }), q, 0.36, 0.046, face, [0.08, 0.07, 0.07]);
+            let top = w(x + set.x, 0.38 + bob + set.y - z * tip, z - set.z);
+            let foot = clip.fore(k, foot, go, top, q, SHEEP);
+            b.paw(top, foot, q * vec3(0.0, 0.0, if k < 2 { -1.0 } else { 1.0 }), q, 0.36, 0.046, face, [0.08, 0.07, 0.07]);
         }
+        // 腿以上跟着片段挪、前后翘
+        let lean = q * Quat::from_rotation_x(-clip.chest.x) * Quat::from_rotation_z(-clip.chest.z);
+        let w = |x: f32, y: f32, z: f32| w(x + set.x, y + set.y - z * tip, z - set.z);
         let y = 0.56 + bob;
-        b.block(w(0.0, y, 0.02), q, vec3(0.225, 0.185, 0.36), wool);
-        b.block(w(0.0, y, 0.02), q, vec3(0.245, 0.135, 0.31), shade);
-        b.block(w(0.0, y + 0.195, 0.02), q, vec3(0.180, 0.025, 0.30), wool);
-        b.studs(w(0.0, y + 0.230, 0.02), q, (3, 5), vec2(0.115, 0.115), 0.040, wool);
+        b.block(w(0.0, y, 0.02), lean, vec3(0.225, 0.185, 0.36), wool);
+        b.block(w(0.0, y, 0.02), lean, vec3(0.245, 0.135, 0.31), shade);
+        b.block(w(0.0, y + 0.195, 0.02), lean, vec3(0.180, 0.025, 0.30), wool);
+        b.studs(w(0.0, y + 0.230, 0.02), lean, (3, 5), vec2(0.115, 0.115), 0.040, wool);
         for s in [-1.0f32, 1.0] {
-            b.studs(w(s * 0.252, y + 0.005, 0.02), q * Quat::from_rotation_z(-s * TAU / 4.0), (2, 4), vec2(0.125, 0.140), 0.044, wool);
+            b.studs(w(s * 0.252, y + 0.005, 0.02), lean * Quat::from_rotation_z(-s * TAU / 4.0), (2, 4), vec2(0.125, 0.140), 0.044, wool);
         }
-        b.block(w(0.0, y + 0.06, 0.41), q, vec3(0.055, 0.070, 0.040), wool);
+        b.block(w(0.0, y + 0.06, 0.41), lean, vec3(0.055, 0.070, 0.040), wool);
         // 平时低头吃草，警觉时抬头
         let graze = if alert || go > 0.3 { 0.0 } else { (self.time * 0.35 + yaw).sin().max(0.0).sqrt() };
         // 走一步点一下头
         let hy = 0.76 - 0.46 * graze + bob + 0.012 * (ph * 2.0 + 1.0).sin() * go;
         let hz = -0.50 - 0.05 * graze;
-        let hq = q * Quat::from_rotation_x(-0.10 - 0.85 * graze);
+        let hq = q * Quat::from_rotation_y(clip.head.y) * Quat::from_rotation_z(-clip.head.z) * Quat::from_rotation_x(-0.10 - 0.85 * graze - clip.head.x);
         let (from, to) = (w(0.0, 0.64 + bob, -0.28), w(0.0, hy, hz + 0.05));
         b.block((from + to) / 2.0, frame(to - from, q * Vec3::X), vec3(0.090, from.distance(to) / 2.0 + 0.03, 0.095), shade);
         let at = w(0.0, hy, hz - 0.03);
@@ -157,6 +166,11 @@ impl Hero {
 /// 四条腿的野兽。head 为 1 时抬头，0 时低头贴地；far 时省掉细节
 #[allow(clippy::too_many_arguments)]
 pub fn beast(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32, tilt: f32, far: bool, out: &mut Vec<Extra>) {
+    posed(k, feet, yaw, phase, speed, head, tilt, far, &Pose::default(), out);
+}
+/// 同上，再叠上动作片段
+#[allow(clippy::too_many_arguments)]
+pub fn posed(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32, tilt: f32, far: bool, clip: &Pose, out: &mut Vec<Extra>) {
     let mut b = Body { out: std::mem::take(out) };
     let q = Quat::from_rotation_y(yaw);
     let z = k.size;
@@ -166,13 +180,15 @@ pub fn beast(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32,
     let ph = phase * TAU;
     // 走和小跑一圈颠两下；飞奔一圈一个大起伏，身子前后翘着
     let bob = ((ph * 2.0).cos() * mix(0.008, 0.022, gait.trot) * (1.0 - run) + (ph + 0.6).sin() * 0.055 * run) * go;
-    let rock = (ph - 0.5).sin() * 0.11 * run * go;
+    let rock = (ph - 0.5).sin() * 0.11 * run * go - clip.chest.x;
+    let set = clip.hips * k.legs;
     let back = k.legs + 0.16 + bob;
     let dark = tone(k.coat, 0.55, 0.0);
     for (n, (x, d)) in [(-0.125, -0.30), (0.125, -0.30), (-0.125, 0.32), (0.125, 0.32)].into_iter().enumerate() {
         let (at, up) = gait.foot(n, phase);
         let foot = w(x, 0.035 + up * k.legs, d + at / z);
-        let top = w(x, k.legs + 0.06 + bob - d * rock.tan(), d);
+        let top = w(x + set.x, k.legs + 0.06 + bob + set.y - d * rock.tan(), d - set.z);
+        let foot = clip.fore(n, foot, go, top, q, k.legs * z);
         if far {
             b.block((top + foot) / 2.0, frame(foot - top, q * Vec3::X), vec3(0.045 * z, (foot - top).length() / 2.0, 0.045 * z), dark);
             continue;
@@ -180,8 +196,8 @@ pub fn beast(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32,
         b.paw(top, foot, q * vec3(0.0, 0.0, if n < 2 { -1.0 } else { 1.0 }), q, (k.legs + 0.03) * z, 0.052 * z, k.coat, dark);
     }
     // 身体：胸和臀两块大的，中间收一点，肚皮一块浅色的板
-    let lean = q * Quat::from_rotation_x(tilt.atan() + rock);
-    let w = |x: f32, y: f32, d: f32| w(x, y - d * rock.tan(), d);
+    let lean = q * Quat::from_rotation_x(tilt.atan() + rock) * Quat::from_rotation_z(-clip.chest.z);
+    let w = |x: f32, y: f32, d: f32| w(x + set.x, y + set.y - d * rock.tan(), d - set.z);
     // 走的时候肩和臀轮着起落
     let roll = (ph + 0.8).sin() * 0.035 * go * (1.0 - run);
     let turn = |s: f32| lean * Quat::from_rotation_z(roll * s);
@@ -215,7 +231,7 @@ pub fn beast(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32,
     let skull = w(0.0, back + 0.06 + rise + nod, out_z - 0.05 * (ph + 1.2).sin() * run * go);
     let nq = frame(skull - base, q * Vec3::X);
     b.block((base + skull) / 2.0, nq, vec3(0.080 * z, base.distance(skull) / 2.0 + 0.03 * z, 0.098 * z), k.coat);
-    let hq = lean * Quat::from_rotation_x(-0.18 - 0.95 * (1.0 - head));
+    let hq = lean * Quat::from_rotation_y(clip.head.y) * Quat::from_rotation_z(-clip.head.z) * Quat::from_rotation_x(-0.18 - 0.95 * (1.0 - head) - clip.head.x);
     let h = |x: f32, y: f32, d: f32| skull + hq * (vec3(x, y, d) * z);
     b.block(h(0.0, 0.015, -0.03), hq, vec3(0.098, 0.090, 0.120) * z, k.coat);
     let snout = if k.fierce { 0.095 } else { 0.062 };
@@ -259,7 +275,8 @@ pub fn beast(k: &Shape, feet: Vec3, yaw: f32, phase: f32, speed: f32, head: f32,
     // 尾巴
     let root = w(0.0, back + 0.07, 0.44);
     if k.tail > 0.2 {
-        let tip = w(0.05 * (ph + 2.0).sin() * go, back - 0.10 + (0.14 + 0.06 * (ph + 2.6).sin()) * run, 0.46 + k.tail * 0.9);
+        let wag = clip.tail * k.legs;
+        let tip = w(0.05 * (ph + 2.0).sin() * go - wag.x, back - 0.10 + wag.y + (0.14 + 0.06 * (ph + 2.6).sin()) * run, 0.46 + k.tail * 0.9 + wag.z);
         let mid = root.lerp(tip, 0.62);
         let tq = frame(tip - root, q * Vec3::X);
         b.block((root + mid) / 2.0, tq, vec3(0.048 * z, root.distance(mid) / 2.0 + 0.012 * z, 0.048 * z), k.coat);

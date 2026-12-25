@@ -1,5 +1,5 @@
 //! 脸上的神气，和受惊时身子的反应。游戏只说现在是哪种，怎么变过去都在这里。
-use super::{ease, smooth};
+use super::ease;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mien {
@@ -39,21 +39,17 @@ pub struct Mood {
     /// 吓得缩着身子的程度，由游戏给；跑着时是举着手
     pub fear: f32,
     pub(super) face: Face,
-    /// 猛地一惊过去多久了
-    jolt: f32,
     was: bool,
     afraid: f32,
 }
 impl Mood {
     pub(super) fn new() -> Mood {
-        Mood { face: Face { eye: 1.0, smile: 0.5, ..Default::default() }, jolt: 9.0, ..Default::default() }
+        Mood { face: Face { eye: 1.0, smile: 0.5, ..Default::default() }, ..Default::default() }
     }
-    pub(super) fn update(&mut self, dt: f32, time: f32) {
-        self.jolt += dt;
+    /// 刚吓着的那一帧还回 true
+    pub(super) fn update(&mut self, dt: f32, time: f32) -> bool {
         let scared = self.mien == Mien::Fright;
-        if scared && !self.was {
-            self.jolt = 0.0;
-        }
+        let jolt = scared && !self.was;
         self.was = scared;
         let quick = if self.fear > self.afraid { 16.0 } else { 4.0 };
         ease(&mut self.afraid, self.fear, quick, dt);
@@ -73,10 +69,7 @@ impl Mood {
             ease(a, b, k, dt);
         }
         ease(&mut c.open, to.open.max(talk), 28.0, dt);
-    }
-    /// 一惊：往上一缩再落回来
-    pub(super) fn start(&self) -> f32 {
-        smooth(0.0, 0.05, self.jolt) * (1.0 - smooth(0.12, 0.42, self.jolt))
+        jolt
     }
     pub(super) fn afraid(&self) -> f32 {
         self.afraid

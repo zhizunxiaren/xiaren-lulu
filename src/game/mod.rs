@@ -41,6 +41,7 @@ mod hud;
 mod journal;
 pub mod keys;
 pub mod life;
+mod lay;
 mod load;
 mod map;
 mod mood;
