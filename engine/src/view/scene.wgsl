@@ -400,6 +400,16 @@ fn surface(o: VO, foot: f32) -> Skin {
     case 4u: { s.rough = 0.06; }
     case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03 * mid; }
     case 6u: { let w = mix(0.5, step(0.5, fract(l.x * 60.0)), mid); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near;
+      if (!cyl && min(o.sz.x, min(o.sz.y, o.sz.z)) > 0.10 && o.ct.z < o.ct.x * 0.56) {
+        // 成捆的干草：一根根长短深浅不同的草秆压在一起，中间两道捆绳
+        var k = q0; var e = o.sz.xyz; if (o.sz.z > o.sz.x) { k = k.zyx; e = e.zyx; }
+        let bow = noise(k * 5.0 + seed * 9.0) * 0.10;
+        let s1 = noise(vec3f(k.x * 7.0, (k.y + bow) * 85.0, (k.z + bow) * 85.0)); let s2 = noise(vec3f(k.x * 12.0 + 40.0, (k.y - k.x * 0.22 + bow) * 60.0, (k.z + k.x * 0.18) * 60.0));
+        let stalk = mix(0.5, max(s1, s2 * 0.92), mid); let tuft = noise(k * vec3f(4.0, 9.0, 9.0) + 11.0);
+        c = mix(o.ct.xyz * o.ct.xyz, vec3f(0.44, 0.33, 0.15), 0.6) * (0.38 + 1.25 * stalk) * (0.72 + 0.5 * tuft); c = mix(c, c * vec3f(0.86, 1.02, 0.62), smoothstep(0.55, 0.8, noise(k * 3.0 + 60.0)) * 0.5);
+        let tie = smoothstep(0.016, 0.010, abs(abs(k.x) - e.x * 0.5)); c = mix(c * (1.0 - 0.45 * smoothstep(0.06, 0.012, abs(abs(k.x) - e.x * 0.5))), vec3f(0.30, 0.19, 0.09) * (0.6 + 0.6 * s2), tie);
+        h = (stalk * 0.010 + tie * 0.006) * mid; s.trans = 0.12;
+      }
       if (cyl && o.sz.y < o.sz.x * 0.6 && o.sz.y > 0.012) {
         // 盘起来的一卷绳子：上面一圈套一圈，侧面一层压一层，中间空着
         let rr = length(q0.xz); let gauge = 0.020; let on_top = step(0.6, abs(ln.y));
@@ -644,7 +654,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
     // 石面一片片深浅不同，过渡是渐变的，边上被细纹打碎
     let slab = clamp(noise(p * 0.62 + 7.0) * 0.6 + noise(p * 1.9 + 17.0) * 0.4 + (b - 0.5) * 0.35, 0.0, 1.0);
     let tone = mix(0.20 * slab + 0.22 * band + 0.58 * a, 0.62 * band + 0.38 * a, far);
-    let pit = mix((0.80 + 0.40 * b) * (0.88 + 0.24 * g), 0.86 + 0.28 * b, far);
+    let pit = mix((0.90 + 0.20 * b) * (0.94 + 0.12 * g), 0.86 + 0.28 * b, far);
     rock = mix(vec3f(0.215, 0.195, 0.175), vec3f(0.385, 0.35, 0.295), tone) * pit * mix(0.80, 1.0, lip) * mix(0.84, 1.0, split);
     let tilt = (vec3f(noise(p * 1.1 + 5.0), 0.5, noise(p * 1.1 + 29.0)) - 0.5) * 0.60 * (1.0 - far);
     n = normalize(n + tilt * steep - vec3f(0.0, (1.0 - lip) * 0.35 * steep, 0.0));
@@ -652,12 +662,12 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   var c = mix(dirt, vec3f(0.115, 0.095, 0.06) * (0.7 + 0.6 * a), z.w);
   // 沙漠：风吹出的细纹
   let rip = 0.5 + 0.5 * sin((p.x * 0.8 + p.z * 0.5 + noise(p * 0.35) * 5.0) * 4.0);
-  let dune = mix(vec3f(0.44, 0.215, 0.095), vec3f(0.56, 0.31, 0.145), a) * (0.86 + 0.10 * g + 0.10 * rip * f);
+  let dune = mix(vec3f(0.490, 0.315, 0.170), vec3f(0.575, 0.395, 0.225), a) * (0.84 + 0.12 * g + 0.14 * rip * f);
   c = mix(c, dune, z.y);
   // 火山灰地：黑里透一点红
-  c = mix(c, mix(vec3f(0.045, 0.042, 0.042), vec3f(0.13, 0.105, 0.095), a) * (0.8 + 0.4 * g), z.z);
+  c = mix(c, mix(vec3f(0.060, 0.055, 0.054), vec3f(0.150, 0.124, 0.112), a) * (0.8 + 0.4 * g), z.z);
   c = mix(c, grass, smoothstep(0.12, 0.45, s0.x + (b - 0.5) * 0.3));
-  c = mix(c, mix(mix(rock, vec3f(0.36, 0.155, 0.075) * (0.65 + 0.5 * a + 0.25 * sin(p.y * 2.3 + a * 3.0)), z.y), vec3f(0.085, 0.078, 0.078) * (0.7 + 0.7 * b), z.z), steep);
+  c = mix(c, mix(mix(rock, vec3f(0.400, 0.255, 0.155) * (0.72 + 0.36 * a + 0.20 * sin(p.y * 2.3 + a * 1.5)), z.y), vec3f(0.085, 0.078, 0.078) * (0.7 + 0.7 * b), z.z), steep);
   // 久旱的地：发白，裂成一块块，块边翘起来
   let thirst = clamp(-s0.z, 0.0, 1.0) * (1.0 - clamp(G.env.z * 3.0, 0.0, 1.0));
   if (thirst > 0.01) {
@@ -811,7 +821,9 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
   if (tuft) { grow *= 1.0 - smoothstep(6.0, 14.0, G.cam.y - h); }
   // 烫到两百多度的地方，草早就没了
   let sear = 1.0 - smoothstep(160.0, 280.0, max(max(a0.z, a1.z), max(a2.z, a3.z)));
-  let hgt = sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * grow;
+  // 陡坡上露着石头，不长草
+  let slope = length(vec2f(a1.x + a3.x - a0.x - a2.x, a2.x + a3.x - a0.x - a1.x)) * 0.5 / CELL;
+  let hgt = (1.0 - smoothstep(0.70, 1.05, slope + (r - 0.5) * 0.2)) * sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * grow;
   if (hgt < 0.02) { return o; }
   // 被踩过：先躺着，再慢慢起来，各根快慢不一
   var lie = 0.0; var fall = vec2f(0.0);

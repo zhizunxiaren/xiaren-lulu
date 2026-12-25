@@ -3,6 +3,7 @@ use engine::view::audio::Volume;
 use engine::view::render::Ui;
 
 use super::camera::{ZOOM, ZOOMS};
+use super::skin::{self, CELL, DARK, DIM, HOT, INK, SMALL};
 use super::{Game, Input};
 
 /// 画质各档的名字，顺序和 main.rs 里的倍率一致
@@ -167,17 +168,12 @@ impl Game {
         self.keep_settings();
     }
     pub(super) fn settings_page(&mut self, u: &mut Ui, input: &Input) {
-        const INK: [f32; 4] = [0.96, 0.95, 0.92, 1.0];
-        const DARK: [f32; 4] = [0.10, 0.08, 0.05, 1.0];
-        const HOT: [f32; 4] = [0.93, 0.70, 0.30, 0.96];
-        const FAINT: [f32; 4] = [1.0, 1.0, 1.0, 0.14];
         let m = input.mouse / u.scale;
         let over = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
         let (bw, bh) = (640.0, 664.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
-        u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.02, 0.03, 0.05, 0.45]);
-        u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.92]);
-        u.label(x + 32.0, y + 24.0, 26.0, [0.98, 0.76, 0.36, 1.0], "设置");
+        skin::shade(u);
+        skin::page(u, x, y, bw, bh, "设置");
         let (cx, cw) = (x + 170.0, 340.0);
         let mut new = self.settings.clone();
 
@@ -201,7 +197,7 @@ impl Game {
             let on = (v - lo) / (hi - lo) * cw;
             let shown = if k < 2 { format!("{:.0}%", v * 100.0) } else { format!("{v:.1}") };
             u.label(x + 32.0, ry, 18.0, INK, name);
-            u.rect(cx, ry + 8.0, cw, 8.0, 4.0, FAINT);
+            u.rect(cx, ry + 8.0, cw, 8.0, 4.0, CELL);
             u.rect(cx, ry + 8.0, on, 8.0, 4.0, HOT);
             u.rect(cx + on - 9.0, ry + 3.0, 18.0, 18.0, 9.0, if held { INK } else { HOT });
             u.label(cx + cw + 24.0, ry, 18.0, INK, &shown);
@@ -217,7 +213,7 @@ impl Game {
             for (k, t) in list.iter().enumerate() {
                 let bx = cx + k as f32 * w;
                 let hot = over(bx, ry, w - 8.0, 38.0);
-                let c = if k == now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { FAINT };
+                let c = if k == now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { CELL };
                 u.rect(bx, ry, w - 8.0, 38.0, 8.0, c);
                 let tw = u.width(t, 18.0);
                 u.label(bx + (w - 8.0 - tw) / 2.0, ry + 9.0, 18.0, if k == now { DARK } else { INK }, t);
@@ -239,7 +235,7 @@ impl Game {
             for (k, t) in list.into_iter().enumerate() {
                 let bx = cx + k as f32 * 78.0;
                 let (now, hot) = ((k == 1) == second, over(bx, ry, 72.0, 36.0));
-                u.rect(bx, ry, 72.0, 36.0, 8.0, if now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { FAINT });
+                u.rect(bx, ry, 72.0, 36.0, 8.0, if now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { CELL });
                 let tw = u.width(t, 17.0);
                 u.label(bx + (72.0 - tw) / 2.0, ry + 8.0, 17.0, if now { DARK } else { INK }, t);
                 if hot && input.lmb_down {
@@ -251,17 +247,17 @@ impl Game {
                     }
                 }
             }
-            u.label(cx + 168.0, ry + 10.0, 14.0, [0.78, 0.78, 0.75, 1.0], about);
+            u.label(cx + 168.0, ry + 10.0, SMALL, DIM, about);
         }
         for (k, l) in super::hud::wrap(u, new.ease.about(), 15.0, 412.0).iter().enumerate() {
-            u.label(cx, y + 340.0 + k as f32 * 22.0, 15.0, [0.78, 0.78, 0.75, 1.0], l);
+            u.label(cx, y + 340.0 + k as f32 * 22.0, 15.0, DIM, l);
         }
 
         if new != self.settings {
             self.settings = new;
             self.keep_settings();
         }
-        u.rect(x + bw / 2.0 - 151.5, y + bh - 69.5, 303.0, 51.0, 10.0, FAINT);
+        u.rect(x + bw / 2.0 - 151.5, y + bh - 69.5, 303.0, 51.0, 10.0, CELL);
         if self.buttons(u, input, x + bw / 2.0 - 150.0, y + bh - 68.0, &["返回".into()]).is_some() {
             self.page.open = false;
         }

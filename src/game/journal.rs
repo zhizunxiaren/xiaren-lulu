@@ -5,6 +5,7 @@ use engine::view::render::Ui;
 
 use super::cues::Cue;
 use super::hud::wrap;
+use super::skin::{self, CELL, DIM, GOLD, INK, SMALL};
 use super::{Game, Mode};
 
 /// 一页放几条
@@ -50,24 +51,23 @@ impl Game {
         self.leaf %= pages;
         let (bw, bh) = (720.0, ROWS as f32 * 74.0 + 108.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
-        let (gold, ink, dim) = ([0.98, 0.76, 0.36, 1.0], [0.96, 0.95, 0.92, 1.0], [0.78, 0.78, 0.75, 1.0]);
-        u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.92]);
-        u.label(x + 26.0, y + 18.0, 22.0, gold, "见闻本");
+        skin::shade(u);
+        skin::page(u, x, y, bw, bh, "见闻本");
         let s = format!("{} / {}", known.len(), all.len());
         let tw = u.width(&s, 16.0);
-        u.label(x + bw - tw - 26.0, y + 23.0, 16.0, ink, &s);
+        u.label(x + bw - tw - 24.0, y + 19.0, 16.0, INK, &s);
         if known.is_empty() {
-            u.label(x + 26.0, y + 72.0, 16.0, dim, "还是空的。烧一烧、浇一浇、绑一绑，见到什么就记下什么");
+            u.label(x + 24.0, y + 72.0, 16.0, DIM, "还是空的。烧一烧、浇一浇、绑一绑，见到什么就记下什么");
         }
         for (k, d) in known.iter().skip(self.leaf * ROWS).take(ROWS).enumerate() {
             let y = y + 62.0 + k as f32 * 74.0;
-            u.rect(x + 18.0, y, bw - 36.0, 68.0, 8.0, [1.0, 1.0, 1.0, 0.07]);
-            u.label(x + 32.0, y + 9.0, 17.0, gold, &d.title);
+            u.rect(x + 18.0, y, bw - 36.0, 68.0, 8.0, CELL);
+            u.label(x + 32.0, y + 9.0, 17.0, GOLD, &d.title);
             for (j, l) in wrap(u, d.str("text"), 15.0, bw - 230.0).iter().take(3).enumerate() {
-                u.label(x + 190.0, y + 8.0 + j as f32 * 19.0, 15.0, ink, l);
+                u.label(x + 190.0, y + 8.0 + j as f32 * 19.0, 15.0, INK, l);
             }
         }
         let foot = if pages > 1 { format!("第 {} 页，共 {pages} 页，滚轮翻页　N 或 Esc 合上", self.leaf + 1) } else { "N 或 Esc 合上".into() };
-        u.label(x + 26.0, y + bh - 32.0, 14.0, dim, &foot);
+        u.label(x + 24.0, y + bh - 34.0, SMALL, DIM, &foot);
     }
 }

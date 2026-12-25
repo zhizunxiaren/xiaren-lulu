@@ -166,3 +166,42 @@ fn bad_words_are_harmless() {
     assert!(!g.gm_run("done"));
     ok(&mut g, "item crate");
 }
+/// 各个页面都放得进屏幕，底是不透的；GM 面板不压着左上角的任务框；开着页面时工具栏收起来
+#[test]
+fn pages_do_not_cover_each_other() {
+    use engine::view::render::{Text, Ui};
+    let mut g = begin("pages");
+    ok(&mut g, "quest d1");
+    g.story.tools.fill(true);
+    run(&mut g, &Input::default(), 1.0);
+    let mut u = Ui { text: Text::new(), size: vec2(1920.0, 1080.0), scale: 1.2, ..Ui::empty() };
+    let bar = |u: &Ui| u.q.iter().filter(|q| (q.r[3] / u.scale - 46.0).abs() < 0.1 && q.r[1] / u.scale > 800.0).count();
+    g.ui(&mut u, &Input::default());
+    assert!(bar(&u) >= 6, "平时该有工具栏");
+    type Turn = fn(&mut Game, bool);
+    let pages: [(&str, Turn); 7] = [
+        ("GM 面板", |g, on| g.gm.open = on),
+        ("物体清单", |g, on| g.menu = on),
+        ("背包", |g, on| g.packing = on),
+        ("见闻本", |g, on| (g.packing, g.reading) = (on, on)),
+        ("地图", |g, on| g.map = on),
+        ("操作", |g, on| g.help = on),
+        ("暂停", |g, on| g.paused = on),
+    ];
+    for (name, turn) in pages {
+        turn(&mut g, true);
+        g.ui(&mut u, &Input::default());
+        assert_eq!(bar(&u), 0, "{name}开着时工具栏还在");
+        // 页面的底：不透的一大块。r 是左上角和宽高
+        let area = |r: &[f32; 4]| r[2] * r[3];
+        let page = u.q.iter().filter(|q| q.c[3] > 0.97 && q.k[0] > 1.0).map(|q| q.r).max_by(|a, b| area(a).total_cmp(&area(b))).unwrap();
+        assert!(area(&page) > 100_000.0, "{name}没有不透的底：{page:?}");
+        assert!(page[0] >= 0.0 && page[1] >= 0.0 && page[0] + page[2] <= 1920.0 && page[1] + page[3] <= 1080.0, "{name}超出屏幕：{page:?}");
+        if name == "GM 面板" {
+            assert!(page[0] > 308.0 * 1.2, "GM 面板压着任务框：{page:?}");
+            assert!(u.q.iter().any(|q| (q.r[0] - 18.0 * 1.2).abs() < 0.5 && (q.r[2] - 290.0 * 1.2).abs() < 0.5), "开着 GM 面板时看不见任务框");
+        }
+        turn(&mut g, false);
+    }
+    let _ = std::fs::remove_file(&g.save_path);
+}
