@@ -669,7 +669,9 @@ fn cool(mut t: f32, air: f32, mut secs: f32, rate: impl Fn(f32) -> f32) -> (f32,
         // 越烫散得越快，一大步跨过去要按半路上的温度算，不然凉过了头
         let dt = ((t - air) / first * 0.15).clamp(0.01, secs.max(0.01));
         secs -= dt;
-        t -= rate(t - first * dt / 2.0) * dt;
+        let half = rate(t - first * dt / 2.0);
+        // 半路上就到了化的时候：先按原来的快慢走到那儿
+        t -= if half == 0.0 { first } else { half } * dt;
     }
     (t, secs)
 }
