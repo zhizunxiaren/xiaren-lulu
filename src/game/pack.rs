@@ -9,6 +9,7 @@ use rapier3d::prelude::{Pose, QueryFilter};
 use super::camera::Aim;
 use super::cues::Cue;
 use super::hud::wrap;
+use super::skin::{self, DARK, DIM, GOLD, HOT, INK, SMALL};
 use super::{Game, Input};
 use crate::bag::{gear, Guard};
 use crate::hero::Deed;
@@ -99,22 +100,21 @@ impl Game {
         let rows = n.div_ceil(cols).max(1);
         let worn = self.me.bag.worn.len();
         let wear = if worn > 0 { 62.0 } else { 0.0 };
-        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 100.0 + wear);
+        let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 110.0 + wear);
         let (x0, y0) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 20.0);
-        let (gold, ink, dim) = ([0.98, 0.76, 0.36, 1.0], [0.96, 0.95, 0.92, 1.0], [0.78, 0.78, 0.75, 1.0]);
-        u.rect(x0, y0, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.90]);
-        u.label(x0 + 20.0, y0 + 14.0, 20.0, gold, "背包");
+        skin::shade(u);
+        skin::page(u, x0, y0, bw, bh, "背包");
         let (kg, max) = (self.me.bag.kg(), self.me.bag.holds());
         // 空的加起来是负零，加 0 才不会写成 -0
         let s = format!("{:.0} / {max:.0} 公斤", kg + 0.0);
         let tw = u.width(&s, 15.0);
-        u.label(x0 + bw - tw - 20.0, y0 + 17.0, 15.0, if kg > max { [0.95, 0.5, 0.3, 1.0] } else { ink }, &s);
-        u.rect(x0 + 80.0, y0 + 24.0, bw - tw - 120.0, 5.0, 2.5, [1.0, 1.0, 1.0, 0.14]);
-        u.rect(x0 + 80.0, y0 + 24.0, (bw - tw - 120.0) * (kg / max).min(1.0), 5.0, 2.5, gold);
+        u.label(x0 + bw - tw - 24.0, y0 + 20.0, 15.0, if kg > max { [0.95, 0.5, 0.3, 1.0] } else { INK }, &s);
+        u.rect(x0 + 92.0, y0 + 26.0, bw - tw - 136.0, 5.0, 2.5, [1.0, 1.0, 1.0, 0.14]);
+        u.rect(x0 + 92.0, y0 + 26.0, (bw - tw - 136.0) * (kg / max).min(1.0), 5.0, 2.5, GOLD);
         if n == 0 {
-            u.label(x0 + 20.0, y0 + 74.0, 16.0, dim, "还是空的。对准能搬动的东西按 F，就收进来");
+            u.label(x0 + 24.0, y0 + 70.0, 16.0, DIM, "还是空的。对准能搬动的东西按 F，就收进来");
         }
-        u.label(x0 + 20.0, y0 + bh - 32.0, 14.0, dim, "左键拿到手里　右键放到脚边　B 或 Esc 关上");
+        u.label(x0 + 24.0, y0 + bh - 34.0, SMALL, DIM, "左键拿到手里　右键放到脚边　B 或 Esc 关上");
         let m = input.mouse / u.scale;
         let pg = self.sim.pg.clone();
         // 身上穿戴着的，排成一行小格
@@ -122,10 +122,10 @@ impl Game {
         for k in 0..worn {
             let (x, y) = (x0 + 16.0 + k as f32 * cw, y0 + bh - wear - 44.0);
             let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + 58.0;
-            u.rect(x + 3.0, y + 3.0, cw - 6.0, 52.0, 8.0, if hot { [0.93, 0.70, 0.30, 0.95] } else { [0.36, 0.52, 0.40, 0.55] });
-            let c = if hot { [0.1, 0.08, 0.05, 1.0] } else { ink };
+            u.rect(x + 3.0, y + 3.0, cw - 6.0, 52.0, 8.0, if hot { HOT } else { [0.36, 0.52, 0.40, 0.55] });
+            let c = if hot { DARK } else { INK };
             u.label(x + 13.0, y + 9.0, 16.0, c, &self.me.bag.worn[k].title);
-            u.label(x + 13.0, y + 32.0, 13.0, if hot { c } else { dim }, if hot { "点一下脱下来" } else { "穿戴着" });
+            u.label(x + 13.0, y + 32.0, 14.0, if hot { c } else { DIM }, if hot { "点一下脱下来" } else { "穿戴着" });
             if hot && input.lmb_down {
                 off = Some(k);
             }
@@ -136,22 +136,22 @@ impl Game {
         }
         let mut pick = None;
         for k in 0..n {
-            let (x, y) = (x0 + 16.0 + (k % cols) as f32 * cw, y0 + 50.0 + (k / cols) as f32 * ch);
+            let (x, y) = (x0 + 16.0 + (k % cols) as f32 * cw, y0 + 60.0 + (k / cols) as f32 * ch);
             let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + ch;
-            u.rect(x + 3.0, y + 3.0, cw - 6.0, ch - 6.0, 8.0, if hot { [0.93, 0.70, 0.30, 0.95] } else { [1.0, 1.0, 1.0, 0.08] });
+            u.rect(x + 3.0, y + 3.0, cw - 6.0, ch - 6.0, 8.0, if hot { HOT } else { [1.0, 1.0, 1.0, 0.08] });
             let Some(p) = self.me.bag.items.get(k) else { break };
-            let c = if hot { [0.1, 0.08, 0.05, 1.0] } else { ink };
+            let c = if hot { DARK } else { INK };
             u.icon(x + cw / 2.0 - 32.0, y + 10.0, 64.0, &p.ghosts);
             if let Some(l) = wrap(u, &p.title, 15.0, cw - 20.0).first() {
                 let tw = u.width(l, 15.0);
                 u.label(x + (cw - tw) / 2.0, y + 78.0, 15.0, c, l);
             }
             let s = weight(p);
-            let tw = u.width(&s, 13.0);
-            u.label(x + (cw - tw) / 2.0, y + ch - 30.0, 13.0, if hot { c } else { dim }, &s);
+            let tw = u.width(&s, 14.0);
+            u.label(x + (cw - tw) / 2.0, y + ch - 30.0, 14.0, if hot { c } else { DIM }, &s);
             if hot {
                 if let Some(d) = gear(&pg, p) {
-                    u.label(x0 + 300.0, y0 + bh - 32.0, 14.0, gold, &format!("左键穿上：{}", virtue(&Guard::of(d))));
+                    u.label(x0 + 300.0, y0 + bh - 34.0, SMALL, GOLD, &format!("左键穿上：{}", virtue(&Guard::of(d))));
                 }
             }
             if hot && (input.lmb_down || input.rmb_down) {

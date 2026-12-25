@@ -4,7 +4,7 @@
 //! 看动作用连拍：`film 文件 每几帧一格 从哪边看（度）[距离]` 开始，`cut` 结束，拼成一张图，从左到右、从上到下。
 //! 例：shot "island; at 0 58; cam 1; face 0 0; film run.png 3 90; do 0.8 w run; wait 0.5; cut"
 //! 角度是绕世界竖轴的方位：人朝 face 0 时，90 是右侧面，0 是背后，180 是正面。
-//! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`eye` 固定机位，`bench 帧数` 量画一帧的耗时，`meter 帧数` 量每一段的耗时。
+//! 画面对比：`scale 1|0.75|0.5` 换画质，`tier 0..2` 单独指定效果档，`steady 1` 多帧合成抗锯齿，`eye` 固定机位，`bench 帧数` 量画一帧的耗时，`meter 帧数` 量每一段的耗时。
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
@@ -525,6 +525,8 @@ fn main() {
             "wait" => go(&mut g, &idle, n(1)),
             "hold" => go(&mut g, &Input { lmb: true, lmb_down: true, ..idle.clone() }, n(1)),
             "click" => go(&mut g, &Input { lmb_down: true, ..idle.clone() }, 0.5),
+            // 只点一下：拿起来，再点一下放下
+            "tap" => g.update(&Input { lmb: true, lmb_down: true, ..idle.clone() }, 1.0 / 60.0),
             "rclick" => go(&mut g, &Input { rmb_down: true, ..idle.clone() }, 0.5),
             "walk" => go(&mut g, &Input { fwd: 1.0, ..idle.clone() }, n(1)),
             "key" => {
@@ -736,6 +738,8 @@ fn main() {
             "tier" => r.tier = Some(n(1) as u8),
             // 内部分辨率，和游戏里的画质一样：高 1，中 0.75，低 0.5。没指定 tier 时画质档跟着走
             "scale" => r.scale = n(1),
+            // 多帧合成抗锯齿：steady 1。要接着画十来帧才叠得起来，配 reel 用
+            "steady" => r.steady = n(1) > 0.0,
             // 固定时刻画 n 帧，量平均耗时。软件渲染的数字只能前后对比，不能当成显卡上的耗时
             "bench" => {
                 let (v, l, fx) = g.render(&mut r);
@@ -816,7 +820,12 @@ fn main() {
             // GM 指令，加号当空格：gm quest+d1；gm open 只打开面板，后面的数是第几页
             "gm" if v[1] == "open" => {
                 go(&mut g, &Input { gm: true, ..idle.clone() }, 0.02);
-                let click = Input { mouse: vec2(24.0 + 24.0 + 122.0 * n(2) + 50.0, 40.0 + 80.0) * h as f32 / 900.0, lmb_down: true, ..idle.clone() };
+                let click = Input { mouse: {
+                    let k = h as f32 / 900.0;
+                    let (x, y) = lulu::game::gm::gm_at(w as f32 / k);
+                    vec2(x + 24.0 + 122.0 * n(2) + 50.0, y + 80.0) * k
+                }, lmb_down: true, ..idle.clone() };
+                (r.ui.size, r.ui.scale) = (vec2(w as f32, h as f32), h as f32 / 900.0);
                 g.ui(&mut r.ui, &click);
             }
             "gm" => {

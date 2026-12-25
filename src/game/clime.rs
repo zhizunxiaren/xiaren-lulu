@@ -87,7 +87,7 @@ impl Game {
             return;
         }
         let (t, w) = (self.time, self.sim.field.wind);
-        for n in 0..(k * 90.0) as u32 {
+        for n in 0..(k * 150.0) as u32 {
             let h = |a| dice(n, a);
             let fall = 0.55 + 0.35 * h(4);
             let turn = t * (0.9 + h(5)) + h(6) * 6.28;
@@ -99,9 +99,9 @@ impl Game {
                 continue;
             }
             let q = Quat::from_rotation_y(turn) * Quat::from_rotation_x((turn * 1.7).sin() * 1.1) * Quat::from_rotation_z((turn * 1.3).cos() * 0.8);
-            let color = [[0.93, 0.72, 0.18], [0.90, 0.56, 0.14], [0.80, 0.78, 0.26]][n as usize % 3];
+            let color = [[0.90, 0.68, 0.20], [0.82, 0.48, 0.15], [0.72, 0.68, 0.26]][n as usize % 3];
             let big = 0.75 + 0.5 * h(7);
-            out.push(Extra { kind: 0, pos: p, rot: q, size: vec3(0.042, 0.003, 0.056) * big, color, look: 11, glow: 0.0, t: 20.0, wet: 0.0, char: 0.0, taper: 2.0 });
+            out.push(Extra { kind: 2, pos: p, rot: q, size: vec3(0.021, 0.0025, 0.032) * big, color, look: 5, glow: 0.0, t: 20.0, wet: 0.0, char: 0.0, taper: 1.0 });
         }
     }
     /// 雪山上的雪末：平常零星地飘，风大时贴着地面成片地扫过去

@@ -2,6 +2,7 @@
 use crate::view::audio::{Audio, Crunch, Knock, Puff, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light, WEAK};
+use crate::view::rubble::Rubble;
 use crate::world::field;
 use crate::world::sim::{Cloud, Fx, Part, Sim};
 use std::collections::{HashMap, HashSet};
@@ -65,6 +66,8 @@ pub struct Effects {
     ps: Vec<P>,
     bolts: Vec<Bolt>,
     flashes: Vec<Flash>,
+    /// 飞着的碎块和弹坑上的烟柱
+    pub rubble: Rubble,
     /// 刚才哪里有沼气在烧、过去多久了：那里的爆响是呼的一下，不是炸药
     gas: Vec<(Vec3, f32)>,
     rng: Rng,
@@ -97,7 +100,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -371,6 +374,11 @@ impl Effects {
         let (seed, g) = (self.rng.f(), self.rng.r(0.07, 0.15));
         self.add(P { kind: 4.0, p, v, age: 0.0, life, s0: s * 0.55, s1: s * 2.3, c: vec3(g * 1.08, g, g * 0.92), a: 0.92, grav: -1.5, drag: 2.6, seed, stretch: 0.0, solid: 0.0 });
     }
+    /// 塌下来的东西扬起的一团尘，贴着地滚开，慢慢落定
+    fn billow(&mut self, p: Vec3, v: Vec3, s: f32, c: Vec3) {
+        let (seed, life, g) = (self.rng.f(), self.rng.r(2.2, 4.2), self.rng.r(0.85, 1.1));
+        self.add(P { kind: 1.0, p, v, age: 0.0, life, s0: s, s1: s * 3.6, c: c * g, a: 0.42, grav: -0.05, drag: 1.5, seed, stretch: 0.0, solid: 0.0 });
+    }
     /// 大火上方的烟柱
     fn plume(&mut self, p: Vec3, k: f32, wind: Vec2) {
         let (seed, g, j) = (self.rng.f(), self.rng.r(0.10, 0.24), self.rng.v());
@@ -504,6 +512,13 @@ impl Effects {
                             let v = self.rng.v() * 0.6;
                             self.smoke(p, 0.09, v, c * 0.6 + 0.2, 0.24, 0.9);
                         }
+                    } else if k > 0.75 {
+                        // 大件砸在地上，贴着地扬起一圈尘
+                        let c = vec3(0.50, 0.43, 0.34).lerp(Vec3::from_array(m.color), 0.2);
+                        for _ in 0..self.rubble.ration((k * 3.2).floor()) {
+                            let j = self.rng.v();
+                            self.billow(p + vec3(j.x * 0.4, 0.1, j.z * 0.4), vec3(j.x, 0.12, j.z).normalize_or(Vec3::Y) * (1.0 + 1.6 * k), 0.28 + 0.16 * k, c);
+                        }
                     } else if k > 0.35 {
                         for _ in 0..(k * 3.0) as usize {
                             let v = self.rng.v() * 0.6;
@@ -537,6 +552,14 @@ impl Effects {
                         let o = self.rng.v() * size * 0.5;
                         let v = self.rng.v() * 0.7;
                         self.smoke(p + o, size.clamp(0.08, 0.35), v, c * 0.55 + 0.22, 0.26, 1.1);
+                    }
+                    if size > 0.22 && matches!(m.look, 1 | 2 | 7) {
+                        // 断口迸出茬子，屑和灰腾起来
+                        self.rubble.burst(&mut self.rng, p, 5, (size * 0.16).clamp(0.05, 0.12), 3.0, c, m.look);
+                        for _ in 0..self.rubble.ration(3.0) {
+                            let j = self.rng.v();
+                            self.billow(p + j * size * 0.4, j * 0.8 + Vec3::Y * 0.3, (size * 0.6).clamp(0.2, 0.5), c * 0.4 + vec3(0.32, 0.28, 0.23));
+                        }
                     }
                     for _ in 0..12 {
                         let v = self.rng.v() * 2.6 + Vec3::Y * 1.6;
@@ -591,6 +614,8 @@ impl Effects {
                         self.add(P { kind: 1.0, p: p + u * 0.6 * k, v: u * sp, age: 0.0, life, s0: 0.4 * k, s1: 1.9 * k, c: vec3(0.42, 0.35, 0.26) * g, a: 0.42, grav: -0.12, drag: 2.4, seed, stretch: 0.0, solid: 0.0 });
                     }
                     // 飞起来的土块和火星
+                    self.rubble.burst(&mut self.rng, p, (60.0 * k.min(1.5)) as usize, 0.26 * k.min(1.4), 9.5 * k.min(1.4), vec3(0.24, 0.17, 0.11), 2);
+                    self.rubble.smoulder(p, k.min(1.6));
                     for _ in 0..34 {
                         let v = (self.rng.v() + Vec3::Y * 1.1) * 7.0 * k;
                         let (s, seed) = (self.rng.r(0.02, 0.06), self.rng.f());
@@ -886,6 +911,10 @@ impl Effects {
             }
         }
         fires.extend(glow);
+        for (p, s, v, c, a, life) in self.rubble.update(&mut self.rng, dt, f.wind, |x, z| f.ground(x, z)) {
+            let seed = self.rng.f();
+            self.add(P { kind: 1.0, p, v, age: 0.0, life, s0: s, s1: s * 4.0, c, a, grav: -0.5, drag: 0.6, seed, stretch: 0.0, solid: 0.0 });
+        }
         // 雨点砸在眼前的地面和水面上
         let mut drops = f.rain * 70.0 * dt;
         while drops > self.rng.f() {
@@ -936,7 +965,7 @@ impl Effects {
             }
         }
         for b in &self.flashes {
-            ls.push((b.p + Vec3::Y, 60.0 * (1.0 - b.age / 0.6).powi(2) * b.r / 5.0, vec3(1.8, 1.0, 0.45)));
+            ls.push((b.p + Vec3::Y, 26.0 * (1.0 - b.age / 0.6).powi(2) * b.r / 5.0, vec3(1.8, 1.0, 0.45)));
         }
         for b in self.bolts.iter().filter(|b| b.big == 1.0) {
             ls.push((*b.pts.last().unwrap(), 5.0 * (1.0 - b.age / 0.22), vec3(0.6, 0.9, 1.8)));
@@ -1023,10 +1052,10 @@ impl Effects {
         }
         for b in &self.flashes {
             let a = (1.0 - b.age / 0.25).max(0.0);
-            // 最初一瞬间白得刺眼
+            // 最初一瞬间亮一下，火球的样子还看得清
             let w = (1.0 - b.age / 0.09).max(0.0);
-            put(FxInst { ps: [b.p.x, b.p.y + 0.6, b.p.z, b.r * 2.4], c: [14.0, 11.0, 7.0, w], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
-            put(FxInst { ps: [b.p.x, b.p.y + 0.4, b.p.z, b.r * 1.3], c: [9.0, 5.0, 2.0, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            put(FxInst { ps: [b.p.x, b.p.y + 0.6, b.p.z, b.r * 1.5], c: [1.6, 1.1, 0.6, w], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+            put(FxInst { ps: [b.p.x, b.p.y + 0.4, b.p.z, b.r * 1.1], c: [1.5, 0.75, 0.25, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }
         for i in blaze(sim, eye) {
             put(i);

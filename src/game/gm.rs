@@ -5,6 +5,7 @@ use engine::view::render::Ui;
 use engine::world::sim::Sim;
 use engine::world::weather::Sky;
 
+use super::skin::{self, CELL, DARK, DIM, GOLD, HOT, INK, PLATE, SMALL};
 use super::{load, map, Game, Input, Mode, TOOLS};
 use crate::hero::Hero;
 use crate::people::Spot;
@@ -13,6 +14,12 @@ use crate::story::Stage;
 /// 面板分几页
 const TABS: [&str; 5] = ["常用", "任务", "传送", "物品", "指令"];
 /// 一页按钮排几列几行
+/// 面板多宽
+const GM_WIDE: f32 = 660.0;
+/// 面板的左上角：靠右边，左上角的任务框不挡
+pub fn gm_at(w: f32) -> (f32, f32) {
+    (w - GM_WIDE - 24.0, 40.0)
+}
 const GRID: (usize, usize) = (3, 13);
 /// 飞行每秒多少米，按住 Shift 更快
 const FLY: (f32, f32) = (14.0, 60.0);
@@ -390,26 +397,20 @@ impl Game {
     }
     /// 用过指令以后右上角一直写着；面板开着就画面板。放在左边，不挡准星
     pub(super) fn gm_page(&mut self, u: &mut Ui, input: &Input) {
-        const INK: [f32; 4] = [0.96, 0.95, 0.92, 1.0];
-        const DIM: [f32; 4] = [0.78, 0.78, 0.75, 1.0];
-        const DARK: [f32; 4] = [0.10, 0.08, 0.05, 1.0];
-        const HOT: [f32; 4] = [0.93, 0.70, 0.30, 0.96];
-        const FAINT: [f32; 4] = [1.0, 1.0, 1.0, 0.12];
-        const GOLD: [f32; 4] = [0.98, 0.76, 0.36, 1.0];
         if !self.gm.open {
             return;
         }
         let m = input.mouse / u.scale;
         let hit = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
-        let (x, y, bw, bh) = (24.0, 40.0, 660.0, 800.0);
-        u.rect(x, y, bw, bh, 14.0, [0.05, 0.055, 0.065, 0.93]);
-        u.label(x + 24.0, y + 18.0, 24.0, GOLD, "GM 控制台");
-        u.label(x + 170.0, y + 25.0, 15.0, DIM, "按 ~ 或 Esc 关闭。用过指令，这一局就不再写存档");
+        let (x, y) = gm_at(u.w());
+        let (bw, bh) = (GM_WIDE, 800.0);
+        skin::page(u, x, y, bw, bh, "GM 控制台");
+        u.label(x + 170.0, y + 21.0, SMALL, DIM, "按 ~ 或 Esc 关闭。用过指令，这一局就不再写存档");
         let mut order = None;
         for (k, t) in TABS.iter().enumerate() {
             let bx = x + 24.0 + k as f32 * 122.0;
             let (on, hot) = (k == self.gm.tab, hit(bx, y + 62.0, 116.0, 36.0));
-            u.rect(bx, y + 62.0, 116.0, 36.0, 8.0, if on { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { FAINT });
+            u.rect(bx, y + 62.0, 116.0, 36.0, 8.0, if on { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { CELL });
             let tw = u.width(t, 17.0);
             u.label(bx + (116.0 - tw) / 2.0, y + 70.0, 17.0, if on { DARK } else { INK }, t);
             if hot && input.lmb_down {
@@ -434,8 +435,8 @@ impl Game {
         for (k, (c, t, on)) in list.iter().skip(self.gm.leaf * page).take(page).enumerate() {
             let (bx, by) = (x + 24.0 + (k % GRID.0) as f32 * 206.0, top + (k / GRID.0) as f32 * 40.0);
             let hot = hit(bx, by, 200.0, 35.0);
-            u.rect(bx, by, 200.0, 35.0, 7.0, if hot { HOT } else if *on { [0.93, 0.70, 0.30, 0.35] } else { FAINT });
-            u.label(bx + 12.0, by + 9.0, 15.0, if hot { DARK } else { INK }, t);
+            let tone = skin::cell(u, (bx, by, 200.0, 35.0), hot, *on);
+            u.label(bx + 12.0, by + 8.0, 16.0, tone, t);
             if hot && input.lmb_down {
                 order = Some(c.clone());
             }
@@ -469,6 +470,7 @@ impl Game {
             }
         }
         let w = u.width(&s, 15.0);
-        u.label(u.w() - w - 24.0, u.h() - 28.0, 15.0, [0.98, 0.76, 0.36, 0.9], &s);
+        u.rect(u.w() - w - 40.0, u.h() - 35.0, w + 22.0, 27.0, 7.0, PLATE);
+        u.label(u.w() - w - 29.0, u.h() - 31.0, 15.0, GOLD, &s);
     }
 }

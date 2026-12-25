@@ -793,3 +793,31 @@ fn pushing_leans_and_slips() {
     let (b, c) = (palms(&h.build(&a, |_, _| 0.0, false)), palms(&calm.build(&a, |_, _| 0.0, false)));
     assert!(b.iter().zip(&c).all(|(p, q)| (p.y - q.y).abs() < 0.08), "松手后胳膊没放下来");
 }
+
+/// 第一人称看得见自己的手：握着哪样工具都至少有一只手在画面里，抱着箱子时两只手扶在左右两边
+#[test]
+fn hands_show_in_first_person() {
+    // 眼睛离地 1.59 米，上下视角 60 度，画面 16 比 9。下面留出工具栏
+    let seen = |p: Vec3| {
+        let d = p - vec3(0.0, 1.59, 0.0);
+        let k = -d.z * 0.577;
+        d.z < -0.15 && d.x.abs() < k * 1.77 && d.y.abs() < k
+    };
+    let body = |a: &Act| {
+        let mut h = Hero::new();
+        (0..90).for_each(|_| h.update(a, DT));
+        let b = h.build(a, |_, _| 0.0, true);
+        b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos).collect::<Vec<_>>()
+    };
+    for tool in 1..=5 {
+        let p = body(&Act { tool, target: vec3(0.0, 1.0, -6.0), ..act(Vec3::ZERO, Vec3::ZERO) });
+        assert!(p.iter().any(|p| seen(*p)), "工具 {tool}：手在 {p:?}");
+    }
+    for half in [0.18, 0.27] {
+        let mid = vec3(0.0, 1.25, -0.75);
+        let p = body(&Act { held: Some(mid), grip: Some((mid, Quat::IDENTITY, Vec3::splat(half))), load: 15.0, ..act(Vec3::ZERO, Vec3::ZERO) });
+        assert!(p.len() == 2 && p.iter().all(|p| seen(*p)), "抱着 {half} 米的箱子：手在 {p:?}");
+        assert!(p.iter().all(|p| p.x.abs() > half - 0.02 && p.x.abs() < half + 0.12), "手没扶在两边：{p:?}");
+        assert!(p[0].x * p[1].x < 0.0, "两只手在同一边：{p:?}");
+    }
+}

@@ -18,6 +18,9 @@ struct Globals {
   grade: vec4f,    // 调色, 曝光
   loft: vec4f,     // 天上：云朵, 高空细云, 压得低的一层, 天边的红光
   fall: vec4f,     // 草木发黄的地方：中心, 黄到多远, 多远以外不黄
+  was: mat4x4f,    // 这一帧画布上的点（带抖动）→ 上一帧画布上的点，只算镜头的移动
+  old: mat4x4f,    // 上一帧的投影，不带抖动
+  still: vec4f,    // 这一帧抖了多少（画布的几成），w 是有没有上一帧可用
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var<storage, read> field: array<vec4f>; // 每格两项：高度 深度 温度 冰 | 草 焦 湿 火
@@ -280,6 +283,19 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   return o;
 }
 @vertex fn vs_part(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> VO { return place(v, n, ins, i); }
+// 自己在动的部件：除了镜头的移动，它在画面上另外挪了多少。静止的不画，画布上是 0
+struct MO { @builtin(position) clip: vec4f, @location(0) now: vec4f, @location(1) old: vec4f };
+@vertex fn vs_move(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst, @location(9) pt: vec4f, @location(10) q: vec4f) -> MO {
+  var o: MO; let a = place(v, n, ins, i); var p = a.p;
+  // 布的顶点已经在世界里，只知道整块挪了多少
+  if (plain(a.look) == 13u) { p += pt.xyz - i.pt.xyz; } else {
+    var j = i; j.pt = vec4f(pt.xyz, i.pt.w); j.q = q; p = place(v, n, ins, j).p;
+  }
+  o.clip = a.clip; o.now = G.old * vec4f(a.p, 1.0); o.old = G.old * vec4f(p, 1.0); return o;
+}
+@fragment fn fs_move(o: MO) -> @location(0) vec4f {
+  return vec4f((o.old.xy / max(o.old.w, 0.01) - o.now.xy / max(o.now.w, 0.01)) * vec2f(0.5, -0.5), 0.0, 1.0);
+}
 @vertex fn vs_shadow(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> @builtin(position) vec4f {
   return G.svp * vec4f(place(v, n, ins, i).p, 1.0);
 }
@@ -400,6 +416,16 @@ fn surface(o: VO, foot: f32) -> Skin {
     case 4u: { s.rough = 0.06; }
     case 5u: { let b = noise(l * 7.0); c *= (0.50 + 0.75 * b) * (0.72 + 0.38 * o.n.y); c = mix(c, c * vec3f(1.35, 1.18, 0.6), noise(l * 1.3) * 0.45); s.trans = 0.55; s.rough = 0.75; h = b * 0.03 * mid; }
     case 6u: { let w = mix(0.5, step(0.5, fract(l.x * 60.0)), mid); c *= 0.8 + 0.25 * w + 0.15 * noise(l * 80.0); s.rough = 0.95; h = w * 0.0006 * near;
+      if (!cyl && min(o.sz.x, min(o.sz.y, o.sz.z)) > 0.10 && o.ct.z < o.ct.x * 0.56) {
+        // 成捆的干草：一根根长短深浅不同的草秆压在一起，中间两道捆绳
+        var k = q0; var e = o.sz.xyz; if (o.sz.z > o.sz.x) { k = k.zyx; e = e.zyx; }
+        let bow = noise(k * 5.0 + seed * 9.0) * 0.10;
+        let s1 = noise(vec3f(k.x * 7.0, (k.y + bow) * 85.0, (k.z + bow) * 85.0)); let s2 = noise(vec3f(k.x * 12.0 + 40.0, (k.y - k.x * 0.22 + bow) * 60.0, (k.z + k.x * 0.18) * 60.0));
+        let stalk = mix(0.5, max(s1, s2 * 0.92), mid); let tuft = noise(k * vec3f(4.0, 9.0, 9.0) + 11.0);
+        c = mix(o.ct.xyz * o.ct.xyz, vec3f(0.44, 0.33, 0.15), 0.6) * (0.38 + 1.25 * stalk) * (0.72 + 0.5 * tuft); c = mix(c, c * vec3f(0.86, 1.02, 0.62), smoothstep(0.55, 0.8, noise(k * 3.0 + 60.0)) * 0.5);
+        let tie = smoothstep(0.016, 0.010, abs(abs(k.x) - e.x * 0.5)); c = mix(c * (1.0 - 0.45 * smoothstep(0.06, 0.012, abs(abs(k.x) - e.x * 0.5))), vec3f(0.30, 0.19, 0.09) * (0.6 + 0.6 * s2), tie);
+        h = (stalk * 0.010 + tie * 0.006) * mid; s.trans = 0.12;
+      }
       if (cyl && o.sz.y < o.sz.x * 0.6 && o.sz.y > 0.012) {
         // 盘起来的一卷绳子：上面一圈套一圈，侧面一层压一层，中间空着
         let rr = length(q0.xz); let gauge = 0.020; let on_top = step(0.6, abs(ln.y));
@@ -644,7 +670,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
     // 石面一片片深浅不同，过渡是渐变的，边上被细纹打碎
     let slab = clamp(noise(p * 0.62 + 7.0) * 0.6 + noise(p * 1.9 + 17.0) * 0.4 + (b - 0.5) * 0.35, 0.0, 1.0);
     let tone = mix(0.20 * slab + 0.22 * band + 0.58 * a, 0.62 * band + 0.38 * a, far);
-    let pit = mix((0.80 + 0.40 * b) * (0.88 + 0.24 * g), 0.86 + 0.28 * b, far);
+    let pit = mix((0.90 + 0.20 * b) * (0.94 + 0.12 * g), 0.86 + 0.28 * b, far);
     rock = mix(vec3f(0.215, 0.195, 0.175), vec3f(0.385, 0.35, 0.295), tone) * pit * mix(0.80, 1.0, lip) * mix(0.84, 1.0, split);
     let tilt = (vec3f(noise(p * 1.1 + 5.0), 0.5, noise(p * 1.1 + 29.0)) - 0.5) * 0.60 * (1.0 - far);
     n = normalize(n + tilt * steep - vec3f(0.0, (1.0 - lip) * 0.35 * steep, 0.0));
@@ -652,12 +678,12 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   var c = mix(dirt, vec3f(0.115, 0.095, 0.06) * (0.7 + 0.6 * a), z.w);
   // 沙漠：风吹出的细纹
   let rip = 0.5 + 0.5 * sin((p.x * 0.8 + p.z * 0.5 + noise(p * 0.35) * 5.0) * 4.0);
-  let dune = mix(vec3f(0.44, 0.215, 0.095), vec3f(0.56, 0.31, 0.145), a) * (0.86 + 0.10 * g + 0.10 * rip * f);
+  let dune = mix(vec3f(0.490, 0.315, 0.170), vec3f(0.575, 0.395, 0.225), a) * (0.84 + 0.12 * g + 0.14 * rip * f);
   c = mix(c, dune, z.y);
   // 火山灰地：黑里透一点红
-  c = mix(c, mix(vec3f(0.045, 0.042, 0.042), vec3f(0.13, 0.105, 0.095), a) * (0.8 + 0.4 * g), z.z);
+  c = mix(c, mix(vec3f(0.060, 0.055, 0.054), vec3f(0.150, 0.124, 0.112), a) * (0.8 + 0.4 * g), z.z);
   c = mix(c, grass, smoothstep(0.12, 0.45, s0.x + (b - 0.5) * 0.3));
-  c = mix(c, mix(mix(rock, vec3f(0.36, 0.155, 0.075) * (0.65 + 0.5 * a + 0.25 * sin(p.y * 2.3 + a * 3.0)), z.y), vec3f(0.085, 0.078, 0.078) * (0.7 + 0.7 * b), z.z), steep);
+  c = mix(c, mix(mix(rock, vec3f(0.400, 0.255, 0.155) * (0.72 + 0.36 * a + 0.20 * sin(p.y * 2.3 + a * 1.5)), z.y), vec3f(0.085, 0.078, 0.078) * (0.7 + 0.7 * b), z.z), steep);
   // 久旱的地：发白，裂成一块块，块边翘起来
   let thirst = clamp(-s0.z, 0.0, 1.0) * (1.0 - clamp(G.env.z * 3.0, 0.0, 1.0));
   if (thirst > 0.01) {
@@ -811,7 +837,9 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
   if (tuft) { grow *= 1.0 - smoothstep(6.0, 14.0, G.cam.y - h); }
   // 烫到两百多度的地方，草早就没了
   let sear = 1.0 - smoothstep(160.0, 280.0, max(max(a0.z, a1.z), max(a2.z, a3.z)));
-  let hgt = sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * grow;
+  // 陡坡上露着石头，不长草
+  let slope = length(vec2f(a1.x + a3.x - a0.x - a2.x, a2.x + a3.x - a0.x - a1.x)) * 0.5 / CELL;
+  let hgt = (1.0 - smoothstep(0.70, 1.05, slope + (r - 0.5) * 0.2)) * sear * (0.13 + 0.24 * r) * smoothstep(0.25, 0.8, gr) * grow;
   if (hgt < 0.02) { return o; }
   // 被踩过：先躺着，再慢慢起来，各根快慢不一
   var lie = 0.0; var fall = vec2f(0.0);
@@ -989,6 +1017,7 @@ fn p2(p: vec2f, t: f32) -> vec2f {
 }
 
 // ───────── 粒子 ─────────
+fn steady(c: vec4f) -> vec4f { return vec4f(c.xy - G.still.xy * vec2f(2.0, -2.0) * c.w, c.zw); }
 struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) k: vec4f, @location(3) p: vec3f, @location(4) side: vec3f, @location(5) lit: vec3f, @location(6) toward: vec3f };
 @vertex fn vs_fx(@builtin(vertex_index) i: u32, @location(0) ps: vec4f, @location(1) c: vec4f, @location(2) k: vec4f, @location(3) vel: vec4f) -> PO {
   var o: PO; let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
@@ -1008,7 +1037,8 @@ struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1)
   else if (k.x > 2.5 && sp > 0.01) { b = vel.xyz / sp; a = normalize(cross(b, ps.xyz - G.cam.xyz)); sz = vec2f(ps.w, max(ps.w, sp * vel.w)); }
   o.side = a * q.x + b * q.y;
   o.p = ps.xyz + a * q.x * sz.x + b * q.y * sz.y;
-  o.clip = G.vp * vec4f(o.p, 1.0); o.uv = q; o.c = c;
+  // 粒子画在合成好的画面上，不跟着抖
+  o.clip = steady(G.vp * vec4f(o.p, 1.0)); o.uv = q; o.c = c;
   if ((k.x > 0.5 && k.x < 1.5) || (k.x > 3.5 && k.x < 4.5)) {
     // 照在烟团上的灯在四个角上算好，铺满画面的烟就不用每个像素把灯都走一遍
     let at = mix(ps.xyz, o.p, 0.5); var sum = 0.0;
