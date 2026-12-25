@@ -744,6 +744,7 @@ impl Game {
         r.lay(&mut self.scene.tread);
         r.air = self.clime(v.eye);
         r.scorch = self.scorch(v.eye);
+        r.fall = self.golden();
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);
         self.beams(&mut fx);
