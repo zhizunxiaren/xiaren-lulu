@@ -21,6 +21,7 @@ use crate::base::meter::{time, Meter};
 use crate::content::matter::{Material, Phase};
 use crate::world::sim::{Part, Sim};
 use crate::world::soft::{Sheet, Strand};
+mod basin;
 mod boot;
 mod cache;
 mod clock;
@@ -172,6 +173,8 @@ pub struct Renderer {
     blocks: Vec<(f32, f32, bool)>,
     /// 哪些区块变了还没传
     late: Vec<bool>,
+    /// 每格是不是属于海、池子这样的大水面，和第几步算的，见 basin.rs
+    basin: (std::sync::Arc<Vec<bool>>, u64),
     /// 显存里现在的内容，按显存里的位置放：每个区块先是地表，再是液体
     sent: Vec<Vec4>,
     /// 变过的地表先一次写进这里，再一段段抄到位：什么、从哪、到哪、多长（字节）

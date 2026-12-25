@@ -55,6 +55,7 @@ impl Renderer {
             m if m.freezes.is_none_or(|k| lib.get(k).brk == Break::Crumble) => 2.0,
             _ => 1.0,
         }, guise::paste(lib, *m).then(|| lib.get(*m)))).collect();
+        let basin = self.sort_water(sim);
         // 一个区块：先高低冷热，每格两个，再是液体，每格一个
         let fill = |b: usize, out: &mut [Vec4], zone: &mut [u32]| {
             let (land, pool) = out.split_at_mut(CELLS * 2);
@@ -82,7 +83,9 @@ impl Renderer {
                     let to = r * B + k;
                     land[to * 2] = vec4(f.h[i], s, f.t[i], shell);
                     land[to * 2 + 1] = vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i]);
-                    pool[to] = if s > 0.0 { (c / s).extend(heat[k] / s) } else { Vec4::ZERO };
+                    // 洒在地上的一摊记成一点点负数，着色器另外给它收边
+                    let loose = if heat[k] == 0.0 && !basin[i] { -0.02 } else { 0.0 };
+                    pool[to] = if s > 0.0 { (c / s).extend(heat[k] / s + loose) } else { Vec4::ZERO };
                 }
             }
         };
@@ -223,6 +226,37 @@ impl Renderer {
             }));
         }
         self.queue.write_buffer(self.relay.as_ref().unwrap(), 0, pack);
+    }
+    /// 哪些格是大水面、哪些是洒出来的一摊。连成多大一片是慢慢变的，半秒看一次；换了的区块重传
+    fn sort_water(&mut self, sim: &Sim) -> std::sync::Arc<Vec<bool>> {
+        let f = &sim.field;
+        let moved = self.seen != (sim.stream.uid, f.id) || self.corner != f.at;
+        let due = sim.ticks.saturating_sub(self.basin.1) >= 30 || sim.ticks < self.basin.1;
+        if !(moved || due && f.awake.iter().any(|a| *a > 0)) {
+            return self.basin.0.clone();
+        }
+        let mut depth = vec![0.0f32; N * N];
+        for l in f.liq.iter().filter(|l| !l.is_dry()) {
+            depth.iter_mut().zip(l.iter()).for_each(|(a, d)| *a += d);
+        }
+        // 窗口挪了，上一次的答案跟着挪过去
+        let (dx, dz) = (f.at.0 - self.corner.0, f.at.1 - self.corner.1);
+        let old = &self.basin.0;
+        let was: Vec<bool> = if (dx, dz) == (0, 0) {
+            old.to_vec()
+        } else {
+            let had = |v: i32| (0..N as i32).contains(&v);
+            (0..(N * N) as i32).map(|i| (i % N as i32 + dx, i / N as i32 + dz)).map(|(x, z)| had(x) && had(z) && old[(z * N as i32 + x) as usize]).collect()
+        };
+        let now = basin::basins(&depth, &was);
+        if !moved {
+            for (b, late) in self.late.iter_mut().enumerate() {
+                let row = |r: usize| (b / NB * B + r) * N + b % NB * B;
+                *late |= (0..B).any(|r| now[row(r)..][..B] != was[row(r)..][..B]);
+            }
+        }
+        self.basin = (std::sync::Arc::new(now), sim.ticks);
+        self.basin.0.clone()
     }
     /// 把中转缓冲里的地表抄到位，每帧画之前录一次
     pub(super) fn relay(&mut self, enc: &mut wgpu::CommandEncoder) {

@@ -741,6 +741,20 @@ fn chunks(p: vec3f) -> vec4f {
   }
   return vec4f(id, sqrt(b) - sqrt(a));
 }
+// 一格格的数揉平滑用的权重：离中间那格多远（-0.5 到 0.5），左中右三格各占多少
+fn soft3(f: f32) -> vec3f { return vec3f(0.5 * (0.5 - f) * (0.5 - f), 0.75 - f * f, 0.5 * (0.5 + f) * (0.5 + f)); }
+// 泼湿的地方：湿到哪里按格子记，直接连线是带折角的硬边，揉圆了再弄得参差一点。整片一样湿的地方不变
+fn soggy(p: vec3f) -> f32 {
+  let g = (p.xz - G.org.xy) / CELL; let i = vec2i(floor(g + 0.5)); let f = g - vec2f(i);
+  let wx = soft3(f.x); let wz = soft3(f.y); var w = 0.0; var top = 0.0;
+  for (var k = 0; k < 9; k++) {
+    let x = k % 3; let z = k / 3;
+    let d = max(field[at(clamp(i.x + x - 1, 0, N - 1), clamp(i.y + z - 1, 0, N - 1)) * 2 + 1].z, 0.0);
+    w += d * wx[x] * wz[z]; top = max(top, d);
+  }
+  let part = w / max(top, 0.001);
+  return w * smoothstep(0.14, 0.62, part + (noise(vec3f(p.x * 2.3, 5.0, p.z * 2.3)) - 0.5) * 0.36 * smoothstep(1.0, 0.8, part));
+}
 // 地面的样子，近处和远景共用。第三个返回值：粗糙、缝里透出的火光。s：草 焦 湿 火；f：细节的疏密，远处细节放大免得闪
 fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f, 3> {
   let q = p * f;
@@ -868,7 +882,9 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   c = mix(c, vec3f(0.52, 0.57, 0.65) * (0.92 + 0.10 * g), snow);
   n = normalize(mix(n, n0, snow * 0.6));
   c = mix(c, vec3f(0.03, 0.027, 0.025), clamp(s0.y * (0.7 + 0.6 * b), 0.0, 0.93));
-  let w = clamp(max(s0.z, G.env.z * (1.0 - snow)), 0.0, 1.0); c *= 1.0 - (0.42 + 0.20 * (1.0 - smoothstep(0.1, 0.5, s0.x)) * (1.0 - snow)) * w;
+  var damp = s0.z; let by = distance(p, G.cam.xyz);
+  if (damp > max(G.env.z, 0.0) && by < 45.0) { damp = mix(soggy(p), damp, smoothstep(30.0, 45.0, by)); }
+  let w = clamp(max(damp, G.env.z * (1.0 - snow)), 0.0, 1.0); c *= 1.0 - (0.42 + 0.20 * (1.0 - smoothstep(0.1, 0.5, s0.x)) * (1.0 - snow)) * w;
   var rough = mix(0.95 - 0.2 * snow, 0.35, w * 0.7);
   // 湿透了，平地的低处积起浅浅一层水：映着天，边上一圈泥色更深
   let soaked = smoothstep(0.45, 0.95, w) * smoothstep(0.955, 0.99, n0.y) * (1.0 - snow) * (1.0 - z.y * 0.7) * smoothstep(70.0, 40.0, distance(p, G.cam.xyz));
@@ -1101,7 +1117,7 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
 // 材料表里的颜色是看上去的颜色。浅色的直接拿来受光，大太阳底下会顶到头，像自己在发光，先压一压
 fn matte(c: vec3f) -> vec3f { let y = dot(c, vec3f(0.35, 0.5, 0.15)); return mix(vec3f(y), c, 0.80) * vec3f(1.0, 0.95, 1.0) * (1.0 - 0.42 * smoothstep(0.12, 0.75, y)); }
 // 化开的奶酪、巧克力、蜡：自己的颜色，稠稠一层。c.w 是负的，见 guise.rs 的 curd：到 1 是多不透，再往上是凝得多哑
-fn curd(o: WO, v: vec3f, thick: f32, far: f32) -> vec4f {
+fn curd(o: WO, v: vec3f, thick: f32, far: f32, lip: vec4f) -> vec4f {
   let k = -o.c.w; let body = min(k, 1.0); let dull = clamp(k - 1.0, 0.0, 1.0);
   // 稠，不起波纹，只有大块的鼓包；凝住时结出细细的皱皮
   let q = o.p * 5.0; let e = 0.06; let fine = o.p * 34.0;
@@ -1114,9 +1130,33 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32) -> vec4f {
   s.rough = mix(0.16, 0.80, dull);
   let rim = smoothstep(0.0, 0.004, thick);
   let cover = mix(1.0 - exp(-thick * 13.0), 1.0 - exp(-thick * 420.0), smoothstep(0.5, 1.0, body));
+  // 稠的边上圆鼓鼓地翻下来：越靠边越往外倾，最外面一线暗一点
+  let edge = 1.0 - smoothstep(0.0, 0.30, lip.x); let swell = edge * edge * mix(0.6, 1.9, body);
+  n += vec3f(lip.y, 0.0, lip.z) * swell; s.alb *= 1.0 - 0.28 * body * smoothstep(0.10, 0.0, lip.x);
   let nn = normalize(vec3f(n.x, 1.0, n.z)); let f = 0.03 + 0.97 * pow(1.0 - max(dot(nn, v), 0.0), 5.0);
   let c = light(o.p, nn, s); let al = clamp(max(cover, mix(0.02, 0.9, body) * rim), f * rim, 0.985);
-  return vec4f(fog(c, o.p) * al, al);
+  let keep = al * lip.w; return vec4f(fog(c, o.p) * keep, keep);
+}
+// 洒在地上的一摊到这里还有没有，边往哪边。格子半米一个，照格子画出来是带折角的方块：
+// 拿周围九格湿不湿揉成一片起伏平滑的场，再加一点钉在地上的起伏，取一条等高线当边。
+// 返回：离边多远（0 是边上），往外的方向，盖住几成
+fn brim(p: vec3f, soft: f32, away: f32) -> vec4f {
+  // 先把格子本身扭一扭，方方的四格才不会还是个圆角方块
+  let bend = (vec2f(noise(vec3f(p.x * 1.1, 13.0, p.z * 1.1)), noise(vec3f(p.x * 1.1, 29.0, p.z * 1.1))) - 0.5) * 1.1;
+  let g = (p.xz - G.org.xy) / CELL + bend; let i = vec2i(floor(g + 0.5)); let f = g - vec2f(i);
+  let wx = soft3(f.x); let wz = soft3(f.y);
+  let dx = vec3f(f.x - 0.5, -2.0 * f.x, f.x + 0.5); let dz = vec3f(f.y - 0.5, -2.0 * f.y, f.y + 0.5);
+  var w = 0.0; var d = vec2f(0.0);
+  for (var k = 0; k < 9; k++) {
+    let x = k % 3; let z = k / 3;
+    let j = at(clamp(i.x + x - 1, 0, N - 1), clamp(i.y + z - 1, 0, N - 1));
+    // 浅下去的格子一点点退出，边是慢慢缩的，不会一格一格地跳
+    let q = smoothstep(0.0005, 0.007, field[j * 2].y);
+    w += q * wx[x] * wz[z]; d += q * vec2f(dx[x] * wz[z], wx[x] * dz[z]);
+  }
+  let r = (noise(vec3f(p.x * 1.7, 3.0, p.z * 1.7)) - 0.5) * 0.34 + (noise(vec3f(p.x * 5.3, 8.0, p.z * 5.3)) - 0.5) * 0.12;
+  let e = w - 0.42 + r;
+  return vec4f(e, -d.x, -d.y, smoothstep(0.0, max(soft, length(d) * away * 0.003), e));
 }
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
   let side = cross(dpdx(o.p), dpdy(o.p)); let slope = side / max(length(side), 1e-9);
@@ -1125,7 +1165,15 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32) -> vec4f {
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
   let glow = clamp(o.c.w, 0.0, 1.0);
-  if (o.c.w < -0.05) { return curd(o, v, thick, far); }
+  // 海和池子的岸线由地形收，洒出来的一摊自己收边
+  // 最外一圈的数是往没有那边渐变的，除回来才是液体自己的
+  let kind = o.c.w / max(o.near, 0.5);
+  let loose = select(smoothstep(0.0, 0.015, -kind), smoothstep(0.3, 0.8, kind) * smoothstep(1.5, 1.2, kind), kind > 0.0); var lip = vec4f(1.0, 0.0, 0.0, 1.0);
+  if (loose > 0.0) {
+    let thin = select(0.16, 0.03, o.c.w < -0.05); lip = brim(o.p, thin, far); lip.w = mix(1.0, lip.w, loose);
+    if (lip.w <= 0.0) { discard; }
+  }
+  if (o.c.w < -0.05) { return curd(o, v, thick, far, lip); }
   if (o.c.w > 1.4) { return lava(o.p, v, o.t, o.ice, far); }
   // 冰薄到几厘米就不是整片了：先从薄处化穿，再裂成一块块，最后散掉。冻的时候反过来，一片片连上
   var ice = smoothstep(0.001, 0.008, o.ice); var edge = 0.0;
@@ -1195,7 +1243,7 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32) -> vec4f {
   }
   var col = fog(c, o.p) * a + net * (1.0 - a * 0.6);
   if (out > 0.0) { col = mix(col, open_sea(o.p, o.d), out); a = mix(a, 1.0, out); }
-  return vec4f(col, a);
+  return vec4f(col, a) * lip.w;
 }
 // 碎沫的花纹：先把坐标揉弯、转个角度，再叠两层，看不出噪声底下的方格
 fn lace(p: vec2f, t: f32) -> f32 {

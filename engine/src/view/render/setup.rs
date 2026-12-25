@@ -527,6 +527,7 @@ impl Renderer {
             corner: (0, 0),
             blocks: vec![(0.0, 0.0, false); NB * NB],
             late: vec![true; NB * NB],
+            basin: (std::sync::Arc::new(vec![false; N * N]), 0),
             sent: vec![Vec4::ZERO; N * N * 3],
             relay: None,
             pack: vec![],
