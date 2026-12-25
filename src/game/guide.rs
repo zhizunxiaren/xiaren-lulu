@@ -28,7 +28,7 @@
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料  stray 落在木工场外头的好木料
-//!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭  mud 还露着、在冒气的泥
+//!   lens 一整块十五公斤以上的玻璃  cast 盛着整块玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭  mud 还露着、在冒气的泥
 //!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
@@ -69,8 +69,18 @@ pub(super) struct Guide {
     north: Option<bool>,
     /// 这句话指着哪里
     at: Option<Vec3>,
+    /// 任务要用、现在找不着的东西：哪个任务、叫什么、说了多久
+    gone: Option<(String, String, f32)>,
     /// 在每一步上一共停了多久
     stay: HashMap<(String, usize), f32>,
+}
+/// 提示里的叫法是补货单上的哪一样
+fn made_of(name: &str) -> &str {
+    match name {
+        "coal" => "charcoal_pile",
+        "reeds" => "reed_sheaf",
+        _ => name,
+    }
 }
 impl Guide {
     fn moved(&self) -> bool {
@@ -134,11 +144,17 @@ impl Game {
             let way = self.way(vec2(at.x, at.z));
             return self.tier(q, 99, &format!("走到{name}跟前，按 E 说话：{way} | 跟着画面上的金色圆点走，走到{name}跟前按 E：{way}"));
         }
+        if let Some(t) = self.gone(q) {
+            return t;
+        }
         for (k, l) in q.lines("guide").iter().enumerate() {
             let (cond, say) = l.split_once("=>").unwrap_or(("", l));
             if cond.split('&').all(|c| self.fits_step(q, c.trim())) {
                 let say = self.tier(q, k, say);
                 let text = self.fill(q, &say);
+                if let Some(t) = self.gone(q) {
+                    return t;
+                }
                 let known = text.contains('刨') || text.contains("凉着");
                 return if known { text } else { self.unearth(q).or_else(|| self.sunk(q)).unwrap_or(text) };
             }
@@ -231,12 +247,34 @@ impl Game {
                         if !quiet {
                             out += &self.way(vec2(p.x, p.z));
                         }
+                    } else if self.supplied(q, name).is_some_and(|p| self.off(p) < 60.0 && self.sim.awake_at(p)) {
+                        self.guide.gone = Some((q.name.clone(), name.into(), 0.0));
                     }
                 }
             }
             rest = tail;
         }
         out + rest
+    }
+    /// 会补的东西原来放在哪
+    fn supplied(&self, q: &Def, name: &str) -> Option<Vec2> {
+        let name = made_of(name);
+        q.lines("stock").iter().find_map(|l| {
+            let mut v = l.split_whitespace();
+            let (n, x, y) = (v.next()?, v.next()?.parse::<f32>().ok()?, v.next()?.parse::<f32>().ok()?);
+            (n == name).then_some(vec2(x, -y))
+        })
+    }
+    /// 要用的东西一件都没有了：补货只在人不在跟前时来，得叫人先走开，不然守着等不到
+    fn gone(&mut self, q: &Def) -> Option<String> {
+        let (of, name, t) = self.guide.gone.take()?;
+        if of != q.name || t > 90.0 || self.locate(q, &name).is_some() {
+            return None;
+        }
+        self.guide.at = None;
+        let title = self.sim.pg.assets.get(made_of(&name)).map_or(name.clone(), |a| a.title.clone());
+        self.guide.gone = Some((of, name, t + STEP));
+        Some(format!("{title}没了，会有人补上。先走开二十步，等半分钟再回来"))
     }
     /// 圆点指着的东西被土埋住了：先刨出来，别的都做不了
     fn unearth(&mut self, q: &Def) -> Option<String> {
@@ -450,12 +488,13 @@ impl Game {
     fn lens(&self) -> Option<usize> {
         self.glass(|kg| kg >= WHOLE)
     }
-    /// 盛着玻璃或玻璃液的锅
+    /// 盛着一整块玻璃或玻璃液的锅
     fn cast(&self) -> Option<usize> {
         let s = &self.sim;
         let is = [s.lib().find("glass"), s.lib().find("molten_glass")];
         let full = |i: &usize| s.parts[*i].alive && s.pos(*i).distance(self.me.pos) < 90.0 && s.parts[*i].mix.as_ref().is_some_and(|x| x.items.iter().filter(|q| is.contains(&Some(q.0))).map(|q| q.1).sum::<f32>() >= WHOLE);
-        (0..s.parts.len()).find(full)
+        // 里头是碎的不算，倒出来还是一堆碎片，得重新烧化
+        (0..s.parts.len()).filter(full).find(|i| s.strained(*i).is_finite())
     }
     /// 熬油锅里盛东西的那一件
     fn kettle(&self) -> Option<usize> {

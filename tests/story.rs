@@ -2095,6 +2095,17 @@ impl Bot {
             self.dig(p.x, -p.z, false);
             return Ok(());
         }
+        if has("会有人补上") {
+            // 往来路退开二十米
+            let a = (0..12).map(|k| Vec2::from_angle(k as f32 * 0.52) * 20.0).map(|v| (me.x + v.x, -me.z + v.y));
+            for (x, y) in a {
+                if self.walk(x, y, 2.0).is_ok() {
+                    break;
+                }
+            }
+            self.wait(25.0);
+            return Ok(());
+        }
         if has("你站在坑里") {
             let p = at.unwrap();
             for _ in 0..120 {
@@ -2440,6 +2451,9 @@ impl Bot {
         // 旧窑那几步
         if has("对准锅口上方") {
             return self.feed(1.15, 0.1, 0.0);
+        }
+        if has("架回窑里的铁条上：") {
+            return self.feed(0.65, 0.05, 0.0);
         }
         if has("把木炭塞进窑膛") {
             let n = self.named("charcoal_pile").into_iter().filter(|i| self.g.sim.pos(*i).with_y(0.0).distance(vec3(KILN.0, 0.0, -KILN.1)) < 1.0).count();

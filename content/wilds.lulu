@@ -378,7 +378,7 @@ quest d1 "够热的炉子" { who = "shashen"; after = "w3"; at = "sand_kiln";
     "hold(charcoal_pile) => 把木炭塞进窑膛，坩埚底下：走到窑口，对准里面，{drop}放下{@sand_fire}",
     "hold(crucible) & near(sand_kiln, 12) => 把坩埚架回窑里的铁条上：走到窑口，{drop}放下{@sand_fire}",
     "!near(sand_kiln, 7) => 去驿站东边的旧窑：{sand_kiln}",
-    "!laid(crucible, sand_fire, 0.8) => 坩埚不在窑里，把它端回去，架在铁条上{@crucible}",
+    "!laid(crucible, sand_fire, 0.8) => 坩埚不在窑里。对准它按左键端起来，架回窑里的铁条上{@crucible}",
     "!holds(sand_fire, any, 20) => 往坩埚里倒沙子，两捧就够。对准沙子按左键捧起来{@sand_heap}",
     "burning(sand_fire) => 火着起来了，退开两步，等沙子化开（坩埚 {heat}，要过 1000 ℃）{@crucible} | 还在烧（坩埚 {heat}，要过 1000 ℃）。要是升不上去，就再往里添木炭{@crucible}",
     "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞木炭，五堆才够热。对准木炭按左键抱起来{@coal}",
@@ -395,10 +395,14 @@ quest d2 "不裂的透镜" { who = "shashen"; after = "d1"; at = "sand_crate";
   guide = ["hold(lens) & near(sand_crate, 2.6) => 到了，{drop}轻轻放下，别扔{@sand_crate}",
     "hold(lens) & warm(lens, 60) => 还烫（{cast}），先放下让它接着凉：{drop}放下{@sand_crate}",
     "hold(lens) => 端稳了送到装箱处，别磕着：{sand_crate}",
+    "hold(shard) & !laid(crucible, sand_fire, 0.8) => 坩埚还倒在窑外头，得先架回去。先放下：{drop}{@crucible}",
     "hold(shard) => 碎玻璃也能重新化：走近坩埚，对准锅口上方，{drop}放下{@crucible}",
+    "hold(sand_heap) => 把沙子倒进坩埚：走近坩埚，对准锅口上方，{drop}放下{@crucible}",
+    "hold(charcoal_pile) => 把木炭塞进窑膛，坩埚底下：走到窑口，对准里面，{drop}放下{@sand_fire}",
     "hold(crucible) & any(cast) & !warm(lens, 100) => 端到空地上，按右键把里头的玻璃倒出来{@sand_pit}",
     "hold(crucible) & any(cast) & warm(lens, 1000) => 还是玻璃液。对准刨好的沙坑按右键倒进去，马上按住 Shift 点右键填土埋起来。没有坑就放回窑里{@sand_pit}",
     "hold(crucible) & any(cast) => 里头还烫（{cast}），放回窑里，让它慢慢凉{@sand_fire}",
+    "hold(crucible) & !any(lens) & near(sand_kiln, 12) => 把坩埚架回窑里的铁条上：走到窑口，{drop}放下{@sand_fire}",
     "hold(crucible) => 空锅了，放到一边，别压着玻璃：{drop}放下",
     "any(lens) & sunk() & warm(lens, 250) => 埋在土里慢慢凉着呢（{cast}），先去别处忙一圈，二百五十度以下再刨开{@lens} | 按 M 打开地图可以去别处，按 J 换着看别的任务，雾沼的雾婆也有活{@lens}",
     "any(lens) & sunk() & !tool(hammer) => 可以刨开了（{cast}）。按 2 拿出锤子{@lens}",
@@ -410,11 +414,13 @@ quest d2 "不裂的透镜" { who = "shashen"; after = "d1"; at = "sand_crate";
     "any(cast) & warm(lens, 100) => 让它留在窑里，火自己灭了慢慢凉（{cast}，一百度以下再动）。先去别处忙一圈：按 J 换个任务看，雾沼的雾婆也有活{@cast} | 还在慢慢凉（{cast}，一百度以下再动）。按 M 打开地图可以去别处，按 J 换着看别的任务{@cast}",
     "any(cast) => 坩埚凉了（{cast}）。到窑口对准它按左键，端出来：{crucible} | 对准坩埚按左键端起来，端到空地上按右键倒出来{@cast}",
     "!near(sand_kiln, 9) => 去旧窑那边，再烧一锅：{sand_kiln}",
+    "!laid(crucible, sand_fire, 0.8) => 坩埚不在窑里。对准它按左键端起来，架回窑里的铁条上{@crucible}",
     "any(shard) & !holds(sand_kiln, any, 18) => 裂了也不要紧，碎玻璃能重新化。对准碎玻璃按左键抱起来，一块块放回坩埚{@shard}",
     "!holds(sand_kiln, any, 18) => 再往坩埚里倒两捧沙。对准沙堆按左键抱起来{@sand_heap}",
     "burning(sand_fire) => 火着起来了，退开两步，等里头化开（{heat}）{@crucible}",
     "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞五堆木炭。对准木炭按左键抱起来{@coal}",
-    "=> 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}"];
+    "!tool(fire) => 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}",
+    "=> 站在窑口，对准坩埚底下的木炭按住左键，点着为止{@sand_fire}"];
   hint = "把一整块十五公斤以上的玻璃，凉到六十度以下，放在驿站院子西南边的装箱处。留在窑里慢慢凉，或者倒进沙坑盖上沙，都不会裂；敞着放、泼水、吹寒气会裂。";
   when = "stuff(sand_crate, glass, 1, 15, 1, 60)";
   done = ["透亮，一个泡都没有。我爹要是看见，得喝三碗。", "雾沼那边的气呛人，这副面罩你带上。灯油的事，只有雾婆懂。"]; finish = "spawn mask 553 146; load sand_crate glass 1 15"; }
