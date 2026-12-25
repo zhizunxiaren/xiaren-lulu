@@ -67,6 +67,8 @@ pub(super) struct Guide {
     soak: f32,
     /// 玩家算在河的哪一边
     north: Option<bool>,
+    /// 人在南岸、过河的路断了多久
+    cut: f32,
     /// 这句话指着哪里
     at: Option<Vec3>,
     /// 任务要用、现在找不着的东西：哪个任务、叫什么、说了多久
@@ -126,6 +128,9 @@ impl Game {
         let pg = self.sim.pg.clone();
         let Some((q, stage)) = self.story.focus(&self.sim).map(|(q, s)| (q.name.clone(), s)) else { return String::new() };
         let Some(q) = pg.def("quest", &q) else { return String::new() };
+        if let Some(t) = self.cut_off(&q.name) {
+            return t;
+        }
         if stage != Stage::Active {
             if self.story.done.is_empty() && q.str("after").is_empty() && q.num("side", 0.0) == 0.0 && !self.guide.moved() && self.facing().is_none() {
                 return "按 W A S D 走动，移动鼠标看看四周".into();
@@ -164,6 +169,30 @@ impl Game {
             Some(s) if self.off(s.at) > s.r + 6.0 => format!("去{}：{}", s.title, self.way(s.at)),
             _ => String::new(),
         }
+    }
+    /// 桥早就修过，可人又到了南岸（昏倒后在营地醒来），冰桥化了、木板烧了：往后的事都在北边，先说怎么过河
+    fn cut_off(&mut self, q: &str) -> Option<String> {
+        let (x, y) = (self.me.pos.x, -self.me.pos.z);
+        let south = (-80.0..-36.0).contains(&y) && x.abs() < 60.0;
+        let cut = q != "q2" && south && !self.me.swim && self.story.done.iter().any(|d| d == "q2") && !self.people.linked("south", "bank_n");
+        // 路通不通要查一会儿才知道，连着几秒都不通才说
+        self.guide.cut = if cut { self.guide.cut + STEP } else { 0.0 };
+        if self.guide.cut < 4.0 {
+            return None;
+        }
+        let (near, far) = (self.people.spot("bank_s")?.at, self.people.spot("bank_n")?.at);
+        let mut to = |s: &mut Self, p: Vec2| {
+            s.guide.at = Some(vec3(p.x, s.sim.ground(p.x, p.y) + 0.6, p.y));
+            s.way(p)
+        };
+        Some(if y < -48.0 {
+            format!("桥又断了，得再过一次河。走到水边：{}", to(self, near))
+        } else if self.me.tool != 4 || self.me.held.is_some() {
+            to(self, far);
+            "桥又断了。按 5 拿出寒气，把水面冻出一条路".into()
+        } else {
+            format!("对准脚前的水面按住左键，冻硬了再往前走，一直冻到北岸：{}", to(self, far))
+        })
     }
     fn fits_step(&mut self, q: &Def, c: &str) -> bool {
         if let Some(c) = c.strip_prefix('!') {

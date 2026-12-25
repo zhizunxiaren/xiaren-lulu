@@ -685,7 +685,21 @@ impl Bot {
         self.pic();
         let hay = (0..self.g.sim.parts.len()).filter(|i| self.g.sim.parts[*i].alive && self.g.sim.lib().get(self.g.sim.parts[*i].mat).name == "straw").count();
         self.note(format!("剩下干草 {hay} 件"));
-        self.until("q5", 5.0)
+        // 藏在草垛芯里的火浇不着，二三十秒自己就烧完了：真人在旁边等一等也是这样
+        self.until("q5", 60.0)
+    }
+    /// 救火时昏倒会在南岸营地醒来，冰桥早化了：照画面上的提示再冻一条过河
+    fn back_north(&mut self) -> R {
+        self.wait(8.0);
+        for _ in 0..160 {
+            let s = self.g.guide().to_string();
+            if !s.contains("桥又断了") && !s.contains("一直冻到北岸") {
+                return Ok(());
+            }
+            self.obey(&s)?;
+            self.wait(0.25);
+        }
+        Err("照提示冻冰，没过得了河".into())
     }
     fn q5_water(&mut self) -> R {
         self.fight(3)
@@ -946,9 +960,14 @@ fn whole_b() {
         b.wait(0.5);
         b.q1_hay()?;
         b.q2_ice()?;
-        b.q3_powder()?;
+        // 火药偶尔没把碎石全崩开，剩下的照提示用锤子砸，和真人一样
+        if let Err(e) = b.q3_powder() {
+            b.note(format!("火药没全崩开：{e}"));
+            b.led("q3", 300)?;
+        }
         b.q4_scrap()?;
         b.q5_cold()?;
+        b.back_north()?;
         b.q6_fire()?;
         b.finale()
     })();
@@ -4012,4 +4031,16 @@ fn old_ash_haul() {
 #[test]
 fn old_ash_bowl() {
     old_ash("bowl", "a3");
+}
+/// 第一章快完时昏倒，在南岸营地醒来，冰桥早化了：照提示走得回去
+#[test]
+fn back_over_the_gap() {
+    for q in ["q3", "q5", "q6"] {
+        let mut b = Bot::at(&format!("gap_{q}"), q);
+        b.put(-1.0, -65.5);
+        // 路断没断要查几秒才知道，真人醒来看一眼四周也要这么久
+        b.wait(8.0);
+        let r = b.led(q, 400);
+        run(&mut b, q, r);
+    }
 }
