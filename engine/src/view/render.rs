@@ -2,8 +2,8 @@
 //! 每帧直接读取模拟状态：温度决定发光，含水决定深浅，烧焦程度决定颜色。
 //!
 //! 这里是对外的类型和一帧的主线，每一步在各自的文件里：
-//! `setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`soft` 绳子和布，`mesh` 网格，
-//! `passes` 各个画面通道，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
+//! `boot` 开机，`setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`soft` 绳子和布，`mesh` 网格，
+//! `passes` 各个画面通道，`steady` 多帧合成，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -21,6 +21,7 @@ use crate::base::meter::{time, Meter};
 use crate::content::matter::{Material, Phase};
 use crate::world::sim::{Part, Sim};
 use crate::world::soft::{Sheet, Strand};
+mod boot;
 mod cache;
 mod clock;
 mod land;
@@ -33,21 +34,27 @@ mod setup;
 mod shot;
 mod sky;
 mod soft;
+mod steady;
 mod ui;
 
+pub use boot::Boot;
+use boot::Hands;
 use cache::Cache;
 use clock::Clock;
 use land::Land;
 use mesh::{cells, meshes, share};
 pub use panel::Panel;
 use parts::Parts;
-use passes::Scene;
+use passes::{Onto, Rec, Scene};
 use setup::{tex, Pipes, Target};
-use sky::{frame, Frame, Globals};
+use sky::{frame, lens, Frame, Globals};
+use steady::{Mesh, Step, Still, Trail};
 pub use ui::{Text, Ui, UiInst};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// 动着的东西在画面上另外挪了多少
+const SLIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const ATLAS: u32 = 2048;
 const MAX_INST: usize = 20000;
@@ -129,7 +136,6 @@ pub struct Renderer {
     pub format: wgpu::TextureFormat,
     p: Pipes,
     globals: wgpu::Buffer,
-    globals_ui: wgpu::Buffer,
     field: wgpu::Buffer,
     liquid: wgpu::Buffer,
     zone: wgpu::Buffer,
@@ -143,10 +149,9 @@ pub struct Renderer {
     bg: wgpu::BindGroup,
     bg_shadow: wgpu::BindGroup,
     bg_post: wgpu::BindGroup,
-    bg_ui: wgpu::BindGroup,
-    tex_l: wgpu::BindGroupLayout,
+    hands: Hands,
     depth_l: wgpu::BindGroupLayout,
-    smp: wgpu::Sampler,
+    slide_l: wgpu::BindGroupLayout,
     mesh: wgpu::Buffer,
     /// 基本形状的顶点次序；ranges 和 low 是里面的段落
     corners: wgpu::Buffer,
@@ -170,15 +175,14 @@ pub struct Renderer {
     fx: wgpu::Buffer,
     /// 烟和火正厚得要画在小画布上
     thick: bool,
-    uib: wgpu::Buffer,
     hulls: wgpu::Buffer,
     hull_at: u32,
     hull_map: HashMap<usize, (Arc<Hull>, Range<u32>)>,
-    atlas: wgpu::Texture,
-    /// 东西的小图标
-    tray: wgpu::Texture,
-    atlas_bg: wgpu::BindGroup,
     target: Option<Target>,
+    /// 多帧合成抗锯齿。关掉时每帧单独抹平锯齿
+    pub steady: bool,
+    trail: Trail,
+    moves: wgpu::Buffer,
     pub ui: Ui,
     pub extra: Vec<Extra>,
     /// 不属于模拟的绳子和布
@@ -233,6 +237,7 @@ impl Renderer {
         if self.target.as_ref().is_none_or(|t| t.w != w || t.h != h) {
             self.make_target(w, h);
         }
+        self.make_still();
         if let Some(c) = &mut self.clock {
             // 没人收的时候别越攒越多
             if self.took.len() > 4000 {
@@ -243,19 +248,23 @@ impl Renderer {
                 self.took.push((turn, l.iter().map(|s| s.1).sum()));
             }
         }
-        let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch, self.fall), w, h);
+        let fresh = self.target.as_mut().and_then(|t| t.still.as_mut()).is_none_or(|s| std::mem::take(&mut s.fresh));
+        let step = self.trail.step(self.steady, fresh, view, sim.stream.uid, w, h);
+        let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch, self.fall), &step, w, h);
         g.up.w = self.dim.clamp(0.0, 1.0);
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);
-        self.queue.write_buffer(&self.globals_ui, 0, bytemuck::bytes_of(&g));
+        self.queue.write_buffer(&self.hands.globals, 0, bytemuck::bytes_of(&g));
         time("·传地表", || self.upload_land(sim, f.eye));
         let (woods, groves) = time("·挑远景", || self.vista.prepare(&self.queue, sim, f.eye, &|p, r| f.sees(p, r)));
         let land = self.pick_land(sim, &f);
         let parts = time("·挑部件", || self.pick_parts(sim, &f));
-        let nfx = fx.len().min(MAX_FX);
-        let mut haze = 0;
+        // 从远到近排着：装不下时少的是最远的
+        let fx = &fx[fx.len().saturating_sub(MAX_FX)..];
+        let kept = thin(fx, view, w as f32 / h as f32);
+        let fx = kept.as_deref().unwrap_or(fx);
+        let (nfx, mut haze) = (fx.len(), 0);
         if nfx > 0 {
-            let fx = &fx[..nfx];
             // 所有烟和火加起来盖住几个画面。来回变的时候留一点余地，免得一会儿这样一会儿那样
             let much = cover(fx, view, w as f32 / h as f32);
             self.thick = much > if self.thick { 1.5 } else { 2.5 };
@@ -267,37 +276,7 @@ impl Renderer {
                 self.queue.write_buffer(&self.fx, 0, bytemuck::cast_slice(fx));
             }
         }
-        let nui = self.ui.q.len().min(MAX_UI);
-        if nui > 0 {
-            self.queue.write_buffer(&self.uib, 0, bytemuck::cast_slice(&self.ui.q[..nui]));
-        }
-        for (x, y, w, h, b) in self.ui.text.uploads.drain(..) {
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.atlas,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x, y, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &b,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: None },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            );
-        }
-        for (i, b) in self.ui.icons.uploads.drain(..) {
-            let n = SIDE as u32;
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.tray,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x: i % ui::TRAY * n, y: i / ui::TRAY * n, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &b,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: None },
-                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            );
-        }
+        let nui = self.hands.send(&mut self.ui);
         self.turn += 1;
         let timed = self.every > 0 && self.turn % self.every == 0;
         time("·录制", || self.record(&Scene { f: &f, land, parts, woods, groves, nfx, haze, nui }, out, timed));
@@ -323,6 +302,54 @@ fn cover(fx: &[FxInst], v: &View, aspect: f32) -> f32 {
         side(d.dot(right) / (z * t), aspect) * side(d.dot(right.cross(v.dir)) / (z * t), 1.0) * 0.785
     };
     fx.iter().filter(|i| misty(i)).map(one).sum()
+}
+/// 画面分成这么多块，每块里烟和火叠到多厚就不再往后画
+const TILES: (usize, usize) = (16, 9);
+/// 前面的已经把后面遮得只剩百分之一
+const SOLID: f32 = 4.6;
+/// 再薄也最多叠这么多层，显卡用时才有个顶
+const LAYERS: u32 = 40;
+/// 给烟和火的层数设上限：看不见的那些不画。都看得见时是 None，一个也不动
+fn thin(fx: &[FxInst], v: &View, aspect: f32) -> Option<Vec<FxInst>> {
+    if fx.iter().filter(|i| misty(i)).count() <= LAYERS as usize / 2 {
+        return None;
+    }
+    let t = (v.fov.to_radians() * 0.5).tan();
+    let right = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(v.dir);
+    let mut tiles = [(0.0f32, 0u32); TILES.0 * TILES.1];
+    let mut keep = vec![true; fx.len()];
+    let mut lost = false;
+    for (n, i) in fx.iter().enumerate().rev().filter(|x| misty(x.1)) {
+        let d = Vec3::from_slice(&i.ps[..3]) - v.eye;
+        let z = d.dot(v.dir);
+        if z < 0.05 {
+            continue;
+        }
+        // 圆心和半径，按块算。火舌是竖着的长条，照长的一边算，宁可多画
+        let one = TILES.1 as f32 / (2.0 * t * z);
+        let mid = vec2(TILES.0 as f32 * 0.5 + d.dot(right) * one * TILES.0 as f32 / TILES.1 as f32 / aspect, TILES.1 as f32 * 0.5 - d.dot(up) * one);
+        let r = i.ps[3] * one * if i.k[0] == 0.0 { 2.1 } else { 1.0 };
+        let span = |c: f32, max: usize| (c - r).floor().clamp(0.0, max as f32) as usize..(c + r).ceil().clamp(0.0, max as f32) as usize;
+        let (xs, ys) = (span(mid.x, TILES.0), span(mid.y, TILES.1));
+        let all = || ys.clone().flat_map(|y| xs.clone().map(move |x| (x, y)));
+        if all().all(|(x, y)| tiles[y * TILES.0 + x].0 > SOLID || tiles[y * TILES.0 + x].1 >= LAYERS) {
+            // 画面外面的也到这里，不画正好
+            (keep[n], lost) = (false, true);
+            continue;
+        }
+        for (x, y) in all() {
+            let k = &mut tiles[y * TILES.0 + x];
+            // 越靠边越薄
+            let far = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(mid) / r.max(1e-3);
+            if far < 1.0 {
+                k.1 += 1;
+                // 烟团中间也有虚的地方，打个折；光晕只加亮，不遮
+                k.0 += if i.k[0] == 2.0 { 0.0 } else { i.c[3].clamp(0.0, 1.0) * (1.0 - far) * 0.9 };
+            }
+        }
+    }
+    lost.then(|| fx.iter().zip(keep).filter(|x| x.1).map(|x| *x.0).collect())
 }
 fn vec3_of(c: [f32; 3]) -> Vec3 {
     Vec3::from_array(c)
@@ -362,5 +389,30 @@ mod tests {
         let (inside, far, behind, sparks) = (puffs(-1.5, 1.2, 1.0), puffs(-30.0, 0.8, 1.0), puffs(9.0, 1.2, 1.0), puffs(-1.5, 1.2, 3.0));
         println!("烟里 {inside:.1} 遍，远处 {far:.2}，背后 {behind:.2}，火星 {sparks:.2}");
         assert!(inside > 2.5 && far < 0.2 && behind == 0.0 && sparks == 0.0);
+    }
+    /// 铺满画面的烟再多，画的层数也有顶；稀稀拉拉的一个也不少，火星都留着
+    #[test]
+    fn endless_smoke_has_a_ceiling() {
+        let v = View { eye: Vec3::ZERO, dir: Vec3::NEG_Z, fov: 60.0, hour: 12.0, time: 0.0 };
+        let puffs = |n: usize, a: f32, kind: f32| -> Vec<FxInst> {
+            let one = |k: usize| {
+                let z = 12.0 - 10.0 * k as f32 / n as f32;
+                let at = |s: f32| ((k as f32 * s).fract() * 2.0 - 1.0) * z;
+                FxInst { ps: [at(0.618), at(0.755) * 0.6, -z, z * 0.35], c: [0.3, 0.3, 0.3, a], k: [kind, 0.0, 0.0, 0.0], vel: [0.0; 4] }
+            };
+            (0..n).map(one).collect()
+        };
+        for (n, a) in [(900, 0.5), (5000, 0.5), (5000, 0.03)] {
+            let l = puffs(n, a, 1.0);
+            let left = thin(&l, &v, 16.0 / 9.0).unwrap();
+            let layers = cover(&left, &v, 16.0 / 9.0);
+            println!("{n} 团，浓 {a}：{:.0} 层减到 {layers:.0} 层", cover(&l, &v, 16.0 / 9.0));
+            assert!(layers < 1.8 * LAYERS as f32);
+            // 留下的是近的，次序没变
+            assert_eq!(left.last().unwrap().ps, l.last().unwrap().ps);
+            assert!(left.windows(2).all(|w| w[0].ps[2] <= w[1].ps[2]));
+        }
+        assert!(thin(&puffs(60, 0.3, 1.0), &v, 16.0 / 9.0).is_none());
+        assert!(thin(&puffs(5000, 1.0, 3.0), &v, 16.0 / 9.0).is_none());
     }
 }

@@ -47,6 +47,7 @@ mod renew;
 pub mod player;
 pub mod rope;
 mod scene;
+mod skin;
 pub mod settings;
 
 use std::collections::HashSet;

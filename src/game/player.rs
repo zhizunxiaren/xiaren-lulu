@@ -600,10 +600,7 @@ impl Player {
             using: self.using > 0.0,
             swing: self.swing.min(1.0),
             held,
-            grip: self.held.as_ref().map(|h| {
-                let (p, q) = (sim.seen(h.part), &sim.parts[h.part]);
-                (p.translation, p.rotation, engine::content::geom::half_extents(&q.geo, q.size * q.scale))
-            }),
+            grip: self.held.as_ref().map(|h| girth(sim, h.part)),
             // 有柄、单手拿得动的
             wield: self.held.as_ref().is_some_and(|h| h.wield.is_some()),
             load: self.held.as_ref().map_or(rope.map_or(0.0, |r| r.1), |h| sim.body_mass(h.part)),
@@ -616,6 +613,19 @@ impl Player {
             deed: self.deed.map(|(d, t, all)| (d, (t / all).min(1.0))),
         }
     }
+}
+/// 手里这件东西整个有多大：中心、朝向、半边长。箱子由几块板拼成，要按整只箱子算
+fn girth(sim: &Sim, part: usize) -> (Vec3, Quat, Vec3) {
+    let own = sim.seen(part);
+    let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    for i in sim.siblings(part) {
+        let (p, q) = (own.inverse() * sim.seen(*i), &sim.parts[*i]);
+        let e = engine::content::geom::half_extents(&q.geo, q.size * q.scale);
+        let r = Mat3::from_quat(p.rotation);
+        let e = r.x_axis.abs() * e.x + r.y_axis.abs() * e.y + r.z_axis.abs() * e.z;
+        (lo, hi) = (lo.min(p.translation - e), hi.max(p.translation + e));
+    }
+    (own.transform_point((lo + hi) / 2.0), own.rotation, (hi - lo) / 2.0)
 }
 /// 身体状况交给动作和外观
 pub(super) fn plight(b: &Body) -> Plight {

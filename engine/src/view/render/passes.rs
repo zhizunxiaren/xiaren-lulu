@@ -1,5 +1,5 @@
 //! 一帧里的各个画面通道，按画的次序排：
-//! 近处阴影、粗阴影、不透明物体、环境光遮蔽、透明物体、光柱、泛光、调色、抗锯齿、界面。
+//! 近处阴影、粗阴影、不透明物体、环境光遮蔽、水和玻璃、多帧合成、粒子、光柱、泛光、调色、抗锯齿、界面。
 use super::*;
 
 /// 这一帧要画的东西
@@ -18,21 +18,38 @@ pub(super) struct Scene<'a> {
 type Pass<'a> = wgpu::RenderPass<'a>;
 /// 画布的用法：画什么颜色、深度，要不要先清空
 #[derive(Clone, Copy)]
-struct Onto<'a> {
-    color: Option<&'a wgpu::TextureView>,
-    depth: Option<&'a wgpu::TextureView>,
-    clear: bool,
+pub(super) struct Onto<'a> {
+    pub color: Option<&'a wgpu::TextureView>,
+    pub depth: Option<&'a wgpu::TextureView>,
+    pub clear: bool,
     /// 深度只读，这样同时能当纹理采样
-    read: bool,
+    pub read: bool,
 }
 /// 开通道，顺便计时
-struct Rec<'a> {
+pub(super) struct Rec<'a> {
     enc: wgpu::CommandEncoder,
     clock: Option<&'a Clock>,
     names: Vec<&'static str>,
 }
 impl Rec<'_> {
-    fn pass(&mut self, name: &'static str, o: Onto) -> Pass<'_> {
+    /// 一次写两张同样大的画布
+    pub fn pair(&mut self, name: &'static str, a: &wgpu::TextureView, b: &wgpu::TextureView) -> Pass<'_> {
+        let stamp = self.clock.and_then(|c| c.stamp(self.names.len()));
+        self.names.push(name);
+        let one = |view| Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+        });
+        self.enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(name),
+            color_attachments: &[one(a), one(b)],
+            timestamp_writes: stamp,
+            ..Default::default()
+        })
+    }
+    pub fn pass(&mut self, name: &'static str, o: Onto) -> Pass<'_> {
         let stamp = self.clock.and_then(|c| c.stamp(self.names.len()));
         self.names.push(name);
         fn ops<T>(clear: Option<T>) -> wgpu::Operations<T> {
@@ -76,7 +93,18 @@ impl Renderer {
         self.shadows(&mut r, s);
         self.solid(&mut r, s);
         self.clear(&mut r, s);
-        self.finish(&mut r, s, out);
+        let t = self.target.as_ref().unwrap();
+        if let Some(l) = &t.still {
+            // 光柱照着深度算，也跟着抖，一起叠进去才不闪
+            self.beams(&mut r, s, &t.hdr);
+            self.settle_frame(&mut r, l);
+            self.fog(&mut r, s, &l.clean);
+            self.finish(&mut r, s, (&l.clean_bg, &l.tone_bg, &self.p.crisp), out);
+        } else {
+            self.fog(&mut r, s, &t.hdr);
+            self.beams(&mut r, s, &t.hdr);
+            self.finish(&mut r, s, (&t.hdr_bg, &t.tone_bg, &self.p.fxaa), out);
+        }
         let Rec { mut enc, clock, names } = r;
         let timed = clock.is_some();
         if let Some(c) = clock {
@@ -89,7 +117,7 @@ impl Renderer {
         }
     }
     /// 换上基本形状的顶点
-    fn shapes(&self, ps: &mut Pass) {
+    pub(super) fn shapes(&self, ps: &mut Pass) {
         ps.set_vertex_buffer(0, self.mesh.slice(..));
         ps.set_index_buffer(self.corners.slice(..), wgpu::IndexFormat::Uint32);
     }
@@ -184,10 +212,10 @@ impl Renderer {
                 }),
             ],
         );
-        self.full(r, "遮蔽", &t.ao, true, &self.p.ao, &self.atlas_bg, Some(&t.depth_bg));
+        self.full(r, "遮蔽", &t.ao, true, &self.p.ao, &self.hands.atlas_bg, Some(&t.depth_bg));
         self.full(r, "遮蔽", &t.hdr, false, &self.p.ao_apply, &t.ao_bg, None);
     }
-    /// 透明的东西
+    /// 水和玻璃
     fn clear(&self, r: &mut Rec, s: &Scene) {
         let t = self.target.as_ref().unwrap();
         let on = |ps: &mut Pass, p: &wgpu::RenderPipeline| {
@@ -206,15 +234,17 @@ impl Renderer {
                     on(ps, &self.p.glass);
                     self.draw_parts(ps, &s.parts, &s.parts.glass, true, true);
                 }),
-                ("粒子", &|ps| {
-                    if s.nfx > 0 && s.haze == 0 {
-                        on(ps, &self.p.fx);
-                        ps.set_vertex_buffer(0, self.fx.slice(..));
-                        ps.draw(0..4, 0..s.nfx as u32);
-                    }
-                }),
             ],
         );
+    }
+    /// 粒子，画在 onto 上
+    fn fog(&self, r: &mut Rec, s: &Scene, onto: &wgpu::TextureView) {
+        let t = self.target.as_ref().unwrap();
+        let on = |ps: &mut Pass, p: &wgpu::RenderPipeline| {
+            ps.set_bind_group(0, &self.bg, &[]);
+            ps.set_bind_group(1, &t.depth_bg, &[]);
+            ps.set_pipeline(p);
+        };
         if s.haze > 0 {
             // 烟和火一层叠一层铺满画面：先画在一半大的画布上，再照深度贴回来。火星、雨点很小，仍画在原来的画布上
             let mut ps = r.pass("粒子", Onto { color: Some(&t.haze), depth: None, clear: true, read: false });
@@ -222,38 +252,38 @@ impl Renderer {
             ps.set_vertex_buffer(0, self.fx.slice(..));
             ps.draw(0..4, 0..s.haze as u32);
             drop(ps);
-            self.full(r, "粒子", &t.hdr, false, &self.p.haze_up, &t.haze_bg, Some(&t.depth_bg));
-            if s.nfx > s.haze {
-                let mut ps = r.pass("粒子", Onto { color: Some(&t.hdr), depth: Some(&t.depth), clear: false, read: true });
-                on(&mut ps, &self.p.fx);
-                ps.set_vertex_buffer(0, self.fx.slice(..));
-                ps.draw(0..4, s.haze as u32..s.nfx as u32);
-            }
+            self.full(r, "粒子", onto, false, &self.p.haze_up, &t.haze_bg, Some(&t.depth_bg));
+        }
+        if s.nfx > s.haze {
+            let mut ps = r.pass("粒子", Onto { color: Some(onto), depth: Some(&t.depth), clear: false, read: true });
+            on(&mut ps, &self.p.fx);
+            ps.set_vertex_buffer(0, self.fx.slice(..));
+            ps.draw(0..4, s.haze as u32..s.nfx as u32);
         }
     }
-    /// 整个画面的后期处理和界面
-    fn finish(&self, r: &mut Rec, s: &Scene, out: &wgpu::TextureView) {
+    /// 光柱，加在 onto 上
+    fn beams(&self, r: &mut Rec, s: &Scene, onto: &wgpu::TextureView) {
         let t = self.target.as_ref().unwrap();
         if s.f.shaft > 0.02 {
             self.full(r, "光柱", &t.shaft, true, &self.p.shaft, &t.hdr_bg, Some(&t.depth_bg));
-            self.full(r, "光柱", &t.hdr, false, &self.p.shaft_add, &t.shaft_bg, None);
+            self.full(r, "光柱", onto, false, &self.p.shaft_add, &t.shaft_bg, None);
         }
-        self.full(r, "泛光", &t.bloom[0], true, &self.p.first, &t.hdr_bg, None);
+    }
+    /// 整个画面的后期处理和界面。lit 是画好的画面、它和泛光一起、最后一步用哪个
+    fn finish(&self, r: &mut Rec, s: &Scene, lit: (&wgpu::BindGroup, &wgpu::BindGroup, &wgpu::RenderPipeline), out: &wgpu::TextureView) {
+        let t = self.target.as_ref().unwrap();
+        self.full(r, "泛光", &t.bloom[0], true, &self.p.first, lit.0, None);
         for i in 1..BLOOM {
             self.full(r, "泛光", &t.bloom[i], true, &self.p.down, &t.bloom_bg[i - 1], None);
         }
         for i in (1..BLOOM).rev() {
             self.full(r, "泛光", &t.bloom[i - 1], false, &self.p.up, &t.bloom_bg[i], None);
         }
-        self.full(r, "调色", &t.ldr, true, &self.p.tone, &t.tone_bg, None);
-        self.full(r, "抗锯齿", out, true, &self.p.fxaa, &t.ldr_bg, None);
+        self.full(r, "调色", &t.ldr, true, &self.p.tone, lit.1, None);
+        self.full(r, "抗锯齿", out, true, lit.2, &t.ldr_bg, None);
         if s.nui > 0 {
             let mut ps = r.pass("界面", Onto { color: Some(out), depth: None, clear: false, read: false });
-            ps.set_pipeline(&self.p.ui);
-            ps.set_bind_group(0, &self.bg_ui, &[]);
-            ps.set_bind_group(1, &self.atlas_bg, &[]);
-            ps.set_vertex_buffer(0, self.uib.slice(..));
-            ps.draw(0..4, 0..s.nui as u32);
+            self.hands.draw(&mut ps, s.nui);
         }
     }
     /// 铺满整个画布的一步

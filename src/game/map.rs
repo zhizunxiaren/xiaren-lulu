@@ -4,6 +4,7 @@ use engine::view::render::Ui;
 use engine::world::terrain::{FAR_N, FAR_STEP};
 
 use super::cues::Cue;
+use super::skin::{self, DIM, GOLD, INK, PLATE, SKY, SMALL};
 use super::{Game, Input, Mode};
 use crate::people::Spot;
 use crate::story::Stage;
@@ -108,37 +109,36 @@ impl Game {
     /// 整页地图。点一个亮着的路碑就过去
     pub(super) fn map_page(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
-        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.62]);
-        let side = (h - 96.0).min(w - 60.0);
-        let (x0, y0) = (w / 2.0 - side / 2.0, 58.0);
+        skin::shade(u);
+        let side = (h - 112.0).min(w - 60.0);
+        let (x0, y0) = (w / 2.0 - side / 2.0, 76.0);
+        skin::page(u, x0 - 16.0, 16.0, side + 32.0, h - 30.0, "地图");
         let half = self.sim.terrain().bound() + 20.0;
         let dot = side / DOTS as f32;
-        u.rect(x0 - 6.0, y0 - 6.0, side + 12.0, side + 12.0, 6.0, [0.10, 0.09, 0.08, 1.0]);
         for (x, y, l, c) in self.chart() {
             u.rect(x0 + x * dot, y0 + y * dot, l * dot + 1.0, dot + 1.0, 0.0, *c);
         }
         let at = |p: Vec2| vec2(x0 + (p.x + half) / (2.0 * half) * side, y0 + (p.y + half) / (2.0 * half) * side);
-        let gold = [0.98, 0.76, 0.36, 1.0];
-        u.label(x0, 18.0, 24.0, gold, "地图");
-        u.label(x0 + 70.0, 24.0, 15.0, [0.85, 0.84, 0.80, 1.0], "点亮着的路碑可以直接过去　按 M 或 Esc 关闭");
+        u.label(x0 + 74.0, 37.0, SMALL, DIM, "点亮着的路碑可以直接过去　按 M 或 Esc 关闭");
         let m = input.mouse / u.scale;
         let mut go = None;
-        let mut names = vec![];
-        for s in self.people.spots.iter().filter(|s| s.way && self.known(&s.name)) {
+        let spots: Vec<_> = self.people.spots.iter().filter(|s| s.way && self.known(&s.name)).collect();
+        // 点先占好地方，名字绕着点放，谁也不压谁
+        let mut taken: Vec<(Vec2, Vec2)> = spots.iter().map(|s| (at(s.at), Vec2::splat(9.0))).collect();
+        for s in spots {
             let p = at(s.at);
             let hot = m.distance(p) < 15.0;
             let r = if hot { 10.0 } else { 7.0 };
             u.rect(p.x - r - 2.0, p.y - r - 2.0, r * 2.0 + 4.0, r * 2.0 + 4.0, r + 2.0, [0.05, 0.05, 0.05, 0.8]);
-            u.rect(p.x - r, p.y - r, r * 2.0, r * 2.0, r, if hot { [1.0, 1.0, 1.0, 1.0] } else { gold });
-            let tw = u.width(&s.title, 15.0);
-            // 名字挤在一起时先到的显示，别的指到才显示
-            let clash = names.iter().any(|(q, l): &(Vec2, f32)| (q.x - p.x).abs() < (tw + l) / 2.0 + 12.0 && (q.y - p.y).abs() < 23.0);
-            if clash && !hot {
-                continue;
+            u.rect(p.x - r, p.y - r, r * 2.0, r * 2.0, r, if hot { [1.0, 1.0, 1.0, 1.0] } else { GOLD });
+            let half = vec2(u.width(&s.title, 16.0) / 2.0 + 7.0, 12.0);
+            // 四边都挤满了，指到才显示
+            let c = skin::beside(p, half, 11.0, &taken).or(hot.then_some(p + vec2(0.0, 23.0)));
+            if let Some(c) = c {
+                taken.push((c, half));
+                u.rect(c.x - half.x, c.y - half.y, half.x * 2.0, half.y * 2.0, 6.0, PLATE);
+                u.label(c.x - half.x + 7.0, c.y - 9.0, 16.0, INK, &s.title);
             }
-            names.push((p, tw));
-            u.rect(p.x - tw / 2.0 - 6.0, p.y + 11.0, tw + 12.0, 21.0, 5.0, [0.05, 0.055, 0.065, 0.72]);
-            u.label(p.x - tw / 2.0, p.y + 13.0, 15.0, [0.96, 0.95, 0.92, 1.0], &s.title);
             if hot && input.lmb_down {
                 go = Some(s.clone());
             }
@@ -153,7 +153,7 @@ impl Game {
             let Some(t) = self.story.target(&self.sim, &self.people, q) else { continue };
             let p = at(vec2(t.x, t.z));
             u.rect(p.x - 7.0, p.y - 7.0, 14.0, 14.0, 3.0, [0.05, 0.05, 0.05, 0.9]);
-            u.rect(p.x - 5.0, p.y - 5.0, 10.0, 10.0, 2.0, if !now { [0.62, 0.82, 0.95, 1.0] } else { [1.0, 0.50, 0.24, 1.0] });
+            u.rect(p.x - 5.0, p.y - 5.0, 10.0, 10.0, 2.0, if !now { SKY } else { [1.0, 0.50, 0.24, 1.0] });
         }
         // 自己：一点加朝向
         let p = at(vec2(self.me.pos.x, self.me.pos.z));

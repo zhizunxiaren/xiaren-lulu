@@ -1,6 +1,7 @@
 //! 环境声：风、树叶、海浪、溪水、雨、火，和鸟、虫、蛙的叫声。
 //! 游戏每帧告诉这里“耳朵周围有什么”（Ambient），声音自己慢慢跟上。
 use super::dsp::*;
+use super::struck::dull;
 use crate::base::math::Rng;
 use std::f32::consts::TAU;
 
@@ -51,13 +52,25 @@ pub struct Ambient {
     pub hawks: f32,
     pub booms: f32,
     pub mud: f32,
+    /// 火有多大：0 是一根火把、一小堆柴，1 是一片火海。隔了多少米
+    pub blaze: f32,
+    pub blaze_far: f32,
+    /// 水有多宽、多急：0 是平平的小溪，宽了声音沉，急了哗哗响
+    pub wide: f32,
+    pub rapid: f32,
+    /// 四周的墙围得多严实，屋里近处的回声
+    pub room: f32,
+    /// 四周的山壁围得多严实，喊声来回要多少秒
+    pub vale: f32,
+    pub gap: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 35] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud } = self;
+    fn list(&mut self) -> [&mut f32; 42] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud, blaze, blaze_far, wide, rapid, room, vale, gap } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
             crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice, hawks, booms, mud,
+            blaze, blaze_far, wide, rapid, room, vale, gap,
         ]
     }
     /// 朝目标走一小步
@@ -185,8 +198,11 @@ pub(super) struct Nature {
     pop: (f32, f32),
     bubble: [(f32, f32, f32, f32); 3],
     brook: Soft,
+    /// 急水的白沫声，和远了以后整个发闷
+    foam: [Soft; 3],
     ash: [Soft; 2],
     jet: Soft,
+    far: Soft,
     /// 火苗的抖动，和两群虫各自的音高、振翅、停歇。各记各的相位，放多久都不会走音
     flick: f32,
     bugs: [[f32; 3]; 2],
@@ -215,8 +231,10 @@ impl Nature {
             pop: (0.0, 0.0),
             bubble: [(0.0, 0.0, 600.0, 0.0); 3],
             brook: Soft::default(),
+            foam: Default::default(),
             ash: Default::default(),
             jet: Soft::default(),
+            far: Soft::default(),
             flick: 0.0,
             bugs: [[0.0, 0.0, 0.0], [0.0, 0.5, 0.3]],
             volt: (0.0, Soft::default()),
@@ -301,6 +319,10 @@ impl Nature {
         }, 0.075, 0.6, 9.0);
     }
     /// 返回左右两声道，和送去混响的量
+    /// 这会儿的墙和山：屋里多严实、山谷多严实、回声隔多久
+    pub fn walls(&self) -> [f32; 3] {
+        [self.now.room, self.now.vale, self.now.gap]
+    }
     pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
         let a = self.now;
         let (mut o, mut wet) = ([0.0f32; 2], 0.0);
@@ -339,17 +361,18 @@ impl Nature {
                 let x = rng.r(-1.0, 1.0);
                 let low = w.cut.go(x, 260.0 + 1500.0 * swell, dt);
                 let hi = x - w.fizz.go(x, 2600.0, dt);
-                let s = (low * swell * 0.95 + hi * fizz * 0.085) * w.big * a.sea.gain * 0.55 * inside;
+                let s = (low * swell * 0.95 + hi * fizz * 0.085 * a.sea.gain.sqrt().min(1.0)) * w.big * a.sea.gain * 0.55 * inside;
                 let p = spread(a.sea.pan * 0.8 + w.pan * (1.0 - a.sea.pan.abs()));
                 (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
             }
         }
         // ── 溪水：许多大小不一的气泡 ──
         if a.brook.gain > 1e-3 {
-            let mut s = self.brook.go(n[0], 900.0, dt) * 0.10;
+            let (wide, rapid) = (a.wide.clamp(0.0, 1.0), a.rapid.clamp(0.0, 1.0));
+            let mut s = self.brook.go(n[0], 900.0 - 450.0 * wide, dt) * (0.10 + 0.13 * wide + 0.16 * rapid);
             for b in &mut self.bubble {
-                if rng.f() < 11.0 * dt {
-                    *b = (0.0, rng.r(0.3, 1.0), rng.r(420.0, 1350.0), rng.r(0.018, 0.055));
+                if rng.f() < (11.0 + 16.0 * rapid) * dt {
+                    *b = (0.0, rng.r(0.3, 1.0), rng.r(420.0, 1350.0) * (1.0 - 0.45 * wide), rng.r(0.018, 0.055) * (1.0 + wide));
                 }
                 if b.1 > 0.0 {
                     b.0 += dt;
@@ -357,7 +380,14 @@ impl Nature {
                     s += (TAU * b.2 * b.0 * (1.0 + b.0 * 3.0)).sin() * e * b.1 * 0.13;
                 }
             }
-            let p = spread(a.brook.pan);
+            if rapid > 0.01 {
+                // 急水打出白沫：一片哗哗声，时强时弱
+                let x = self.foam[0].go(n[1], 3800.0 - 1700.0 * wide, dt);
+                s += (x - self.foam[1].go(x, 380.0, dt)) * rapid * (0.15 + 0.05 * gust[1]);
+            }
+            // 离得远，高的那一半先没了
+            let s = self.foam[2].go(s, 500.0 + 11000.0 * a.brook.gain.clamp(0.0, 1.0), dt);
+            let p = spread(a.brook.pan * (1.0 - 0.4 * wide));
             (o[0], o[1]) = (o[0] + s * a.brook.gain * p[0], o[1] + s * a.brook.gain * p[1]);
         }
         // ── 雨：外面是一片沙沙声，屋檐下变成顶上的闷响和滴答 ──
@@ -376,15 +406,18 @@ impl Nature {
         }
         // ── 火：低低的呼呼声，加上噼啪 ──
         if a.fire.gain > 1e-3 {
-            let roar = self.fire[0].go(n[0], 190.0, dt);
+            let big = a.blaze.clamp(0.0, 1.0);
+            let roar = self.fire[0].go(n[0], 190.0 - 95.0 * big, dt);
             self.flick = (self.flick + 3.1 * dt).fract();
-            let roar = self.fire[1].go(roar, 420.0, dt) * (0.75 + 0.25 * (TAU * self.flick).sin() * gust[0]);
+            let roar = self.fire[1].go(roar, 420.0 - 200.0 * big, dt) * (1.0 + 1.0 * big) * (0.75 + 0.25 * (TAU * self.flick).sin() * gust[0]);
             if rng.f() < (4.0 + a.fire.gain * 20.0) * dt {
-                self.pop = (rng.r(0.12, 1.0).powi(2), rng.r(260.0, 1100.0));
+                self.pop = (rng.r(0.12, 1.0).powi(2) * (1.0 - 0.45 * big), rng.r(260.0, 1100.0) * (1.0 - 0.6 * big));
             }
             self.pop.0 *= 1.0 - self.pop.1 * dt;
             let s = (roar * 2.3 + self.pop.0 * n[1] * 0.42) * a.fire.gain;
-            let p = spread(a.fire.pan * 0.8);
+            let s = self.far.go(s, dull(a.blaze_far * 5.0), dt);
+            // 火一大，满耳朵都是，分不出左右
+            let p = spread(a.fire.pan * (0.8 - 0.45 * big));
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
         }
         if a.ash > 1e-3 {

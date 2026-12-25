@@ -991,14 +991,22 @@ impl Hero {
             let d = a.feet + self.face.0 - chest(SHOULDER.with_x(0.0));
             near += d * (1.0 - 0.44 / d.length().max(0.44)) * shove;
         }
-        let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y + breath * 0.005 * still, SHOULDER.z)) + if up.tooled && s > 0.0 { Vec3::ZERO } else { near };
+        if let (true, Some(h)) = (first, a.held) {
+            // 抱着东西也一样，肩膀挪到两只手扶得住它的地方
+            let d = h - chest(SHOULDER.with_x(0.0));
+            near += d * (1.0 - 0.52 / d.length().max(0.52)) * self.carry;
+        }
+        // 握着工具时整条胳膊往前送，手和袖口都在画面里
+        let fore = if first && up.tooled { look * vec3(-0.08, 0.13, -0.30) } else { Vec3::ZERO };
+        let near = near + fore * (1.0 - job.on.max(shove).max(self.carry).min(1.0));
+        let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y + breath * 0.005 * still, SHOULDER.z)) + if up.tooled && s > 0.0 { fore } else { near };
         let Upper { work, two, tooled, blow, .. } = up;
         let fast = (sp / 6.0).min(1.0);
         // 两肩中间，不跟着拧腰晃，抡锤和举法杖都从这里量
         // 第一人称时抬高一点，工具才留在视野里
         let raise = Vec3::Y * 0.07 * first as u32 as f32;
         // 身子一颠一颠，胳膊把它吸收掉，手里的东西走得平
-        let neck = hip + spine * vec3(0.0, CHEST + SHOULDER.y, 0.0) + raise - Vec3::Y * bounce * 0.7 * work * hold;
+        let neck = hip + spine * vec3(0.0, CHEST + SHOULDER.y, 0.0) + raise - Vec3::Y * bounce * 0.7 * work * hold + fore;
         let mut hands = [Vec3::ZERO; 2];
         // 工具的朝向：握法先定，左手才知道扶哪里
         let beat = -self.gait.sweep(1) * go;
@@ -1077,7 +1085,7 @@ impl Hero {
             if job.on > 0.0 || sit > 0.0 {
                 hand = if first && job.on > 0.0 && job.sit == 0.0 {
                     // 第一人称时在眼前做，看得见手
-                    self.doing.close(s, tooled).map_or(hand, |p| hand.lerp(neck + near + look * p, job.on))
+                    self.doing.close(s, tooled).map_or(hand, |p| hand.lerp(neck - fore + near + look * p, job.on))
                 } else {
                     self.chore(hand, &job, s, tooled, a.target, (chest, w, crown, shoulder(s), knees[k]))
                 };
@@ -1088,7 +1096,8 @@ impl Hero {
             if let Some(h) = a.held {
                 let side = look * Vec3::X * s * 0.13;
                 let to = h - (h - shoulder(s)).normalize_or(Vec3::Y) * 0.16 + side;
-                let to = a.grip.and_then(|g| palm(g, shoulder(s), look, s)).unwrap_or(to);
+                let grip = a.grip.and_then(|g| if first { flank(g, shoulder(s), look, s) } else { None }.or_else(|| palm(g, shoulder(s), look, s)));
+                let to = grip.unwrap_or(to);
                 hand = hand.lerp(to, self.carry);
             }
             if shove > 0.0 {
@@ -1354,6 +1363,17 @@ fn palm((mid, rot, half): (Vec3, Quat, Vec3), shoulder: Vec3, look: Quat, s: f32
     // 手掌有厚度，停在表面外面一点
     at += (from - at).clamp_length(0.05, 0.05) * (from.distance(at) > 0.05) as u32 as f32;
     (at.distance(shoulder) < 0.53).then_some(at)
+}
+/// 第一人称抱着一大块东西：两只手扶着左右两边靠上的地方，眼睛看得见。够不着就算了
+fn flank((mid, rot, half): (Vec3, Quat, Vec3), shoulder: Vec3, look: Quat, s: f32) -> Option<Vec3> {
+    if half.min_element() < 0.10 {
+        return None;
+    }
+    let size = half.length();
+    let from = mid + look * vec3(s * size, 0.0, 0.25 * size) + Vec3::Y * half.max_element() * 0.72;
+    let at = mid + rot * (rot.inverse() * (from - mid)).clamp(-half, half);
+    let at = at + look * Vec3::X * s * 0.035;
+    (at.distance(shoulder) < 0.56).then_some(at)
 }
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
