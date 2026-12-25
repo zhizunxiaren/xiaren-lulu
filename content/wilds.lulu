@@ -43,7 +43,7 @@ land island {
     ["snow", 40, 830, 290], ["snow", -190, 790, 170], ["snow", 290, 780, 150], ["snow", -50, 670, 80],
     ["desert", 660, 120, 330], ["ash", 590, -570, 220], ["swamp", -620, 200, 260],
     // ── 树木疏密：小岛自己的树写在 island.lulu 里 ──
-    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", -536, 182, 11], ["glade", 632, 325, 18],
+    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", -536, 182, 11], ["glade", -523, 182, 4], ["glade", 632, 325, 18],
     ["woods", -160, 470, 170, 1], ["woods", 230, 560, 120, 1], ["woods", -640, 200, 230, 0.9], ["woods", 40, 320, 60, 0.15], ["woods", -330, 440, 120, 0.8],
     // 两个月没下雨的田
     ["arid", 129.5, 404, 14, 1],
@@ -217,8 +217,12 @@ quest b2 "顺风的火" { who = "huabo"; after = "b1"; at = "birch_grove"; wait 
   say = ["天阴下来了，风往这边刮。桦娘偏又把几捆草料卸在了木料边上。", "干木料挨着干草，这种时候我最怕……你听，打雷了！"];
   begin = "sky cloudy; spawn hay 100 380; spawn hay 101.6 380.2; spawn hay 103.2 380; spawn hay 104.2 380.2; strike 90 372; strike 92 368; strike 99.7 380; say huabo 草坡着火了，别让它烧到木料！";
   stock = ["timber 107.6 376.4", "timber 108.6 375.6", "timber 109.6 376.2"];
-  guide = ["!near(birch_grove, 22) => 木工场西边的草坡着火了，快过去：{birch_grove}",
-    "!any(fire) & !any(smoke) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃。烧掉的，桦伯会从屋后再搬几根来{@birch_yard}",
+  guide = ["!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) & hold(timber) => 火灭了，把这根放回木料堆旁边，{drop}放下：{birch_yard}",
+    "!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) & any(stray) => 火灭了，还有好木料落在外头，对准它按左键抱起来，搬回木料堆旁边：{stray}",
+    "!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) & near(birch_yard, 34) => 火灭了，可好木料不够三根了。去村里找桦伯，他会从屋后再搬几根来：{birch}",
+    "!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) => 新木料搬来了，回木工场看看：{birch_yard}",
+    "!near(birch_grove, 22) & any(fire) => 木工场西边的草坡着火了，快过去：{birch_grove}",
+    "!any(fire) & !any(smoke) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃{@birch_yard}",
     "hold(timber) => 把木料搬到东边，离烧着的草料五步以外，{drop}放下{@birch_ring} | 往东走几步再放，别搁进火塘里",
     "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",
     "tool(cold) & any(smoke) & near(smoke, 4.5) => 明火压灭了，里头还闷着，停手又会着。按着别松手，接着喷到不冒烟，再换下一处{@smoke}",
@@ -366,8 +370,28 @@ quest w6 "沼心岛" { who = "wupo"; at = "marsh_isle";
   done = ["谢谢你。等天晴了，我就去跟他说会儿话。"]; finish = ""; }
 
 quest f1 "不见火的灯油" { who = "wupo"; after = "w6"; also = ["d2"]; meet = "marsh"; at = "marsh_yard";
-  say = ["大灯要的油？芦苇就熬得出来。切成段，加水煮，油自己浮上来。", "难就难在，这一带到处是瘴气，见了明火就炸。我年轻时候眉毛就是这么没的。"];
-  hint = "用锅里的芦苇段熬出二十公斤灯油。";
+  say = ["大灯要的油？芦苇就熬得出来。切成段，加水煮，油自己浮上来。", "难就难在，我那口熬油锅支在西南边的洼地口上，如今那儿全是瘴气，见了明火就炸。我年轻时候眉毛就是这么没的。", "有人跟我说过，生石灰遇水自己会烫起来，一点火星都没有。"];
+  stock = ["kettle -533 179.2 40", "reed_pile -523.4 180.6", "reed_pile -522.6 180.9", "reed_pile -523.6 181.5", "reed_pile -522.8 181.8", "reed_pile -523.2 182.5",
+    "lime_heap -524.6 183.4", "lime_heap -523.8 183.7", "charcoal_pile -522.2 183.4", "charcoal_pile -521.8 182.6"];
+  guide = ["tool(fire) & near(marsh_pool, 18) & laid(kettle, marsh_pool, 14) => 洼地里的气一点就炸，先别用火！按 2 换成锤子{@kettle}",
+    "hold(reed_pile) => 把芦苇段倒进锅里：走近熬油锅，对准锅口上方，{drop}放下{@kettle}",
+    "hold(lime_heap) & holds(marsh_yard, water, 10) => 把生石灰倒进锅里：对准锅口上方，{drop}放下{@kettle}",
+    "hold(lime_heap) => 锅里得先有水。先放下：{drop}",
+    "hold(kettle) => 空锅端得动。端到离洼地远远的、没有黄气的地方，{drop}放下，就能在底下用木炭熬 | 不想用火，就放在这儿：{drop}放下",
+    "!near(marsh_yard, 40) => 去雾婆家西南边的洼地口，熬油锅支在那儿：{kettle}",
+    "warm(kettle, 72) & holds(marsh_yard, cut_reed, 3) => 锅里滚起来了，等油浮上来（{heat}，有油 {oil}，要 20 公斤）{@kettle}",
+    "!holds(marsh_yard, cut_reed, 48) & !holds(marsh_yard, oil, 3) => 锅里要五十公斤芦苇段（现在 {reed}）。对准芦苇堆按左键抱起来{@reed_pile} | 四堆就够。不够的话，用石斧砍沼泽边的芦苇，也能割成段{@reed_pile}",
+    "!holds(marsh_yard, cut_reed, 8) => 芦苇熬完了，油还不够，再添两堆芦苇段{@reed_pile}",
+    "!near(kettle, 3.4) & !holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) => 芦苇够了，该加水。走到熬油锅跟前：{kettle}",
+    "!holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) & !tool(water) => 按 4 拿出水{@kettle}",
+    "!holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) => 对准锅口按住左键，往锅里加水（现在 {water}，要 40 公斤）{@kettle}",
+    "!holds(marsh_yard, water, 10) & !tool(water) => 水快干了，按 4 拿出水再加些{@kettle}",
+    "!holds(marsh_yard, water, 10) => 对准锅口按住左键，再加些水（现在 {water}）{@kettle}",
+    "!laid(kettle, marsh_pool, 14) & hold(charcoal_pile) => 把木炭塞到锅底下：对准锅脚中间，{drop}放下{@kettle}",
+    "!laid(kettle, marsh_pool, 14) & !near(kettle, 14) => 回到熬油锅跟前：{kettle}",
+    "!laid(kettle, marsh_pool, 14) => 这儿没有黄气，用得了火：锅底下塞一堆木炭，按 3 用火杖点着。一堆就够，别多{@charcoal_pile} | 倒一堆生石灰进锅里也行{@lime_heap}",
+    "=> 不用火。对准生石灰堆按左键抱起来，倒进锅里{@lime_heap}"];
+  hint = "用熬油锅里的芦苇段熬出二十公斤灯油：五十公斤芦苇段，加四十公斤水，热到七十度以上。洼地口上一见火就炸，生石灰遇水会发热，不冒火星；也可以把空锅端到没有黄气的地方，底下烧一堆木炭，别多，太旺会把油烧光。";
   when = "holds(marsh_yard, oil, 20)";
   done = ["好油，清亮，不冒黑烟。"]; finish = ""; }
 quest f2 "吹散瘴气" { who = "wupo"; after = "f1"; at = "marsh_pool"; hold = 40;
@@ -425,7 +449,9 @@ scene island {
   at([-504, 198]) way_stone(); at([-494, 211], rot = 0) house(w = 4, tint = [0.40, 0.42, 0.34], roof = [0.24, 0.28, 0.22]);
   at([-503, 206]) fire_ring(); at([-516, 212], rot = 30) plank(); at([-516, 213], rot = 30) plank(); at([-517, 214], rot = 34) plank();
   at([-545, 242]) stele();
-  at([-536, 182]) marsh_mire();
+  at([-536, 182]) marsh_mire(); at([-533, 179.2]) kettle();
+  at([-523.4, 180.6]) reed_pile(); at([-522.6, 180.9]) reed_pile(); at([-523.6, 181.5]) reed_pile(); at([-522.8, 181.8]) reed_pile(); at([-523.2, 182.5]) reed_pile();
+  at([-524.6, 183.4]) lime_heap(); at([-523.8, 183.7]) lime_heap(); at([-522.2, 183.4]) charcoal_pile(); at([-521.8, 182.6]) charcoal_pile();
   // ── 没有人住的地方 ──
   at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
   // 上白牙峰的山脊，一路插着小旗
@@ -473,6 +499,15 @@ asset kiln "旧窑" (w = 1.15, h = 0.95) {
 asset crucible "坩埚" (kg = 0) {
   fireclay() pot(h = 0.42, r = 0.33, wall = 0.025, staves = 10);
   if (kg > 0) inside(open = true) fill(sand, kg = kg); else inside(open = true) fill();
+}
+asset lime_heap "一小堆生石灰" () { quicklime() cylinder(h = 0.24, r1 = 0.225, r2 = 0.056); }
+// 熬油锅：耐火泥的，三条腿架着，底下塞得进一堆木炭。空锅七十多公斤，端得动；装满就端不动了
+asset kettle "熬油锅" () {
+  fireclay() for (a = [30:120:270]) rotate(a) translate([0.35, -0.05, 0]) cube([0.10, 0.10, 0.44]);
+  translate([0, 0, 0.44]) {
+    fireclay() pot(h = 0.44, r = 0.46, wall = 0.016, staves = 12);
+    inside(open = true) fill();
+  }
 }
 asset sand_heap "一捧沙" () { sand() cylinder(h = 0.20, r1 = 0.165, r2 = 0.04); }
 asset timber "大木料" (wet = 5.5) { color([0.66, 0.54, 0.38]) soaked(wet) wood() translate([-1.0, -0.11, 0]) cube([2.0, 0.22, 0.22]); }

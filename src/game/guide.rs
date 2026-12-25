@@ -18,7 +18,7 @@
 //!   lamp()          灯塔的灯此刻有电
 //!   tall(物体)      还高高地立着，没被放倒
 //!   worn(名称)      正穿着它
-//!   warm(名字, ℃)   它比这还烫，认 axle（灯轴）和 lens（正在凉的那块玻璃，在锅里也算）
+//!   warm(名字, ℃)   它比这还烫，认 axle（灯轴）、lens（正在凉的那块玻璃，在锅里也算）和 kettle（熬油锅）
 //!   soil(方)        背着这么多刨出来的土
 //!   sunk()          那块玻璃埋在土里
 //!   made()          手里是自己绑成的工具
@@ -27,13 +27,13 @@
 //! 说法里的 {名字} 换成方向和距离，{@名字} 只标在画面上，不写进句子。名字可以是物体（最近的一件）、地点，或者
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
-//!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
+//!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料  stray 落在木工场外头的好木料
 //!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭  mud 还露着、在冒气的泥
 //!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
-//! {dry} {water} {heat} {wet} {soak} {glow} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成、灯轴多烫。{cast} 单写时是正在凉的玻璃多烫。
+//! {dry} {water} {heat} {wet} {soak} {glow} 换成任务地点的柴烘干了几成、锅里多少水、多烫、地湿了几成、最近的湿木料含水几成、灯轴多烫。{cast} 单写时是正在凉的玻璃多烫，{oil} {reed} 是熬油锅里有多少油、多少芦苇段。
 use std::collections::HashMap;
 
 use engine::base::math::*;
@@ -179,6 +179,7 @@ impl Game {
             "soil" => self.me.soil >= num(0),
             "sunk" => self.lens().is_some_and(|i| self.sim.pos(i).y < self.sim.ground(self.sim.pos(i).x, self.sim.pos(i).z)),
             "warm" if first == "lens" => self.lens().or_else(|| self.cast()).is_some_and(|i| self.sim.parts[i].t > num(1)),
+            "warm" if first == "kettle" => self.kettle().is_some_and(|i| self.sim.parts[i].t > num(1)),
             "warm" => self.axle().is_some_and(|i| self.sim.parts[i].t > num(1)),
             "worn" => self.me.bag.worn.iter().any(|p| p.title == first),
             "made" => self.me.held.as_ref().is_some_and(|h| h.wield.is_some() && self.sim.siblings(h.part).len() > 1),
@@ -216,6 +217,7 @@ impl Game {
                 "dry" => out += &format!("{:.0}%", self.dry(q.str("at")) * 100.0),
                 "water" => out += &format!("{:.0} 公斤", self.pot(q).0),
                 "heat" => out += &format!("{:.0} ℃", self.pot(q).1),
+                "oil" | "reed" => out += &format!("{:.0} 公斤", self.boiling(if key == "oil" { "oil" } else { "cut_reed" })),
                 "glow" => out += &format!("{:.0} ℃", self.axle().map_or(0.0, |i| self.sim.parts[i].t)),
                 "cast" => out += &format!("{:.0} ℃", self.lens().or_else(|| self.cast()).map_or(0.0, |i| self.sim.parts[i].t)),
                 "soak" => out += &format!("{:.0}%", self.logs(q).iter().map(|l| l.1).next().unwrap_or(0.0) * 100.0),
@@ -279,6 +281,15 @@ impl Game {
             "shore" => self.shore(),
             // 任务地点还湿着的、正烧着的大木料
             "damp" => self.logs(q).first().map(|l| s.pos(l.0)),
+            // 还好好的大木料，落在木工场外头
+            "stray" => {
+                let yard = self.people.spot("birch_yard")?;
+                let ok = |i: &usize| {
+                    let (p, d) = (&s.parts[*i], vec2(s.pos(*i).x, s.pos(*i).z).distance(yard.at));
+                    p.alive && s.ents[p.ent].name == "timber" && !p.burning && p.mass >= 25.0 && p.char < 0.5 && (yard.r..yard.r + 40.0).contains(&d)
+                };
+                (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
+            }
             "blaze" => {
                 let l = spot?;
                 let ok = |i: &usize| self.timber(*i) && s.parts[*i].burning && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r + 4.0;
@@ -297,6 +308,7 @@ impl Game {
             }
             "axle" => self.axle().map(|i| s.pos(i)),
             "lens" => self.lens().map(|i| s.pos(i)),
+            "kettle" => self.kettle().map(|i| s.pos(i)),
             // 已经塞进窑膛的不算
             "mud" => {
                 let ok = |i: &usize| s.parts[*i].alive && s.lib().get(s.parts[*i].mat).seeps.is_some() && s.ground(s.pos(*i).x, s.pos(*i).z) < s.pos(*i).y + 0.2;
@@ -377,6 +389,16 @@ impl Game {
         let is = [s.lib().find("glass"), s.lib().find("molten_glass")];
         let full = |i: &usize| s.parts[*i].alive && s.pos(*i).distance(self.me.pos) < 90.0 && s.parts[*i].mix.as_ref().is_some_and(|x| x.items.iter().filter(|q| is.contains(&Some(q.0))).map(|q| q.1).sum::<f32>() >= WHOLE);
         (0..s.parts.len()).find(full)
+    }
+    /// 熬油锅里盛东西的那一件
+    fn kettle(&self) -> Option<usize> {
+        let s = &self.sim;
+        (0..s.parts.len()).find(|i| s.parts[*i].alive && s.parts[*i].mix.is_some() && s.ents[s.parts[*i].ent].name == "kettle")
+    }
+    /// 熬油锅里有多少公斤某样东西
+    fn boiling(&self, mat: &str) -> f32 {
+        let (s, mat) = (&self.sim, self.sim.lib().find(mat));
+        self.kettle().and_then(|i| s.parts[i].mix.as_ref()).map_or(0.0, |x| x.items.iter().filter(|q| Some(q.0) == mat).map(|q| q.1).sum::<f32>()) + 0.0
     }
     fn axle(&self) -> Option<usize> {
         let (s, iron) = (&self.sim, self.sim.lib().find("iron"));
