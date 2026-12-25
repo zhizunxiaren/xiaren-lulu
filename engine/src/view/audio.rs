@@ -626,6 +626,26 @@ mod tests {
         println!("相邻采样最大跳变 {jump:.3}");
         assert!(jump < 0.25, "换曲有爆音 {jump}");
     }
+    /// 危险来的时候旧曲子不拖着，过去的时候不断开也不突然静掉
+    #[test]
+    fn danger_comes_on_the_beat_and_lets_go_slowly() {
+        for (name, from) in [("平静", Tune::Calm), ("桦溪", Tune::Birch), ("雾沼", Tune::Marsh), ("夜里", Tune::Night)] {
+            let a = Audio::new(false);
+            let mut t = a.tape();
+            a.music(from);
+            let was = all(&t.roll(20.0)[12 * 48000..]).0;
+            a.music(Tune::Danger);
+            let on = t.roll(8.0);
+            let half = |v: &[[f32; 2]]| v.chunks(24000).map(|c| all(c).0).collect::<Vec<_>>();
+            let up = half(&on[..4 * 48000]);
+            a.music(from);
+            let down = half(&t.roll(9.0));
+            println!("{name} 原来 {was:.4}\n  进来每半秒 {up:.3?}\n  退去每半秒 {down:.3?}");
+            assert!(up[..3].iter().fold(0.0f32, |m, v| m.max(*v)) > was * 1.3, "{name}：危险来得太慢");
+            assert!(down[..10].iter().all(|v| *v > 0.003), "{name}：退去时断了一下");
+            assert!(down[3] < up[4] * 0.8 && down[5] < up[4] * 0.6, "{name}：危险过去了还没松下来");
+        }
+    }
     /// 两处地方各有自己的曲子和叫声：都听得见，不比平静的那首响太多，也不爆音
     #[test]
     fn places_have_their_own_voice() {
