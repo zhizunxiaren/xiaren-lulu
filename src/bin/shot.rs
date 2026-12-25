@@ -789,6 +789,14 @@ fn main() {
                 let i = g.sim.spawn_piece(m, engine::content::geom::Shape::Cyl(1.0), he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, n(6));
                 g.sim.parts[i].char = n(7);
             }
+            // 摆一块某种材料：block 材料 东 北 离地 半边长 温度
+            "block" => {
+                let m = g.sim.lib().find(v[1]).unwrap();
+                let he = Vec3::splat(n(5));
+                let at = vec3(n(2), g.sim.ground(n(2), -n(3)) + n(4) + n(5), -n(3));
+                let kg = g.sim.lib().get(m).density * he.element_product() * 8.0;
+                g.sim.spawn_piece(m, engine::content::geom::Shape::Box, he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, n(6));
+            }
             "heat" => {
                 for i in 0..g.sim.parts.len() {
                     if g.sim.parts[i].alive && g.sim.parts[i].mix.is_some() && g.sim.pos(i).distance(g.me.pos) < 5.0 {

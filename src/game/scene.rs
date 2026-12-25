@@ -374,7 +374,7 @@ impl Game {
             return Floor::Water;
         }
         if let Some(p) = part {
-            let s = Stuff::of(self.sim.lib().get(self.sim.parts[p].mat).look);
+            let s = engine::view::guise::stuff(self.sim.lib().get(self.sim.parts[p].mat), self.sim.parts[p].t, self.sim.parts[p].wet);
             // 木板底下半米以内没有东西，就是架空的
             let thin = at - Vec3::Y * 0.02;
             if s == Stuff::Wood && self.sim.ray_past(Some(self.sim.parts[p].body), thin, Vec3::NEG_Y, 0.55).is_none() {
