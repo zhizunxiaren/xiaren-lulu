@@ -76,6 +76,13 @@ impl Sim {
             }
         }
     }
+    /// 溶液干掉以后剩下的东西落成堆
+    pub(crate) fn strew(&mut self, all: bool) {
+        for (at, m, kg) in self.field.residue(all) {
+            let t = self.air(at);
+            self.emit(m, kg, at, t);
+        }
+    }
     /// 生成物并入近旁同种材料的小堆
     fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> bool {
         // 烧得通红的产物流到一起，凝成一块
@@ -306,7 +313,9 @@ impl Sim {
                 // 粉末会把液体吸进去，整堆一起反应
                 let powder = lib.get(self.parts[i].mat).phase == Phase::Powder;
                 let want = rx.rate * self.parts[i].area * if powder { 3.0 } else { f } * ct;
-                let x = want.min(self.parts[i].mass / ka).min(have / kb);
+                // 只剩一小撮的一次用完，不然会当碎屑丢掉
+                let last = powder && self.parts[i].mass - want * ka < self.parts[i].mass0 * 0.06;
+                let x = if last { f32::MAX } else { want }.min(self.parts[i].mass / ka).min(have / kb);
                 if x <= 0.0 {
                     continue;
                 }
@@ -316,8 +325,18 @@ impl Sim {
                 let t = (self.parts[i].t + x * rx.heat / self.capacity(i)).min(rx.flame.max(self.parts[i].t));
                 self.parts[i].t = t;
                 let at = vec3(c.x, lv + 0.1, c.z);
+                // 溶液往旁边清一些的水里散开，不会全闷在这一格
+                let clear = |f: &Field| {
+                    let v = f.around(vec2(c.x, c.z), 1.2).into_iter().filter(|j| f.depth(*j) > 0.02 && !f.holds(*j));
+                    v.max_by(|a, b| f.liq[k][*a].total_cmp(&f.liq[k][*b])).unwrap_or(cell)
+                };
                 for (o, w) in &rx.out {
-                    self.emit(*o, x * w, at, t);
+                    if lib.get(*o).base == Some(lm) {
+                        let to = clear(&self.field);
+                        self.field.blend(lib, to, *o, x * w, t);
+                    } else {
+                        self.emit(*o, x * w, at, t);
+                    }
                 }
                 self.react_event(r, at);
                 self.shrunk(i);

@@ -52,6 +52,10 @@ pub struct Material {
     /// 自己往外冒的气，和每平方米每秒冒多少公斤（沼泽里的烂泥）
     pub seeps: Option<MatId>,
     pub seep: f32,
+    /// 溶液：本来是哪种液体，水分走光以后剩下什么、占几成（盐水）
+    pub base: Option<MatId>,
+    pub leaves: Option<MatId>,
+    pub leave: f32,
     /// 相变潜热 kJ/kg（熔化、沸腾）
     pub latent: f32,
     pub latent_boil: f32,
@@ -95,6 +99,10 @@ impl Matter {
     pub fn get(&self, m: MatId) -> &Material {
         &self.mats[m.0 as usize]
     }
+    /// 溶液本来是哪种液体；别的就是它自己
+    pub fn base(&self, m: MatId) -> MatId {
+        self.get(m).base.unwrap_or(m)
+    }
     pub fn add(&mut self, name: &str, title: &str) -> MatId {
         let id = MatId(self.mats.len() as u16);
         self.names.insert(name.into(), id);
@@ -122,6 +130,9 @@ impl Matter {
             crush: None,
             seeps: None,
             seep: 0.0,
+            base: None,
+            leaves: None,
+            leave: 0.0,
             latent: 300.0,
             latent_boil: 2257.0,
             look: 0,
@@ -134,7 +145,7 @@ impl Matter {
             Val::Str(s) => self.names.get(&**s).copied().ok_or(format!("没有材料 `{s}`")),
             _ => Err(format!("`{key}` 要写材料名")),
         };
-        let target = matches!(key, "melts" | "boils" | "freezes" | "crush" | "seeps").then(|| refer(v)).transpose()?;
+        let target = matches!(key, "melts" | "boils" | "freezes" | "crush" | "seeps" | "base" | "leaves").then(|| refer(v)).transpose()?;
         let m = &mut self.mats[id.0 as usize];
         let num = || v.num().map(|x| x as f32).ok_or(format!("`{key}` 要写数字"));
         let word = || match v {
@@ -179,6 +190,9 @@ impl Matter {
             "crush" => m.crush = target,
             "seeps" => m.seeps = target,
             "seep" => m.seep = num()?,
+            "base" => m.base = target,
+            "leaves" => m.leaves = target,
+            "leave" => m.leave = num()?,
             "phase" => {
                 m.phase = match word()?.as_str() {
                     "solid" => Phase::Solid,

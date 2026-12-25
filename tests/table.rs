@@ -50,7 +50,7 @@ const TABLE: &[Row] = &[
     ("copper", [(Same, "很结实，砸很多下才断"), (Heats, "整块慢慢变烫"), (Sheds, "没变化"), (Chills, "整块变冷"), (Conducts, "带电，摸着会触电")]),
     ("charcoal", [(Same, "砸不散，还是一堆"), (Burns, "慢慢烧，很烫"), (Soaks, "吸水，烧着的会灭"), (Chills, "变冷，烧着的会灭"), (Same, "点不着")]),
     ("sulfur", [(Same, "砸不散，还是一堆"), (Burns, "着火，冒呛人的毒气"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "火星太小，点不着")]),
-    ("saltpeter", [(Same, "砸不散，还是一堆"), (Heats, "变烫，自己不会着"), (Soaks, "吸水，不溶化"), (Chills, "变冷"), (Same, "没事")]),
+    ("saltpeter", [(Same, "砸不散，还是一堆"), (Heats, "变烫，自己不会着"), (Turns("niter_water"), "化进水里；水晾干、烧干了又析出来"), (Chills, "变冷"), (Same, "没事")]),
     ("gunpowder", [(Same, "砸不响"), (Explodes, "爆炸"), (Soaks, "吸水，湿了要先烤干才会炸"), (Chills, "变冷"), (Explodes, "爆炸")]),
     ("rust", [(Same, "砸不散，还是一堆"), (Heats, "变烫；配上铝粉或木炭能炼出铁"), (Soaks, "吸一点水"), (Chills, "变冷"), (Same, "没事")]),
     ("aluminum", [(Same, "砸不散，还是一堆"), (Heats, "发红；配上铁锈会剧烈燃烧"), (Sheds, "没变化"), (Chills, "变冷"), (Conducts, "带电，摸着会触电")]),
@@ -59,7 +59,7 @@ const TABLE: &[Row] = &[
     ("sodium", [(Breaks, "很软，一下就断"), (Burns, "着火，留下盐渣"), (Turns("lye"), "猛烈反应，冒氢气，还会爆燃"), (Chills, "变冷"), (Conducts, "带电，摸着会触电")]),
     ("ash", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
     ("alumina", [(Breaks, "碎成几块"), (Heats, "烧红"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
-    ("salt", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水，不溶化"), (Chills, "变冷"), (Same, "没事")]),
+    ("salt", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Turns("brine"), "化进水里；水晾干、烧干了又析出来"), (Chills, "变冷"), (Same, "没事")]),
     ("water", [(Same, "没变化"), (Turns("steam"), "烧开，变成水汽"), (Same, "越来越多"), (Turns("ice"), "结冰，厚了能站人"), (Conducts, "落点附近的水里会触电，越远越弱")]),
     ("oil", [(Same, "没变化"), (Burns, "着火，火沿着油面蔓延"), (Same, "浮在一起；油着了火泼水浇不灭"), (Chills, "变冷，不冻"), (Burns, "着火")]),
     ("acid", [(Same, "没变化"), (Turns("steam"), "烧开，慢慢烧干"), (Same, "混在一起"), (Chills, "变冷，不冻"), (Conducts, "和水一样带电")]),
@@ -75,6 +75,8 @@ const TABLE: &[Row] = &[
     ("marsh_mud", [(Breaks, "一下就散"), (Heats, "烤热；冒出来的沼气见火就爆燃"), (Soaks, "吸水；盖在水下就不冒气了"), (Chills, "冻住了不冒气"), (Same, "没事")]),
     ("cut_reed", [(Same, "砸不散，还是一堆"), (Burns, "着火；加水在锅里熬能出油"), (Soaks, "吸水"), (Chills, "变冷"), (Burns, "着火")]),
     ("reed_mash", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
+    ("brine", [(Same, "没变化"), (Turns("steam"), "水汽跑掉，盐留下来"), (Same, "冲淡了"), (Same, "变冷，不冻"), (Conducts, "和水一样带电")]),
+    ("niter_water", [(Same, "没变化"), (Turns("steam"), "水汽跑掉，硝石留下来"), (Same, "冲淡了"), (Same, "变冷，不冻"), (Conducts, "和水一样带电")]),
     ("lava", [(Same, "溅不起来，一直滚烫"), (Same, "本来就比火烫"), (Same, "面上结一层黑壳，厚了能站人，过几分钟又化开"), (Same, "几秒就结出能站人的黑壳，过几分钟又化开"), (Same, "没事，靠近先被烫伤")]),
     ("rubber", [(Same, "软韧，砸不坏"), (Heats, "变烫，点不着"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
 ];
@@ -482,7 +484,7 @@ fn doc_is_up_to_date() {
     d += "\n## 碰到一起\n\n| 搭配 | 结果 |\n| --- | --- |\n";
     MIXED.iter().for_each(|(a, b)| d += &format!("| {a} | {b} |\n"));
     d += &crashes(&pg);
-    d += "\n## 和真实世界不一样的地方\n\n- 盐和硝石泡在水里不会溶化，以后再做。\n- 石头和砖烧红了也不会化成岩浆。\n- 铝粉单独烧只发红，不会自己着，要配上铁锈才行。\n- 粉末堆砸不散，也不会被风吹走。\n- 木头、石头碎到很小以后，再受力就成了木屑和灰，不再留在地上。\n";
+    d += "\n## 和真实世界不一样的地方\n\n- 石头和砖烧红了也不会化成岩浆。\n- 铝粉单独烧只发红，不会自己着，要配上铁锈才行。\n- 粉末堆砸不散，也不会被风吹走。\n- 木头、石头碎到很小以后，再受力就成了木屑和灰，不再留在地上。\n";
     let path = "docs/材料表.md";
     if std::env::var("LULU_TABLE").is_ok() {
         std::fs::write(path, &d).unwrap();

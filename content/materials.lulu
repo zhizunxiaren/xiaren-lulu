@@ -168,3 +168,13 @@ material fireclay "耐火泥" {
   color = [0.70, 0.56, 0.42]; density = 2000; cp = 0.9; k = 1.4;
   tough = 160; hard = 0.45; friction = 0.7; break = crumble; look = stone_look;
 }
+
+// ── 溶液：base 是本来的液体，干了剩下 leaves，占 leave 这么多 ──
+material brine "盐水" {
+  color = [0.11, 0.26, 0.27]; density = 1190; cp = 3.4; k = 0.6; phase = liquid; conducts = true;
+  boil = 102; boils = steam; latent_boil = 1670; base = water; leaves = salt; leave = 0.26;
+}
+material niter_water "硝水" {
+  color = [0.12, 0.26, 0.26]; density = 1160; cp = 3.5; k = 0.6; phase = liquid; conducts = true;
+  boil = 102; boils = steam; latent_boil = 1715; base = water; leaves = saltpeter; leave = 0.24;
+}

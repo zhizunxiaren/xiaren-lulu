@@ -5,6 +5,7 @@ use crate::content::matter::*;
 pub use crate::world::terrain::{AMBIENT, CELL, T, TILE};
 use crate::world::terrain::{Terrain, Tid, Tile};
 use rayon::prelude::*;
+use std::collections::BTreeMap;
 
 mod magma;
 pub(crate) use magma::calm;
@@ -54,6 +55,10 @@ pub struct Field {
     pub awake: Vec<u8>,
     /// 离开期间水该流、还没补上的秒数
     owed: f32,
+    /// 溶液干掉以后剩下、还没落成堆的：哪一格、什么东西、多少公斤
+    dregs: BTreeMap<(usize, MatId), f32>,
+    /// 各种液体本来是哪种，见 Material::base
+    bases: Vec<MatId>,
     /// 补流水时上一遍哪些块的水还在动；空的表示要重新找
     hot: Vec<bool>,
     /// 每次重建地形都不同，画面据此决定是否整张重传
@@ -148,12 +153,15 @@ impl Field {
             lava: None,
             awake: vec![AWAKE; NB * NB],
             owed: 0.0,
+            dregs: BTreeMap::new(),
+            bases: vec![],
             hot: vec![],
             id: 0,
             tick: 0,
         };
         f.water = lib.find("water").and_then(|w| f.slot(w));
         f.lava = lib.find("lava").and_then(|w| f.slot(w));
+        f.bases = f.kinds.iter().map(|m| lib.base(*m)).collect();
         f
     }
     /// 换了材料表：液体可能多了几种。返回新的每一种原来排第几
@@ -164,6 +172,8 @@ impl Field {
         self.kinds = kinds;
         self.water = lib.find("water").and_then(|w| self.slot(w));
         self.lava = lib.find("lava").and_then(|w| self.slot(w));
+        self.bases = self.kinds.iter().map(|m| lib.base(*m)).collect();
+        self.dregs.clear();
         from
     }
     /// 窗口里的区块
@@ -323,9 +333,10 @@ impl Field {
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(d, i)| (self.h[i] + d, i))
     }
+    /// 这一格主要是哪种液体。溶液算它本来的那种：盐水也是水
     pub fn main_liquid(&self, i: usize) -> Option<MatId> {
         let k = (0..self.kinds.len()).max_by(|a, b| self.liq[*a][i].total_cmp(&self.liq[*b][i]))?;
-        (self.liq[k][i] > 0.0).then(|| self.kinds[k])
+        (self.liq[k][i] > 0.0).then(|| self.bases[k])
     }
     fn capacity(&self, i: usize, lib: &Matter) -> f32 {
         // 只有表层 0.15 m 参与快速换热，地面按 2 cm 土壤计
@@ -359,6 +370,14 @@ impl Field {
             self.damp[i] = 1.0;
             self.wake(i);
         }
+    }
+    /// 一格里添些液体，和这一格的混在一起
+    pub(crate) fn blend(&mut self, lib: &Matter, i: usize, m: MatId, kg: f32, t: f32) {
+        let Some(k) = self.slot(m) else { return };
+        let (c, q) = (self.capacity(i, lib), kg * lib.get(m).cp);
+        self.t[i] = (self.t[i] * c + t * q) / (c + q);
+        self.liq[k][i] += kg / lib.get(m).density / AREA;
+        self.wake(i);
     }
     /// 冰层侧面有多少露在水里（米）：四邻的冰比它薄多少，合起来算
     fn bare_side(&self, i: usize) -> f32 {
@@ -417,11 +436,7 @@ impl Field {
             let mut left = secs;
             let d = self.depth(i);
             if d > 0.0 && d < 0.006 {
-                for k in 0..self.kinds.len() {
-                    if lib.get(self.kinds[k]).boil < 105.0 {
-                        self.liq[k][i] = (self.liq[k][i] - 0.0001 * secs).max(0.0);
-                    }
-                }
+                self.dry_film(lib, i, secs);
                 left -= d / 0.0001;
             }
             if self.depth(i) <= 0.0 {
@@ -470,6 +485,36 @@ impl Field {
         }
         self.t[i] = self.rest(i);
     }
+    /// 薄薄一层水自己晾干 secs 秒。清水先干，溶液后干，溶着的东西留下来
+    fn dry_film(&mut self, lib: &Matter, i: usize, secs: f32) {
+        let mut most: f32 = 0.0;
+        for salty in [false, true] {
+            for k in 0..self.kinds.len() {
+                let m = lib.get(self.kinds[k]);
+                let d = self.liq[k][i];
+                if d <= 0.0 || m.boil > 105.0 || m.leaves.is_some() != salty {
+                    continue;
+                }
+                let x = (0.0001 * secs - if salty { most } else { 0.0 }).clamp(0.0, d);
+                most = most.max(x);
+                self.liq[k][i] = d - x;
+                self.settle_out(m, i, x * AREA * m.density);
+            }
+        }
+    }
+    /// 走了 kg 公斤溶液，剩下的先记着
+    fn settle_out(&mut self, m: &Material, i: usize, kg: f32) {
+        if let Some(s) = m.leaves.filter(|_| kg > 0.0) {
+            *self.dregs.entry((i, s)).or_insert(0.0) += kg * m.leave;
+        }
+    }
+    /// 该落成堆的：在哪、什么东西、多少公斤。all：不管攒够没有都拿走
+    pub(crate) fn residue(&mut self, all: bool) -> Vec<(Vec3, MatId, f32)> {
+        let list = std::mem::take(&mut self.dregs);
+        let (go, stay): (Vec<_>, Vec<_>) = list.into_iter().partition(|((i, _), kg)| all || *kg > 0.25 || self.depth(*i) <= 0.0);
+        self.dregs.extend(stay);
+        go.into_iter().map(|((i, m), kg)| (vec3(self.pos(i).x, self.h[i] + 0.03, self.pos(i).y), m, kg)).collect()
+    }
     /// 给一格加热（kJ，可为负），处理沸腾和结冰；返回蒸发的蒸汽质量
     pub fn heat(&mut self, lib: &Matter, i: usize, q: f32) -> f32 {
         self.wake(i);
@@ -487,7 +532,8 @@ impl Field {
                 let x = ((t - m.boil) * c / m.latent_boil).min(kg);
                 t -= x * m.latent_boil / c;
                 self.liq[k][i] -= x / m.density / AREA;
-                steam += x;
+                steam += x * (1.0 - m.leave);
+                self.settle_out(m, i, x);
             }
             if m.freeze > -100.0 && m.freeze < 100.0 {
                 // 水结成冰仍计入深度，ice 记录已冻厚度
@@ -679,7 +725,6 @@ impl Field {
     }
     /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
     fn sweep(&mut self, cells: Vec<usize>, mut stir: Vec<bool>, lib: &Matter, dt: f32, rng: &mut Rng) {
-        let nk = self.kinds.len();
         for i in cells {
             if !stir[i] {
                 continue;
@@ -698,11 +743,7 @@ impl Field {
             if d > 0.0 && d < 0.006 {
                 self.wake(i);
                 around(i, &mut stir);
-                for k in 0..nk {
-                    if self.liq[k][i] > 0.0 && lib.get(self.kinds[k]).boil < 105.0 {
-                        self.liq[k][i] = (self.liq[k][i] - 0.0001 * dt).max(0.0);
-                    }
-                }
+                self.dry_film(lib, i, dt);
             } else if d <= 0.0 {
                 if self.damp[i] > 0.0 {
                     self.wake(i);

@@ -437,6 +437,7 @@ impl Sim {
         }
         self.stream.centre = Some(c);
         let corner = (c.0 - HALF_TILES, c.1 - HALF_TILES);
+        self.strew(true);
         // 先收起要离开的东西，那时脚下的地还在
         self.stream.live.retain(|t| ring(*t, c) <= NEAR);
         self.stream.green.retain(|t| ring(*t, c) <= GREEN);
@@ -968,6 +969,7 @@ impl Sim {
     }
     /// 存档用：现在的世界里所有动过的东西，不影响正在运行的世界
     pub(crate) fn snapshot(&mut self) -> Snapshot {
+        self.strew(true);
         self.scorch();
         let mut gone = self.stream.gone.clone();
         let mut fresh = Set::default();

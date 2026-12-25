@@ -275,6 +275,7 @@ impl Sim {
                 let mut rng = self.rng.clone();
                 self.field.step(&pg.lib, dt, &mut rng);
                 self.rng = rng;
+                self.strew(false);
             }
             _ => self.field_reacts(ct),
         }
