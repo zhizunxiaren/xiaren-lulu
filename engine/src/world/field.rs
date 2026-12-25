@@ -54,6 +54,8 @@ pub struct Field {
     pub awake: Vec<u8>,
     /// 离开期间水该流、还没补上的秒数
     owed: f32,
+    /// 补流水时上一遍哪些块的水还在动；空的表示要重新找
+    hot: Vec<bool>,
     /// 每次重建地形都不同，画面据此决定是否整张重传
     pub id: u32,
     tick: u32,
@@ -88,8 +90,7 @@ pub(crate) fn frozen(air: f32, water: f32) -> f32 {
     if air < -2.0 { water.min(0.3) } else { 0.0 }
 }
 
-/// 补流水时每一步多流几遍，最多补多少秒
-const CATCH: usize = 4;
+/// 补流水最多补多少秒
 const OWED: f32 = 300.0;
 /// 冷风每平方米每度从水面带走多少热（kW）
 const FROST: f32 = 2.0;
@@ -147,6 +148,7 @@ impl Field {
             lava: None,
             awake: vec![AWAKE; NB * NB],
             owed: 0.0,
+            hot: vec![],
             id: 0,
             tick: 0,
         };
@@ -188,6 +190,7 @@ impl Field {
         let (dx, dz) = (to.0 - self.at.0, to.1 - self.at.1);
         self.at = to;
         self.id += 1;
+        self.hot.clear();
         slide(&mut self.zone, N, dx, dz);
         for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid] {
             slide(v, N, dx, dz);
@@ -578,7 +581,6 @@ impl Field {
         let cells = self.due(dt);
         let stir = self.stirring(&cells);
         self.sweep(cells, stir, lib, dt, rng);
-        self.catch_up(lib, dt);
     }
     /// 和 step 一样，只是不挑，每格都算。慢，只用来核对 step 有没有漏掉哪一格
     pub fn step_every(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
@@ -639,31 +641,31 @@ impl Field {
         }
         gone
     }
-    /// 离开时水还在流的，回来以后每一步多流几遍，追上欠的时间。流平了就不再追
-    fn catch_up(&mut self, lib: &Matter, dt: f32) {
+    /// 离开时水还在流的，回来以后多流几遍，追上欠的时间。流平了就不再追。
+    /// 一轮四步里挑两步各流一遍，和平时那遍错开，免得挤在同一步：欠两分钟，一分钟追上。
+    /// fresh：重新看所有醒着的块；不然只管上一遍水在动的和它四周的
+    pub(crate) fn catch_up(&mut self, lib: &Matter, dt: f32, fresh: bool) {
         if self.owed <= 0.0 {
             return;
         }
-        // 第一遍看所有醒着的块，后面几遍只管水在动的和它四周的
-        let mut hot: Vec<bool> = self.awake.iter().map(|a| *a > 0).collect();
-        for _ in 0..CATCH {
-            self.owed -= dt;
-            let cells: Vec<usize> = (0..NB * NB).filter(|b| hot[*b]).flat_map(Self::block).collect();
-            let mut stir = self.stirring(&cells);
-            hot.fill(false);
-            for i in cells {
-                let (x, z) = (i % N, i / N);
-                if stir[i] && x > 0 && z > 0 && x < N - 1 && z < N - 1 && self.pour(lib, i, &mut stir) > 4e-5 {
-                    let (bx, bz) = (x / B, z / B);
-                    for z in bz.saturating_sub(1)..(bz + 2).min(NB) {
-                        hot[z * NB + bx.saturating_sub(1)..z * NB + (bx + 2).min(NB)].fill(true);
-                    }
+        if fresh || self.hot.is_empty() {
+            self.hot = self.awake.iter().map(|a| *a > 0).collect();
+        }
+        self.owed -= dt;
+        let cells: Vec<usize> = (0..NB * NB).filter(|b| self.hot[*b]).flat_map(Self::block).collect();
+        let mut stir = self.stirring(&cells);
+        self.hot.fill(false);
+        for i in cells {
+            let (x, z) = (i % N, i / N);
+            if stir[i] && x > 0 && z > 0 && x < N - 1 && z < N - 1 && self.pour(lib, i, &mut stir) > 4e-5 {
+                let (bx, bz) = (x / B, z / B);
+                for z in bz.saturating_sub(1)..(bz + 2).min(NB) {
+                    self.hot[z * NB + bx.saturating_sub(1)..z * NB + (bx + 2).min(NB)].fill(true);
                 }
             }
-            if !hot.contains(&true) {
-                self.owed = 0.0;
-                return;
-            }
+        }
+        if !self.hot.contains(&true) {
+            self.owed = 0.0;
         }
     }
     /// 这个区块里有水正往低处流

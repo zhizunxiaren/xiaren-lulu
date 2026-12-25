@@ -260,11 +260,15 @@ impl Sim {
             0 => {
                 self.touch_liquids(ct);
                 self.cling(dt);
+                let pg = self.pg.clone();
+                self.field.catch_up(&pg.lib, dt, true);
                 self.contacts(ct);
             }
             1 => {
                 self.gases(dt);
                 self.soft_chemistry(dt);
+                let pg = self.pg.clone();
+                self.field.catch_up(&pg.lib, dt, false);
             }
             2 => {
                 let pg = self.pg.clone();
