@@ -23,12 +23,12 @@ use crate::world::sim::*;
 
 pub const SPEED: f32 = 8.0;
 /// 草火烤旁边东西的火力（kW/平方米），和火苗的温度
-pub(super) const GRASS_FIRE: f32 = 60.0;
+pub(crate) const GRASS_FIRE: f32 = 60.0;
 pub(super) const GRASS_FLAME: f32 = 800.0;
 /// 法杖的火对着冰和水烧时的火力（kW）。化一公斤冰、烧干一公斤水要多少热量是真实的，只是火很猛
 const FLAME: f32 = 16000.0;
 
-fn radiate(t: f32, air: f32) -> f32 {
+pub(crate) fn radiate(t: f32, air: f32) -> f32 {
     // 对流 + 辐射散热 kW/m²
     let k = |t: f32| (t + 273.0).max(0.0).powi(4);
     0.02 * (t - air) + 5.67e-11 * 0.9 * (k(t) - k(air))
@@ -152,6 +152,10 @@ impl Sim {
         p.wet -= x;
         p.t -= (x - base).max(0.0) * 2257.0 / c;
         let (done, wood) = (p.wet <= 1e-4 && p.mass > 0.5, p.mat);
+        if k > 2.0 {
+            let at = self.pos(i);
+            self.signs.vent(at, x);
+        }
         if k > 8.0 && (self.ticks / 4 + i as u64) % 10 == 0 {
             let at = self.pos(i);
             self.fx.push(Fx::Steam { p: at, kg: x * 10.0 });
@@ -182,6 +186,7 @@ impl Sim {
             t -= x * 2257.0 / c;
             let dry = p.wet <= 1e-4 && p.mass > 0.5;
             let at = self.pos(i);
+            self.signs.vent(at, x);
             if self.rng.f() < 0.3 {
                 self.fx.push(Fx::Steam { p: at, kg: x });
             }
@@ -277,7 +282,10 @@ impl Sim {
                 self.rng = rng;
                 self.strew(false);
             }
-            _ => self.field_reacts(ct),
+            _ => {
+                self.field_reacts(ct);
+                self.signs.settle(dt);
+            }
         }
         // 这一轮里新生成的排在最后，轮到了就算
         for i in (turn..self.parts.len()).step_by(4) {

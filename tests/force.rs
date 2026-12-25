@@ -113,3 +113,49 @@ fn a_loaded_post_stays_whole() {
     eprintln!("两根柱子还剩 {:?}", v.iter().map(|i| s.parts[*i].hp / s.parts[*i].hp0).collect::<Vec<_>>());
     assert!(v.len() == 2 && v.iter().all(|i| s.parts[*i].hp > s.parts[*i].hp0 * 0.98 && s.parts[*i].level == 0));
 }
+/// 撑着石头的两根柱子，几锤子打断，上半截就滑开，石头跟着塌下来
+#[test]
+fn a_snapped_post_lets_go() {
+    let mut s = Sim::vacant(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()), "island");
+    s.arrive(vec3(645.0, 0.0, -327.0));
+    s.sky.hold = true;
+    s.run(2.0);
+    let named = |s: &Sim, n: &str| (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == n).collect::<Vec<_>>();
+    let rocks = named(&s, "loose_rock");
+    let high = |s: &Sim| rocks.iter().map(|i| s.pos(*i).y).fold(f32::MAX, f32::min);
+    let (top, mut blows) = (high(&s), 0);
+    for i in named(&s, "prop_post") {
+        while s.parts[i].alive {
+            let p = s.pos(i);
+            s.wield(&engine::world::heft::Heft::HAMMER, i, p, Vec3::NEG_Z);
+            s.run(0.4);
+            blows += 1;
+        }
+    }
+    s.run(1.5);
+    eprintln!("两根一共 {blows} 锤，石头掉了 {:.1} 米", top - high(&s));
+    assert!((4..=10).contains(&blows) && top - high(&s) > 2.0);
+}
+/// 树倒了，树干又没了，剩下的枝叶躺在地上，不会穿过地面往下掉
+#[test]
+fn leaves_rest_on_the_ground() {
+    let mut s = lab();
+    let e = s.spawn_asset("wild_pine", vec3(0.0, s.ground(0.0, 0.0), 0.0), 0.0).unwrap();
+    s.run(1.0);
+    let soft = |s: &Sim, i: usize| s.lib().get(s.parts[i].mat).soft;
+    let of = |s: &Sim, leaf: bool| (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].ent == e && soft(s, *i) == leaf).collect::<Vec<_>>();
+    let low = |s: &Sim, leaf| of(s, leaf).into_iter().min_by(|a, b| s.pos(*a).y.total_cmp(&s.pos(*b).y)).unwrap();
+    // 砍倒，再把树干一截截拿走
+    while s.is_fixed(of(&s, true)[0]) {
+        let i = low(&s, false);
+        let p = s.pos(i);
+        s.wield(&engine::world::heft::Heft::HAMMER, i, p, Vec3::NEG_Z);
+        s.run(0.1);
+    }
+    s.run(1.0);
+    of(&s, false).into_iter().for_each(|i| s.remove(i));
+    s.run(8.0);
+    let deep = of(&s, true).into_iter().map(|i| s.ground(s.pos(i).x, s.pos(i).z) - s.pos(i).y).fold(f32::MIN, f32::max);
+    eprintln!("剩 {} 团枝叶，最低的比地面低 {deep:.2} 米", of(&s, true).len());
+    assert!(!of(&s, true).is_empty() && deep < 0.3);
+}
