@@ -20,6 +20,8 @@ pub struct Glass {
     surface: Option<wgpu::Surface<'static>>,
     inst: wgpu::Instance,
     ad: wgpu::Adapter,
+    /// 走的是哪一种
+    pub kind: wgpu::Backends,
     win: Arc<Window>,
     pub cfg: wgpu::SurfaceConfiguration,
     misses: u32,
@@ -29,19 +31,23 @@ pub struct Glass {
     pub broken: Option<String>,
 }
 impl Glass {
-    /// 打开显卡。优先 Vulkan，不行再用 DirectX 12
-    pub fn open(win: &Arc<Window>, el: &ActiveEventLoop) -> Result<(Glass, Boot), String> {
+    /// 打开显卡。优先 Vulkan，不行再用 DirectX 12、OpenGL。环境变量 WGPU_BACKEND=dx12 只试这一种；
+    /// skip 是刚才打开了却没准备成的，放到最后
+    pub fn open(win: &Arc<Window>, el: &ActiveEventLoop, skip: wgpu::Backends) -> Result<(Glass, Boot), String> {
         let mut why = String::new();
-        for b in [wgpu::Backends::VULKAN, wgpu::Backends::DX12, wgpu::Backends::GL] {
+        let only = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
+        let mut list = [wgpu::Backends::VULKAN, wgpu::Backends::DX12, wgpu::Backends::GL];
+        list.sort_by_key(|b| skip.contains(*b));
+        for b in list.into_iter().filter(|b| only.contains(*b)) {
             let inst = instance(Some(Box::new(el.owned_display_handle())), b);
-            match Glass::on(win, inst) {
+            match Glass::on(win, inst, b) {
                 Ok(r) => return Ok(r),
                 Err(e) => why += &format!("{b:?}：{e}\n"),
             }
         }
         Err(why)
     }
-    fn on(win: &Arc<Window>, inst: wgpu::Instance) -> Result<(Glass, Boot), String> {
+    fn on(win: &Arc<Window>, inst: wgpu::Instance, kind: wgpu::Backends) -> Result<(Glass, Boot), String> {
         let s = inst.create_surface(win.clone()).map_err(|e| e.to_string())?;
         let b = Boot::open(Some(&s), &inst, None, Some(STORE.as_ref()))?;
         let size = win.inner_size();
@@ -52,9 +58,13 @@ impl Glass {
         cfg.desired_maximum_frame_latency = 2;
         cfg.present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::AutoVsync };
         let ad = b.adapter().clone();
-        let mut g = Glass { next: None, surface: Some(s), inst, ad, win: win.clone(), cfg, misses: 0, renewed: 0, broken: None };
+        let mut g = Glass { next: None, surface: Some(s), inst, ad, kind, win: win.clone(), cfg, misses: 0, renewed: 0, broken: None };
         g.fit(b.dev());
-        Ok((g, b))
+        // 刚打开就掉了：画布没配成，再去要它会当场出错
+        match b.fault() {
+            Some(f) => Err(f.why.clone()),
+            None => Ok((g, b)),
+        }
     }
     /// 照窗口现在的大小重新配画布；最小化了就不动
     pub fn fit(&mut self, dev: &wgpu::Device) {

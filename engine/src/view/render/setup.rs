@@ -99,6 +99,7 @@ fn quads() -> wgpu::VertexBufferLayout<'static> {
 }
 /// 开机的前半截：打开显卡，备好画界面要用的
 pub(super) fn hands(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>, store: Option<&std::path::Path>) -> Result<(Hands, Option<Cache>), String> {
+    fault::listen();
     let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: surface,
@@ -111,17 +112,19 @@ pub(super) fn hands(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out:
         c.formats.iter().copied().find(|f| *f == f.remove_srgb_suffix()).or(c.formats.first().copied())
     });
     let fmt = fmt.ok_or("显示器不支持所需的颜色格式")?;
-    let open = |f: wgpu::Features| {
+    let usual = wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }.using_resolution(ad.limits());
+    let open = |f: wgpu::Features, limits: &wgpu::Limits| {
         pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
             required_features: f,
-            required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }
-                .using_resolution(ad.limits()),
+            required_limits: limits.clone(),
             ..Default::default()
         }))
     };
     // 计时和存盘只是锦上添花，开不了就不要
-    let (dev, queue) = open(Clock::wants(&ad) | Cache::wants(&ad)).or_else(|_| open(wgpu::Features::empty()))
-    .map_err(|e| format!("显卡初始化失败：{e}"))?;
+    // 老显卡够不上平常的上限，就按它自己的来；真不够用，编显卡程序时会说
+    let least = wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }.or_worse_values_from(&ad.limits());
+    let (dev, queue) = open(Clock::wants(&ad) | Cache::wants(&ad), &usual).or_else(|_| open(wgpu::Features::empty(), &usual)).or_else(|_| open(wgpu::Features::empty(), &least))
+    .map_err(|e| format!("{}：显卡初始化失败：{e}{}", info.name, fault::heard()))?;
     let alarm = Alarm::default();
     alarm.watch(&dev, surface.is_none());
     let buf = |n: usize, u: wgpu::BufferUsages| {
@@ -548,6 +551,14 @@ impl Renderer {
     /// 显卡掉线了、显存用完了：这个 Renderer 已经画不出东西，要重新开一个
     pub fn fault(&self) -> Option<&Fault> {
         self.hands.alarm.get()
+    }
+    /// 这块显卡有多大力气
+    pub fn power(&self) -> Power {
+        match self.adapter_h.get_info().device_type {
+            wgpu::DeviceType::Cpu => Power::None,
+            wgpu::DeviceType::IntegratedGpu => Power::Weak,
+            _ => Power::Strong,
+        }
     }
     /// 等显卡把交过去的都做完，用过的内存还回去
     pub fn settle(&self) {

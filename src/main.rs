@@ -11,7 +11,7 @@ use engine::base::math::*;
 use engine::base::meter::time;
 use engine::base::detail::{Detail, Load};
 use engine::base::pace::Pace;
-use engine::view::render::{Boot, Fault, Panel, Renderer, Ui};
+use engine::view::render::{Boot, Fault, Panel, Power, Renderer, Ui};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -47,6 +47,8 @@ struct App {
     /// 显卡还在准备：窗口里先画个进度
     load: Option<Boot>,
     glass: Option<Glass>,
+    /// 这几种走法开得了显卡，却没准备成，下次先试别的
+    skip: wgpu::Backends,
     hurt: Option<Hurt>,
     /// 最近几次是什么时候掉线的
     falls: Vec<Instant>,
@@ -123,6 +125,9 @@ impl App {
         self.game.save_now();
         self.game.paused |= self.game.mode != Mode::Title;
         self.grab(false);
+        if let (Some(g), Some(_)) = (&self.glass, &self.load) {
+            self.skip |= g.kind;
+        }
         // 画布要在显卡之前放掉
         (self.glass, self.load, self.r) = (None, None, None);
         if f.full {
@@ -154,7 +159,7 @@ impl App {
         let why = if self.falls.len() >= FALLS {
             h.why.clone()
         } else {
-            match Glass::open(win, el) {
+            match Glass::open(win, el, self.skip) {
                 Ok((g, b)) => {
                     self.panel.say(&format!("显卡重新打开了，等了 {:.1} 秒", h.since.elapsed().as_secs_f32()));
                     (self.glass, self.load, self.hurt) = (Some(g), Some(b), None);
@@ -181,6 +186,8 @@ impl App {
         let Some(b) = &mut self.load else { return false };
         if let Some(r) = b.ready() {
             self.panel.say(&format!("{}，送显走{}，{}", r.adapter, engine::view::render::route(), if r.timed() { "支持计时" } else { "不支持计时" }));
+            let power = r.power();
+            self.auto = Detail::from(if power == Power::Strong { 1.0 } else { 0.6 });
             self.r = Some(r);
             self.load = None;
             // 等的时候乱按的键不算数
@@ -188,6 +195,9 @@ impl App {
             self.lmb = false;
             if !self.falls.is_empty() {
                 self.game.say("显卡刚才停了一下，已经重新打开，可以接着玩");
+            }
+            if power == Power::None {
+                self.game.say("没找到能用的显卡，正在用处理器画，会很慢。装好显卡驱动再打开就好了");
             }
             self.last = Instant::now();
             self.step("后台准备");
@@ -342,7 +352,7 @@ impl ApplicationHandler for App {
             .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
         self.step("建窗口");
-        let (g, b) = match Glass::open(&win, el) {
+        let (g, b) = match Glass::open(&win, el, self.skip) {
             Ok(x) => x,
             Err(why) => {
                 self.over = Some(format!("显卡无法运行这个程序，请先更新显卡驱动。\n\n原因：{why}"));
@@ -449,7 +459,8 @@ impl ApplicationHandler for App {
                     KeyCode::F5 => i.reload = true,
                     KeyCode::F3 => {
                         self.game.next_quality();
-                        self.auto = Detail::default();
+                        let strong = self.r.as_ref().is_none_or(|r| r.power() == Power::Strong);
+                        self.auto = Detail::from(if strong { 1.0 } else { 0.6 });
                     }
                     KeyCode::F4 => self.panel.on = !self.panel.on,
                     KeyCode::F11 => {
@@ -556,6 +567,7 @@ fn main() {
         r: None,
         load: None,
         glass: None,
+        skip: wgpu::Backends::empty(),
         hurt: None,
         falls: vec![],
         over: None,

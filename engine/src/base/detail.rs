@@ -7,6 +7,11 @@ const FULL: f32 = 0.75;
 const AIM: f32 = 0.65;
 /// 升一级以后估计还用不到这么多，才升
 const ROOM: f32 = 0.62;
+/// 为了跟上快的屏幕，最多降到几成；再往下就只求每秒 60 张，不为多出来的帧牺牲清楚
+const FAST: f32 = 0.6;
+const SMOOTH: f32 = 1000.0 / 60.0;
+/// 再慢的显卡也不低于这么多，再低就看不清了
+const LEAST: f32 = 0.4;
 /// 升一级是多少倍
 const UP: f32 = 1.12;
 /// 刚换过，等耗时的平均数跟上来（秒）
@@ -42,6 +47,14 @@ impl Default for Detail {
     }
 }
 impl Detail {
+    /// 从几成开始。弱的显卡先从低处起步，有余力自己会升，不让人一进来先卡几秒
+    pub fn from(scale: f32) -> Detail {
+        Detail { scale, ..Detail::default() }
+    }
+    /// 在这一级上，一拍算多长
+    fn beat(scale: f32, l: &Load) -> f32 {
+        if scale > FAST { l.beat } else { l.beat.max(SMOOTH) }
+    }
     /// 每帧一次
     pub fn step(&mut self, dt: f32, l: &Load) {
         let dt = dt.min(0.1);
@@ -54,16 +67,17 @@ impl Detail {
         let gpu = l.gpu.filter(|g| *g > 0.0);
         // 超得越多，等得越短
         if let Some(g) = gpu {
-            self.tight = if g > l.beat * FULL { self.tight + dt * if g > l.beat * 0.9 { 4.0 } else { 1.0 } } else { 0.0 };
+            let beat = Detail::beat(self.scale, l);
+            self.tight = if g > beat * FULL { self.tight + dt * if g > beat * 0.9 { 4.0 } else { 1.0 } } else { 0.0 };
             if self.tight > 1.0 {
-                return self.lower((self.scale * (l.beat * AIM / g).sqrt()).max(0.6));
+                return self.lower((self.scale * (beat * AIM / g).sqrt()).max(if self.scale > FAST { FAST } else { LEAST }));
             }
         }
         // 帧数实在低，又不是算世界拖的，也降
         let crawl = l.frame > (l.beat * 1.4).max(21.0) && l.sim < l.frame * 0.5;
         self.slow = if crawl { self.slow + dt } else { 0.0 };
         if self.slow > 1.2 {
-            return self.lower((self.scale - 0.12).max(0.5));
+            return self.lower((self.scale - 0.12).max(LEAST));
         }
         if self.scale >= 1.0 {
             return;
@@ -71,7 +85,7 @@ impl Detail {
         let next = self.scale * UP;
         let next = if next > 0.94 { 1.0 } else { next };
         let easy = match gpu {
-            Some(g) => g * (next / self.scale).powi(2) < l.beat * ROOM && !crawl,
+            Some(g) => g * (next / self.scale).powi(2) < Detail::beat(next, l) * ROOM && !crawl,
             None => l.frame < l.beat * 1.1,
         };
         // 偶尔忙一下只是往回扣一点，不从头等
@@ -142,6 +156,19 @@ mod tests {
             let v = run(&mut d, 300.0, |_| cost);
             assert!(v.len() <= 6, "{cost}：{v:?}");
         }
+    }
+    /// 核显：满分辨率要 60 毫秒，降到最低两级找个能玩的地方停住；屏幕多快都一样
+    #[test]
+    fn slow_cards_settle_low() {
+        for (cost, scale) in [(60.0, (0.4, 0.5)), (40.0, (0.4, 0.6))] {
+            let mut d = Detail::from(0.6);
+            let v = run(&mut d, 300.0, |_| cost);
+            assert!((scale.0..=scale.1).contains(&d.scale) && v.len() <= 6, "{cost}：{v:?}");
+        }
+        // 低处起步的好显卡，半分钟内升满
+        let mut d = Detail::from(0.6);
+        run(&mut d, 30.0, |_| 2.4);
+        assert_eq!(d.scale, 1.0);
     }
     #[test]
     fn works_without_a_gpu_clock() {

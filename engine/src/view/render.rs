@@ -222,6 +222,16 @@ pub struct Renderer {
     pub dry: bool,
 }
 
+/// 显卡是哪一类
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Power {
+    /// 没有显卡，是处理器在画
+    None,
+    /// 和处理器做在一起的
+    Weak,
+    Strong,
+}
+
 impl Renderer {
     /// 画质档。内部分辨率降下来时，费时的效果也跟着关：
     /// 2 全开；1 关掉光柱、接触阴影、软阴影和细节起伏；0 再关掉大范围阴影和云的明暗
