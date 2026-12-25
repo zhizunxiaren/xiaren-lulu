@@ -1,6 +1,5 @@
 //! 地表场：0.5 m 一格，记录高度、液体、冰、草和温度。水会流、会冻、会蒸发，草会着火。
 //! 只保存玩家周围的一个窗口；窗口移动时，离开的区块把变化交出去，新来的区块从原样加上旧变化恢复。
-use crate::base::crew::together;
 use crate::base::math::*;
 use crate::content::matter::*;
 pub use crate::world::terrain::{AMBIENT, CELL, T, TILE};
@@ -10,7 +9,7 @@ use std::collections::BTreeMap;
 
 mod layer;
 mod magma;
-pub use layer::Layer;
+pub use layer::{Layer, Sheet};
 pub(crate) use magma::calm;
 pub use magma::{CRUST, FEED};
 
@@ -59,14 +58,14 @@ impl Chore {
 pub struct Field {
     /// 窗口左上角的格子坐标（世界上第几格）
     pub at: (i32, i32),
-    pub h: Vec<f32>,
+    pub h: Sheet<f32>,
     /// 液体种类与各自深度（米）
     pub kinds: Vec<MatId>,
     pub liq: Vec<Layer>,
-    pub t: Vec<f32>,
-    pub ice: Vec<f32>,
-    pub grass: Vec<f32>,
-    pub damp: Vec<f32>,
+    pub t: Sheet<f32>,
+    pub ice: Sheet<f32>,
+    pub grass: Sheet<f32>,
+    pub damp: Sheet<f32>,
     /// 液体往哪流、每秒几米，平滑过；停着的是 0
     pub flow: Vec<Vec2>,
     /// 正在算的这一步是多少秒；补流水的时候是 0，那几遍不算进流速
@@ -75,13 +74,13 @@ pub struct Field {
     chore: Chore,
     stir: Vec<bool>,
     pub(crate) react: Chore,
-    pub fire: Vec<f32>,
-    pub soot: Vec<f32>,
+    pub fire: Sheet<f32>,
+    pub soot: Sheet<f32>,
     /// 当地气温和地貌
-    pub air: Vec<f32>,
-    pub zone: Vec<u32>,
+    pub air: Sheet<f32>,
+    pub zone: Sheet<u32>,
     /// 原来旱了几成，浇过也不变；现在还旱几成用 `thirst`
-    pub arid: Vec<f32>,
+    pub arid: Sheet<f32>,
     /// 风（米/秒，世界坐标 x、z）
     pub wind: Vec2,
     /// 雨的大小 0..1，以及全岛土壤的湿度
@@ -135,9 +134,14 @@ fn slide<V: Copy>(v: &mut [V], n: usize, dx: i32, dz: i32) {
         (-dz..m).rev().for_each(&mut row);
     }
 }
-/// 一行里和原样差到 most 以上的格子记下来
-fn differ(d: &mut [bool], v: &[f32], most: f32, raw: impl Fn(usize) -> f32) {
-    d.iter_mut().zip(v).enumerate().for_each(|(c, (d, x))| *d |= !((x - raw(c)).abs() < most));
+/// 原来什么都没有的一行
+const NONE: [f32; T] = [0.0; T];
+/// 一行里和原样差到 most 以上的格子记下来。多半一整行都没变，先一起看有没有，有才一格格记
+fn differ(d: &mut [bool], v: &[f32], most: f32, raw: &[f32]) {
+    let far = |(x, r): (&f32, &f32)| !((x - r).abs() < most);
+    if v.iter().zip(raw).fold(0u32, |n, x| n | far(x) as u32) != 0 {
+        d.iter_mut().zip(v.iter().zip(raw)).for_each(|(d, x)| *d |= far(x));
+    }
 }
 /// 冷的地方，水面本来就冻着
 pub(crate) fn frozen(air: f32, water: f32) -> f32 {
@@ -197,23 +201,23 @@ impl Field {
         let n = N * N;
         let mut f = Field {
             at: (corner.0 * T as i32, corner.1 * T as i32),
-            h: vec![0.0; n],
+            h: Sheet::new(0.0, 0),
             liq: vec![Layer::default(); kinds.len()],
             kinds,
-            t: vec![AMBIENT; n],
-            ice: vec![0.0; n],
-            grass: vec![0.0; n],
-            damp: vec![0.0; n],
+            t: Sheet::new(AMBIENT, 1),
+            ice: Sheet::new(0.0, 2),
+            grass: Sheet::new(0.0, 3),
+            damp: Sheet::new(0.0, 4),
             flow: vec![Vec2::ZERO; n],
             tempo: 0.0,
             chore: Chore::default(),
             stir: vec![],
             react: Chore::default(),
-            fire: vec![0.0; n],
-            soot: vec![0.0; n],
-            air: vec![AMBIENT; n],
-            zone: vec![0; n],
-            arid: vec![0.0; n],
+            fire: Sheet::new(0.0, 5),
+            soot: Sheet::new(0.0, 6),
+            air: Sheet::new(AMBIENT, 7),
+            zone: Sheet::new(0, 8),
+            arid: Sheet::new(0.0, 9),
             wind: Vec2::ZERO,
             rain: 0.0,
             soak: 0.0,
@@ -290,6 +294,12 @@ impl Field {
         let sum = |f: &dyn Fn(&Material) -> f32| self.goo.iter().map(|(k, m)| self.liq[*k].at(i) * f(m)).sum::<f32>() / d;
         (sum(&|m| m.thick_at(self.t[i])), sum(&|m| m.congeals() as u8 as f32) > 0.5)
     }
+    /// 这个区块里可能有冰、有熔岩的壳，要一格格看站不站得住
+    pub(crate) fn crusty(&self, c: Tid) -> bool {
+        let a = self.start(c);
+        let any = |v: &[f32]| (0..T).any(|r| v[a + r * N..][..T].iter().fold(false, |o, x| o | (*x > 0.0)));
+        any(&self.ice) || self.lava.is_some_and(|l| !self.liq[l].is_dry() && any(&self.liq[l]))
+    }
     /// 窗口里的区块
     pub fn tiles(&self) -> impl Iterator<Item = Tid> {
         let c = self.corner();
@@ -323,12 +333,12 @@ impl Field {
         self.react.shift(dx, dz);
         // 波及的邻格会在轮到的时候重新挑
         self.stir.fill(false);
-        // 一共十几兆，各层互不相干，几个核一起挪
-        let zone = &mut self.zone;
         self.liq.iter_mut().for_each(Layer::tidy);
-        let mut list: Vec<&mut [f32]> = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid];
-        list.extend(self.liq.iter_mut().filter(|l| !l.is_dry()).map(|l| &mut l[..]));
-        together(|| rayon::join(|| slide(zone, N, dx, dz), || list.into_par_iter().with_max_len(1).for_each(|v| slide(v, N, dx, dz))));
+        self.liq.iter_mut().for_each(|l| l.slide(dx, dz));
+        self.zone.slide(dx, dz);
+        for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid] {
+            v.slide(dx, dz);
+        }
         slide(&mut self.awake, NB, dx / B as i32, dz / B as i32);
     }
     /// 区块恢复成原样，再加上以前留下的变化
@@ -348,10 +358,10 @@ impl Field {
             for a in [&mut self.damp, &mut self.fire, &mut self.soot, &mut self.ice] {
                 a[to.clone()].fill(0.0);
             }
-            self.t[to.clone()].iter_mut().zip(k.clone()).for_each(|(a, k)| *a = calm(&t, k));
+            self.t[to.clone()].copy_from_slice(&t.calm[k.clone()]);
             if let Some(w) = self.water {
                 self.liq[w][to.clone()].copy_from_slice(&t.water[k.clone()]);
-                self.ice[to.clone()].iter_mut().zip(k.clone()).for_each(|(a, k)| *a = frozen(t.air[k], t.water[k]));
+                self.ice[to.clone()].copy_from_slice(&t.ice[k.clone()]);
             }
             // 多半的地方没有熔岩，别白白铺开一层
             if let Some(l) = self.lava.filter(|_| t.lava[k.clone()].iter().any(|d| *d != 0.0)) {
@@ -398,19 +408,16 @@ impl Field {
         for r in 0..T {
             let (at, k) = (a + r * N..a + r * N + T, r * T..r * T + T);
             let d = &mut diff[k.clone()];
-            differ(d, &self.h[at.clone()], 1e-4, |c| t.h[k.start + c]);
-            differ(d, &self.t[at.clone()], 0.6, |c| calm(&t, k.start + c));
-            differ(d, &self.ice[at.clone()], 1e-4, |c| frozen(t.air[k.start + c], t.water[k.start + c]));
-            differ(d, &self.grass[at.clone()], 1e-4, |c| t.grass[k.start + c]);
+            differ(d, &self.h[at.clone()], 1e-4, &t.h[k.clone()]);
+            differ(d, &self.t[at.clone()], 0.6, &t.calm[k.clone()]);
+            differ(d, &self.ice[at.clone()], 1e-4, &t.ice[k.clone()]);
+            differ(d, &self.grass[at.clone()], 1e-4, &t.grass[k.clone()]);
             for v in [&self.damp, &self.fire, &self.soot] {
-                d.iter_mut().zip(&v[at.clone()]).for_each(|(d, x)| *d |= !(*x < 1e-4));
+                differ(d, &v[at.clone()], 1e-4, &NONE);
             }
             for (l, v) in self.liq.iter().enumerate().filter(|(l, v)| !v.is_dry() || Some(*l) == self.water || Some(*l) == self.lava) {
-                let raw = if Some(l) == self.water { Some(&t.water) } else if Some(l) == self.lava { Some(&t.lava) } else { None };
-                match raw {
-                    Some(w) => differ(d, &v[at.clone()], 2e-3, |c| w[k.start + c]),
-                    None => differ(d, &v[at.clone()], 2e-3, |_| 0.0),
-                }
+                let raw = if Some(l) == self.water { &t.water[k.clone()] } else if Some(l) == self.lava { &t.lava[k.clone()] } else { &NONE };
+                differ(d, &v[at.clone()], 2e-3, raw);
             }
         }
         let mut out = vec![];
@@ -749,7 +756,10 @@ impl Field {
     }
     /// 旱地还旱几成：草木长回来多少，就好了多少
     pub fn thirst(&self, i: usize) -> f32 {
-        self.arid[i] * (1.0 - self.grass[i] / GREEN).clamp(0.0, 1.0)
+        self.parched(self.arid[i], self.grass[i])
+    }
+    pub fn parched(&self, arid: f32, grass: f32) -> f32 {
+        arid * (1.0 - grass / GREEN).clamp(0.0, 1.0)
     }
     /// 旱地湿透了或者积着浅水，草木正在长回来。烧焦的地方不长
     fn sprouting(&self, i: usize, d: f32) -> bool {

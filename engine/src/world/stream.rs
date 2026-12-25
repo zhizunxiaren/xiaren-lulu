@@ -472,7 +472,10 @@ impl Sim {
             let (q, p) = (&self.parts[*i], self.pos(*i));
             q.alive && Some(q.body) != self.held && !self.stream.live.contains(&tile_of(p.x, p.z))
         };
-        self.hasten((0..self.parts.len()).filter(going).collect());
+        // 要赶着算完的只有容器、烧红的粉末、沾着的浆；都没有就不用一件件问在哪
+        let busy = !self.pending.is_empty() || !self.smears.is_empty();
+        let urgent = |i: &usize| busy || self.parts[*i].alive && (self.parts[*i].mix.is_some() || self.parts[*i].t > 500.0);
+        self.hasten((0..self.parts.len()).filter(urgent).filter(going).collect());
         self.sweep();
         let terrain = self.stream.terrain.clone();
         let old: Vec<Tid> = if first && self.stream.grounds.is_empty() { vec![] } else { self.field.tiles().collect() };
@@ -502,14 +505,16 @@ impl Sim {
         // 窗口已经移走，离开的地方归远处管，这时才让时间过去
         let new: Vec<Tid> = self.field.tiles().filter(|t| !old.contains(t)).collect();
         self.elapse();
+        self.seat(&terrain, &new);
         for t in new {
-            self.seat(&terrain, t);
-            for i in self.field.cells(t).filter(|i| self.field.holds(*i)) {
-                self.stream.iced.insert(self.field.global(i));
-                self.stream.thaw.insert(t);
+            if self.field.crusty(t) {
+                for i in self.field.cells(t).filter(|i| self.field.holds(*i)) {
+                    self.stream.iced.insert(self.field.global(i));
+                    self.stream.thaw.insert(t);
+                }
             }
         }
-        self.cold_snap = self.field.air.iter().any(|a| (a - AMBIENT).abs() > 1.0);
+        self.cold_snap = self.field.air.chunks(64).any(|c| c.iter().fold(false, |o, a| o | ((a - AMBIENT).abs() > 1.0)));
         let now = self.settled();
         self.nav.reset(self.field.at, now);
         // 地面碰撞体要用到右边和下边的邻居，所以最外一排没有
@@ -539,15 +544,20 @@ impl Sim {
         let r = HALF_TILES + 2;
         terrain.ask((-r..=r).flat_map(|z| (-r..=r).map(move |x| (c.0 + x, c.1 + z))).filter(|t| ring(*t, c) > HALF_TILES));
     }
-    /// 把一个区块的地表放进窗口，离开期间的变化一次补上
-    fn seat(&mut self, terrain: &Terrain, t: Tid) {
-        self.embers(t);
-        self.stream.blazes.remove(&t);
-        self.field.load(terrain, t, self.stream.patches.get(&t).map(|p| &**p));
-        let secs = self.stream.since.remove(&t).map_or(0.0, |at| (self.time - at) as f32);
-        if secs > 1.0 {
-            let pg = self.pg.clone();
-            self.field.lapse(&pg.lib, t, secs);
+    /// 把这些区块的地表放进窗口，离开期间的变化一次补上。
+    /// 全放好了再补：补的时候要看隔壁那格的水往哪流，隔壁还没放进来，看到的就是别处的旧数
+    fn seat(&mut self, terrain: &Terrain, list: &[Tid]) {
+        for t in list {
+            self.embers(*t);
+            self.stream.blazes.remove(t);
+            self.field.load(terrain, *t, self.stream.patches.get(t).map(|p| &**p));
+        }
+        let pg = self.pg.clone();
+        for t in list {
+            let secs = self.stream.since.remove(t).map_or(0.0, |at| (self.time - at) as f32);
+            if secs > 1.0 {
+                self.field.lapse(&pg.lib, *t, secs);
+            }
         }
     }
     /// 一个区块的地面碰撞体
@@ -903,19 +913,19 @@ impl Sim {
     fn sweep(&mut self) {
         let mut off: Vec<(u64, usize, Tid)> = self.stream.src.iter().map(|(id, e)| (*id, *e, self.home(*id))).collect();
         off.sort_unstable();
-        let (mut fresh, mut hs, mut left) = (Set::default(), vec![], Set::default());
+        let (mut hs, mut left) = (vec![], Set::default());
         for (id, e, t) in off {
             let near = if id >> 63 == 1 { self.stream.green.contains(&t) } else { self.stream.live.contains(&t) };
-            let same = self.pristine(e);
-            if same && !near {
+            if near {
+                continue;
+            }
+            if self.pristine(e) {
                 hs.extend(self.ents[e].parts.iter().map(|i| self.parts[*i].body));
                 left.insert(e);
                 self.stream.src.remove(&id);
                 self.ents[e].src = None;
                 self.stream.mark(t);
-            } else if same {
-                fresh.insert(e);
-            } else if !near && !self.stream.live.contains(&t) {
+            } else if !self.stream.live.contains(&t) {
                 self.stream.src.remove(&id);
                 self.stream.gone.insert(id);
                 self.ents[e].src = None;
@@ -928,7 +938,8 @@ impl Sim {
             self.softs.retain(|s| s.ent.is_none_or(|e| !left.contains(&e)));
         }
         // 没拴着部件的绳和布自己一份
-        for id in self.loose_softs(&fresh) {
+        let owners: Set<usize> = self.softs.iter().filter_map(|s| s.ent).collect();
+        for id in self.loose_softs(&owners.into_iter().filter(|e| self.pristine(*e)).collect()) {
             let k = self.softs.iter().position(|s| s.id == id).unwrap();
             let p = self.softs[k].pts[0];
             let t = tile_of(p.x, p.z);
@@ -943,8 +954,9 @@ impl Sim {
         let held = self.held;
         let away: Set<RigidBodyHandle> = self
             .body_parts()
-            .filter(|(h, ps)| Some(**h) != held && !ps.is_empty() && !ps.iter().any(|i| fresh.contains(&self.parts[*i].ent)))
+            .filter(|(h, ps)| Some(**h) != held && !ps.is_empty())
             .filter(|(h, _)| self.phys.bodies.get(**h).is_some_and(|b| !self.stream.live.contains(&tile_of(b.translation().x, b.translation().z))))
+            .filter(|(_, ps)| !ps.iter().any(|i| self.pristine(self.parts[*i].ent)))
             .map(|(h, _)| *h)
             .collect();
         if away.is_empty() || self.stream.bare {
@@ -1091,18 +1103,17 @@ impl Sim {
         }
         // 已经摆进窗口的地表重来一遍
         let terrain = self.stream.terrain.clone();
-        for t in self.field.tiles().collect::<Vec<_>>() {
-            if self.stream.patches.contains_key(&t) {
-                self.seat(&terrain, t);
-                self.stream.dug.insert(t);
-                self.stream.thaw.insert(t);
-                for i in self.field.cells(t).collect::<Vec<_>>() {
-                    let g = self.field.global(i);
-                    if self.field.holds(i) {
-                        self.stream.iced.insert(g);
-                    } else {
-                        self.stream.iced.remove(&g);
-                    }
+        let list: Vec<Tid> = self.field.tiles().filter(|t| self.stream.patches.contains_key(t)).collect();
+        self.seat(&terrain, &list);
+        for t in list {
+            self.stream.dug.insert(t);
+            self.stream.thaw.insert(t);
+            for i in self.field.cells(t).collect::<Vec<_>>() {
+                let g = self.field.global(i);
+                if self.field.holds(i) {
+                    self.stream.iced.insert(g);
+                } else {
+                    self.stream.iced.remove(&g);
                 }
             }
         }

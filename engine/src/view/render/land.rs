@@ -77,13 +77,15 @@ impl Renderer {
                         }
                     }
                 }
+                let row = |v: &'_ [f32]| -> [f32; B] { v[from..][..B].try_into().unwrap() };
+                let (h, t, ice, grass, soot, damp, fire, arid) = (row(&f.h), row(&f.t), row(&f.ice), row(&f.grass), row(&f.soot), row(&f.damp), row(&f.fire), row(&f.arid));
                 for (k, (c, s)) in pools.into_iter().enumerate() {
                     let i = from + k;
                     // 熔岩的壳和水面的冰放在同一个数里
-                    let shell = if s > 0.0 && f.molten(i) { f.crust(i) } else { f.ice[i] };
+                    let shell = if s > 0.0 && f.molten(i) { f.crust(i) } else { ice[k] };
                     let to = r * B + k;
-                    land[to * 2] = vec4(f.h[i], s, f.t[i], shell);
-                    land[to * 2 + 1] = vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i]);
+                    land[to * 2] = vec4(h[k], s, t[k], shell);
+                    land[to * 2 + 1] = vec4(grass[k], soot[k], damp[k] - f.parched(arid[k], grass[k]) * (1.0 - damp[k] * 3.0).max(0.0), fire[k]);
                     // 洒在地上的一摊记成一点点负数，着色器另外给它收边
                     let loose = if heat[k] == 0.0 && !basin[i] { -0.02 } else { 0.0 };
                     // 颜色不到 1，多浑写成两倍的整数加在红上，着色器先拆开再用
@@ -94,19 +96,23 @@ impl Renderer {
         let span_of = |b: usize| {
             let (x0, z0) = (b % NB * B, b / NB * B);
             // 多看一格：区块边上的三角形用到隔壁的点
-            let mut o = (f32::MAX, f32::MIN, false);
+            const WIDE: usize = B + 3;
+            let (mut lo, mut hi, mut wet) = ([f32::MAX; WIDE], [f32::MIN; WIDE], [false; WIDE]);
             let (left, right) = (x0.max(1) - 1, (x0 + B + 2).min(N));
             for z in z0.max(1) - 1..(z0 + B + 2).min(N) {
                 let row = z * N + left..z * N + right;
-                let mut deep = [0.0f32; B + 3];
+                let mut deep = [0.0f32; WIDE];
                 for l in f.liq.iter().filter(|l| !l.is_dry()) {
                     deep.iter_mut().zip(&l[row.clone()]).for_each(|(a, d)| *a += d);
                 }
-                for (h, d) in f.h[row].iter().zip(deep) {
-                    o = (o.0.min(*h), o.1.max(h + d), o.2 || d > 0.0);
+                // 一列一列各记各的，最后再合，一条指令能算好几格
+                for (((h, d), lo), (hi, wet)) in f.h[row].iter().zip(&deep).zip(&mut lo).zip(hi.iter_mut().zip(&mut wet)) {
+                    *lo = if *h < *lo { *h } else { *lo };
+                    *hi = if h + d > *hi { h + d } else { *hi };
+                    *wet |= *d > 0.0;
                 }
             }
-            o
+            (lo.into_iter().fold(f32::MAX, f32::min), hi.into_iter().fold(f32::MIN, f32::max), wet.contains(&true))
         };
         // 显存里按世界坐标循环存放：窗口移动时，留下的部分不用重传
         let slot = |b: usize| {
@@ -237,20 +243,32 @@ impl Renderer {
         if !(moved || due && f.awake.iter().any(|a| *a > 0)) {
             return self.basin.0.clone();
         }
-        let mut depth = vec![0.0f32; N * N];
-        for l in f.liq.iter().filter(|l| !l.is_dry()) {
-            depth.iter_mut().zip(l.iter()).for_each(|(a, d)| *a += d);
+        // 多半只有水这一种，不用另加一遍
+        let mut wet = f.liq.iter().filter(|l| !l.is_dry());
+        let first: &[f32] = wet.next().map_or(&[], |l| l);
+        let mut sum = vec![];
+        for l in wet {
+            if sum.is_empty() {
+                sum = first.to_vec();
+            }
+            sum.iter_mut().zip(l.iter()).for_each(|(a, d)| *a += d);
         }
+        let depth = if sum.is_empty() { first } else { &sum };
         // 窗口挪了，上一次的答案跟着挪过去
         let (dx, dz) = (f.at.0 - self.corner.0, f.at.1 - self.corner.1);
         let old = &self.basin.0;
         let was: Vec<bool> = if (dx, dz) == (0, 0) {
             old.to_vec()
         } else {
-            let had = |v: i32| (0..N as i32).contains(&v);
-            (0..(N * N) as i32).map(|i| (i % N as i32 + dx, i / N as i32 + dz)).map(|(x, z)| had(x) && had(z) && old[(z * N as i32 + x) as usize]).collect()
+            let mut was = vec![false; N * N];
+            let n = N as i32;
+            let (a, b) = (dx.clamp(0, n) as usize, (n + dx).clamp(0, n) as usize);
+            for z in (0..n).filter(|z| a < b && (0..n).contains(&(z + dz))) {
+                was[z as usize * N + (a as i32 - dx) as usize..][..b - a].copy_from_slice(&old[(z + dz) as usize * N..][a..b]);
+            }
+            was
         };
-        let now = basin::basins(&depth, &was);
+        let now = basin::basins(depth, &was);
         if !moved {
             for (b, late) in self.late.iter_mut().enumerate() {
                 let row = |r: usize| (b / NB * B + r) * N + b % NB * B;

@@ -87,7 +87,7 @@ fn yard() -> f32 {
         })
         .fold(f32::MAX, f32::min)
 }
-/// 用户的机器比这里快三成：他那边 7 毫秒以内，这里就是 9 毫秒以内。
+/// 用户的机器比这里快三成：他那边 6 毫秒以内，这里就是 8 毫秒以内。
 /// 同一台机器有时会整个慢下来三四成，所以先量它现在有多快，慢了就按比例放宽，最多放宽一半。
 /// 同一条路跑两遍，做的事一模一样，每一帧取快的那次，免得把别的程序抢走的时间算进来
 #[test]
@@ -95,7 +95,7 @@ fn running_far_is_smooth() {
     let before = yard();
     let (a, b) = (clock(), clock());
     let slow = (before.max(yard()) / YARD).clamp(1.0, 1.5);
-    let most = 9.0 * slow;
+    let most = 8.0 * slow;
     assert_eq!(a.len(), b.len());
     let all: Vec<&(f32, bool, String)> = a.iter().zip(&b).map(|(a, b)| if a.0 < b.0 { a } else { b }).collect();
     let moves: Vec<usize> = (60..all.len()).filter(|k| all[*k].1).collect();

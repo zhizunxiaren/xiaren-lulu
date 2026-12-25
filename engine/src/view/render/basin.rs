@@ -27,10 +27,15 @@ fn head(runs: &mut [Run], mut i: usize) -> usize {
 /// depth 是每格各种液体加起来多深，was 是上一次的答案。返回每格是不是属于大水面
 pub(super) fn basins(depth: &[f32], was: &[bool]) -> Vec<bool> {
     let mut runs: Vec<Run> = vec![];
-    let (mut last, mut out) = (0..0, vec![false; depth.len()]);
+    let (mut last, mut out) = (0..0, vec![false; was.len()]);
     for z in 0..depth.len() / N {
         let row = &depth[z * N..][..N];
         let from = runs.len();
+        // 多半一整行都是干的
+        if !row.iter().fold(false, |o, d| o | (*d >= WET)) {
+            last = from..from;
+            continue;
+        }
         let (mut x, mut near) = (0, last.start);
         while let Some(a) = row[x..].iter().position(|d| *d >= WET).map(|k| x + k) {
             let b = row[a..].iter().position(|d| *d < WET).map_or(N, |k| a + k);

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::base::math::*;
 use crate::content::lang::Land;
+use crate::world::field::{calm, frozen};
 
 pub const CELL: f32 = 0.5;
 /// 区块边长（格）。地形、物体和存档都按区块加载
@@ -79,6 +80,9 @@ pub struct Tile {
     pub air: Vec<f32>,
     pub zone: Vec<u32>,
     pub arid: Vec<f32>,
+    /// 没人动过时有多热、水面冻多厚
+    pub calm: Vec<f32>,
+    pub ice: Vec<f32>,
 }
 /// 一株自然生长的植物或石头：种类、变体、位置（世界坐标 x、z）、朝向
 #[derive(Clone, Copy, Debug)]
@@ -177,7 +181,7 @@ impl Terrain {
             used.store(self.now(), Relaxed);
             return t.clone();
         }
-        let mut t = Tile { h: vec![], grass: vec![], water: vec![], lava: vec![], air: vec![], zone: vec![], arid: vec![] };
+        let mut t = Tile { h: vec![], grass: vec![], water: vec![], lava: vec![], air: vec![], zone: vec![], arid: vec![], calm: vec![], ice: vec![] };
         let near = self.near(c, 1);
         for z in 0..T as i32 {
             for x in 0..T as i32 {
@@ -192,6 +196,8 @@ impl Terrain {
                 t.arid.push(s.arid);
             }
         }
+        t.calm = (0..T * T).map(|k| calm(&t, k)).collect();
+        t.ice = (0..T * T).map(|k| frozen(t.air[k], t.water[k])).collect();
         let t = Arc::new(t);
         let mut all = self.tiles.write().unwrap();
         // 太多了就扔掉最久没用的。不能按离 c 多远来扔：后台先算前面的，会把身后正要收起来的扔掉，又得当场重算
