@@ -1,10 +1,13 @@
 //! 走远：窗口跟着人挪的那一帧不能卡，挪完画出来的和从头画的一样。
 use engine::base::math::*;
+use engine::base::meter;
 use engine::view::render::{all, instance, shot_format, Renderer, View};
 use lulu::game::{Game, Input};
 
 /// 从草坡斜着跑进林子，再斜着跑出来，两个方向都要换窗口
 const WAY: [Vec2; 4] = [vec2(230.0, -441.0), vec2(300.0, -441.0), vec2(380.0, -420.0), vec2(450.0, -350.0)];
+/// 机器跑得正常时 yard 要多少毫秒
+const YARD: f32 = 1.05;
 /// 飞奔，米每秒
 const RUN: f32 = 8.4;
 
@@ -37,8 +40,8 @@ fn run(g: &mut Game, mut f: impl FnMut(&mut Game)) {
         }
     }
 }
-/// 每一帧的毫秒数，和那一帧窗口挪没挪
-fn clock() -> Vec<(f32, bool)> {
+/// 每一帧的毫秒数，那一帧窗口挪没挪，时间花在哪
+fn clock() -> Vec<(f32, bool, String)> {
     let mut g = start("clock");
     let mut r = renderer();
     // 只准备，不真的画：这里没有显卡
@@ -58,29 +61,54 @@ fn clock() -> Vec<(f32, bool)> {
     let to = to.create_view(&Default::default());
     let mut out = vec![];
     run(&mut g, |g| {
+        meter::take();
         let (at, t) = (g.sim.field.at, std::time::Instant::now());
         g.update(&Input::default(), 1.0 / 60.0);
         let (view, lights, fx) = g.render(&mut r);
         r.draw(&g.sim, &view, &lights, &fx, &to, size.width, size.height);
-        out.push((t.elapsed().as_secs_f32() * 1000.0, g.sim.field.at != at));
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        let parts: Vec<String> = meter::take().iter().filter(|x| x.1 > 0.3).map(|x| format!("{} {:.1}", x.0, x.1)).collect();
+        out.push((ms, g.sim.field.at != at, parts.join(" ")));
         r.settle();
     });
     out
 }
+/// 这台机器现在有多快：搬一堆数、算一堆数，取最快的一次，毫秒
+fn yard() -> f32 {
+    let from: Vec<f32> = (0..1 << 21).map(|k| k as f32).collect();
+    let mut to = vec![0.0f32; from.len()];
+    (0..30)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            to.copy_from_slice(&from);
+            to.iter_mut().for_each(|x| *x = (*x * 0.5 + 1.0).sqrt());
+            std::hint::black_box(&to);
+            t.elapsed().as_secs_f32() * 1000.0
+        })
+        .fold(f32::MAX, f32::min)
+}
 /// 用户的机器比这里快三成：他那边 7 毫秒以内，这里就是 9 毫秒以内。
+/// 同一台机器有时会整个慢下来三四成，所以先量它现在有多快，慢了就按比例放宽，最多放宽一半。
 /// 同一条路跑两遍，做的事一模一样，每一帧取快的那次，免得把别的程序抢走的时间算进来
 #[test]
 fn running_far_is_smooth() {
+    let before = yard();
     let (a, b) = (clock(), clock());
+    let slow = (before.max(yard()) / YARD).clamp(1.0, 1.5);
+    let most = 9.0 * slow;
     assert_eq!(a.len(), b.len());
-    let all: Vec<(f32, bool)> = a.iter().zip(&b).map(|(a, b)| (a.0.min(b.0), a.1)).collect();
+    let all: Vec<&(f32, bool, String)> = a.iter().zip(&b).map(|(a, b)| if a.0 < b.0 { a } else { b }).collect();
     let moves: Vec<usize> = (60..all.len()).filter(|k| all[*k].1).collect();
     assert!(moves.len() > 10, "窗口只挪了 {} 次", moves.len());
     // 刚挪完的几帧还要接着种树、传剩下的地表，也算在内
-    let worst = |r: std::ops::Range<usize>| moves.iter().flat_map(|k| all[k + r.start..(k + r.end).min(all.len())].iter()).map(|x| x.0).fold(0.0, f32::max);
+    let worst = |r: std::ops::Range<usize>| {
+        let x = moves.iter().flat_map(|k| &all[k + r.start..(k + r.end).min(all.len())]).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        println!("{:.1} 毫秒：{}", x.0, x.2);
+        x.0
+    };
     let (now, after) = (worst(0..1), worst(1..30));
-    println!("窗口挪了 {} 次，那一帧最长 {now:.1} 毫秒，之后半秒里最长 {after:.1} 毫秒", moves.len());
-    assert!(now < 9.0 && after < 9.0, "挪窗口卡了一下：{now:.1}、{after:.1} 毫秒");
+    println!("窗口挪了 {} 次，那一帧最长 {now:.1} 毫秒，之后半秒里最长 {after:.1} 毫秒。机器比平时慢 {slow:.2} 倍（{before:.2}），线画在 {most:.1}", moves.len());
+    assert!(now < most && after < most, "挪窗口卡了一下：{now:.1}、{after:.1} 毫秒");
 }
 /// 地表是一段段补进显存的。一路跑过去、边跑边画，停下来以后和从头画的一模一样
 #[test]
