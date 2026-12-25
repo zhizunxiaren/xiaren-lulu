@@ -108,7 +108,7 @@ impl Game {
     pub(super) fn write_brief(&mut self) {
         let s = self.brief();
         self.say(match std::fs::write(FILE, s) {
-            Ok(_) => format!("现场说明写好了：{}", crate::home::full(FILE)),
+            Ok(_) => format!("现场说明写好了：{}", std::path::absolute(FILE).map_or(FILE.into(), |p| p.to_string_lossy().into_owned())),
             Err(e) => format!("现场说明没写成：{e}"),
         });
     }

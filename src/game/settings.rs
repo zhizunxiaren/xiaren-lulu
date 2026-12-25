@@ -1,8 +1,10 @@
 //! 设置：音量、鼠标灵敏度、画质和难度。写在自己的小文件里，和存档分开，换一局游戏也还在。
 use engine::view::audio::Volume;
 use engine::view::render::Ui;
+use engine::base::math::vec2;
 
 use super::keys::Keys;
+use super::lay::{col, item, rest, row, Area};
 use super::camera::{ZOOM, ZOOMS};
 use super::skin::{self, CELL, DARK, DIM, HOT, INK, SMALL};
 use super::{Game, Input};
@@ -196,103 +198,136 @@ impl Game {
             return self.keys_page(u, input);
         }
         let m = input.mouse / u.scale;
-        let over = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
-        let (bw, bh) = (640.0, 756.0);
-        let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
-        skin::shade(u);
-        skin::page(u, x, y, bw, bh, "设置");
-        let (cx, cw) = (x + 170.0, 340.0);
         let mut new = self.settings.clone();
-
-        // ── 滑杆 ──
         let bars = [("音乐音量", new.music, (0.0, 1.0)), ("音效音量", new.sound, (0.0, 1.0)), ("鼠标灵敏度", new.sense, SENSE)];
+        let eases = Ease::ALL.map(Ease::title);
+        // 几选一。没有说明的，几个选项平分一行
+        let picks: [(&str, &[&str], usize, &str); 8] = [
+            ("画质", &QUALITY, new.quality, ""),
+            ("难度", &eases, new.ease as usize, ""),
+            ("镜头跟随", &["自动", "关闭"], !new.follow as usize, "横着走时镜头慢慢转到身后"),
+            ("上下转头", &["正常", "反转"], new.invert as usize, "反转后鼠标往上推是往下看"),
+            ("奔跑", &["按住", "切换"], new.toggle_run as usize, "切换：按一下 Shift 一直跑，停步为止"),
+            ("显示", &["全屏", "窗口"], !new.full as usize, "也可以按 F11 切换"),
+            ("抗锯齿", &["多帧", "单帧"], !new.steady as usize, "多帧：走动时树叶和远处不闪"),
+            ("界面字号", &["标准", "大"], new.large as usize, "大：字、按钮和图标一起放大"),
+        ];
+        // 难度的说明按最长的那档留地方，换档时页面不跳
+        const TEXT: f32 = 430.0;
+        let lines = Ease::ALL.map(|e| super::hud::wrap(u, e.about(), SMALL, TEXT));
+        let tall = lines.iter().map(Vec::len).max().unwrap_or(0) as f32 * LINE;
+
+        let bar = |k: usize| row(0.0, vec![item(Part::Name(bars[k].0), 138.0, 36.0), rest(Part::Bar(k), 36.0), item(Part::Value(k), 98.0, 36.0)]);
+        let pick = |r: usize| {
+            let (name, list, _, about) = picks[r];
+            let few = !about.is_empty();
+            let mut v = vec![item(Part::Name(name), 130.0, 36.0)];
+            v.extend((0..list.len()).map(|k| if few { item(Part::Pick(r, k), 72.0, 36.0) } else { rest(Part::Pick(r, k), 38.0) }));
+            if few {
+                v.push(rest(Part::About(about), 36.0));
+            }
+            row(8.0, v)
+        };
+        let body = vec![
+            col(14.0, (0..bars.len()).map(bar).collect()).pad(0.0, 0.0, 4.0),
+            pick(0),
+            pick(1),
+            col(10.0, [row(0.0, vec![rest(Part::Name(""), 0.0), item(Part::Ease, TEXT + 8.0, tall)])].into_iter().chain((2..picks.len()).map(pick)).collect()).pad(0.0, 0.0, 14.0),
+        ];
+        let foot = vec![item(Part::Go("按键", true), 300.0, 48.0), rest(Part::Name(""), 0.0), item(Part::Go("返回", false), 300.0, 48.0)];
+        let (all, parts) = col(14.0, vec![col(14.0, body).pad(0.0, 32.0, 0.0), row(0.0, foot).pad(0.0, 14.0, 0.0)]).pad(82.0, 0.0, 20.0).wide(640.0).place(vec2(u.w(), u.h()));
+
+        skin::shade(u);
+        skin::page(u, all.x, all.y, all.w, all.h, "设置");
         if !input.lmb {
             self.page.drag = None;
         }
-        for (k, (name, v, (lo, hi))) in bars.into_iter().enumerate() {
-            let ry = y + 82.0 + k as f32 * 50.0;
-            if input.lmb_down && over(cx - 10.0, ry - 6.0, cw + 20.0, 36.0) {
-                self.page.drag = Some(k);
-            }
-            let held = self.page.drag == Some(k);
-            let v = if held { lo + ((m.x - cx) / cw).clamp(0.0, 1.0) * (hi - lo) } else { v };
-            // 音量一格 5%，灵敏度一格 0.1
-            let v = if k < 2 { (v * 20.0).round() / 20.0 } else { (v * 10.0).round() / 10.0 };
-            if held {
-                *[&mut new.music, &mut new.sound, &mut new.sense][k] = v;
-            }
-            let on = (v - lo) / (hi - lo) * cw;
-            let shown = if k < 2 { format!("{:.0}%", v * 100.0) } else { format!("{v:.1}") };
-            u.label(x + 32.0, ry, 18.0, INK, name);
-            u.rect(cx, ry + 8.0, cw, 8.0, 4.0, CELL);
-            u.rect(cx, ry + 8.0, on, 8.0, 4.0, HOT);
-            u.rect(cx + on - 9.0, ry + 3.0, 18.0, 18.0, 9.0, if held { INK } else { HOT });
-            u.label(cx + cw + 24.0, ry, 18.0, INK, &shown);
-        }
-
-        // ── 几选一 ──
-        let eases = Ease::ALL.map(Ease::title);
-        let rows: [(&str, &[&str], usize); 2] = [("画质", &QUALITY, new.quality), ("难度", &eases, new.ease as usize)];
-        for (r, (name, list, now)) in rows.into_iter().enumerate() {
-            let ry = y + 236.0 + r as f32 * 52.0;
-            u.label(x + 32.0, ry + 9.0, 18.0, INK, name);
-            let w = 420.0 / list.len() as f32;
-            for (k, t) in list.iter().enumerate() {
-                let bx = cx + k as f32 * w;
-                let hot = over(bx, ry, w - 8.0, 38.0);
-                let c = if k == now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { CELL };
-                u.rect(bx, ry, w - 8.0, 38.0, 8.0, c);
-                let tw = u.width(t, 18.0);
-                u.label(bx + (w - 8.0 - tw) / 2.0, ry + 9.0, 18.0, if k == now { DARK } else { INK }, t);
-                if hot && input.lmb_down {
-                    if r == 0 { new.quality = k } else { new.ease = Ease::ALL[k] }
+        for (part, a) in parts {
+            let hot = a.has(m);
+            let hit = hot && input.lmb_down;
+            // 一行字上下居中
+            let mid = |px: f32| a.y + (a.h - px * 1.2) / 2.0;
+            match part {
+                Part::Name(s) => {
+                    u.label(a.x, mid(18.0), 18.0, INK, s);
                 }
-            }
-        }
-        // ── 开和关 ──
-        let rows = [
-            ("镜头跟随", ["自动", "关闭"], !new.follow, "横着走时镜头慢慢转到身后"),
-            ("上下转头", ["正常", "反转"], new.invert, "反转后鼠标往上推是往下看"),
-            ("奔跑", ["按住", "切换"], new.toggle_run, "切换：按一下 Shift 一直跑，停步为止"),
-            ("显示", ["全屏", "窗口"], !new.full, "也可以按 F11 切换"),
-            ("抗锯齿", ["多帧", "单帧"], !new.steady, "多帧：走动时树叶和远处不闪"),
-            ("界面字号", ["标准", "大"], new.large, "大：字、按钮和图标一起放大"),
-        ];
-        for (r, (name, list, second, about)) in rows.into_iter().enumerate() {
-            let ry = y + 394.0 + r as f32 * 46.0;
-            u.label(x + 32.0, ry + 8.0, 18.0, INK, name);
-            for (k, t) in list.into_iter().enumerate() {
-                let bx = cx + k as f32 * 78.0;
-                let (now, hot) = ((k == 1) == second, over(bx, ry, 72.0, 36.0));
-                u.rect(bx, ry, 72.0, 36.0, 8.0, if now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { CELL });
-                let tw = u.width(t, 17.0);
-                u.label(bx + (72.0 - tw) / 2.0, ry + 8.0, 17.0, if now { DARK } else { INK }, t);
-                if hot && input.lmb_down {
-                    match r {
-                        0 => new.follow = k == 0,
-                        1 => new.invert = k == 1,
-                        2 => new.toggle_run = k == 1,
-                        3 => new.full = k == 0,
-                        4 => new.steady = k == 0,
-                        _ => new.large = k == 1,
+                Part::About(s) => {
+                    u.label(a.x + 6.0, mid(SMALL), SMALL, DIM, s);
+                }
+                Part::Ease => {
+                    for (k, l) in lines[new.ease as usize].iter().enumerate() {
+                        u.label(a.x, a.y + k as f32 * LINE, SMALL, DIM, l);
+                    }
+                }
+                Part::Bar(k) => {
+                    let (_, v, (lo, hi)) = bars[k];
+                    // 边上宽出一点，拖到头不费劲
+                    if input.lmb_down && (Area { x: a.x - 10.0, w: a.w + 20.0, ..a }).has(m) {
+                        self.page.drag = Some(k);
+                    }
+                    let held = self.page.drag == Some(k);
+                    if held {
+                        let v = lo + ((m.x - a.x) / a.w).clamp(0.0, 1.0) * (hi - lo);
+                        // 音量一格 5%，灵敏度一格 0.1
+                        let n = if k < 2 { 20.0 } else { 10.0 };
+                        *[&mut new.music, &mut new.sound, &mut new.sense][k] = (v * n).round() / n;
+                    }
+                    let (on, y) = ((v - lo) / (hi - lo) * a.w, a.y + a.h / 2.0);
+                    u.rect(a.x, y - 4.0, a.w, 8.0, 4.0, CELL);
+                    u.rect(a.x, y - 4.0, on, 8.0, 4.0, HOT);
+                    u.rect(a.x + on - 9.0, y - 9.0, 18.0, 18.0, 9.0, if held { INK } else { HOT });
+                }
+                Part::Value(k) => {
+                    let v = bars[k].1;
+                    let s = if k < 2 { format!("{:.0}%", v * 100.0) } else { format!("{v:.1}") };
+                    u.label(a.x + 24.0, mid(18.0), 18.0, INK, &s);
+                }
+                Part::Pick(r, k) => {
+                    let (_, list, now, _) = picks[r];
+                    let now = k == now;
+                    u.rect(a.x, a.y, a.w, a.h, 8.0, if now { HOT } else if hot { [1.0, 1.0, 1.0, 0.28] } else { CELL });
+                    let w = u.width(list[k], 18.0);
+                    u.label(a.x + (a.w - w) / 2.0, mid(18.0), 18.0, if now { DARK } else { INK }, list[k]);
+                    if hit {
+                        match r {
+                            0 => new.quality = k,
+                            1 => new.ease = Ease::ALL[k],
+                            2 => new.follow = k == 0,
+                            3 => new.invert = k == 1,
+                            4 => new.toggle_run = k == 1,
+                            5 => new.full = k == 0,
+                            6 => new.steady = k == 0,
+                            _ => new.large = k == 1,
+                        }
+                    }
+                }
+                Part::Go(name, keys) => {
+                    u.rect(a.x - 1.5, a.y - 1.5, a.w + 3.0, a.h + 3.0, 10.0, CELL);
+                    if self.buttons(u, input, a.x, a.y, &[name.into()]).is_some() {
+                        (self.keypage.open, self.page.open) = (keys, keys);
                     }
                 }
             }
-            u.label(cx + 168.0, ry + 10.0, SMALL, DIM, about);
         }
-        for (k, l) in super::hud::wrap(u, new.ease.about(), 15.0, 412.0).iter().enumerate() {
-            u.label(cx, y + 340.0 + k as f32 * 22.0, 15.0, DIM, l);
-        }
-
         if new != self.settings {
             self.settings = new;
             self.keep_settings();
         }
-        for (bx, t, keys) in [(x + 14.0, "按键", true), (x + bw - 314.0, "返回", false)] {
-            u.rect(bx - 1.5, y + bh - 69.5, 303.0, 51.0, 10.0, CELL);
-            if self.buttons(u, input, bx, y + bh - 68.0, &[t.into()]).is_some() {
-                (self.keypage.open, self.page.open) = (keys, keys);
-            }
-        }
     }
 }
+/// 设置页上的一样东西
+enum Part {
+    Name(&'static str),
+    About(&'static str),
+    /// 选中的难度改了什么
+    Ease,
+    /// 第几条滑杆，和它的数
+    Bar(usize),
+    Value(usize),
+    /// 第几行的第几个选项
+    Pick(usize, usize),
+    /// 底下的按钮；真是去按键页，假是返回
+    Go(&'static str, bool),
+}
+/// 小字一行多高
+const LINE: f32 = 22.0;
