@@ -376,3 +376,44 @@ fn a_pot_cools_the_same() {
         }
     }
 }
+/// 走开以后才炸的桶，也点着附近的干草，烧掉的和守着看时差不多；湿透的草点不着
+#[test]
+fn a_far_blast_lights_the_grass() {
+    let spot = (-15.0, -60.0);
+    let burnt = |wet: bool, leave: bool| {
+        let mut s = isle(spot.0, -spot.1 - 6.0);
+        s.set_sky(Sky::Cloudy, true);
+        s.field.wind = Vec2::ZERO;
+        // 桶周围四米光秃秃，烧着的草捆引不着外面的草，只有爆炸够得着
+        let ring = |s: &Sim, a: f32, b: f32| s.field.around(vec2(spot.0, spot.1), b).into_iter().filter(|i| s.field.pos(*i).distance(vec2(spot.0, spot.1)) >= a).collect::<Vec<_>>();
+        for i in ring(&s, 0.0, 16.0) {
+            s.field.wake(i);
+            s.field.grass[i] = if s.field.pos(i).distance(vec2(spot.0, spot.1)) < 4.0 { 0.0 } else { 0.9 };
+            s.field.damp[i] = if wet { 1.0 } else { 0.0 };
+        }
+        let p = vec3(spot.0, s.ground(spot.0, spot.1) + 0.02, spot.1);
+        s.spawn_asset("powder_keg", p, 0.0).unwrap();
+        let h = vec3(spot.0 + 1.0, s.ground(spot.0 + 1.0, spot.1) + 0.4, spot.1);
+        s.spawn_asset("hay", h, 0.0).unwrap();
+        s.run(1.0);
+        fire(&mut s, h, 1.0);
+        assert!(!s.happened.contains("boom"));
+        let home = s.focus;
+        if leave {
+            s.arrive(AWAY);
+            assert!(!s.happened.contains("boom"));
+        }
+        s.run(45.0);
+        let far = s.happened.contains("boom");
+        s.arrive(home);
+        s.run(1.0);
+        assert!(far, "没炸");
+        let v = ring(&s, 4.5, 14.0);
+        v.iter().filter(|i| s.field.grass[**i] < 0.45).count() as f32 / v.len() as f32
+    };
+    let (stay, gone) = (burnt(false, false), burnt(false, true));
+    let (wet, wet_far) = (burnt(true, false), burnt(true, true));
+    eprintln!("四到十四米烧掉几成：守着 {stay:.2}，走开 {gone:.2}；湿草守着 {wet:.2}，走开 {wet_far:.2}");
+    assert!(stay > 0.3 && gone > 0.3 && (stay - gone).abs() < 0.35);
+    assert!(wet < stay * 0.5 && (wet - wet_far).abs() < 0.15);
+}

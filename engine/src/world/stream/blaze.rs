@@ -11,19 +11,19 @@ pub(super) struct Blaze {
     damp: Vec<f32>,
     /// 有水的格子烧不起来
     pool: Vec<bool>,
-    lit: Vec<u16>,
+    pub(super) lit: Vec<u16>,
     /// 烧过、还没写回地表记录的格子
     fresh: Vec<u16>,
 }
 /// 收着的地表记录里各项的位置
-const GRASS: usize = 3;
-const DAMP: usize = 4;
-const FIRE: usize = 5;
+pub(super) const GRASS: usize = 3;
+pub(super) const DAMP: usize = 4;
+pub(super) const FIRE: usize = 5;
 const SOOT: usize = 6;
 const DIR: [(i32, i32); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
 
 impl Blaze {
-    fn new(base: &Tile, patch: Option<&Patch>) -> Blaze {
+    pub(super) fn new(base: &Tile, patch: Option<&Patch>) -> Blaze {
         let zero = || vec![0.0; T * T];
         let pool = base.water.iter().zip(&base.lava).map(|(w, l)| w.max(*l) >= 0.01).collect();
         let mut b = Blaze { grass: base.grass.clone(), fire: zero(), soot: zero(), damp: zero(), pool, lit: vec![], fresh: vec![] };
@@ -37,6 +37,16 @@ impl Blaze {
         }
         b
     }
+    /// 同一片地上的两份火合成一份：哪份烧得多听哪份的
+    pub(super) fn join(&mut self, b: &Blaze) {
+        for i in 0..T * T {
+            self.grass[i] = self.grass[i].min(b.grass[i]);
+            self.soot[i] = self.soot[i].max(b.soot[i]);
+            self.fire[i] = if self.grass[i] <= 0.05 { 0.0 } else { self.fire[i].max(b.fire[i]) };
+        }
+        self.fresh.extend(self.lit.iter().chain(&b.fresh).chain(&b.lit));
+        self.lit = (0..(T * T) as u16).filter(|k| self.fire[*k as usize] > 0.0).collect();
+    }
     /// 点着了就返回真
     fn ignite(&mut self, k: usize, soak: f32) -> bool {
         let ok = self.grass[k] > 0.12 && self.fire[k] <= 0.0 && self.damp[k].max(soak) < 0.35 && !self.pool[k];
@@ -47,8 +57,14 @@ impl Blaze {
         ok
     }
 }
+/// 挑一个方向，顺风蔓延得快；返回方向、这一步传不传、和草密不密比的运气
+fn toss(rng: &mut Rng, dt: f32, wind: Vec2) -> (i32, i32, bool, f32) {
+    let (x, z) = DIR[(rng.next() % 8) as usize];
+    let k = (1.0 + vec2(x as f32, z as f32).normalize().dot(wind) * 0.28).clamp(0.15, 3.5);
+    (x, z, rng.f() < dt * 0.42 * k, rng.f())
+}
 /// 世界上第几格 → 区块和区块里的格号
-fn split(x: i32, z: i32) -> (Tid, usize) {
+pub(super) fn split(x: i32, z: i32) -> (Tid, usize) {
     let m = T as i32;
     ((x.div_euclid(m), z.div_euclid(m)), (z.rem_euclid(m) * m + x.rem_euclid(m)) as usize)
 }
@@ -114,19 +130,13 @@ impl Sim {
     }
     /// 远处的草火走一步
     pub(super) fn creep(&mut self, dt: f32, now: f64) {
-        let (soak, wind) = (self.field.soak, self.field.wind);
-        // 挑一个方向，顺风蔓延得快；返回方向、这一步传不传、和草密不密比的运气
-        let toss = |rng: &mut Rng| {
-            let (x, z) = DIR[(rng.next() % 8) as usize];
-            let k = (1.0 + vec2(x as f32, z as f32).normalize().dot(wind) * 0.28).clamp(0.15, 3.5);
-            (x, z, rng.f() < dt * 0.42 * k, rng.f())
-        };
+        let wind = self.field.wind;
         // 烧出自己区块的火：世界上第几格
         let mut out: Vec<(i32, i32, f32)> = vec![];
         for e in 0..N {
             for i in [e, (N - 1) * N + e, e * N, e * N + N - 1] {
                 if self.field.fire[i] > 0.5 {
-                    let (x, z, go, luck) = toss(&mut self.rng);
+                    let (x, z, go, luck) = toss(&mut self.rng, dt, wind);
                     let at = (self.field.at.0 + (i % N) as i32 + x, self.field.at.1 + (i / N) as i32 + z);
                     if go && !self.field.has(split(at.0, at.1).0) {
                         out.push((at.0, at.1, luck));
@@ -134,6 +144,11 @@ impl Sim {
                 }
             }
         }
+        self.crawl(dt, now, out);
+    }
+    /// 没加载的地方烧着的草走一步；out 是从别处传过来的
+    pub(super) fn crawl(&mut self, dt: f32, now: f64, mut out: Vec<(i32, i32, f32)>) {
+        let (soak, wind) = (self.field.soak, self.field.wind);
         for (t, b) in &mut self.stream.blazes {
             for k in std::mem::take(&mut b.lit) {
                 let i = k as usize;
@@ -149,7 +164,7 @@ impl Sim {
                 if b.fire[i] <= 0.5 {
                     continue;
                 }
-                let (dx, dz, go, luck) = toss(&mut self.rng);
+                let (dx, dz, go, luck) = toss(&mut self.rng, dt, wind);
                 let (x, z) = ((i % T) as i32 + dx, (i / T) as i32 + dz);
                 if go {
                     out.push((t.0 * T as i32 + x, t.1 * T as i32 + z, luck));
