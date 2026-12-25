@@ -95,9 +95,8 @@ pub struct People {
     pub npcs: Vec<Npc>,
     pub spots: Vec<Spot>,
     links: Vec<Link>,
-    /// 做完了的任务，和正等着玩家来说话的人
+    /// 做完了的任务
     done: Vec<String>,
-    asking: Vec<String>,
     chat: Option<daily::Chat>,
     /// 还要安静多久才再起一段闲话，和每一段说过几回
     hush: f32,
@@ -196,7 +195,7 @@ impl People {
         for c in old.npcs.into_iter().filter_map(|n| n.col) {
             w.phys.remove_collider(c);
         }
-        (self.done, self.asking, self.told) = (old.done, old.asking, old.told);
+        (self.done, self.told) = (old.done, old.told);
         // 两地走不走得通，问过的接着问，先按上次的答案
         self.links = old.links.into_iter().map(|l| Link { search: None, next: 0.0, ..l }).collect();
     }
@@ -495,7 +494,11 @@ impl People {
                 self.go(w, k, s.at, (s.r * 0.6).max(0.8));
             }
         } else if n.route.is_empty() && n.rest <= 0.0 {
-            let (a, d) = (w.rng.r(0.0, std::f32::consts::TAU), w.rng.f().sqrt() * s.r);
+            let (a, mut d) = (w.rng.r(0.0, std::f32::consts::TAU), w.rng.f().sqrt() * s.r);
+            // 围着火堆，不站进火堆里
+            if s.name.starts_with("fire") {
+                d = d.max(1.6);
+            }
             let to = s.at + vec2(a.cos(), a.sin()) * d;
             self.npcs[k].rest = w.rng.r(5.0, 14.0);
             if w.field.cell(to.x, to.y).is_some_and(|c| w.stand(c).is_some()) {
@@ -640,7 +643,8 @@ impl People {
         }
         let n = &mut self.npcs[k];
         n.fall = if ground { 0.0 } else { n.fall + DT };
-        if want.length() > 0.1 && (p - pos).length() < want.length() * DT * 0.25 {
+        // 只看往前挪了多少：在矮东西上一颠一颠的不算走动
+        if want.length() > 0.1 && (p - pos).dot(want.with_y(0.0).normalize()) < want.length() * DT * 0.25 {
             n.stuck += DT;
         } else {
             n.stuck = (n.stuck - DT * 0.5).max(0.0);

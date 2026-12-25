@@ -45,12 +45,11 @@ fn span(s: &str) -> f32 {
     1.4 + s.chars().count() as f32 * 0.14
 }
 impl People {
-    /// 剧情走到哪了：做完了哪些任务，哪些人正等着和玩家说话
-    pub fn heed(&mut self, done: &[String], asking: Vec<String>) {
-        if self.done.len() != done.len() {
+    /// 剧情走到哪了：做完了哪些任务
+    pub fn heed(&mut self, done: &[String]) {
+        if self.done != done {
             self.done = done.to_vec();
         }
-        self.asking = asking;
     }
     fn since(&self, q: &str) -> bool {
         q.is_empty() || self.done.iter().any(|d| d == q)
@@ -71,7 +70,7 @@ impl People {
     /// 这会儿有空闲聊
     fn free(&self, k: usize) -> bool {
         let n = &self.npcs[k];
-        !n.away && n.mood == Mood::Calm && n.busy <= 0.0 && !n.drying && !self.asking.contains(&n.name)
+        !n.away && n.mood == Mood::Calm && n.busy <= 0.0 && !n.drying
     }
     /// 聊着的一句一句往下说；没人在聊，就看玩家听得见的地方有没有人凑到了一起
     pub(super) fn gossip(&mut self, w: &Sim) {

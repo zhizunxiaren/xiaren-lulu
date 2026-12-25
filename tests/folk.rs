@@ -113,7 +113,7 @@ fn lanterns_hang_on_what_stands() {
 /// 站到离 (x, y) 不远的地方，等人都醒过来
 fn visit(name: &str, x: f32, y: f32, hour: f32, done: &[&str]) -> Game {
     let mut g = island(name, hour);
-    g.sim.weather.pin(engine::world::weather::Sky::Clear);
+    g.sim.set_sky(engine::world::weather::Sky::Clear, true);
     g.story.done = done.iter().map(|q| q.to_string()).collect();
     put(&mut g, x, y);
     run(&mut g, 1.0);
@@ -125,12 +125,11 @@ const DEEDS: [&str; 7] = ["pick", "lash", "bag", "drink", "eat", "rest", ""];
 fn days_can_be_lived() {
     let all = ["w1", "w2", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2", "a1", "a2", "a3"];
     let mut bad = vec![];
-    for (home, x, y, who) in [("birch", 70.0, 372.0, vec!["huabo", "huaniang"]), ("sand", 556.0, 134.0, vec!["shashen"]), ("snow", -10.0, 645.0, vec!["xueweng"]), ("marsh", -514.0, 206.0, vec!["wupo"])] {
+    for (home, x, y, names) in [("birch", 70.0, 372.0, vec!["huabo", "huaniang"]), ("sand", 556.0, 134.0, vec!["shashen"]), ("snow", -10.0, 645.0, vec!["xueweng"]), ("marsh", -514.0, 206.0, vec!["wupo"])] {
         for done in [&all[..0], &all[..]] {
             let mut g = visit(home, x, y, 6.5, done);
             let pg = g.sim.pg.clone();
-            for name in &who {
-                let k = g.people.npcs.iter().position(|n| n.name == *name).unwrap();
+            for name in &names {
                 let day = lulu::people::day(pg.def("npc", name).unwrap());
                 assert_eq!(day.len(), pg.def("npc", name).unwrap().lines("day").len(), "{name} 有一段没写对");
                 for t in &day {
@@ -140,11 +139,11 @@ fn days_can_be_lived() {
             }
             for hour in [6.5, 11.5, 13.5, 15.5, 18.5] {
                 g.sim.hour = hour;
-                let mut did = vec![0; who.len()];
+                let mut did = vec![0; names.len()];
                 // 走过去、歇口气再动手，给足时间；玩家跟着去看
                 for s in 0..180 {
                     if s % 10 == 0 {
-                        let t = g.people.doing(hour, who(&g, who[0])).unwrap().place.clone();
+                        let t = g.people.doing(hour, who(&g, names[0])).unwrap().place.clone();
                         let at = g.people.spot(&t).unwrap().at;
                         let me = g.me.pos;
                         if vec2(me.x, me.z).distance(at) > 30.0 {
@@ -153,7 +152,7 @@ fn days_can_be_lived() {
                     }
                     run(&mut g, 0.5);
                     g.sim.hour = hour;
-                    for (n, name) in who.iter().enumerate() {
+                    for (n, name) in names.iter().enumerate() {
                         let k = who(&g, name);
                         let t = g.people.doing(hour, k).unwrap();
                         let (m, p) = (g.manner(k), &g.people.npcs[k]);
@@ -171,7 +170,7 @@ fn days_can_be_lived() {
                         }
                     }
                 }
-                for (n, name) in who.iter().enumerate() {
+                for (n, name) in names.iter().enumerate() {
                     let k = who(&g, name);
                     let (p, t) = (&g.people.npcs[k], g.people.doing(hour, k).unwrap());
                     println!("{name} {hour} 点 {}：{} 次，人在 [{:.1}, {:.1}]，伤 {:.2} {:?}", t.place, did[n], p.pos.x, -p.pos.z, p.body.burn, p.mood);
@@ -207,18 +206,13 @@ fn neighbours_chat() {
     let pg = g.sim.pg.clone();
     let of = |n: &str| pg.def("chat", n).unwrap().lines("lines");
     let full = |v: &[(String, String)], n: &str| of(n).iter().all(|l| v.iter().any(|(who, s)| *l == format!("{who} {s}")));
-    // w1 还没接，桦伯有事找人，先不闲聊
-    let v = listen(&mut g, 40.0);
-    assert!(!full(&v, "birch_dry"), "头顶该是感叹号：{v:?}");
-    g.story.active.insert("w1".into(), 0.0);
-    g.story.done.clear();
-    g.sim.hour = 11.2;
     let v = listen(&mut g, 90.0);
     println!("{v:?}");
     assert!(full(&v, "birch_dry") && !full(&v, "birch_wet"));
     g.story.active.clear();
     g.story.done = ["w1", "b1", "w2"].map(String::from).to_vec();
-    g.story.active.insert("b2".into(), 0.0);
+    // 手上这一段说完
+    run(&mut g, 20.0);
     g.sim.hour = 11.2;
     let v = listen(&mut g, 150.0);
     println!("{v:?}");
@@ -236,7 +230,8 @@ fn news_is_told_once() {
     };
     near(&mut g);
     let said = |v: Vec<(String, String)>| v.iter().filter(|x| x.0 == "shashen" && x.1 == line).count();
-    assert_eq!(said(listen(&mut g, 12.0)), 1, "没有招呼");
+    assert_eq!(said(listen(&mut g, 20.0)), 1, "没有招呼");
+    run(&mut g, 8.0);
     assert_eq!(said(listen(&mut g, 30.0)), 0, "又说了一遍");
     let mut h = visit("news2", 560.0, 140.0, 9.0, &["w3", "d1", "d2"]);
     let (sim, people) = (&mut h.sim, &mut h.people);

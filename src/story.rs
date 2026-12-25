@@ -619,8 +619,7 @@ impl Story {
     /// 岛上的人知道出了什么事：日子跟着变，玩家走近时先招呼一声
     fn spread(&self, sim: &mut Sim, people: &mut People) {
         let pg = sim.pg.clone();
-        let asking = people.npcs.iter().filter(|n| !n.beast && self.wants(sim, &n.name)).map(|n| n.name.clone()).collect();
-        people.heed(&self.done, asking);
+        people.heed(&self.done);
         if self.talk.is_some() || self.ending.is_some_and(|t| t < 900.0) {
             return;
         }
