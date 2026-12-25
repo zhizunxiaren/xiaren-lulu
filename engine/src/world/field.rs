@@ -84,6 +84,8 @@ pub(crate) fn frozen(air: f32, water: f32) -> f32 {
 
 /// 补流水时每一步多流几遍，最多补多少秒
 const CATCH: usize = 4;
+/// 补流水时一步里最多流这么多格，够了就下一步再补：整个湖都在往外流时，每步四遍要算十几毫秒
+const POURS: usize = 6000;
 const OWED: f32 = 300.0;
 /// 冷风每平方米每度从水面带走多少热（kW）
 const FROST: f32 = 2.0;
@@ -200,8 +202,9 @@ impl Field {
                 self.ice[i] = frozen(t.air[k], t.water[k]);
             }
         }
+        let cells: Vec<usize> = if patch.is_some() { self.cells(c).collect() } else { vec![] };
         for (k, v) in patch.into_iter().flatten() {
-            let i = self.cells(c).nth(*k as usize).unwrap();
+            let i = cells[*k as usize];
             for (a, x) in self.layers().into_iter().zip(v) {
                 a[i] = *x;
             }
@@ -216,6 +219,18 @@ impl Field {
         let mut v = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot];
         v.extend(self.liq.iter_mut());
         v
+    }
+    /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样
+    pub(crate) fn untouched(t: &crate::world::terrain::Tile, k: usize, water: Option<usize>, kinds: usize) -> Vec<f32> {
+        let mut v = vec![t.h[k], settled(t.air[k], t.water[k]), if water.is_some() { frozen(t.air[k], t.water[k]) } else { 0.0 }, t.grass[k], 0.0, 0.0, 0.0];
+        v.resize(7 + kinds, 0.0);
+        if let Some(w) = water {
+            v[7 + w] = t.water[k];
+        }
+        v
+    }
+    pub(crate) fn water(&self) -> Option<usize> {
+        self.water
     }
     /// 区块里和原样不同的格子
     pub fn patch(&self, terrain: &Terrain, c: Tid) -> Patch {
@@ -628,12 +643,17 @@ impl Field {
         }
         // 第一遍看所有醒着的块，后面几遍只管水在动的和它四周的
         let mut hot: Vec<bool> = self.awake.iter().map(|a| *a > 0).collect();
+        let mut done = 0;
         for _ in 0..CATCH {
+            if done > POURS {
+                return;
+            }
             self.owed -= dt;
             let cells: Vec<usize> = (0..NB * NB).filter(|b| hot[*b]).flat_map(Self::block).collect();
             let mut stir = self.stirring(&cells);
             hot.fill(false);
             for i in cells {
+                done += stir[i] as usize;
                 let (x, z) = (i % N, i / N);
                 if stir[i] && x > 0 && z > 0 && x < N - 1 && z < N - 1 && self.pour(lib, i, &mut stir) > 4e-5 {
                     let (bx, bz) = (x / B, z / B);

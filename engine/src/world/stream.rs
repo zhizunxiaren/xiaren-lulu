@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use rapier3d::parry::utils::Array2;
 use rapier3d::prelude::*;
+use rayon::prelude::*;
 
+use crate::base::crew::together;
 use crate::base::math::*;
 use crate::base::table::*;
 use crate::content::geom::Shape as Geo;
@@ -96,7 +98,7 @@ struct Form {
     far: Vec<Ghost>,
 }
 /// 动过的摆放、收起来的物体、变过的地表
-pub(crate) type Snapshot = (Set<u64>, Vec<(Tid, Nap)>, Vec<(Tid, f64, Patch)>);
+pub(crate) type Snapshot = (Set<u64>, Vec<(Tid, Nap)>, Vec<(Tid, f64, Arc<Patch>)>);
 pub struct Stream {
     /// 每个新建的世界都不同，画面据此决定要不要全部重画
     pub uid: u32,
@@ -123,7 +125,7 @@ pub struct Stream {
     /// 动过的摆放，不再照原样重摆
     pub(crate) gone: Set<u64>,
     pub(crate) asleep: Map<Tid, Vec<Nap>>,
-    pub(crate) patches: Map<Tid, Patch>,
+    pub(crate) patches: Map<Tid, Arc<Patch>>,
     /// 变过的地表是什么时候离开的
     since: Map<Tid, f64>,
     /// 没加载的地方正在烧的草
@@ -432,6 +434,7 @@ impl Sim {
             return;
         }
         self.stream.centre = Some(c);
+        self.retire();
         let corner = (c.0 - HALF_TILES, c.1 - HALF_TILES);
         // 先收起要离开的东西，那时脚下的地还在
         self.stream.live.retain(|t| ring(*t, c) <= NEAR);
@@ -453,7 +456,7 @@ impl Sim {
             if !p.is_empty() {
                 self.kindle(*t, &p);
                 self.stream.since.insert(*t, self.time);
-                self.stream.patches.insert(*t, p);
+                self.stream.patches.insert(*t, Arc::new(p));
                 self.stream.faded.push(*t);
             } else if had {
                 self.stream.faded.push(*t);
@@ -511,7 +514,7 @@ impl Sim {
     fn seat(&mut self, terrain: &Terrain, t: Tid) {
         self.embers(t);
         self.stream.blazes.remove(&t);
-        self.field.load(terrain, t, self.stream.patches.get(&t));
+        self.field.load(terrain, t, self.stream.patches.get(&t).map(|p| &**p));
         let secs = self.stream.since.remove(&t).map_or(0.0, |at| (self.time - at) as f32);
         if secs > 1.0 {
             let pg = self.pg.clone();
@@ -927,6 +930,27 @@ impl Sim {
         }
         out
     }
+    /// 变过的地表，窗口里外都算
+    fn patches(&self) -> Map<Tid, Arc<Patch>> {
+        let mut patches = self.stream.patches.clone();
+        // 每块动过哪里各算各的，几个核一起
+        let (field, terrain) = (&self.field, &self.stream.terrain);
+        let near: Vec<Tid> = field.tiles().collect();
+        let now: Vec<Patch> = together(|| near.par_iter().map(|t| field.patch(terrain, *t)).collect());
+        for (t, p) in near.into_iter().zip(now) {
+            if p.is_empty() {
+                patches.remove(&t);
+            } else {
+                patches.insert(t, Arc::new(p));
+            }
+        }
+        patches
+    }
+    /// 这个世界和原样差了多少：几处摆放动过、几格地表变过。没人碰的地方应该几乎是 0
+    pub fn touched(&self) -> (usize, usize) {
+        let moved = self.stream.src.values().filter(|e| !self.pristine(**e)).count();
+        (self.stream.gone.len() + moved, self.patches().values().map(|p| p.len()).sum())
+    }
     /// 存档用：现在的世界里所有动过的东西，不影响正在运行的世界
     pub(crate) fn snapshot(&mut self) -> Snapshot {
         self.scorch();
@@ -950,15 +974,7 @@ impl Sim {
         for t in self.stream.blazes.keys().copied().collect::<Vec<_>>() {
             self.embers(t);
         }
-        let mut patches: Map<Tid, Patch> = self.stream.patches.clone();
-        for t in self.field.tiles() {
-            let p = self.field.patch(&self.stream.terrain, t);
-            if p.is_empty() {
-                patches.remove(&t);
-            } else {
-                patches.insert(t, p);
-            }
-        }
+        let patches = self.patches();
         // 窗口里的是现在的样子，窗口外的是离开时的样子
         let at = |t: &Tid| self.stream.since.get(t).copied().unwrap_or(self.time);
         let mut patches: Vec<_> = patches.into_iter().map(|(t, p)| (t, at(&t), p)).collect();
@@ -966,7 +982,7 @@ impl Sim {
         naps.sort_by(|a, b| a.0.cmp(&b.0));
         (gone, naps, patches)
     }
-    pub(crate) fn restore(&mut self, gone: Set<u64>, naps: Vec<(Tid, Nap)>, patches: Vec<(Tid, f64, Patch)>) {
+    pub(crate) fn restore(&mut self, gone: Set<u64>, naps: Vec<(Tid, Nap)>, patches: Vec<(Tid, f64, Arc<Patch>)>) {
         self.stream.gone = gone;
         for (t, nap) in naps {
             self.stream.asleep.entry(t).or_default().push(nap);
@@ -1013,7 +1029,7 @@ impl Sim {
         let mut soot = vec![0.0; T * T];
         let mut lv: Vec<f32> = (0..T * T).map(|k| if base.water[k] > 0.0 { base.h[k] + base.water[k] } else { base.h[k] - 0.5 }).collect();
         let mut grass = base.grass.clone();
-        for (k, v) in self.stream.patches.get(&t).into_iter().flatten() {
+        for (k, v) in self.stream.patches.get(&t).into_iter().flat_map(|p| p.iter()) {
             let k = *k as usize;
             let d: f32 = v[7..].iter().sum();
             (h[k], grass[k], soot[k], lv[k]) = (v[0], v[3], v[6], if d > 0.05 { v[0] + d } else { v[0] - 0.5 });

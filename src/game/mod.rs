@@ -365,7 +365,7 @@ impl Game {
         self.save_soon();
         self.saved(true);
     }
-    /// 玩到一半自动存的：内容这时定下，写文件放在后台
+    /// 玩到一半自动存的：内容这时定下，整理成字节、写文件放在后台
     fn save_soon(&mut self) {
         if self.mode != Mode::Island {
             return;
@@ -374,9 +374,9 @@ impl Game {
         // 拽着的那根是临时的，不写进存档；左键还按着，下一帧又攥住
         self.rope.ease(&mut self.sim);
         let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state, fed: self.me.fed, rest: self.me.life.rest, bag: std::mem::take(&mut self.me.bag), left: std::mem::take(&mut self.me.left) };
-        let d = save::pack(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
+        let d = save::draft(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         (self.me.bag, self.me.left) = (p.bag, p.left);
-        if let Err(e) = self.desk.send(&self.save_path, d) {
+        if let Err(e) = self.desk.send(&self.save_path, move || d.done()) {
             self.say(format!("存档没写成：{e}"));
         }
     }

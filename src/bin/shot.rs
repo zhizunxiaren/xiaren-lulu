@@ -717,6 +717,8 @@ fn main() {
                 let mut p = to[0];
                 g.sim.arrive(vec3(p.x, 0.0, p.y));
                 let far: f32 = to.windows(2).map(|w| w[0].distance(w[1])).sum();
+                // 量的是帧，不是人受不受得了
+                g.me.harm = 0.0;
                 let mut next = 1;
                 pace(&mut g, &mut r, (w, h), (far / n(1) * 144.0) as usize, &mut |g, _| {
                     let q = to[next.min(to.len() - 1)];

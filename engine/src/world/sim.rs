@@ -185,6 +185,8 @@ pub struct Sim {
     pub(crate) frost: usize,
     /// 可以重复使用的部件编号，和它空出来的时间
     dead: std::collections::VecDeque<(usize, u64)>,
+    /// 可以重复使用的物体编号，大的在前
+    spare: Vec<usize>,
     pub clouds: Vec<Cloud>,
     /// 还没凑成一块的零碎产物：材料、位置、质量、温度
     pub(crate) crumbs: Vec<(MatId, Vec3, f32, f32)>,
@@ -282,6 +284,7 @@ impl Sim {
             cold_snap: false,
             frost: 0,
             dead: Default::default(),
+            spare: vec![],
             clouds: vec![],
             crumbs: vec![],
             fx: vec![],
@@ -382,13 +385,33 @@ impl Sim {
             .fold(0.0, f32::max);
         Pose::from_parts(vec3(at.x, y + lift + 0.01, at.y), rot)
     }
+    /// 登记一件新东西，返回它的编号
+    pub(crate) fn enlist(&mut self, e: Ent) -> usize {
+        if let Some(k) = self.spare.pop() {
+            self.ents[k] = e;
+            return k;
+        }
+        self.ents.push(e);
+        self.ents.len() - 1
+    }
+    /// 部件都没了、也收走了的物体，编号留给后来的。走一路收一路放一路，不这样名单会一直变长
+    pub(crate) fn retire(&mut self) {
+        let mut used = vec![false; self.ents.len()];
+        self.parts.iter().filter(|p| p.alive).for_each(|p| used[p.ent] = true);
+        self.softs.iter().filter_map(|s| s.ent).for_each(|e| used[e] = true);
+        // 摆放来的，部件烧光了也要记得它来过
+        self.ents.iter().enumerate().filter(|e| e.1.src.is_some()).for_each(|(k, _)| used[k] = true);
+        self.spare = (0..used.len()).rev().filter(|k| !used[*k]).collect();
+        for k in &self.spare {
+            self.ents[*k] = Ent::default();
+        }
+    }
     pub fn spawn(&mut self, name: &str, b: &Built, at: Vec3, yaw: f32) -> usize {
         self.spawn_at(name, b, Pose::from_parts(at, Quat::from_rotation_y(yaw)))
     }
     pub(crate) fn spawn_at(&mut self, name: &str, b: &Built, root: Pose) -> usize {
         let pg = self.pg.clone();
-        let ent = self.ents.len();
-        self.ents.push(Ent {
+        let ent = self.enlist(Ent {
             name: name.into(),
             title: pg.assets.get(name).map_or(name.to_string(), |a| a.title.clone()),
             ..Default::default()
@@ -812,8 +835,7 @@ impl Sim {
     fn piece(&mut self, mat: MatId, geo: Geo, size: Vec3, pose: Pose, kg: f32, vel: Vec3, t: f32, seed: f32, level: u8) -> usize {
         let m = self.pg.lib.get(mat);
         let (vol, area) = geom::measure(&geo, size);
-        let ent = self.ents.len();
-        self.ents.push(Ent { name: m.name.clone(), title: m.title.clone(), ..Default::default() });
+        let ent = self.enlist(Ent { name: m.name.clone(), title: m.title.clone(), ..Default::default() });
         let body = self.new_body(pose, false);
         self.phys.bodies[body].set_linvel(vel, true);
         let id = self.add_part(Part {

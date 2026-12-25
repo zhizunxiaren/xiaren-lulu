@@ -76,7 +76,7 @@ impl Sim {
         let base = self.stream.terrain.tile(t);
         let water = self.lib().find("water").and_then(|w| self.field.slot(w));
         let kinds = self.field.liq.len();
-        let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).unwrap_or_default().into_iter().collect();
+        let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).map(Arc::unwrap_or_clone).unwrap_or_default().into_iter().collect();
         let b = &self.stream.blazes[&t];
         for k in fresh {
             let i = k as usize;
@@ -87,7 +87,7 @@ impl Sim {
             });
             (v[GRASS], v[FIRE], v[SOOT]) = (b.grass[i], b.fire[i], b.soot[i]);
         }
-        self.stream.patches.insert(t, all.into_iter().collect());
+        self.stream.patches.insert(t, Arc::new(all.into_iter().collect()));
         self.stream.since.entry(t).or_insert(self.time);
         self.stream.faded.push(t);
         self.stream.mark(t);
@@ -168,7 +168,7 @@ impl Sim {
                 continue;
             }
             if !self.stream.blazes.contains_key(&t) {
-                let b = Blaze::new(&self.stream.terrain.tile(t), self.stream.patches.get(&t));
+                let b = Blaze::new(&self.stream.terrain.tile(t), self.stream.patches.get(&t).map(|p| &**p));
                 self.stream.blazes.insert(t, b);
                 // 火迟早烧到隔壁，先请后台把那里的地形备好
                 self.stream.terrain.ask((-1..=1).flat_map(|a| (-1..=1).map(move |b| (t.0 + a, t.1 + b))));
