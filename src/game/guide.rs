@@ -181,7 +181,7 @@ impl Game {
             return None;
         }
         let (near, far) = (self.people.spot("bank_s")?.at, self.people.spot("bank_n")?.at);
-        let mut to = |s: &mut Self, p: Vec2| {
+        let to = |s: &mut Self, p: Vec2| {
             s.guide.at = Some(vec3(p.x, s.sim.ground(p.x, p.y) + 0.6, p.y));
             s.way(p)
         };

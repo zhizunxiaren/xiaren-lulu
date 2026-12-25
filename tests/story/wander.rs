@@ -233,6 +233,19 @@ fn down(b: &mut Bot) {
     }
     b.push(vec3(1.0, 0.0, -71.0), 1.0);
 }
+/// 人在屋里就先从门口出去：真人看得见门，直走只会顶着墙角
+fn outdoors(b: &mut Bot) {
+    let me = b.g.me.pos;
+    if b.g.sim.ray(me + Vec3::Y * 0.5, Vec3::Y, 6.0).is_none() {
+        return;
+    }
+    for k in 0..12 {
+        let p = vec2(me.x, -me.z) + Vec2::from_angle(k as f32 * 0.52) * 7.0;
+        if b.walk(p.x, p.y, 1.0).is_ok() {
+            return b.note("从屋里出来了");
+        }
+    }
+}
 /// 塔外第几级石阶在哪，从下往上数
 fn step(k: usize) -> (f32, f32) {
     let a = (200.0 + k as f32 * 18.0f32).to_radians();
@@ -253,6 +266,7 @@ fn mess(b: &mut Bot, seed: u64, minutes: f32, q: &str, steps: usize) -> Result<T
     for _ in 0..4 {
         // 找路只会走干地。隔着水就和玩家一样朝圆点直着过去
         down(b);
+        outdoors(b);
         let Some(p) = r.as_ref().err().filter(|e| e.contains("走不到")).and_then(|_| b.g.guide_at()) else { break };
         f.march(b, vec2(p.x, p.z), 3.0, 60.0);
         // 乱来时可能先点亮了灯塔，第一章就算过了，往后走一步也算走通
