@@ -17,7 +17,7 @@ mod nature;
 mod struck;
 pub use music::{Sting, Tune};
 pub use nature::{Ambient, Src};
-pub use struck::{Crunch, Knock, Rumble, Stuff};
+pub use struck::{Crunch, Knock, Ring, Rumble, Stuff};
 
 use dsp::*;
 use struck::Sound;

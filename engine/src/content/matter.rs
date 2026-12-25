@@ -19,6 +19,23 @@ pub enum Break {
     Crumble,
     Ductile,
 }
+/// 由什么构成，各占几成。加起来不到 1，剩下的是孔隙和杂质；全是 0 就是没写，当作不知道
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Made {
+    pub water: f32,
+    pub fat: f32,
+    pub protein: f32,
+    /// 纤维：木头、草、布、纸
+    pub fiber: f32,
+    /// 糖和淀粉
+    pub sugar: f32,
+    pub salt: f32,
+    /// 石灰质：石灰石、骨头、贝壳
+    pub lime: f32,
+    /// 其他矿物
+    pub rock: f32,
+    pub metal: f32,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     pub name: String,
@@ -41,6 +58,9 @@ pub struct Material {
     pub bounce: f32,
     pub brk: Break,
     pub conducts: bool,
+    pub made: Made,
+    /// 开始变软的温度 ℃
+    pub soften: f32,
     pub melt: f32,
     pub melts: Option<MatId>,
     pub boil: f32,
@@ -79,6 +99,21 @@ pub struct Reaction {
     pub rate: f32,
     pub flame: f32,
     pub blast: bool,
+}
+impl Material {
+    /// t 度时软到几成：0 是硬的，1 是完全化开
+    pub fn give(&self, t: f32) -> f32 {
+        if !self.soften.is_finite() {
+            return if self.melt.is_finite() && t >= self.melt { 1.0 } else { 0.0 };
+        }
+        let end = if self.melt.is_finite() { self.melt } else { self.soften + 60.0 };
+        ((t - self.soften) / (end - self.soften).max(1.0)).clamp(0.0, 1.0)
+    }
+    /// t 度时冻脆到几成：含水含油越多越明显
+    pub fn brittle(&self, t: f32) -> f32 {
+        let k = (self.made.water * 1.6 + self.made.fat * 0.8).min(1.0);
+        k * ((-2.0 - t) / 16.0).clamp(0.0, 1.0)
+    }
 }
 #[derive(Default)]
 pub struct Matter {
@@ -121,6 +156,8 @@ impl Matter {
             bounce: 0.05,
             brk: Break::Crumble,
             conducts: false,
+            made: Made::default(),
+            soften: f32::INFINITY,
             melt: f32::INFINITY,
             melts: None,
             boil: f32::INFINITY,
@@ -179,6 +216,16 @@ impl Matter {
             "bounce" => m.bounce = num()?,
             "conducts" => m.conducts = num()? != 0.0,
             "soft" => m.soft = num()? != 0.0,
+            "water" => m.made.water = num()?,
+            "fat" => m.made.fat = num()?,
+            "protein" => m.made.protein = num()?,
+            "fiber" => m.made.fiber = num()?,
+            "sugar" => m.made.sugar = num()?,
+            "salt" => m.made.salt = num()?,
+            "lime" => m.made.lime = num()?,
+            "rock" => m.made.rock = num()?,
+            "metal" => m.made.metal = num()?,
+            "soften" => m.soften = num()?,
             "melt" => m.melt = num()?,
             "boil" => m.boil = num()?,
             "freeze" => m.freeze = num()?,

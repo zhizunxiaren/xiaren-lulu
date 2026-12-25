@@ -1,5 +1,6 @@
 //! 挑出这一帧要画的部件，按形状合成几批。
 use super::*;
+use crate::view::guise::{self, Guise};
 
 /// 一个碎块：顶点在哪、实例排第几、透不透明、看不看得见
 pub(super) struct Chunk {
@@ -61,13 +62,21 @@ impl Renderer {
                 // 锅里凝住的玻璃还是玻璃，不是一堆粉
                 look = if m.phase == Phase::Liquid { 10 } else if m.look == 4 { 4 } else { 8 };
             }
+            let mut glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
+            // 没指定外观的：样子由特性推出来，编在外观编号里；软塌了几成写成负的亮度
+            if look == 0 && p.mix.is_none() && !guise::unknown(m) {
+                let g = Guise::of(m, p.t, 0.0);
+                look = g.code();
+                if !p.lamp {
+                    glow = -g.slump;
+                }
+            }
             let (kind, taper) = match &p.geo {
                 Shape::Box => (0, 2.0),
                 Shape::Cyl(t) => (1, *t),
                 Shape::Sph => (2, 3.0),
                 Shape::Hull(_) => (3, 2.0),
             };
-            let glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
             // 碎块的外形写在顶点里，尺寸都是 1；它有多大另外告诉着色器：2.15 到 2.45 是半边长 0 到 1 米
             let girth = 2.15 + 0.3 * (p.area.max(0.0) / 24.0).sqrt().min(1.0);
             let ins = Inst {
