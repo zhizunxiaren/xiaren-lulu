@@ -69,13 +69,24 @@ pub struct Settings {
     pub full: bool,
     /// 抗锯齿把前后十来帧叠在一起，走动时树叶和远处的线条不闪；关掉就每帧单独抹平
     pub steady: bool,
+    /// 界面和字放大一档
+    pub large: bool,
 }
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false, full: true, steady: true }
+        Settings { music: 0.7, sound: 1.0, sense: 1.0, quality: 0, ease: Ease::Normal, zoom: ZOOM, follow: true, invert: false, toggle_run: false, full: true, steady: true, large: false }
     }
 }
+/// 字号调大一档是几倍；再大设置页就放不下了
+const LARGE: f32 = 1.15;
+/// 最高的一页有多高
+const TALL: f32 = 770.0;
+
 impl Settings {
+    /// 界面放大几倍。h 是没放大时屏幕有多高，窗口太矮就少放大一些，免得页面出界
+    pub(super) fn grow(&self, h: f32) -> f32 {
+        if self.large { (h / TALL).clamp(1.0, LARGE) } else { 1.0 }
+    }
     /// 每行一项。看不懂的行跳过，那一项保持默认
     fn read(text: &str) -> Settings {
         let mut s = Settings::default();
@@ -93,6 +104,7 @@ impl Settings {
                 "toggle_run" => s.toggle_run = v > 0.5,
                 "full" => s.full = v > 0.5,
                 "steady" => s.steady = v > 0.5,
+                "large" => s.large = v > 0.5,
                 _ => {}
             }
         }
@@ -111,6 +123,7 @@ impl Settings {
             ("toggle_run", self.toggle_run as u8 as f32),
             ("full", self.full as u8 as f32),
             ("steady", self.steady as u8 as f32),
+            ("large", self.large as u8 as f32),
         ];
         rows.map(|(k, v)| format!("{k} = {v}\n")).concat()
     }
@@ -174,7 +187,7 @@ impl Game {
     pub(super) fn settings_page(&mut self, u: &mut Ui, input: &Input) {
         let m = input.mouse / u.scale;
         let over = |x: f32, y: f32, w: f32, h: f32| m.x >= x && m.x < x + w && m.y >= y && m.y < y + h;
-        let (bw, bh) = (640.0, 710.0);
+        let (bw, bh) = (640.0, 756.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
         skin::shade(u);
         skin::page(u, x, y, bw, bh, "设置");
@@ -233,6 +246,7 @@ impl Game {
             ("奔跑", ["按住", "切换"], new.toggle_run, "切换：按一下 Shift 一直跑，停步为止"),
             ("显示", ["全屏", "窗口"], !new.full, "也可以按 F11 切换"),
             ("抗锯齿", ["多帧", "单帧"], !new.steady, "多帧：走动时树叶和远处不闪"),
+            ("界面字号", ["标准", "大"], new.large, "大：字、按钮和图标一起放大"),
         ];
         for (r, (name, list, second, about)) in rows.into_iter().enumerate() {
             let ry = y + 394.0 + r as f32 * 46.0;
@@ -249,7 +263,8 @@ impl Game {
                         1 => new.invert = k == 1,
                         2 => new.toggle_run = k == 1,
                         3 => new.full = k == 0,
-                        _ => new.steady = k == 0,
+                        4 => new.steady = k == 0,
+                        _ => new.large = k == 1,
                     }
                 }
             }

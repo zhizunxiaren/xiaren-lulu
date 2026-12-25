@@ -1,5 +1,5 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
-use super::skin::{self, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
+use super::skin::{self, Mark, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
 use super::{craft, film, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
@@ -12,8 +12,13 @@ const WRONG: &str = "content 里的文件有错，先不用它，世界照旧。
 impl Game {
     pub fn ui(&mut self, u: &mut Ui, input: &Input) {
         u.q.clear();
+        // 字号调大一档就是整个界面一起放大，排版还是原来的
+        let base = u.scale;
+        u.scale = base * self.settings.grow(u.h());
         self.screen(u, input);
         self.gm_mark(u);
+        // GM 控制台本来就占满一屏，不跟着放大
+        u.scale = base;
         if self.mode != Mode::Title {
             self.gm_page(u, input);
         }
@@ -207,7 +212,13 @@ impl Game {
         for (k, e) in pg.defs("experiment").enumerate() {
             let y = py + 38.0 + k as f32 * 25.0;
             let ok = self.done.contains(&e.name);
-            u.rect(px + 14.0, y + 4.0, 12.0, 12.0, 6.0, if ok { [0.45, 0.80, 0.42, 1.0] } else { [1.0, 1.0, 1.0, 0.22] });
+            if !ok {
+                u.rect(px + 14.0, y + 4.0, 12.0, 12.0, 6.0, [1.0, 1.0, 1.0, 0.22]);
+            }
+            if ok {
+                // 做完的打个勾
+                u.label(px + 13.0, y, 15.0, [0.62, 0.92, 0.56, 1.0], "✓");
+            }
             u.label(px + 34.0, y, 15.0, if ok { DIM } else { INK }, &e.title);
         }
         // 没做完的第一个实验给出做法
@@ -447,15 +458,15 @@ impl Game {
         for l in &self.me.left {
             let d = l.at.distance(self.me.pos);
             if d > 1.8 {
-                self.point(u, l.at, [0.86, 0.72, 0.62, 1.0], &format!("背包 {d:.0} 米"));
+                self.point(u, l.at, Mark::Pack, [0.86, 0.72, 0.62, 1.0], &format!("背包 {d:.0} 米"));
             } else {
                 self.shadow_text(u, u.h() * 0.62, 17.0, GOLD, "E　捡回背包");
             }
         }
         // 眼前的事指着“下一步”说的那个地方，别的事指着任务地点
-        let now = self.story.focus(&self.sim).map(|q| (q.0, GOLD, self.guide_at()));
-        let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, SKY, None));
-        for (q, c, at) in now.into_iter().chain(rest) {
+        let now = self.story.focus(&self.sim).map(|q| (q.0, Mark::Now, GOLD, self.guide_at()));
+        let rest = self.story.others(&self.sim).into_iter().enumerate().map(|(k, q)| (q.0, Mark::Side(k + 1), SKY, None));
+        for (q, m, c, at) in now.into_iter().chain(rest) {
             let at_guide = at.is_some();
             let Some(at) = at.or_else(|| self.story.target(&self.sim, &self.people, q)) else { continue };
             let d = vec2(at.x - self.me.pos.x, at.z - self.me.pos.z).length();
@@ -469,11 +480,11 @@ impl Game {
             }
             // 走到跟前就只留圆点，不挡着要对准的东西
             let s = if d < 5.0 && seen { String::new() } else { format!("{d:.0} 米") };
-            self.point(u, at, c, &s);
+            self.point(u, at, m, c, &s);
         }
     }
-    /// 屏幕上指着世界里一处的圆点，下面写着 s。在身后时贴着屏幕边缘
-    fn point(&self, u: &mut Ui, at: Vec3, c: [f32; 4], s: &str) {
+    /// 屏幕上指着世界里一处的记号，下面写着 s。在身后时贴着屏幕边缘
+    fn point(&self, u: &mut Ui, at: Vec3, m: Mark, c: [f32; 4], s: &str) {
         let (w, h) = (u.w(), u.h());
         let f = self.me.dir();
         let behind = (at - self.me.pos).dot(vec3(f.x, 0.0, f.z)) < 0.0;
@@ -484,13 +495,11 @@ impl Game {
             p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.64);
         }
         p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
-        for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
-            u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
-        }
+        skin::mark(u, p, if m == Mark::Pack { 6.5 } else { 8.0 }, m, c);
         if !s.is_empty() {
             let tw = u.width(s, SMALL);
-            u.rect(p.x - tw / 2.0 - 7.0, p.y + 11.0, tw + 14.0, 23.0, 6.0, PLATE);
-            u.label(p.x - tw / 2.0, p.y + 13.0, SMALL, c, s);
+            u.rect(p.x - tw / 2.0 - 7.0, p.y + 13.0, tw + 14.0, 23.0, 6.0, PLATE);
+            u.label(p.x - tw / 2.0, p.y + 15.0, SMALL, c, s);
         }
     }
     /// 左上角的任务
@@ -505,11 +514,15 @@ impl Game {
             None if self.story.done.iter().any(|d| d == "a3") => "大灯亮了，北岸各处又看得见彼此。岛还是你的岛，想去哪儿就去哪儿。".into(),
             None => "灯塔亮了。东北角的沙堤通往北岸，那边还有桦林、雪山、沙漠和沼泽。".into(),
         };
-        let title = main.map_or("尾声".to_string(), |m| m.0.title.clone());
+        let title = main.as_ref().map_or("尾声".to_string(), |m| m.0.title.clone());
         let lines = wrap(u, &text, 16.0, 262.0);
         let hh = 48.0 + lines.len() as f32 * 23.0;
         u.rect(18.0, y, 290.0, hh, 10.0, PLATE);
-        u.label(32.0, y + 11.0, 18.0, GOLD, &title);
+        // 标题前的记号和画面上、地图上的是同一个形状
+        if main.is_some() {
+            skin::mark(u, vec2(39.0, y + 23.0), 6.5, Mark::Now, GOLD);
+        }
+        u.label(if main.is_some() { 55.0 } else { 32.0 }, y + 11.0, 18.0, GOLD, &title);
         for (k, l) in lines.iter().enumerate() {
             u.label(32.0, y + 39.0 + k as f32 * 23.0, 16.0, INK, l);
         }
@@ -528,7 +541,8 @@ impl Game {
             }
             let hh = 40.0 + lines.len() as f32 * 21.0;
             u.rect(18.0, y, 290.0, hh, 10.0, PLATE);
-            u.label(32.0, y + 9.0, 16.0, SKY, &q.title);
+            skin::mark(u, vec2(39.5, y + 19.5), 8.0, Mark::Side(k + 1), SKY);
+            u.label(55.0, y + 9.0, 16.0, SKY, &q.title);
             for (k, l) in lines.iter().enumerate() {
                 u.label(32.0, y + 33.0 + k as f32 * 21.0, SMALL, DIM, l);
             }
@@ -693,12 +707,14 @@ impl Game {
             ("~", "GM 控制台：跳过任务、传送、拿东西、改时间天气，用过就不写存档"),
             ("Esc", "暂停，也能回主菜单"),
         ];
-        let (bw, bh) = (740.0, rows.len() as f32 * 27.0 + 112.0);
-        let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
+        // 界面放大以后屏幕装不下这么多行，行距收紧一点
+        let step = ((u.h() - 134.0) / rows.len() as f32).min(27.0);
+        let (bw, bh) = (740.0, rows.len() as f32 * step + 112.0);
+        let (x, y) = (u.w() / 2.0 - bw / 2.0, (u.h() / 2.0 - bh / 2.0 - 10.0).max(8.0));
         skin::shade(u);
         skin::page(u, x, y, bw, bh, "操作");
         for (k, (a, b)) in rows.iter().enumerate() {
-            let yy = y + 62.0 + k as f32 * 27.0;
+            let yy = y + 62.0 + k as f32 * step;
             u.label(x + 24.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
             u.label(x + 150.0, yy, 16.0, INK, b);
         }
