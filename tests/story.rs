@@ -3,6 +3,9 @@ use lulu::game::{Game, Input};
 use engine::base::math::*;
 use engine::view::render::{instance, Renderer};
 
+#[path = "story/wander.rs"]
+mod wander;
+
 struct Bot {
     g: Game,
     log: bool,
@@ -2068,6 +2071,23 @@ impl Bot {
         if has("对准湿木料按住左键烤") {
             let p = at.unwrap();
             self.spray(2, p, 0.5);
+            return Ok(());
+        }
+        if has("把土刨开") {
+            let p = at.unwrap();
+            let d = (me - p).with_y(0.0).normalize_or(Vec3::X) * 2.2;
+            if self.dist(p.x, -p.z) > 3.0 {
+                self.walk(p.x + d.x, -(p.z + d.z), 0.6)?;
+            }
+            self.dig(p.x, -p.z, false);
+            return Ok(());
+        }
+        if has("走到坑边上") {
+            self.push(at.unwrap(), 0.25);
+            return Ok(());
+        }
+        if has("对准坑底的柴") {
+            self.spray(2, at.unwrap(), 4.0);
             return Ok(());
         }
         // 路上教的几样
