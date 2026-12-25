@@ -257,10 +257,12 @@ impl Renderer {
         let (woods, groves) = time("·挑远景", || self.vista.prepare(&self.queue, sim, f.eye, &|p, r| f.sees(p, r)));
         let land = self.pick_land(sim, &f);
         let parts = time("·挑部件", || self.pick_parts(sim, &f));
-        let nfx = fx.len().min(MAX_FX);
-        let mut haze = 0;
+        // 从远到近排着：装不下时少的是最远的
+        let fx = &fx[fx.len().saturating_sub(MAX_FX)..];
+        let kept = thin(fx, view, w as f32 / h as f32);
+        let fx = kept.as_deref().unwrap_or(fx);
+        let (nfx, mut haze) = (fx.len(), 0);
         if nfx > 0 {
-            let fx = &fx[..nfx];
             // 所有烟和火加起来盖住几个画面。来回变的时候留一点余地，免得一会儿这样一会儿那样
             let much = cover(fx, view, w as f32 / h as f32);
             self.thick = much > if self.thick { 1.5 } else { 2.5 };
@@ -298,6 +300,54 @@ fn cover(fx: &[FxInst], v: &View, aspect: f32) -> f32 {
         side(d.dot(right) / (z * t), aspect) * side(d.dot(right.cross(v.dir)) / (z * t), 1.0) * 0.785
     };
     fx.iter().filter(|i| misty(i)).map(one).sum()
+}
+/// 画面分成这么多块，每块里烟和火叠到多厚就不再往后画
+const TILES: (usize, usize) = (16, 9);
+/// 前面的已经把后面遮得只剩百分之一
+const SOLID: f32 = 4.6;
+/// 再薄也最多叠这么多层，显卡用时才有个顶
+const LAYERS: u32 = 40;
+/// 给烟和火的层数设上限：看不见的那些不画。都看得见时是 None，一个也不动
+fn thin(fx: &[FxInst], v: &View, aspect: f32) -> Option<Vec<FxInst>> {
+    if fx.iter().filter(|i| misty(i)).count() <= LAYERS as usize / 2 {
+        return None;
+    }
+    let t = (v.fov.to_radians() * 0.5).tan();
+    let right = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(v.dir);
+    let mut tiles = [(0.0f32, 0u32); TILES.0 * TILES.1];
+    let mut keep = vec![true; fx.len()];
+    let mut lost = false;
+    for (n, i) in fx.iter().enumerate().rev().filter(|x| misty(x.1)) {
+        let d = Vec3::from_slice(&i.ps[..3]) - v.eye;
+        let z = d.dot(v.dir);
+        if z < 0.05 {
+            continue;
+        }
+        // 圆心和半径，按块算。火舌是竖着的长条，照长的一边算，宁可多画
+        let one = TILES.1 as f32 / (2.0 * t * z);
+        let mid = vec2(TILES.0 as f32 * 0.5 + d.dot(right) * one * TILES.0 as f32 / TILES.1 as f32 / aspect, TILES.1 as f32 * 0.5 - d.dot(up) * one);
+        let r = i.ps[3] * one * if i.k[0] == 0.0 { 2.1 } else { 1.0 };
+        let span = |c: f32, max: usize| (c - r).floor().clamp(0.0, max as f32) as usize..(c + r).ceil().clamp(0.0, max as f32) as usize;
+        let (xs, ys) = (span(mid.x, TILES.0), span(mid.y, TILES.1));
+        let all = || ys.clone().flat_map(|y| xs.clone().map(move |x| (x, y)));
+        if all().all(|(x, y)| tiles[y * TILES.0 + x].0 > SOLID || tiles[y * TILES.0 + x].1 >= LAYERS) {
+            // 画面外面的也到这里，不画正好
+            (keep[n], lost) = (false, true);
+            continue;
+        }
+        for (x, y) in all() {
+            let k = &mut tiles[y * TILES.0 + x];
+            // 越靠边越薄
+            let far = vec2(x as f32 + 0.5, y as f32 + 0.5).distance(mid) / r.max(1e-3);
+            if far < 1.0 {
+                k.1 += 1;
+                // 烟团中间也有虚的地方，打个折；光晕只加亮，不遮
+                k.0 += if i.k[0] == 2.0 { 0.0 } else { i.c[3].clamp(0.0, 1.0) * (1.0 - far) * 0.9 };
+            }
+        }
+    }
+    lost.then(|| fx.iter().zip(keep).filter(|x| x.1).map(|x| *x.0).collect())
 }
 fn vec3_of(c: [f32; 3]) -> Vec3 {
     Vec3::from_array(c)
@@ -337,5 +387,30 @@ mod tests {
         let (inside, far, behind, sparks) = (puffs(-1.5, 1.2, 1.0), puffs(-30.0, 0.8, 1.0), puffs(9.0, 1.2, 1.0), puffs(-1.5, 1.2, 3.0));
         println!("烟里 {inside:.1} 遍，远处 {far:.2}，背后 {behind:.2}，火星 {sparks:.2}");
         assert!(inside > 2.5 && far < 0.2 && behind == 0.0 && sparks == 0.0);
+    }
+    /// 铺满画面的烟再多，画的层数也有顶；稀稀拉拉的一个也不少，火星都留着
+    #[test]
+    fn endless_smoke_has_a_ceiling() {
+        let v = View { eye: Vec3::ZERO, dir: Vec3::NEG_Z, fov: 60.0, hour: 12.0, time: 0.0 };
+        let puffs = |n: usize, a: f32, kind: f32| -> Vec<FxInst> {
+            let one = |k: usize| {
+                let z = 12.0 - 10.0 * k as f32 / n as f32;
+                let at = |s: f32| ((k as f32 * s).fract() * 2.0 - 1.0) * z;
+                FxInst { ps: [at(0.618), at(0.755) * 0.6, -z, z * 0.35], c: [0.3, 0.3, 0.3, a], k: [kind, 0.0, 0.0, 0.0], vel: [0.0; 4] }
+            };
+            (0..n).map(one).collect()
+        };
+        for (n, a) in [(900, 0.5), (5000, 0.5), (5000, 0.03)] {
+            let l = puffs(n, a, 1.0);
+            let left = thin(&l, &v, 16.0 / 9.0).unwrap();
+            let layers = cover(&left, &v, 16.0 / 9.0);
+            println!("{n} 团，浓 {a}：{:.0} 层减到 {layers:.0} 层", cover(&l, &v, 16.0 / 9.0));
+            assert!(layers < 1.8 * LAYERS as f32);
+            // 留下的是近的，次序没变
+            assert_eq!(left.last().unwrap().ps, l.last().unwrap().ps);
+            assert!(left.windows(2).all(|w| w[0].ps[2] <= w[1].ps[2]));
+        }
+        assert!(thin(&puffs(60, 0.3, 1.0), &v, 16.0 / 9.0).is_none());
+        assert!(thin(&puffs(5000, 1.0, 3.0), &v, 16.0 / 9.0).is_none());
     }
 }
