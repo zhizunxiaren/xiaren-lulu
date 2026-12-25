@@ -63,6 +63,8 @@ impl PhysicsHooks for Seams {
 /// 真实物体、真实草木离中心最多几个区块
 const NEAR: i32 = 5;
 const GREEN: i32 = 3;
+/// 远一点的林子一步最多种几棵
+const SOW: usize = 4;
 /// 树干离摆着的东西至少这么远（米）
 const ROOM: f32 = 0.6;
 const HALF_TILES: i32 = TILES as i32 / 2;
@@ -207,6 +209,10 @@ impl Stream {
         *self.rev.entry(c).or_insert(0) += 1;
         self.revs += 1;
     }
+    /// 这里的草木都种上了。排着队的可能只种了一半
+    fn grown(&self, t: &Tid) -> bool {
+        self.green.contains(t) && !self.queue.contains(&(*t, true))
+    }
     /// 世界上某处的原样被改过之后留下的记录
     /// 这棵草木长在摆着的东西里了
     fn crowded(&self, t: Tid, p: &Plant) -> bool {
@@ -333,7 +339,7 @@ impl Sim {
         if s.bare {
             return;
         }
-        if !s.green.contains(&c) {
+        if !s.grown(&c) {
             for (k, p) in s.terrain.plants(c).iter().enumerate() {
                 let id = plant_id(c, k);
                 if s.gone.contains(&id) || s.src.contains_key(&id) || s.crowded(c, p) {
@@ -377,20 +383,35 @@ impl Sim {
         let f = self.focus;
         let c = tile_of(f.x, f.z);
         let slack = TILE / 2.0;
-        let stay = self.stream.centre.is_some_and(|c| {
-            let (x, z) = (f.x - c.0 as f32 * TILE, f.z - c.1 as f32 * TILE);
-            x > -slack && z > -slack && x < TILE + slack && z < TILE + slack
-        });
+        let within = |v: f32, c: i32| (-slack..TILE + slack).contains(&(v - c as f32 * TILE));
+        // 只挪出了界的那个方向，两个方向都出了界就分两步：斜着一次挪要换掉两条边，那一帧要忙一倍
+        let to = match self.stream.centre {
+            Some(o) if ring(o, c) <= 1 => match (within(f.x, o.0), within(f.z, o.1)) {
+                (true, true) => o,
+                (true, false) => (o.0, c.1),
+                _ => (c.0, o.1),
+            },
+            _ => c,
+        };
+        let stay = self.stream.centre == Some(to);
         if !stay {
-            self.recentre(c);
+            self.recentre(to);
         }
         if !self.stream.queue.is_empty() {
-            // 平时一步只放一个区块；脚边的立刻放
+            // 平时一步只放一个区块；脚边的立刻放。挪窗口已经够忙了，那一步只放脚边的
             let q = &mut self.stream.queue;
             q.sort_by_key(|(t, green)| (ring(*t, c), *green));
-            let n = q.iter().take_while(|(t, _)| ring(*t, c) <= 1).count().max(1);
-            for (t, green) in self.stream.queue.drain(..n).collect::<Vec<_>>() {
-                self.wake_tile(t, green);
+            let n = q.iter().take_while(|(t, _)| ring(*t, c) <= 1).count().max(stay as usize);
+            let first = q.first().filter(|(t, green)| *green && ring(*t, c) > 1).copied();
+            if let Some((t, _)) = first.filter(|_| n > 0) {
+                // 一片林子上百个部件，分几步种，种完才出队
+                if self.grow(t, SOW) {
+                    self.stream.queue.remove(0);
+                }
+            } else {
+                for (t, green) in self.stream.queue.drain(..n).collect::<Vec<_>>() {
+                    self.wake_tile(t, green);
+                }
             }
         } else if self.ticks % 60 == 30 {
             self.scorch_when_ready();
@@ -455,8 +476,9 @@ impl Sim {
         let terrain = self.stream.terrain.clone();
         let old: Vec<Tid> = if first && self.stream.grounds.is_empty() { vec![] } else { self.field.tiles().collect() };
         let stays = |t: &Tid| ring(*t, c) <= HALF_TILES;
-        for t in old.iter().filter(|t| !stays(t)) {
-            let p = self.field.patch(&terrain, *t);
+        let leaving: Vec<&Tid> = old.iter().filter(|t| !stays(t)).collect();
+        let changed: Vec<Patch> = leaving.iter().map(|t| self.field.patch(&terrain, **t)).collect();
+        for (t, p) in leaving.into_iter().zip(changed) {
             let had = self.stream.patches.remove(t).is_some();
             if !p.is_empty() {
                 self.kindle(*t, &p);
@@ -659,38 +681,50 @@ impl Sim {
     // ───────────── 收起和放出 ─────────────
     fn wake_tile(&mut self, t: Tid, green: bool) {
         if green {
-            if !self.stream.green.insert(t) {
-                return;
-            }
-            let terrain = self.stream.terrain.clone();
-            for (k, p) in terrain.plants(t).iter().enumerate() {
-                if !self.stream.crowded(t, p) {
-                    let burnt = self.scorched(p.at);
-                    self.plant(plant_id(t, k), p, burnt);
+            self.grow(t, usize::MAX);
+            return;
+        }
+        let mend = self.stream.mend.remove(&t);
+        for i in self.stream.plan.get(&t).cloned().unwrap_or_default() {
+            let id = self.stream.placed[i].0;
+            if !self.stream.gone.contains(&id) && !self.stream.src.contains_key(&id) {
+                if mend {
+                    self.reset(i);
+                } else {
+                    self.raise(i);
                 }
             }
-        } else {
-            let mend = self.stream.mend.remove(&t);
-            for i in self.stream.plan.get(&t).cloned().unwrap_or_default() {
-                let id = self.stream.placed[i].0;
-                if !self.stream.gone.contains(&id) && !self.stream.src.contains_key(&id) {
-                    if mend {
-                        self.reset(i);
-                    } else {
-                        self.raise(i);
-                    }
-                }
-            }
-            let kept = self.stream.asleep.contains_key(&t);
-            self.rouse(&[t], vec![], vec![]);
-            if kept {
-                // 填土埋住的东西，回来时还埋着
-                let a = vec3(t.0 as f32, 0.0, t.1 as f32) * TILE;
-                self.bury(a, a + vec3(TILE, 0.0, TILE));
-            }
+        }
+        let kept = self.stream.asleep.contains_key(&t);
+        self.rouse(&[t], vec![], vec![]);
+        if kept {
+            // 填土埋住的东西，回来时还埋着
+            let a = vec3(t.0 as f32, 0.0, t.1 as f32) * TILE;
+            self.bury(a, a + vec3(TILE, 0.0, TILE));
         }
         self.stream.mark(t);
         self.rebuild();
+    }
+    /// 种上一个区块里的草木，这次最多 most 棵。返回种完了没有
+    fn grow(&mut self, t: Tid, most: usize) -> bool {
+        self.stream.green.insert(t);
+        let terrain = self.stream.terrain.clone();
+        let (mut n, mut done) = (0, true);
+        for (k, p) in terrain.plants(t).iter().enumerate() {
+            let id = plant_id(t, k);
+            if self.stream.gone.contains(&id) || self.stream.src.contains_key(&id) || self.stream.crowded(t, p) {
+                continue;
+            }
+            if n == most {
+                done = false;
+                break;
+            }
+            let burnt = self.scorched(p.at);
+            n += self.plant(id, p, burnt).is_some() as usize;
+        }
+        self.stream.mark(t);
+        self.rebuild();
+        done
     }
     /// 照摆放放出一件还没动过的东西
     fn raise(&mut self, k: usize) -> usize {
@@ -855,15 +889,13 @@ impl Sim {
     fn sweep(&mut self) {
         let mut off: Vec<(u64, usize, Tid)> = self.stream.src.iter().map(|(id, e)| (*id, *e, self.home(*id))).collect();
         off.sort_unstable();
-        let mut fresh = Set::default();
+        let (mut fresh, mut hs, mut left) = (Set::default(), vec![], Set::default());
         for (id, e, t) in off {
             let near = if id >> 63 == 1 { self.stream.green.contains(&t) } else { self.stream.live.contains(&t) };
             let same = self.pristine(e);
             if same && !near {
-                let mut hs: Vec<RigidBodyHandle> = self.ents[e].parts.iter().map(|i| self.parts[*i].body).collect();
-                hs.dedup();
-                self.vanish(&hs);
-                self.softs.retain(|s| s.ent != Some(e));
+                hs.extend(self.ents[e].parts.iter().map(|i| self.parts[*i].body));
+                left.insert(e);
                 self.stream.src.remove(&id);
                 self.ents[e].src = None;
                 self.stream.mark(t);
@@ -874,6 +906,12 @@ impl Sim {
                 self.stream.gone.insert(id);
                 self.ents[e].src = None;
             }
+        }
+        // 走出一片林子要收几十棵树，攒在一起收：每收一批都要把关节和绳子过一遍
+        if !left.is_empty() {
+            hs.dedup();
+            self.vanish(&hs);
+            self.softs.retain(|s| s.ent.is_none_or(|e| !left.contains(&e)));
         }
         // 没拴着部件的绳和布自己一份
         for id in self.loose_softs(&fresh) {
