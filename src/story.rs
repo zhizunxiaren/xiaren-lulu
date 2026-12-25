@@ -193,6 +193,12 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
             let kg = p.mix.as_ref().map_or(0.0, |x| x.items.iter().filter(|q| Some(q.0) == water).map(|q| q.1).sum());
             kg > 4.0 && p.t >= num(1) && flat(w.pos(i)) < s.r
         }),
+        // 这里还有酸在起作用
+        "acid" => {
+            let acid = w.lib().find("acid");
+            let near = |c: &usize| w.field.main_liquid(*c) == acid && acid.is_some() && w.field.depth(*c) > 0.002;
+            w.field.around(s.at, s.r).iter().any(near)
+        }
         "calm" => {
             let part = ids().any(|i| w.parts[i].burning && flat(w.pos(i)) < s.r + 1.5);
             !part && w.field.around(s.at, s.r + 1.5).into_iter().all(|i| w.field.fire[i] <= 0.0)
@@ -413,6 +419,11 @@ impl Story {
         for q in pg.defs("quest").take_while(|q| q.name != to).filter(|q| q.num("side", 0.0) == 0.0) {
             self.pass(sim, people, q.str("begin"));
             self.pass(sim, people, q.str("finish"));
+            // 做完以后留下的样子：桥修好了，矿口开着。要人到了那一片才改得动
+            if let Some(s) = people.spot(q.str("at")).filter(|_| !q.str("left").is_empty()) {
+                sim.arrive(vec3(s.at.x, sim.ground(s.at.x, s.at.y), s.at.y));
+                self.run(sim, people, q.str("left"));
+            }
             self.done.push(q.name.clone());
         }
         self.cheer.clear();
@@ -518,9 +529,11 @@ impl Story {
                         }
                     }
                 }
-                "clear" if v.len() == 3 => {
+                // 第三个数只收走这种材料的
+                "clear" if v.len() == 3 || v.len() == 4 => {
+                    let mat = v.get(3).and_then(|m| sim.lib().find(m));
                     if let Some(s) = people.spot(v[1]).cloned() {
-                        let here = |i: &usize| sim.parts[*i].alive && sim.ents[sim.parts[*i].ent].name == v[2] && vec2(sim.pos(*i).x, sim.pos(*i).z).distance(s.at) < s.r + 1.0;
+                        let here = |i: &usize| sim.parts[*i].alive && mat.is_none_or(|m| sim.parts[*i].mat == m) && sim.ents[sim.parts[*i].ent].name == v[2] && vec2(sim.pos(*i).x, sim.pos(*i).z).distance(s.at) < s.r + 1.0;
                         let all: Vec<usize> = (0..sim.parts.len()).filter(here).collect();
                         all.into_iter().for_each(|i| sim.remove(i));
                     }
@@ -530,6 +543,22 @@ impl Story {
                 "spawn" if v.len() == 4 || v.len() == 5 => {
                     let p = vec3(n(2), sim.ground(n(2), -n(3)) + 0.25, -n(3));
                     let _ = sim.spawn_asset(v[1], p, if v.len() == 5 { n(4).to_radians() } else { 0.3 });
+                }
+                // 摆在海拔 n(4) 米的地方，不管底下是什么
+                "lay" if v.len() == 6 => {
+                    let _ = sim.spawn_asset(v[1], vec3(n(2), n(4), -n(3)), n(5).to_radians());
+                }
+                // 地点里的空容器装上多少公斤、多少度的东西
+                "fill" if v.len() == 5 => {
+                    if let (Some(s), Some(m)) = (people.spot(v[1]).cloned(), sim.lib().find(v[2])) {
+                        let near = |i: &usize| sim.parts[*i].alive && vec2(sim.pos(*i).x, sim.pos(*i).z).distance(s.at) < s.r;
+                        if let Some(i) = (0..sim.parts.len()).filter(near).find(|i| sim.parts[*i].mix.as_ref().is_some_and(|x| x.open && x.items.is_empty())) {
+                            sim.parts[i].mix.as_mut().unwrap().add(m, n(3));
+                            for j in sim.siblings(i).to_vec() {
+                                sim.parts[j].t = n(4);
+                            }
+                        }
+                    }
                 }
                 "strike" => {
                     let p = vec3(n(1), sim.ground(n(1), -n(2)) + 0.6, -n(2));

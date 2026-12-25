@@ -49,11 +49,16 @@ impl Game {
     fn set_down(&mut self) {
         let Some((i, t)) = self.me.ease else { return };
         let gone = !self.sim.parts[i].alive || self.me.held.is_some();
-        self.me.ease = (!gone && t < 1.5).then_some((i, t + DT));
+        // 落稳了，或者掉下去够不着了，才撒手；举得高也一路扶到底
+        let slow = !gone && t > 0.2 && self.sim.phys.bodies[self.sim.parts[i].body].linvel().length() < 0.05;
+        self.me.ease = (!gone && !slow && t < 5.0).then_some((i, t + DT));
         if !gone {
+            // 快挨着地时更慢，是搁上去，不是磕上去
+            let room = self.brake(i, Vec3::NEG_Y * 1.2).map_or(1.2, |(_, most)| (most - GENTLE).powi(2) / (2.0 * BRAKE));
+            let most = (0.12 + 2.0 * room).min(SETTLE);
             let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
             let v = b.linvel();
-            b.set_linvel(vec3(v.x * 0.9, v.y.max(-SETTLE), v.z * 0.9), true);
+            b.set_linvel(vec3(v.x * 0.9, v.y.max(-most), v.z * 0.9), true);
         }
     }
     pub(super) fn carry(&mut self) {

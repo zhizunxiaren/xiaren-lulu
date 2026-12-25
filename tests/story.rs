@@ -1456,6 +1456,30 @@ macro_rules! picked {
     )* };
 }
 picked! { pick_1 0 "q2" pick_2 1 "w1" pick_3 2 "m1" pick_4 3 "d1" pick_5 4 "f1" pick_6 5 "a3" }
+/// 新开一局，用控制台直接跳到这个任务，只看提示从头做完它。
+/// 前面的任务留下的东西（桥、矿口、灯座）都要在，不然这里就走不下去
+fn jumped(q: &str) {
+    let mut b = Bot::new(&format!("gm_{q}"));
+    assert!(b.g.gm_run(&format!("quest {q}")), "{}", b.g.gm_said());
+    b.pic();
+    let t = b.g.story.played;
+    let r = b.led(q, 900);
+    run(&mut b, q, r);
+    b.note(format!("{q} 用时 {:.0} 秒，伤 {:.2}", b.g.story.played - t, b.g.me.state.hurt));
+}
+macro_rules! jumped {
+    ($($name:ident $q:literal)*) => { $(
+        #[test]
+        fn $name() {
+            jumped($q);
+        }
+    )* };
+}
+jumped! {
+    gm_q1 "q1" gm_q2 "q2" gm_q3 "q3" gm_q4 "q4" gm_q5 "q5" gm_q6 "q6" gm_o1 "o1" gm_o2 "o2" gm_s1 "s1" gm_s2 "s2"
+    gm_w1 "w1" gm_b1 "b1" gm_b2 "b2" gm_w2 "w2" gm_w4 "w4" gm_m1 "m1" gm_w5 "w5" gm_w3 "w3" gm_d1 "d1" gm_d2 "d2"
+    gm_w6 "w6" gm_f1 "f1" gm_f2 "f2" gm_a1 "a1" gm_a2 "a2" gm_a3 "a3"
+}
 /// 玻璃留在窑里凉着，人去雾沼把灯油、瘴气都做完，回来玻璃是整的，差不多能上手了
 #[test]
 fn chapter_five_while_it_cools() {
@@ -2018,6 +2042,9 @@ impl Bot {
             self.tool(n as usize - 1);
             return Ok(());
         }
+        if has("朝卸货处喷出") {
+            return self.pave_back();
+        }
         if has("从这一头扫到那一头") {
             let p = at.unwrap();
             self.walk(p.x, -p.z - 2.4, 0.4)?;
@@ -2033,6 +2060,19 @@ impl Bot {
         }
         // 路上教的几样
         if has("松开所有按键") {
+            self.wait(4.0);
+            return Ok(());
+        }
+        if has("离得太近，") {
+            let away = me + (me - at.unwrap()).with_y(0.0).normalize_or(Vec3::X) * 1.5;
+            self.push(away, 0.6);
+            return Ok(());
+        }
+        if has("石阶口：") {
+            self.stand(5.7, 73.3);
+            return Ok(());
+        }
+        if has("等田喝饱") {
             self.wait(4.0);
             return Ok(());
         }
@@ -2129,14 +2169,14 @@ impl Bot {
             let p = at.unwrap();
             return self.walk(p.x, -p.z, 0.7);
         }
-        if has("石阶") {
+        if has("石阶") && !has("石阶口") {
             // 从西边起步，绕着塔走上去
             self.walk(1.7, 71.0, 0.3)?;
             for k in 0..14 {
                 let a = (200.0 + k as f32 * 18.0f32).to_radians();
                 self.stand(5.0 + 2.85 * a.cos(), 71.0 + 2.85 * a.sin());
             }
-            self.stand(5.2, 69.6);
+            self.stand(5.4, 72.6);
             return Ok(());
         }
         if has("往下刨") {
@@ -2279,9 +2319,20 @@ impl Bot {
             if has("对准脚前的熔岩") {
                 return self.pave(4, &[-0.8, 0.8], 5.0);
             }
-            if has("走到熔岩边上") {
+            if has("走到熔岩边上") || has("别踩上去。走到") {
                 let (x, y) = self.along(13.8, 0.0);
                 return self.go(self.ground(x, y), 0.5);
+            }
+            if has("到了，") {
+                self.drop_at(p - Vec3::Y * 1.0);
+                return Ok(());
+            }
+            if has("放到石台") {
+                // 从中间绕过去，别踢着已经放好的
+                let d = vec2(p.x - LAMP.0, -p.z - LAMP.1);
+                let k = 1.0 - 1.7 / d.length();
+                self.stand(LAMP.0 + d.x * k, LAMP.1 + d.y * k);
+                return Ok(());
             }
             if has("到石台中间了") {
                 let side = [-1.6, 0.0, 1.6][self.g.story.played as usize % 3];
@@ -2386,7 +2437,7 @@ impl Bot {
             self.throw(p - Vec3::Y * 0.6);
             self.wait(12.0);
         } else if has("按左键放下") || has("把干草放下") {
-            let p = if has("塔顶") { vec3(5.6, me.y - 0.6, -71.2) } else { p - Vec3::Y * 1.2 };
+            let p = if has("塔顶") { vec3(4.3, me.y - 0.6, -70.2) } else { p - Vec3::Y * 1.2 };
             self.drop_at(p);
         } else if has("冰按右键") {
             self.face(p);
@@ -3343,10 +3394,13 @@ impl Bot {
         self.grab(i.ok_or(format!("没有 {ent}"))?)?;
         self.tip()
     }
-    /// 四堆芦苇，三十多公斤水
+    /// 两大捆芦苇，三十多公斤水
     fn reeds_and_water(&mut self) -> R {
-        for _ in 0..4 {
-            self.load("reed_pile")?;
+        // 掉在锅外头的捡起来再倒
+        for _ in 0..5 {
+            if self.reeds_in() < 45.0 {
+                self.load("reed_sheaf")?;
+            }
         }
         let p = self.g.sim.pos(self.kettle());
         self.go(p, 2.4)?;
@@ -3362,8 +3416,14 @@ impl Bot {
         Ok(())
     }
     fn water_in(&self) -> f32 {
+        self.has_in("water")
+    }
+    fn reeds_in(&self) -> f32 {
+        self.has_in("cut_reed")
+    }
+    fn has_in(&self, mat: &str) -> f32 {
         let s = &self.g.sim;
-        let w = s.lib().find("water");
+        let w = s.lib().find(mat);
         s.parts[self.kettle()].mix.as_ref().unwrap().items.iter().filter(|q| Some(q.0) == w).map(|q| q.1).sum()
     }
     fn oiled(&mut self) -> R {
@@ -3539,9 +3599,12 @@ impl Bot {
     }
     /// 站在岸边往前喷，走一步喷一段，一直到石台上。wide 是左右各喷多宽
     fn pave(&mut self, tool: usize, wide: &[f32], secs: f32) -> R {
-        let (x, y) = self.along(13.8, 0.0);
-        self.go(self.ground(x, y), 0.5)?;
-        for d in [11.8, 10.6, 9.4, 8.2, 7.0] {
+        // 站在化剩的一块壳上，就从脚下接着喷
+        if self.dist(LAMP.0, LAMP.1) > 14.2 {
+            let (x, y) = self.along(13.8, 0.0);
+            self.go(self.ground(x, y), 0.5)?;
+        }
+        for d in [12.4, 11.2, 10.0] {
             for w in wide {
                 let (x, y) = self.along(d, *w);
                 let p = self.ground(x, y).with_y(self.g.sim.field.level(x, -y).map_or(8.7, |l| l.0));
@@ -3550,9 +3613,35 @@ impl Bot {
             let (x, y) = self.along(d + 0.6, 0.0);
             self.stand(x, y);
         }
+        // 水凝出来的壳窄一些，挨着石台的那一截再浇一遍
+        if tool == 3 {
+            let (x, y) = self.along(9.2, 0.0);
+            let p = self.ground(x, y);
+            self.spray(tool, p, secs);
+        }
         self.tool(0);
         self.note(format!("铺到石台，人伤 {:.2}", self.g.me.state.hurt));
         self.pic();
+        Ok(())
+    }
+    /// 从石台往外喷，回卸货处去
+    fn pave_back(&mut self) -> R {
+        for d in [10.4, 11.6, 12.8] {
+            let (x, y) = self.along(d - 1.4, 0.0);
+            if d < 11.0 {
+                self.go(self.ground(x, y), 0.5)?;
+            } else {
+                self.stand(x, y);
+            }
+            let (x, y) = self.along(d, 0.0);
+            let p = self.ground(x, y).with_y(self.g.sim.field.level(x, -y).map_or(8.7, |l| l.0));
+            self.spray(4, p, 5.0);
+        }
+        self.tool(0);
+        self.note(format!("铺回岸上，人伤 {:.2}", self.g.me.state.hurt));
+        self.pic();
+        let (x, y) = self.along(17.0, 0.0);
+        self.stand(x, y);
         Ok(())
     }
     fn laid_out(&self) -> String {
@@ -3576,6 +3665,19 @@ impl Bot {
         let n = &mut self.g.people.npcs[k];
         (n.work, n.eve, n.home) = ("berth".into(), "berth".into(), "berth".into());
     }
+}
+/// 四样搬齐时黑壳刚好化了，人留在石台上：照着提示也回得去
+#[test]
+fn a2_melted_behind() {
+    at_ash("a2_melted", &["a1"], |b| {
+        b.g.story.finish(&mut b.g.sim, &mut b.g.people, "a2");
+        b.put(490.0, -451.0);
+        b.wait(6.0);
+        assert!(b.g.guide().contains("回去的路化开了"), "{}", b.g.guide());
+        b.led("a3", 400)?;
+        assert!(b.g.me.state.hurt < 0.3, "回来的路上烫伤了 {:.2}", b.g.me.state.hurt);
+        Ok(())
+    });
 }
 /// 前五章做完，去找船长，坐船到烬山
 fn at_ash(name: &str, done: &[&str], go: impl Fn(&mut Bot) -> R) {
