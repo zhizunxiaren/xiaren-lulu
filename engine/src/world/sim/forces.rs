@@ -132,7 +132,7 @@ impl Sim {
                     let Some((lv, cell)) = self.field.level(c.x, c.z) else { continue };
                     let (lo, hi) = aabb(c, w.rotation, seg);
                     let f = ((lv - lo.y) / (hi.y - lo.y).max(1e-3)).clamp(0.0, 1.0);
-                    if f <= 0.0 || self.field.depth(cell) < 0.1 || self.field.ice[cell] > ICE_HOLD && c.y > lv {
+                    if f <= 0.0 || self.field.depth(cell) < 0.1 || self.field.holds(cell) && c.y > lv {
                         continue;
                     }
                     let rho = self.field.main_liquid(cell).map_or(1000.0, |m| lib.get(m).density);

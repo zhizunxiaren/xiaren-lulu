@@ -8,7 +8,7 @@ impl Sim {
         !self.clouds.iter().any(|c| Some(c.mat) == co2 && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
     }
     pub(super) fn under(&self, p: Vec3) -> bool {
-        self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c) != self.lib().find("oil"))
+        self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c) != self.lib().find("oil") && !self.field.molten(c))
     }
     /// 液体与环境：油着火、铁水遇水、酸蚀
     pub(super) fn field_reacts(&mut self, ct: f32) {
@@ -16,7 +16,7 @@ impl Sim {
         let lib = &pg.lib;
         let oil = lib.find("oil").and_then(|m| self.field.slot(m));
         // 铁水、玻璃液：到了凝固点以上都是红热的
-        let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| lib.get(self.field.kinds[*k]).freeze > 400.0).collect();
+        let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| lib.get(self.field.kinds[*k]).freezes.is_some_and(|s| Some(s) != lib.find("ice"))).collect();
         let mut hot = Set::default();
         for i in self.field.live() {
             let p = self.field.pos(i);
@@ -69,6 +69,10 @@ impl Sim {
                         self.emit(solid, kg, at + Vec3::Y * 0.05, t);
                     }
                 }
+            }
+            // 敞着的熔岩烤着近旁的东西，结了壳就只剩一点
+            if self.field.molten(i) {
+                flame += 60.0 * AREA * ct * (1.0 - self.field.crust(i) / CRUST).max(0.05);
             }
             if flame > 0.0 {
                 for j in self.near(at - vec3(0.25, 0.3, 0.25), at + vec3(0.25, 0.9, 0.25)) {

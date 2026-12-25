@@ -239,7 +239,7 @@ impl Sim {
             let c = self.pos(i);
             let (lo, hi) = self.part_aabb(i);
             let Some((lv, cell)) = self.field.contact(lo, hi) else { continue };
-            if lo.y > lv + 0.05 || self.field.ice[cell] > ICE_HOLD && c.y > lv {
+            if lo.y > lv + 0.05 || self.field.holds(cell) && c.y > lv {
                 continue;
             }
             let deep = ((lv - lo.y) / (hi.y - lo.y).max(1e-3)).clamp(0.01, 1.0);

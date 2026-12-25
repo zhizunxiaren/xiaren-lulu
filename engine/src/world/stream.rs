@@ -242,10 +242,10 @@ impl Sim {
     pub fn wade(&self, p: Vec2) -> Option<f32> {
         let h = self.ground(p.x, p.y);
         let deep = match self.field.cell(p.x, p.y) {
-            Some(c) => if self.field.ice[c] > 0.08 { 0.0 } else { self.field.depth(c) },
+            Some(c) => if self.field.holds(c) { 0.0 } else if self.field.molten(c) { f32::MAX } else { self.field.depth(c) },
             None => {
                 let s = self.stream.terrain.at(p.x, p.y);
-                if s.zone[0] > 0.5 { 0.0 } else { (s.h + s.water - h).max(-h) }
+                if s.lava > 0.0 { f32::MAX } else if s.zone[0] > 0.5 { 0.0 } else { (s.h + s.water - h).max(-h) }
             }
         };
         (deep < 0.45 && p.x.abs().max(p.y.abs()) < self.field.bound - 3.0).then_some(h)
@@ -473,7 +473,7 @@ impl Sim {
         self.elapse();
         for t in new {
             self.seat(&terrain, t);
-            for i in self.field.cells(t).filter(|i| self.field.ice[*i] >= ICE_HOLD) {
+            for i in self.field.cells(t).filter(|i| self.field.holds(*i)) {
                 self.stream.iced.insert(self.field.global(i));
                 self.stream.thaw.insert(t);
             }
@@ -578,7 +578,7 @@ impl Sim {
     pub(crate) fn sync_ice(&mut self) {
         let mut born = 0;
         for i in self.field.live() {
-            let (hold, g) = (self.field.ice[i] >= ICE_HOLD, self.field.global(i));
+            let (hold, g) = (self.field.holds(i), self.field.global(i));
             if hold == self.stream.iced.contains(&g) {
                 continue;
             }
@@ -619,7 +619,7 @@ impl Sim {
                 let mut k = 0;
                 while k < T {
                     let a = k;
-                    while k < T && self.field.ice[row[k]] >= ICE_HOLD && (top(row[k]) - top(row[a])).abs() < 0.01 {
+                    while k < T && self.field.holds(row[k]) && self.field.molten(row[k]) == self.field.molten(row[a]) && (top(row[k]) - top(row[a])).abs() < 0.01 {
                         k += 1;
                     }
                     if k == a {
@@ -629,7 +629,7 @@ impl Sim {
                     let (p, q) = (self.field.pos(row[a]), self.field.pos(row[k - 1]));
                     let c = ColliderBuilder::cuboid((k - a) as f32 * CELL / 2.0, 0.05, CELL / 2.0)
                         .translation(vec3((p.x + q.x) / 2.0, top(row[a]) - 0.05, p.y))
-                        .friction(0.06)
+                        .friction(if self.field.molten(row[a]) { 0.8 } else { 0.06 })
                         .friction_combine_rule(CoefficientCombineRule::Min)
                         .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
                         .collision_groups(groups(G_TERRAIN, u32::MAX))
@@ -994,7 +994,7 @@ impl Sim {
                 self.stream.thaw.insert(t);
                 for i in self.field.cells(t).collect::<Vec<_>>() {
                     let g = self.field.global(i);
-                    if self.field.ice[i] >= ICE_HOLD {
+                    if self.field.holds(i) {
                         self.stream.iced.insert(g);
                     } else {
                         self.stream.iced.remove(&g);
@@ -1027,6 +1027,10 @@ impl Sim {
         }
         (0..16).map(|i| (i % 4, i / 4)).map(|(x, z)| {
             let k = z * 8 * T + x * 8;
+            // 远处的熔岩画成焦黑的地面
+            if base.lava[k] > 0.0 {
+                return (x, z, [base.h[k] + base.lava[k], base.h[k] + base.lava[k] - 0.5, 0.0, 1.0]);
+            }
             (x, z, [h[k], lv[k], grass[k], soot[k]])
         }).collect()
     }
