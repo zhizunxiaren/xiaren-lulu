@@ -771,9 +771,9 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   c = mix(c, grass, smoothstep(0.16, 0.48, ragged) * (1.0 - 0.85 * ash));
   c = mix(c, mix(mix(rock, vec3f(0.400, 0.255, 0.155) * (0.72 + 0.36 * a + 0.20 * sin(p.y * 2.3 + a * 1.5)), z.y), vec3f(0.054, 0.049, 0.051) * (0.7 + 0.7 * b) * (0.6 + rock.x * 1.6), ash), steep);
   // 崖脚：崩下来的碎石
-  let slope = smoothstep(0.93, 0.80, n0.y) * (1.0 - steep) * (1.0 - z.y) * smoothstep(40.0, 20.0, distance(p, G.cam.xyz)) * (1.0 - smoothstep(0.35, 0.8, s0.x));
+  let slope = smoothstep(0.93, 0.80, n0.y) * (1.0 - steep) * (1.0 - z.y) * smoothstep(40.0, 20.0, distance(p, G.cam.xyz)) * (1.0 - smoothstep(0.35, 0.8, s0.x)) * smoothstep(1.2, 1.6, p.y);
   if (slope > 0.0) {
-    let st = chunks(p * 4.3); let k = slope * smoothstep(1.2, 1.6, p.y) * step(0.50 + 0.3 * a, st.x);
+    let st = chunks(p * 4.3); let k = slope * step(0.50 + 0.3 * a, st.x);
     c = mix(c, mix(vec3f(0.17, 0.155, 0.135), vec3f(0.28, 0.255, 0.22), st.y) * mix(1.0, 0.22, ash) * smoothstep(0.02, 0.14, st.w), k); n = normalize(n + (st.xyz - 0.5) * 0.9 * k);
   }
   // 久旱的地：发白，裂成一块块，块边翘起来
