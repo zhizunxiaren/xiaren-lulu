@@ -77,7 +77,7 @@ use scene::Scene;
 
 pub const TOOLS: [(&str, &str); 7] = [
     ("手", "左键抓起东西　滚轮调镜头远近"),
-    ("旧锤", "左键砸　右键挖地，按住 Shift 右键填土"),
+    ("旧锤", "左键砸　右键挖地，按住不放就一直抡　按住 Shift 右键填土"),
     ("火", "按住左键喷火"),
     ("水", "按住左键喷水"),
     ("寒气", "按住左键降温"),
@@ -96,6 +96,8 @@ pub struct Input {
     pub wheel: f32,
     pub lmb: bool,
     pub lmb_down: bool,
+    /// 右键按着没放
+    pub rmb: bool,
     pub rmb_down: bool,
     pub tool: Option<usize>,
     pub take: bool,
@@ -430,7 +432,9 @@ impl Game {
         let score = |k: usize| {
             let v = self.people.npcs[k].pos - self.me.pos;
             let l = vec2(v.x, v.z).length();
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || vec2(v.x, v.z).dot(flat) > l * 0.55)).then_some(l)
+            // 两个人凑在一起聊天时，找的是正对着的那个，不是离得近的那个
+            let ahead = vec2(v.x, v.z).dot(flat);
+            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * (l - ahead))
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
@@ -460,7 +464,10 @@ impl Game {
         time("·换世界", || self.arrive(dt));
         time("·换内容", || self.renew());
         self.time += dt;
-        self.me.swing += dt * 2.6 * self.brisk();
+        // 砸实的那一下，锤子在手里顿一顿再收
+        let held = self.me.jolt.min(dt);
+        self.me.jolt -= held;
+        self.me.swing += (dt - held) * 2.6 * self.brisk();
         self.me.zap -= dt;
         self.reset_ask -= dt;
         self.new_ask -= dt;
@@ -614,7 +621,7 @@ impl Game {
         // 绳子在手里时，滚轮和右键归绳子用
         let busy = self.rope.holding();
         self.rope_step(i);
-        let spare = Input { lmb: false, lmb_down: false, rmb_down: false, wheel: 0.0, ..i.clone() };
+        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, ..i.clone() };
         time("·用工具", || self.use_tool(if busy { &spare } else { i }));
         let jet = (i.lmb && !busy && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {

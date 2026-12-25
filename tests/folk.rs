@@ -110,3 +110,154 @@ fn lanterns_hang_on_what_stands() {
     run(&mut g, 1.5);
     assert_eq!(g.lanterns().len(), all.len() - 2, "门柱没了灯还在");
 }
+/// 站到离 (x, y) 不远的地方，等人都醒过来
+fn visit(name: &str, x: f32, y: f32, hour: f32, done: &[&str]) -> Game {
+    let mut g = island(name, hour);
+    g.sim.set_sky(engine::world::weather::Sky::Clear, true);
+    g.story.done = done.iter().map(|q| q.to_string()).collect();
+    put(&mut g, x, y);
+    run(&mut g, 1.0);
+    g
+}
+const DEEDS: [&str; 7] = ["pick", "lash", "bag", "drink", "eat", "rest", ""];
+/// 写进内容里的每一段日子都过得成：地方在，走得到，到了真的在做那件事，脸朝着该朝的地方
+#[test]
+fn days_can_be_lived() {
+    let all = ["w1", "w2", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2", "a1", "a2", "a3"];
+    let mut bad = vec![];
+    for (home, x, y, names) in [("birch", 70.0, 372.0, vec!["huabo", "huaniang"]), ("sand", 556.0, 134.0, vec!["shashen"]), ("snow", -10.0, 645.0, vec!["xueweng"]), ("marsh", -514.0, 206.0, vec!["wupo"])] {
+        for done in [&all[..0], &all[..]] {
+            let mut g = visit(home, x, y, 6.5, done);
+            let pg = g.sim.pg.clone();
+            for name in &names {
+                let day = lulu::people::day(pg.def("npc", name).unwrap());
+                assert_eq!(day.len(), pg.def("npc", name).unwrap().lines("day").len(), "{name} 有一段没写对");
+                for t in &day {
+                    assert!(g.people.spot(&t.place).is_some() && (t.face.is_empty() || g.people.spot(&t.face).is_some()), "{name}：{t:?}");
+                    assert!(DEEDS.contains(&t.deed.as_str()), "{name}：{t:?}");
+                }
+            }
+            for hour in [6.5, 11.5, 13.5, 15.5, 18.5] {
+                g.sim.hour = hour;
+                let mut did = vec![0; names.len()];
+                // 走过去、歇口气再动手，给足时间；玩家跟着去看
+                for s in 0..180 {
+                    if s % 10 == 0 {
+                        let t = g.people.doing(hour, who(&g, names[0])).unwrap().place.clone();
+                        let at = g.people.spot(&t).unwrap().at;
+                        let me = g.me.pos;
+                        if vec2(me.x, me.z).distance(at) > 30.0 {
+                            put(&mut g, at.x + 9.0, -at.y - 6.0);
+                        }
+                    }
+                    run(&mut g, 0.5);
+                    g.sim.hour = hour;
+                    for (n, name) in names.iter().enumerate() {
+                        let k = who(&g, name);
+                        let t = g.people.doing(hour, k).unwrap();
+                        let (m, p) = (g.manner(k), &g.people.npcs[k]);
+                        let at = g.people.spot(&t.place).unwrap();
+                        let want = match t.deed.as_str() {
+                            "pick" => Deed::Pick,
+                            "lash" => Deed::Lash,
+                            "bag" => Deed::Bag,
+                            "drink" => Deed::Drink,
+                            "eat" => Deed::Eat,
+                            _ => Deed::Rest,
+                        };
+                        if m.deed.is_some_and(|d| d.0 == want) && vec2(p.pos.x, p.pos.z).distance(at.at) < at.r + 1.0 {
+                            did[n] += 1;
+                        }
+                    }
+                }
+                for (n, name) in names.iter().enumerate() {
+                    let k = who(&g, name);
+                    let (p, t) = (&g.people.npcs[k], g.people.doing(hour, k).unwrap());
+                    println!("{name} {hour} 点 {}：{} 次，人在 [{:.1}, {:.1}]，伤 {:.2} {:?}", t.place, did[n], p.pos.x, -p.pos.z, p.body.burn, p.mood);
+                    if did[n] < 3 {
+                        bad.push(format!("{name} {hour} 点 {}", t.place));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "没做成：{bad:?}");
+}
+/// 听一阵子，记下每个人头顶冒出来的话
+fn listen(g: &mut Game, secs: f32) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = vec![];
+    for _ in 0..(secs * 5.0) as usize {
+        run(g, 0.2);
+        for n in &g.people.npcs {
+            if let Some((s, _)) = &n.say {
+                let x = (n.name.clone(), s.clone());
+                if !v.contains(&x) {
+                    v.push(x);
+                }
+            }
+        }
+    }
+    v
+}
+/// 两个人凑到一起就聊，你一句我一句，脸对着脸；做完任务以后聊的换了
+#[test]
+fn neighbours_chat() {
+    let mut g = visit("chat", 68.0, 384.0, 11.2, &[]);
+    let pg = g.sim.pg.clone();
+    let of = |n: &str| pg.def("chat", n).unwrap().lines("lines");
+    let full = |v: &[(String, String)], n: &str| of(n).iter().all(|l| v.iter().any(|(who, s)| *l == format!("{who} {s}")));
+    let v = listen(&mut g, 90.0);
+    println!("{v:?}");
+    assert!(full(&v, "birch_dry") && !full(&v, "birch_wet"));
+    g.story.active.clear();
+    g.story.done = ["w1", "b1", "w2"].map(String::from).to_vec();
+    // 手上这一段说完
+    run(&mut g, 20.0);
+    g.sim.hour = 11.2;
+    let v = listen(&mut g, 150.0);
+    println!("{v:?}");
+    assert!(full(&v, "birch_wet") && !full(&v, "birch_dry"));
+}
+/// 出了新鲜事，玩家走近时招呼一声，只招呼一回；按 E 再问，先说的也是这件事
+#[test]
+fn news_is_told_once() {
+    let mut g = visit("news", 560.0, 140.0, 9.0, &["w3", "d1", "d2"]);
+    let k = who(&g, "shashen");
+    let line = "那块玻璃我照了一早上，连沙子都好看了。";
+    let near = |g: &mut Game| {
+        let p = g.people.npcs[k].pos;
+        put(g, p.x + 3.0, -p.z - 1.0);
+    };
+    near(&mut g);
+    let said = |v: Vec<(String, String)>| v.iter().filter(|x| x.0 == "shashen" && x.1 == line).count();
+    assert_eq!(said(listen(&mut g, 20.0)), 1, "没有招呼");
+    run(&mut g, 8.0);
+    assert_eq!(said(listen(&mut g, 30.0)), 0, "又说了一遍");
+    let mut h = visit("news2", 560.0, 140.0, 9.0, &["w3", "d1", "d2"]);
+    let (sim, people) = (&mut h.sim, &mut h.people);
+    h.story.talk_to(sim, people, k);
+    assert_eq!(h.story.talk.as_ref().unwrap().lines, [line]);
+}
+/// 内容里的闲话：人都在，每句都写了是谁说的，不长到一眼看不完
+#[test]
+fn chats_are_well_formed() {
+    let g = island("form", 9.0);
+    let pg = &g.sim.pg;
+    let mut n = 0;
+    for d in pg.defs("chat") {
+        let who = d.lines("who");
+        assert!(!who.is_empty() && who.iter().all(|w| pg.def("npc", w).is_some()), "{}", d.name);
+        for l in d.lines("lines") {
+            assert!(who.len() == 1 || who.iter().any(|w| l.starts_with(&format!("{w} "))), "{}：{l}", d.name);
+            assert!(l.chars().count() < 40, "{}：{l}", d.name);
+        }
+        n += 1;
+    }
+    for d in pg.defs("npc") {
+        for l in d.lines("now") {
+            let (q, s) = l.split_once("=>").unwrap();
+            assert!(pg.def("quest", q.trim()).is_some() && s.chars().count() < 40, "{}：{l}", d.name);
+        }
+    }
+    assert!(n >= 15);
+}

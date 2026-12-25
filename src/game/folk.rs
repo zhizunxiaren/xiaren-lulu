@@ -1,4 +1,4 @@
-//! 村民闲着时手上在做什么：说话打手势、招手、打铁、捆东西、拔草、傍晚围着火坐下。
+//! 村民闲着时手上在做什么（各人几点做什么写在内容的 `day` 里）：说话打手势、招手、打铁、捆东西、拔草、傍晚围着火坐下。
 //! 只改画出来的样子。人去哪、站多久、怕什么，都在 people.rs。
 use engine::base::math::*;
 
@@ -52,7 +52,12 @@ impl Game {
             }
         }
         let far = flat(n.pos, me);
-        if n.say.is_some() && far < 14.0 {
+        // 闲聊时看着对方，说到自己才打手势；自言自语的接着做手上的事
+        let mate = self.people.chatting(k);
+        if let Some(j) = mate.filter(|j| *j != k) {
+            return Manner { face: Some(toward(n.pos, self.people.npcs[j].pos)), deed: n.say.is_some().then(|| (Deed::Talk, beat(2.6))), ..m };
+        }
+        if mate.is_none() && n.say.is_some() && far < 14.0 {
             return Manner { face: Some(toward(n.pos, me)), deed: Some((Deed::Talk, beat(2.6))), ..m };
         }
         // 有事找玩家：看见人走过来就招手，走近了就停
@@ -64,7 +69,27 @@ impl Game {
         }
         let near = |s: &str, more: f32| self.people.spot(s).filter(|s| vec2(n.pos.x, n.pos.z).distance(s.at) < s.r + more).map(|s| vec3(s.at.x, n.pos.y, s.at.y));
         let hour = self.sim.hour;
-        if hour >= 18.0 && n.eve.starts_with("fire") {
+        if let Some(t) = self.people.doing(hour, k).filter(|_| (6.0..21.0).contains(&hour)) {
+            // 到了地方才动手
+            if near(&t.place, 0.8).is_some() {
+                m.face = self.people.spot(&t.face).map(|s| toward(n.pos, vec3(s.at.x, 0.0, s.at.y)));
+                let on = beat(15.0) < 0.66;
+                // 喝口水、收拾东西，做一下停一会儿
+                let once = |d: Deed| (beat(8.0) < 0.3).then(|| (d, beat(8.0) / 0.3));
+                m.deed = match t.deed.as_str() {
+                    "rest" => Some((Deed::Rest, 0.5)),
+                    "pick" => on.then(|| (Deed::Pick, beat(2.4))),
+                    "lash" => on.then(|| (Deed::Lash, beat(3.2))),
+                    "bag" => once(Deed::Bag),
+                    "drink" => once(Deed::Drink),
+                    "eat" => once(Deed::Eat),
+                    _ => None,
+                };
+                if m != Manner::default() {
+                    return m;
+                }
+            }
+        } else if hour >= 18.0 && n.eve.starts_with("fire") {
             // 傍晚围着火堆坐
             if let Some(c) = near(&n.eve, 0.8).filter(|c| flat(*c, n.pos) > 1.3) {
                 return Manner { face: Some(toward(n.pos, c)), deed: Some((Deed::Rest, 0.5)), ..m };

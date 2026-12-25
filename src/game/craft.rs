@@ -4,11 +4,12 @@ use engine::base::math::*;
 use engine::content::geom::half_extents;
 use engine::content::matter::{Break, Phase};
 use engine::world::heft::{Heft, Struck};
+use engine::world::sim::DT;
 use rapier3d::prelude::{Pose, RigidBodyHandle};
 
 use super::camera::Aim;
 use super::cues::Cue;
-use super::Game;
+use super::{Game, Input};
 use crate::hero::Deed;
 
 /// 比这重的抡不起来（公斤）
@@ -19,6 +20,9 @@ const TORCH: f32 = 0.6;
 const SHORT: f32 = 0.16;
 /// 绑在一起时留多宽的缝，由绳子收紧
 const SEAM: f32 = 0.01;
+
+/// 早按了多久以内还算数（秒）
+const BUFFER: f32 = 0.35;
 
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k.clamp(0.0, 1.0)
@@ -85,9 +89,28 @@ impl Game {
             self.sim.tool_fire(tip, TORCH);
         }
     }
-    /// 挥动手里的工具。press 是这一帧刚按下
-    pub(super) fn wield(&mut self, press: bool) {
-        if press && self.me.swing > 0.95 {
+    /// 该不该抡下一下。按住就一下接一下；上一下快收完时按的先记着，不白按。ready 是收到几成才抡得动
+    pub(super) fn again(&mut self, i: &Input, ready: f32) -> Option<bool> {
+        if i.lmb_down || i.rmb_down {
+            (self.me.again, self.me.on) = (Some((BUFFER, i.rmb_down)), true);
+        }
+        self.me.on &= i.lmb || i.rmb || i.lmb_down || i.rmb_down;
+        if self.me.swing <= ready || self.me.strike {
+            self.me.again = self.me.again.map(|(t, d)| (t - DT, d)).filter(|a| a.0 > 0.0);
+            return None;
+        }
+        // 按住不放的，按着哪个键就接着做哪样
+        let hold = self.me.on.then_some(!i.lmb && i.rmb);
+        self.me.again.take().map(|a| a.1).or(hold)
+    }
+    /// 砸实了：越重越硬顿得越久，镜头跟着一震
+    pub(super) fn thump(&mut self, force: f32) {
+        self.me.jolt = (0.045 * force).clamp(0.02, 0.09);
+        self.fx.shake = self.fx.shake.max(0.16 * force.min(1.6));
+    }
+    /// 挥动手里的工具
+    pub(super) fn wield(&mut self, i: &Input) {
+        if self.again(i, 0.95).is_some() {
             (self.me.swing, self.me.strike) = (0.0, true);
         }
         if !self.me.strike || self.me.swing <= 0.48 {
@@ -123,7 +146,7 @@ impl Game {
         let mat = self.sim.parts[p].mat;
         let set = self.set_in(p);
         let hit = self.sim.strike(with, p, at, dir);
-        self.fx.shake = self.fx.shake.max(0.16 * force.min(1.6));
+        self.thump(force);
         self.after_blow(mat, set, hit);
     }
     /// 还冻在冰里、砌在石头里：砸冰的时候敲偏了碰到铁，不用报敲不动
