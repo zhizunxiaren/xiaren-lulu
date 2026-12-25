@@ -333,3 +333,48 @@ fn wander_c5() {
 fn wander_c6() {
     chapter("wander_c6", &["a1", "a2", "a3"]);
 }
+
+/// 挖一个两米宽、一米多深的坑，坑壁陡
+fn pit(b: &mut Bot, x: f32, y: f32) {
+    let top = b.g.sim.ground(x, -y);
+    for _ in 0..200 {
+        let spots = (0..25).map(|k| (x + (k % 5) as f32 * 0.45 - 0.9, y + (k / 5) as f32 * 0.45 - 0.9));
+        let high = spots.map(|p| vec3(p.0, b.g.sim.ground(p.0, -p.1), -p.1)).max_by(|a, c| a.y.total_cmp(&c.y)).unwrap();
+        if high.y < top - 1.4 {
+            break;
+        }
+        b.g.sim.reshape(high, 1.3, -0.65);
+        b.wait(0.1);
+    }
+    b.wait(2.0);
+}
+/// 人站在坑里点火，提示叫人先爬出来；柴掉在坑里，提示叫人站到坑边。照着做都点得着
+#[test]
+fn fire_and_a_pit() {
+    for (name, x, y, says) in [("pit_me", -1.0, -62.5, "你站在坑里"), ("pit_wood", 4.0, -61.0, "对准坑底的柴")] {
+        let mut b = Bot::from_seed(name, 40);
+        assert!(b.g.gm_run("quest q1"));
+        b.wait(1.0);
+        b.put(x - 2.6, y);
+        b.wait(0.3);
+        pit(&mut b, x, y);
+        let to = if name == "pit_me" { x + 0.7 } else { x - 4.5 };
+        b.put(to, y);
+        b.tool(2);
+        b.wait(1.0);
+        let mut heard = false;
+        for _ in 0..150 {
+            if b.g.story.done.iter().any(|d| d == "q1") {
+                break;
+            }
+            let s = b.g.guide().to_string();
+            b.note(&s);
+            b.pic();
+            heard |= s.contains(says);
+            b.obey(&s).unwrap_or_else(|e| panic!("{name}：{s}：{e}"));
+            b.wait(0.25);
+        }
+        assert!(heard, "{name}：没说“{says}”");
+        assert!(b.g.story.done.iter().any(|d| d == "q1"), "{name} 没点着");
+    }
+}

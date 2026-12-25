@@ -2095,6 +2095,16 @@ impl Bot {
             self.dig(p.x, -p.z, false);
             return Ok(());
         }
+        if has("你站在坑里") {
+            let p = at.unwrap();
+            for _ in 0..120 {
+                let d = p - self.g.me.pos;
+                self.g.me.yaw = (-d.x).atan2(-d.z);
+                self.g.me.pitch = 0.0;
+                self.tick(&Input { fwd: 1.0, jump: true, ..Default::default() });
+            }
+            return Ok(());
+        }
         if has("走到坑边上") {
             self.push(at.unwrap(), 0.25);
             return Ok(());

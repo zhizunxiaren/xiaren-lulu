@@ -246,7 +246,7 @@ impl Game {
         self.guide.at = Some(at);
         Some(if self.me.tool == 1 { format!("被土埋住了。对准那里按右键，把土刨开：{}", self.way(vec2(at.x, at.z))) } else { "要用的东西被土埋住了。按 2 拿出锤子".into() })
     }
-    /// 要点着的柴掉进了坑里：站在外面往里喷，火全打在坑沿上。让人站到坑边对着坑底喷
+    /// 要点着的柴和人一个在坑里、一个在坑外，火全打在坑沿上。柴在坑里就站到坑边对着坑底喷
     fn sunk(&mut self, q: &Def) -> Option<String> {
         if !q.str("when").starts_with("burning(") || self.me.held.is_some() || !self.story.tools[2] {
             return None;
@@ -256,11 +256,17 @@ impl Game {
         let logs = (0..s.parts.len()).filter(|i| self.wood(*i) && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r);
         let i = logs.max_by(|a, b| s.pos(*a).y.total_cmp(&s.pos(*b).y))?;
         let p = s.pos(i);
+        let (d, way) = (p - eye, self.way(vec2(p.x, p.z)));
+        let hit = s.ray(eye, d.normalize(), d.length() + 0.1).filter(|h| h.0.is_none());
+        let seen = hit.is_none();
+        // 反过来，人自己站在坑里：火全打在跟前的坑壁上
+        if p.y > feet + 0.6 && hit.is_some_and(|h| h.1.distance(eye) < 3.0) {
+            self.guide.at = Some(p);
+            return Some(format!("你站在坑里，火全打在坑壁上。面朝坑壁按住空格往上爬：{way}"));
+        }
         if p.y > feet - 0.8 {
             return None;
         }
-        let (d, way) = (p - eye, self.way(vec2(p.x, p.z)));
-        let seen = s.ray(eye, d.normalize(), d.length() + 0.1).is_none_or(|h| h.0.is_some());
         self.guide.at = Some(p);
         Some(match seen {
             false => format!("柴掉进坑里了，坑沿挡着火。走到坑边上，能看见坑底：{way}"),
