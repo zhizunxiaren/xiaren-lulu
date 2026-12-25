@@ -33,6 +33,8 @@ const ROLL: f32 = 2.2;
 const SLIGHT: f32 = 25.0;
 /// 正对着顶住这么久才算推，蹭一下不算；秒
 const LEAN: f32 = 0.3;
+/// 朝向没转过这么多（余弦，三度左右）就算在直着推
+const STRAIGHT: f32 = 0.9985;
 /// 顶着东西时的样子
 #[derive(Default)]
 struct Lean {
@@ -43,6 +45,8 @@ struct Lean {
     force: f32,
     /// 使足了劲还是没动，有多久了
     stall: f32,
+    /// 正朝哪边推，推起来的时候它偏在人的右手边多少米
+    line: Option<(Vec3, f32)>,
 }
 
 pub(crate) struct Held {
@@ -441,7 +445,6 @@ impl Player {
         let Some((part, at, out, gap)) = able.then(|| self.facing(sim, to)).flatten() else {
             // 松开以后劲慢慢收，画面上不会一帧有一帧无
             self.lean.force *= (-12.0 * dt).exp();
-            self.lean.age = 0.0;
             match &mut self.push {
                 Some((_, p)) if self.lean.force > 60.0 => p.hard = (self.lean.force / SHOVE).min(1.0),
                 _ => (self.push, self.lean) = (None, Lean::default()),
@@ -454,6 +457,7 @@ impl Player {
             self.push = None;
         }
         self.lean.age += dt;
+        self.steer(sim, part, to, dt);
         if self.lean.age < LEAN {
             return false;
         }
@@ -477,10 +481,7 @@ impl Player {
         let mid = b.center_of_mass();
         let y = if round { (hi.y - 0.1).min(self.pos.y + 0.35).max(mid.y) } else { (mid.y - 0.12).max(lo.y + 0.05).min(self.pos.y + 0.3) };
         b.apply_impulse_at_point(to * f * dt, vec3(mid.x, y, mid.z), true);
-        // 手扶着两边：不让它往旁边溜、原地打转
-        let side = b.linvel() - to * v;
-        let grip = (1.0 - (-6.0 * dt).exp()) * kg;
-        b.apply_impulse((-vec3(side.x, 0.0, side.z) * grip).clamp_length_max(250.0 * dt), true);
+        // 手扶着两边，不让它原地打转
         let spin = b.angvel();
         // 躺着滚的轴，两只手扶着推，慢慢把它带正，朝人使劲的方向滚
         let aim = if barrel { (-out).cross(to).y.asin().clamp(-0.35, 0.35) * 2.0 } else { 0.0 };
@@ -512,6 +513,27 @@ impl Player {
         }
         true
     }
+    /// 两手扶着，不让它往旁边溜：刚推起来时在哪条线上，直着推就一直在那条线上
+    fn steer(&mut self, sim: &mut Sim, part: usize, to: Vec3, dt: f32) {
+        let kg = sim.body_mass(part);
+        let (round, barrel) = (self.rolls(sim, part), lies(sim, part));
+        let plump = !barrel && matches!(sim.parts[part].geo, Shape::Cyl(_));
+        let b = &mut sim.phys.bodies[sim.parts[part].body];
+        let right = vec3(-to.z, 0.0, to.x);
+        let off = (b.center_of_mass() - self.pos).dot(right);
+        let (dir, line) = match self.lean.line {
+            // 立着的圆桶圆罐顶偏了会越来越偏，慢慢扶到正前面
+            Some((d, x)) if d.dot(to) > STRAIGHT => (d, if plump { x - x.clamp(-0.3 * dt, 0.3 * dt) } else { x }),
+            _ => (to, off),
+        };
+        self.lean.line = Some((dir, line));
+        // 滚着的由脚下去跟
+        let back = if round || barrel { 0.0 } else { ((line - off) * 5.0).clamp(-0.4, 0.4) };
+        // 刚撞上的那一下是连人带身子顶过去的，最容易把它顶歪，扶得要紧
+        let (firm, most) = if self.lean.age < LEAN { (20.0, 800.0) } else { (6.0, 250.0) };
+        let slip = back - b.linvel().dot(right);
+        b.apply_impulse(right * (slip * kg * (1.0 - (-firm * dt).exp())).clamp(-most * dt, most * dt), true);
+    }
     /// 正前方一步以内顶着的沉东西：部件、手该放的地方、那一面朝人的方向、还差多远贴上
     fn facing(&self, sim: &Sim, to: Vec3) -> Option<(usize, Vec3, Vec3, f32)> {
         // 已经在推的，离开一点也还算
@@ -529,8 +551,8 @@ impl Player {
                     continue;
                 }
                 let out = vec3(n.x, 0.0, n.z).normalize_or_zero();
-                // 只有正对着才算，斜着蹭过去不算
-                if out.dot(-to) < if on || lies(sim, i) { 0.55 } else { 0.8 } {
+                // 只有正对着才算，斜着蹭过去不算。正中间那条已经正对着了，两边的宽一点：圆罐子两侧本来就斜着
+                if out.dot(-to) < if on || lies(sim, i) || x != 0.0 && best.is_some() { 0.55 } else { 0.8 } {
                     continue;
                 }
                 met += 1;
