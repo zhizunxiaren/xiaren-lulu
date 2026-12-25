@@ -2,7 +2,7 @@
 //! 东西的分量从哪来就从哪少，没有凭空变出来的。
 use crate::base::math::*;
 use crate::content::geom::Shape as Geo;
-use crate::content::matter::Phase;
+use crate::content::matter::{MatId, Phase};
 use crate::world::field::AREA;
 use crate::world::sim::*;
 use rapier3d::prelude::Pose;
@@ -43,7 +43,31 @@ impl Sim {
         if !self.parts.get(i).is_some_and(|p| p.alive) {
             return Err("已经没有了");
         }
-        let (rope, straw) = self.lib().find("rope").zip(self.lib().find("straw")).ok_or("搓不成绳子")?;
+        let rope = self.lib().find("rope").ok_or("搓不成绳子")?;
+        let ids = self.stems(i).ok_or("要用干草或芦苇来搓")?;
+        if ids.iter().any(|i| self.parts[*i].burning) {
+            return Err("还在烧");
+        }
+        if ids.iter().map(|i| self.parts[*i].mass).sum::<f32>() < LEAST {
+            return Err("太少了，再割一些");
+        }
+        self.event("twist");
+        Ok(self.remake(&ids, rope, Geo::Cyl(1.0), 0.35))
+    }
+    /// 把部件 i 所在的那一丛芦苇割倒切成段，堆在原地，分量不变。不是芦苇、或者烧着，返回空
+    pub fn chop_reed(&mut self, i: usize) -> Option<usize> {
+        let reed = self.lib().find("cut_reed")?;
+        let straw = self.lib().find("straw");
+        let ids = self.stems(i).filter(|v| v.iter().all(|i| Some(self.parts[*i].mat) != straw && !self.parts[*i].burning))?;
+        let c = self.remake(&ids, reed, Geo::Cyl(0.5), 0.6);
+        self.parts[c].ent = self.ents.len();
+        self.ents.push(Ent { name: "reed_pile".into(), title: "芦苇段堆".into(), ..Default::default() });
+        self.event("mow");
+        Some(c)
+    }
+    /// 部件 i 所在的那件干草，或者一整丛芦苇。都不是就返回空
+    fn stems(&self, i: usize) -> Option<Vec<usize>> {
+        let straw = self.lib().find("straw")?;
         // 一丛芦苇是一起割的，几根杆子不一定连着
         let e = self.parts[i].ent;
         let ids: Vec<usize> = if self.parts[i].mat == straw { self.siblings(i).to_vec() } else { self.ents[e].parts.iter().copied().chain([i]).filter(|j| self.parts[*j].alive && self.parts[*j].ent == e).collect() };
@@ -59,26 +83,21 @@ impl Sim {
         };
         let grass = ids.iter().all(|i| self.parts[*i].mat == straw);
         let reed = ids.iter().all(|i| lib.get(self.parts[*i].mat).soft) && ids.iter().any(|i| stem(*i)) && kg < 10.0;
-        if !grass && !reed {
-            return Err("要用干草或芦苇来搓");
-        }
-        if ids.iter().any(|i| self.parts[*i].burning) {
-            return Err("还在烧");
-        }
-        if kg < LEAST {
-            return Err("太少了，再割一些");
-        }
+        (grass || reed).then_some(ids)
+    }
+    /// 把这几件换成一件别的东西，放在原地：分量、水分和冷热都不变。flat 是高和粗的比
+    fn remake(&mut self, ids: &[usize], mat: MatId, geo: Geo, flat: f32) -> usize {
+        let kg: f32 = ids.iter().map(|i| self.parts[*i].mass).sum();
         let (lo, hi) = ids.iter().map(|i| self.part_aabb(*i)).fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
         let (wet, t) = ids.iter().fold((0.0, 0.0), |a, i| (a.0 + self.parts[*i].wet, a.1 + self.parts[*i].t * self.parts[*i].mass / kg));
-        let r = (kg / lib.get(rope).density / (std::f32::consts::TAU * 0.35)).cbrt();
+        let r = (kg / self.lib().get(mat).density / (std::f32::consts::TAU * flat)).cbrt();
         let mid = (lo + hi) / 2.0;
-        let at = mid.with_y(self.ground(mid.x, mid.z).max(lo.y) + r * 0.35 + 0.01);
+        let at = mid.with_y(self.ground(mid.x, mid.z).max(lo.y) + r * flat + 0.01);
         ids.iter().for_each(|i| self.remove(*i));
         self.rebuild();
-        let c = self.spawn_piece(rope, Geo::Cyl(1.0), vec3(r, r * 0.35, r), Pose::from_translation(at), kg, Vec3::ZERO, t);
+        let c = self.spawn_piece(mat, geo, vec3(r, r * flat, r), Pose::from_translation(at), kg, Vec3::ZERO, t);
         self.parts[c].wet = wet;
-        self.event("twist");
-        Ok(c)
+        c
     }
     /// 系着、缠着的这根绳子用掉了多少公斤
     pub fn cord_kg(&self, id: usize) -> f32 {

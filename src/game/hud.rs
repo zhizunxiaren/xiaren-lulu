@@ -63,7 +63,8 @@ impl Game {
             tip = format!("{tip}　背着 {:.1} 方土", self.me.soil);
         }
         if self.me.held.is_some() {
-            tip = "左键放下　右键扔出　F 收进背包　滚轮推远收近".into();
+            let full = self.me.held.as_ref().and_then(|h| self.pan(h.part)).is_some_and(|j| self.sim.parts[j].mix.as_ref().is_some_and(|x| x.mass() > 0.05));
+            tip = format!("左键放下　{}　F 收进背包　滚轮推远收近", if full { "右键倒出来" } else { "右键扔出" });
         }
         if let Some(h) = self.me.held.as_ref().and_then(|h| h.wield) {
             tip = format!("左键挥动　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));

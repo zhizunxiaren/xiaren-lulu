@@ -163,3 +163,8 @@ material reed_mash "苇渣" {
 material lava "熔岩" {
   color = [1.0, 0.36, 0.08]; density = 2600; cp = 1.0; k = 0.9; phase = liquid; freeze = 950;
 }
+// 耐火泥：烧不化，磕碰也不容易碎，做坩埚用
+material fireclay "耐火泥" {
+  color = [0.70, 0.56, 0.42]; density = 2000; cp = 0.9; k = 1.4;
+  tough = 160; hard = 0.45; friction = 0.7; break = crumble; look = stone_look;
+}
