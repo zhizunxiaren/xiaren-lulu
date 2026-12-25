@@ -108,6 +108,10 @@ impl Game {
         }
         // 低头时也不往地里按
         to.y = to.y.max(self.sim.field.ground(to.x, to.z) + low);
+        // 要放的地方有锅沿、有别的东西垫着：抬到上面去，松手正好落在里头、叠在上头
+        if h.bulk.is_some() && m < LIGHT && !self.fits(i, to - at) {
+            to.y += (1..=6).map(|n| n as f32 * 0.15).find(|up| self.fits(i, to - at + Vec3::Y * *up)).unwrap_or(0.0);
+        }
         let d = to - at;
         // 被门框、树枝挂住了：手边有空位就直接拿过来
         let stuck = if d.length() > if m < LIGHT { 1.2 } else { 0.7 } { h.stuck + DT } else { 0.0 };
