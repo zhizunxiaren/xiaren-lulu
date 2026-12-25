@@ -1,4 +1,4 @@
-//! 装船的货：桦溪的一车干木料，白牙山雪橇上的旧灯轴。
+//! 装船的货：桦溪的一车干木料，白牙山雪橇上的旧灯轴，赤砂一箱垫着干草的透镜，雾沼的一桶灯油。
 use super::brick::frame;
 use super::{Body, PLASTIC, TAU};
 use engine::base::math::*;
@@ -84,6 +84,91 @@ pub fn sled(at: Vec3, yaw: f32) -> Vec<Extra> {
         b.put(1, w(0.0, 0.42, z), lie, vec3(0.115, 0.055, 0.115), iron, IRON, 1.0);
         for (a, c) in [(vec3(-0.40, 0.30, z + 0.12), vec3(-0.09, 0.52, z + 0.12)), (vec3(-0.09, 0.52, z + 0.12), vec3(0.09, 0.52, z + 0.12)), (vec3(0.09, 0.52, z + 0.12), vec3(0.40, 0.30, z + 0.12))] {
             b.limb(at + q * a, at + q * c, 0.018, 0.018, ROPE, PLASTIC);
+        }
+    }
+    b.out
+}
+/// 透镜的半径和半厚
+pub const LENS: (f32, f32) = (0.40, 0.085);
+const STRAW: [f32; 3] = [0.86, 0.72, 0.36];
+/// 垫着干草的木箱。lens 是透镜中心（箱子的坐标）和朝向，盖上以后不画；lid 是盖子合上了几成
+pub fn chest(at: Vec3, yaw: f32, lens: Option<(Vec3, Quat)>, lid: f32) -> Vec<Extra> {
+    let mut b = Body { out: vec![] };
+    let q = Quat::from_rotation_y(yaw);
+    let w = |x: f32, y: f32, z: f32| at + q * vec3(x, y, z);
+    let (r, h) = (0.56, 0.24);
+    b.put(0, w(0.0, 0.05, 0.0), q, vec3(r, 0.03, r), OAK, WOOD, 2.0);
+    for s in [-1.0f32, 1.0] {
+        for k in 0..2 {
+            let y = 0.17 + k as f32 * 0.21;
+            b.put(0, w(s * r, y, 0.0), q, vec3(0.028, 0.098, r + 0.028), PALE.map(|c| c * (0.96 + 0.06 * k as f32)), WOOD, 2.0);
+            b.put(0, w(0.0, y, s * r), q, vec3(r, 0.098, 0.028), PALE.map(|c| c * (1.02 - 0.06 * k as f32)), WOOD, 2.0);
+        }
+        for t in [-1.0f32, 1.0] {
+            b.put(0, w(s * (r + 0.04), h + 0.02, t * (r - 0.06)), q, vec3(0.022, h, 0.05), OAK, WOOD, 2.0);
+        }
+    }
+    if lid < 1.0 {
+        // 干草：一根根横七竖八，中间留个窝
+        for k in 0..64 {
+            let a = k as f32 * 2.399;
+            let far = 0.46 * ((k as f32 + 0.5) / 64.0).sqrt();
+            let turn = q * Quat::from_rotation_y(a * 1.7) * Quat::from_rotation_z((k as f32 * 1.3).sin() * 0.35);
+            b.put(0, w(a.cos() * far, 0.16 + 0.42 * far * far + 0.02 * (k as f32 * 2.1).sin(), a.sin() * far), turn, vec3(0.13, 0.012, 0.014), STRAW.map(|c| c * (0.85 + 0.25 * (k as f32 * 0.7).sin().abs())), PLASTIC, 2.0);
+        }
+    }
+    if let Some((p, turn)) = lens.filter(|_| lid < 1.0) {
+        let c = at + q * p;
+        // 两面鼓的玻璃：中间一层厚，上下各一层小一圈
+        b.put(1, c, turn, vec3(LENS.0, LENS.1 * 0.45, LENS.0), [0.72, 0.90, 0.88], GLASS, 1.0);
+        for s in [-1.0f32, 1.0] {
+            b.put(1, c + turn * (Vec3::Y * s * LENS.1 * 0.68), turn, vec3(LENS.0 * 0.74, LENS.1 * 0.26, LENS.0 * 0.74), [0.80, 0.94, 0.92], GLASS, 1.0);
+        }
+    }
+    if lid > 0.0 {
+        // 盖子从旁边抬过来放平
+        let up = 1.0 - lid;
+        let turn = q * Quat::from_rotation_z(-up * 1.2);
+        for k in 0..4 {
+            let x = (k as f32 - 1.5) * 0.29;
+            b.put(0, w(0.95 * up, 0.51 + 0.35 * up, 0.0) + turn * vec3(x, 0.0, 0.0), turn, vec3(0.140, 0.022, r + 0.03), PALE.map(|c| c * [1.0, 0.94, 1.04, 0.97][k]), WOOD, 2.0);
+        }
+        for z in [-0.36, 0.36] {
+            b.put(0, w(0.95 * up, 0.51 + 0.35 * up, 0.0) + turn * vec3(0.0, 0.035, z), turn, vec3(r + 0.02, 0.018, 0.045), OAK, WOOD, 2.0);
+        }
+    }
+    b.out
+}
+const GLASS: u32 = 4;
+/// 油桶放稳后中心在车上的哪里
+pub const KEG: Vec3 = vec3(0.0, 1.04, 0.0);
+/// 一只竖着的油桶：木板箍着两道铁圈，塞子打紧了没有，绳子捆了没有
+pub fn keg(at: Vec3, q: Quat, plugged: bool, tied: bool) -> Vec<Extra> {
+    let mut b = Body { out: vec![] };
+    let n = 12;
+    for k in 0..n {
+        let a = k as f32 * TAU / n as f32;
+        let t = q * Quat::from_rotation_y(a);
+        for s in [-1.0f32, 1.0] {
+            // 中间鼓、两头收
+            let lean = t * Quat::from_rotation_x(-s * 0.13);
+            b.put(0, at + t * vec3(0.0, s * 0.20, 0.272), lean, vec3(0.078, 0.215, 0.022), OAK.map(|c| c * (0.86 + 0.24 * ((k * 5 % 7) as f32 / 6.0))), WOOD, 2.0);
+        }
+    }
+    b.drum(at + q * Vec3::Y * 0.385, q, 0.235, 0.012, OAK, 1.0);
+    for y in [-0.20f32, 0.20] {
+        for k in 0..n {
+            let t = q * Quat::from_rotation_y((k as f32 + 0.5) * TAU / n as f32);
+            b.put(0, at + t * vec3(0.0, y, 0.298), t, vec3(0.082, 0.026, 0.010), [0.25, 0.25, 0.27], IRON, 2.0);
+        }
+    }
+    b.drum(at + q * vec3(0.0, if plugged { 0.405 } else { 0.455 }, 0.0), q, 0.050, 0.045, PALE, 1.0);
+    if tied {
+        for z in [-0.12, 0.12] {
+            for s in [-1.0f32, 1.0] {
+                b.limb(at + q * vec3(s * 0.45, -0.44, z), at + q * vec3(s * 0.20, 0.42, z), 0.016, 0.016, ROPE, PLASTIC);
+            }
+            b.limb(at + q * vec3(-0.20, 0.42, z), at + q * vec3(0.20, 0.42, z), 0.016, 0.016, ROPE, PLASTIC);
         }
     }
     b.out

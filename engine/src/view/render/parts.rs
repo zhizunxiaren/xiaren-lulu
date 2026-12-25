@@ -104,7 +104,9 @@ impl Renderer {
                 ct: [e.color[0], e.color[1], e.color[2], e.t],
                 st: [e.wet, e.char, 0.5, e.glow],
             };
-            if show {
+            if show && e.look == 4 {
+                clear[e.kind].push(ins);
+            } else if show {
                 lists[e.kind].push(ins);
             }
             if cast {

@@ -717,6 +717,7 @@ impl Game {
         self.crops(v.eye, &mut r.extra);
         self.beams(&mut fx);
         self.answer(v.eye, &mut fx);
+        self.glint(v.eye, &mut fx);
         self.halos(&mut fx);
         if self.me.tool == 6 && self.hud && !self.menu {
             if let Some(a) = self.aim(9.0) {

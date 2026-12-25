@@ -16,12 +16,12 @@ const EVERY: f32 = 1.25;
 pub(super) const END: f32 = 12.0;
 /// 灯离灯台底多高
 const HIGH: f32 = 2.6;
-/// 哪里的灯、做过哪个任务才亮、灯离地多高、什么颜色
+/// 哪里的灯（前一个地名没有就用后一个）、做过哪个任务才亮、灯离地多高、什么颜色
 const HEARTHS: [(&str, &str, f32, Vec3); 5] = [
     ("beacon", "q6", 6.0, vec3(4.0, 3.1, 1.7)),
     ("birch_ring", "b2", 2.0, vec3(4.0, 1.9, 0.6)),
     ("summit", "w5", 2.0, vec3(4.0, 1.7, 0.5)),
-    ("sand", "d1", 3.0, vec3(4.0, 2.2, 0.8)),
+    ("sand_kiln|sand", "d1", 3.0, vec3(4.0, 2.2, 0.8)),
     ("marsh_isle", "f1", 2.0, vec3(3.6, 2.6, 1.0)),
 ];
 
@@ -34,7 +34,7 @@ impl Game {
     /// 放到第 t 秒，远处亮着的灯火：在哪、亮到几成、什么颜色
     pub fn hearths(&self, t: f32) -> Vec<(Vec3, f32, Vec3)> {
         let lit = HEARTHS.iter().filter(|h| self.story.done.iter().any(|d| d == h.1));
-        lit.filter_map(|h| self.people.spot(h.0).map(|s| (s.at, h)))
+        lit.filter_map(|h| h.0.split('|').find_map(|n| self.people.spot(n)).map(|s| (s.at, h)))
             .enumerate()
             .map(|(n, (at, h))| {
                 let since = t - FIRST - n as f32 * EVERY;
