@@ -487,9 +487,11 @@ impl Game {
         let score = |k: usize| {
             let v = self.people.npcs[k].pos - self.me.pos;
             let l = vec2(v.x, v.z).length();
-            // 两个人凑在一起聊天时，找的是正对着的那个，不是离得近的那个
+            // 两个人凑在一起聊天时，找的是准星对着的那个，不是离得近的那个。镜头在肩侧，离得近时准星和人的朝向差得多
+            let c = self.people.npcs[k].pos - self.cam.at;
+            let off = vec2(c.x, c.z).perp_dot(flat).abs();
             let ahead = vec2(v.x, v.z).dot(flat);
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * (l - ahead))
+            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * off)
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
