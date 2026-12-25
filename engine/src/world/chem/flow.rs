@@ -23,6 +23,9 @@ impl Sim {
         let phase = self.lib().get(m).phase;
         match phase {
             Phase::Gas => {
+                if self.steamy(m) {
+                    self.signs.vent(at, kg);
+                }
                 let near = self.clouds.iter().position(|c| c.mat == m && c.p.distance(at) < 0.8 && c.age < 1.5);
                 match near {
                     Some(k) => {
@@ -289,6 +292,7 @@ impl Sim {
                 } else {
                     round.iter().map(|k| self.field.heat(lib, *k, q / round.len() as f32)).sum()
                 };
+                self.signs.vent(vec3(c.x, lv, c.z), s);
                 if s > 0.002 {
                     self.fx.push(Fx::Steam { p: vec3(c.x, lv, c.z), kg: s });
                 }

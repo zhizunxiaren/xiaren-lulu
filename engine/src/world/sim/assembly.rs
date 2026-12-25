@@ -52,6 +52,7 @@ impl Sim {
         comps.sort_by_key(|c| std::cmp::Reverse(c.len()));
         let info: Vec<bool> = comps.iter().map(|c| self.supported(c)).collect();
         if comps.len() == 1 && info[0] == was_fixed {
+            self.land_leaves(&comps[0]);
             return;
         }
         self.wake_near_body(h);
@@ -79,6 +80,7 @@ impl Sim {
                 }
             }
             if n == 0 && fixed == was_fixed {
+                self.land_leaves(&c);
                 let b = self.bodies.get_mut(&h).unwrap();
                 (b.parts, b.size) = (c, 0.0);
                 reused = true;
@@ -93,7 +95,7 @@ impl Sim {
                 self.phys.bodies[nh].set_angvel(ang, true);
             }
             let soft = |s: &Sim, i: usize| s.pg.lib.get(s.parts[i].mat).soft;
-            let trunk = !fixed && c.iter().any(|i| !soft(self, *i));
+            let trunk = !fixed && self.trunk(&c);
             for i in &c {
                 self.parts[*i].body = nh;
                 self.collider(*i);
@@ -131,6 +133,39 @@ impl Sim {
         if !reused {
             self.bodies.remove(&h);
             self.phys.remove_body(h);
+        }
+    }
+    /// 有没有一截像样的树干撑着枝叶
+    fn trunk(&self, c: &[usize]) -> bool {
+        let (hard, soft) = c.iter().fold((0.0, 0.0), |a, i| {
+            let p = &self.parts[*i];
+            if self.pg.lib.get(p.mat).soft { (a.0, a.1 + p.mass) } else { (a.0 + p.mass, a.1) }
+        });
+        hard > soft * 0.1
+    }
+    /// 倒下的树树干没了，或只剩一小截，枝叶就自己着地，不会穿过地面掉下去
+    fn land_leaves(&mut self, c: &[usize]) {
+        if self.trunk(c) || c.iter().all(|i| !self.pg.lib.get(self.parts[*i].mat).soft) {
+            return;
+        }
+        for i in c {
+            if let Some(k) = self.parts[*i].col.and_then(|k| self.phys.colliders.get_mut(k)) {
+                if k.collision_groups().filter.bits() == 0 {
+                    k.set_collision_groups(groups(G_SOFT, G_TERRAIN));
+                }
+            }
+        }
+        // 树干断开以前枝叶可能陷在地里，托到地面上
+        // 刚体自己记的重心这时还算着树干，按剩下的重新算
+        let (m, kg) = c.iter().fold((Vec3::ZERO, 0.0), |a, i| (a.0 + self.pos(*i) * self.parts[*i].mass, a.1 + self.parts[*i].mass));
+        let (m, h) = (m / kg.max(1e-6), self.parts[c[0]].body);
+        let Some(b) = self.phys.bodies.get_mut(h).filter(|b| b.is_dynamic()) else { return };
+        if self.field.cell(m.x, m.z).is_some() {
+            let up = self.field.ground(m.x, m.z) - m.y;
+            if up > 0.0 {
+                let to = b.translation() + Vec3::Y * (up + 0.03);
+                b.set_translation(to, true);
+            }
         }
     }
     /// 把刚体 b 并进 a：两件东西从此是一件。位置不变，动量合在一起

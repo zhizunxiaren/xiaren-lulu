@@ -5,6 +5,7 @@ pub mod heft;
 pub mod legs;
 pub mod lump;
 pub mod nav;
+pub mod signs;
 pub mod sim;
 pub mod soft;
 pub mod store;
