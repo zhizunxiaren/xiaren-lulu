@@ -858,6 +858,7 @@ impl Game {
         self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
         let act = self.act();
         self.me.hero.ail.haste = self.me.pace > 0.5;
+        self.me.hero.lively = self.cam.third && self.cine().is_none();
         self.me.hero.update(&act, dt);
         self.footfall();
     }

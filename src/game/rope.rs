@@ -9,6 +9,7 @@ use engine::world::sim::Sim;
 use super::camera::Aim;
 use super::cues::Cue;
 use super::{Game, Input};
+use crate::hero::Deed;
 
 /// 手够得着多远
 const REACH: f32 = 4.2;
@@ -229,16 +230,18 @@ impl Game {
             return self.spin(p);
         }
         if let Some(why) = s.spot.filter(|_| s.strand.is_none()).and_then(|p| self.slippery(p.0?)) {
-            self.cue(Cue::Blocked);
+            self.refuse();
             return self.say(why);
         }
         match self.rope.press(&mut self.sim, s) {
             Did::Began => {
                 self.me.held = None;
+                self.do_now(Deed::Lash, 0.7);
                 self.cue(Cue::Grab);
             }
             Did::Tied(_) => {
                 self.sim.event("tie");
+                self.do_now(Deed::Lash, 0.7);
                 self.cue(Cue::Place);
             }
             Did::Untied => self.cue(Cue::Grab),
@@ -246,7 +249,7 @@ impl Game {
             Did::Same => self.say("两头是同一件东西，换一处系"),
             Did::TooFar => self.say("太远了，一根绳子最长 12 米"),
             Did::Refused => {
-                self.cue(Cue::Blocked);
+                self.refuse();
                 self.say("这里系不住");
             }
         }

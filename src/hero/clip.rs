@@ -225,6 +225,10 @@ impl Playing {
             None => {}
         }
     }
+    /// 不做了，融出去
+    pub fn stop(&mut self, name: &str) {
+        self.layers.iter_mut().filter(|l| l.clip.name == name).for_each(|l| l.on = false);
+    }
     pub fn busy(&self, name: &str) -> bool {
         self.layers.iter().any(|l| l.on && l.clip.name == name)
     }

@@ -181,7 +181,7 @@ impl Game {
         const HOW: &str = "公斤绳子。对着密草按 F 拔一把，再按 G 就能搓出绳来；芦苇也行";
         // 连一小段绳子都没有，就先别动它们
         if !self.pay_cord(0.0) {
-            self.cue(Cue::Blocked);
+            self.refuse();
             return self.say(format!("绑东西要绳子，大约 0.3 {HOW}"));
         }
         // 哪件当柄：更细长的那件
@@ -201,7 +201,7 @@ impl Game {
                     }
                     self.me.held = None;
                     self.take_hold(a, self.sim.pos(a), 1.3);
-                    self.cue(Cue::Blocked);
+                    self.refuse();
                     return self.say(format!("绳子不够，要 {need:.1} {HOW}"));
                 }
                 let (pos, dist) = (self.sim.pos(i), 1.3);
@@ -224,7 +224,7 @@ impl Game {
             Err(e) => {
                 let (h, p) = old;
                 self.sim.phys.bodies[h].set_position(p, true);
-                self.cue(Cue::Blocked);
+                self.refuse();
                 self.say(e);
             }
         }
@@ -273,7 +273,7 @@ impl Game {
                 self.keep(c, "搓成了绳子");
             }
             Err(e) => {
-                self.cue(Cue::Blocked);
+                self.refuse();
                 self.say(e);
             }
         }

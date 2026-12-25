@@ -385,7 +385,7 @@ impl Game {
             a = Aim { part: None, at: a.at.with_y(floor), ..a };
         }
         if a.part.is_some() {
-            self.cue(Cue::Blocked);
+            self.refuse();
             return self.say("这不是地面，刨不动");
         }
         self.fx.shake = self.fx.shake.max(0.10);
@@ -468,10 +468,12 @@ impl Game {
     fn grab(&mut self) {
         let Some(Aim { part: Some(p), at, dist, .. }) = self.pointed(4.2) else { return };
         if self.sim.is_fixed(p) {
+            self.refuse();
             self.say("它是固定住的，砸断或烧断才拿得走");
             return;
         }
         if self.sim.body_mass(p) > 900.0 {
+            self.refuse();
             self.say("太重了，搬不动");
             return;
         }

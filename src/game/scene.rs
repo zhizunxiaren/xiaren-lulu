@@ -48,8 +48,8 @@ pub(super) struct Scene {
     pub(super) stir: super::folk::Stir,
     /// 动物走到哪了、步子迈到一圈的几成
     steps: HashMap<usize, (Vec3, f32)>,
-    /// 动物正在放的动作片段，和上一帧的心情
-    stirs: HashMap<usize, (hero::clip::Playing, bool)>,
+    /// 每只野兽正做的动作、是不是警觉着、离上一次扑或者抖过去了多少秒
+    stirs: HashMap<usize, (hero::clip::Playing, bool, f32)>,
     /// 动作是从哪份内容里学的
     moves: Option<Arc<Program>>,
 }
@@ -250,11 +250,23 @@ impl Game {
             let from = self.scene.crowd.len();
             // 吃着草猛地发现了什么，惊一下
             let wary = matches!(b.mood, wild::Mood::Alert | wild::Mood::Flee);
-            let (clips, was) = stirs.entry(b.id).or_insert((Default::default(), wary));
+            let (clips, was, since) = stirs.entry(b.id).or_insert((Default::default(), wary, 9.0));
             if wary && !*was {
                 clips.play("startle");
             }
             *was = wary;
+            // 追到跟前扑上去，一次没扑着要缓一缓
+            *since += dt;
+            if b.lunging() && *since > 2.5 {
+                clips.play("pounce");
+                *since = 0.0;
+            }
+            // 从水里上来，隔一会儿抖一抖
+            let dry = f.level(b.pos.x, b.pos.z).is_none_or(|l| l.0 < b.pos.y + 0.1);
+            if b.body.wet > 0.15 && dry && v < 0.5 && !wary && *since > 5.0 {
+                clips.play("shake");
+                *since = 0.0;
+            }
             clips.update(dt);
             hero::animal::posed(&shape, pos, yaw, phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &clips.pose(false), &mut self.scene.crowd);
             let p = super::player::plight(&b.body);
@@ -342,6 +354,8 @@ impl Game {
             } else {
                 (h.mood.mien, h.mood.talking, h.mood.fear) = (hero::Mien::Work, false, 0.0);
             }
+            h.lively = true;
+            h.clips.hold("listen", m.listen && still);
             h.update(&act, dt);
             if still {
                 h.yaw = yaw;
