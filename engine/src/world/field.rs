@@ -34,6 +34,10 @@ pub struct Field {
     pub ice: Vec<f32>,
     pub grass: Vec<f32>,
     pub damp: Vec<f32>,
+    /// 液体往哪流、每秒几米，平滑过；停着的是 0
+    pub flow: Vec<Vec2>,
+    /// 正在算的这一步是多少秒；补流水的时候是 0，那几遍不算进流速
+    tempo: f32,
     pub fire: Vec<f32>,
     pub soot: Vec<f32>,
     /// 当地气温和地貌
@@ -95,6 +99,8 @@ pub(crate) fn frozen(air: f32, water: f32) -> f32 {
     if air < -2.0 { water.min(0.3) } else { 0.0 }
 }
 
+/// 流速多久跟上变化（秒）
+const FLOW_LAG: f32 = 0.5;
 /// 补流水最多补多少秒
 const OWED: f32 = 300.0;
 /// 冷风每平方米每度从水面带走多少热（kW）
@@ -140,6 +146,8 @@ impl Field {
             ice: vec![0.0; n],
             grass: vec![0.0; n],
             damp: vec![0.0; n],
+            flow: vec![Vec2::ZERO; n],
+            tempo: 0.0,
             fire: vec![0.0; n],
             soot: vec![0.0; n],
             air: vec![AMBIENT; n],
@@ -217,6 +225,7 @@ impl Field {
             self.liq.iter_mut().for_each(|l| l[i] = 0.0);
             (self.damp[i], self.fire[i], self.soot[i]) = (0.0, 0.0, 0.0);
             self.ice[i] = 0.0;
+            self.flow[i] = Vec2::ZERO;
             if let Some(w) = self.water {
                 self.liq[w][i] = t.water[k];
                 self.ice[i] = frozen(t.air[k], t.water[k]);
@@ -657,8 +666,16 @@ impl Field {
         let b = self.tick as usize % (NB * NB);
         self.awake[b] = self.awake[b].max(1);
         let mut cells = self.live();
-        for a in &mut self.awake {
-            *a = a.saturating_sub(1);
+        let keep = (-dt / FLOW_LAG).exp();
+        for i in &cells {
+            self.flow[*i] *= keep;
+        }
+        for b in 0..self.awake.len() {
+            // 要歇了：水早就停了
+            if self.awake[b] == 1 {
+                Self::block(b).for_each(|i| self.flow[i] = Vec2::ZERO);
+            }
+            self.awake[b] = self.awake[b].saturating_sub(1);
         }
         if self.tick % 2 == 1 {
             cells.reverse();
@@ -683,6 +700,11 @@ impl Field {
                     continue;
                 }
                 gone += mv;
+                if self.tempo > 0.0 {
+                    let to = if j + 1 == i { -Vec2::X } else if j == i + 1 { Vec2::X } else if j < i { -Vec2::Y } else { Vec2::Y };
+                    // 这一面流过去的水，摊到整个截面上有多快
+                    self.flow[i] += to * (mv * CELL / self.tempo / a) * (1.0 - (-self.tempo / FLOW_LAG).exp());
+                }
                 let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
                 for k in 0..nk {
                     let q = self.liq[k][i] / a * mv;
@@ -741,6 +763,7 @@ impl Field {
     }
     /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
     fn sweep(&mut self, cells: Vec<usize>, mut stir: Vec<bool>, lib: &Matter, dt: f32, rng: &mut Rng) {
+        self.tempo = dt;
         for i in cells {
             if !stir[i] {
                 continue;
@@ -801,6 +824,7 @@ impl Field {
                 self.ignite(i);
             }
         }
+        self.tempo = 0.0;
     }
 }
 /// 这一格的水面变了，四邻也要跟着算

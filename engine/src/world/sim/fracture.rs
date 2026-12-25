@@ -268,6 +268,7 @@ impl Sim {
         if split {
             self.happened.insert("split".into());
         }
+        let loaded = self.props(i);
         let rng = &mut self.rng;
         if split {
             let (a, b) = ((ax + 1) % 3, (ax + 2) % 3);
@@ -280,11 +281,13 @@ impl Sim {
                 seeds.push(v);
             }
         } else if m.brk == Break::Splinter && mid > thick * 3.0 {
-            // 长木料：在受力处横向折断，断口略斜
+            // 长木料：在受力处横向折断，断口略斜。撑着重东西的柱子被压着断，断口斜得多，上半截会滑下来
+            let slip = if loaded { mid * 0.25 } else { 0.0 };
             let c = hit[ax].clamp(-mid * 0.6, mid * 0.6);
             for s in [-1.0, 1.0] {
                 let mut v = rng.v() * he * 0.25;
                 v[ax] = c + s * (mid * 0.2);
+                v[(ax + 1) % 3] += s * slip;
                 seeds.push(v);
             }
         } else {

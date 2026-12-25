@@ -195,6 +195,8 @@ pub struct Sim {
     pub log: Vec<String>,
     /// 这一步里被东西砸到的角色：(序号, 撞击能量 J)，由游戏取走
     pub bumps: Vec<(usize, f32)>,
+    /// 给画面和声音看的迹象
+    pub signs: crate::world::signs::Signs,
     pub happened: HashSet<String>,
     pub rng: Rng,
     pub time: f64,
@@ -297,6 +299,7 @@ impl Sim {
             fx: vec![],
             log: vec![],
             bumps: vec![],
+            signs: Default::default(),
             happened: HashSet::new(),
             rng: Rng::new(seed),
             time: 0.0,
