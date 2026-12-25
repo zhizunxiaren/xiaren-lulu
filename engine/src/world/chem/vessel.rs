@@ -175,16 +175,17 @@ impl Sim {
         if glass > 0.0 {
             self.anneal_in(i, glass / (std::f32::consts::PI * r * r), dt);
         }
-        // 铁水会烧穿容器底
-        if t > 1600.0 && self.rng.f() < dt * 1.5 && !self.parts[i].bonds.is_empty() {
-            let j = self.parts[i].bonds.iter().map(|b| b.0).min_by(|a, b| {
-                self.pos(*a).y.total_cmp(&self.pos(*b).y)
-            });
-            self.spill(i);
-            if let Some(j) = j {
-                self.remove(j);
+        // 铁水会烧穿容器底；耐火泥这样烧不化也烧不着的不会
+        let floor = self.parts[i].bonds.iter().map(|b| b.0).min_by(|a, b| self.pos(*a).y.total_cmp(&self.pos(*b).y));
+        let yields = |j: &usize| {
+            let m = self.parts[*j].mat;
+            t > lib.get(m).melt || lib.burns(m).is_some()
+        };
+        if let Some(j) = floor.filter(|j| t > 1600.0 && yields(j)) {
+            if self.rng.f() < dt * 1.5 {
+                self.spill(i);
+                return self.remove(j);
             }
-            return;
         }
         if boom > 0.0 || burst {
             let walls: Vec<usize> = self.parts[i].bonds.iter().map(|b| b.0).collect();
