@@ -378,3 +378,25 @@ fn fire_and_a_pit() {
         assert!(b.g.story.done.iter().any(|d| d == "q1"), "{name} 没点着");
     }
 }
+/// 接了任务却跑到岛的另一头：头一句提示总得指个方向，不能光说去哪、画面上又没有圆点
+#[test]
+fn far_from_the_job() {
+    let mut bad = vec![];
+    let mut b = Bot::new("far_job");
+    let all: Vec<String> = b.g.sim.pg.defs("quest").map(|q| q.name.clone()).collect();
+    for q in &all {
+        // 灰湾码头、赤砂、雾沼、雪线
+        for (x, y) in [(4.0, -90.0), (556.0, 144.0), (-500.0, 202.0), (44.0, 780.0)] {
+            assert!(b.g.gm_run(&format!("quest {q}")), "{}", b.g.gm_said());
+            b.wait(0.5);
+            b.put(x, y);
+            b.wait(1.5);
+            let s = b.g.guide().to_string();
+            let done = b.g.story.done.contains(q);
+            if !done && b.g.guide_at().is_none() && !s.contains("按 ") {
+                bad.push(format!("{q} 在 {x},{y}：{s}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
