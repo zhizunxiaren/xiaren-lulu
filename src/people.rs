@@ -574,7 +574,6 @@ impl People {
     /// 沿路线走，处理台阶、重力和卡住
     fn stroll(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
-        let feet = pos - Vec3::Y * FEET;
         let (deep, swim) = legs::depth(w, pos);
         // 离得很远又静止的人不用算
         if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.length() < 0.05 && (w.ticks + k as u64) % 30 != 0 {
@@ -604,7 +603,10 @@ impl People {
             }
         } else if let Some(t) = self.npcs[k].route.first().copied() {
             let d = vec3(t.x - pos.x, 0.0, t.z - pos.z);
-            if d.length() < 0.35 {
+            // 拐弯可以早一点拐；要是这么一拐就踩空（比如转上一根独木），得走到正中再拐
+            let near = d.length();
+            let next = self.npcs[k].route.get(1).map(|n| vec3(n.x - pos.x, 0.0, n.z - pos.z));
+            if near < 0.12 || near < 0.35 && next.is_none_or(|n| firm(w, pos, n)) {
                 self.npcs[k].route.remove(0);
                 self.npcs[k].stuck = 0.0;
             } else {
@@ -612,10 +614,7 @@ impl People {
             }
             // 前面忽然着火或者路断了，重新找
             if w.ticks % 15 == k as u64 % 15 && !scared {
-                let ahead = pos + want.normalize_or_zero() * 0.9;
-                let c = w.field.cell(ahead.x, ahead.z);
-                let bad = w.too_hot(ahead - Vec3::Y * FEET) || c.is_some_and(|c| w.stand(c).is_none_or(|y| (y - feet.y).abs() > 1.3));
-                if bad {
+                if !firm(w, pos, want) {
                     self.npcs[k].route.clear();
                     self.npcs[k].goal = None;
                     self.npcs[k].rest = 1.0;
@@ -742,6 +741,11 @@ const ASKED: f32 = 10.0;
 const WORK: usize = 300;
 /// 查两地通不通平分一份。村子到矿口要看两万多格，得在两三秒里有结论
 const LINKS: usize = 600;
+/// 从 pos 往 to 那边走，前面 0.9 米站不站得住
+fn firm(w: &mut Sim, pos: Vec3, to: Vec3) -> bool {
+    let ahead = pos + to.normalize_or_zero() * 0.9 - Vec3::Y * FEET;
+    !w.too_hot(ahead) && w.field.cell(ahead.x, ahead.z).is_none_or(|c| w.stand(c).is_some_and(|y| (y - ahead.y).abs() <= 1.3))
+}
 fn turn(a: &mut f32, to: f32, k: f32) {
     let t = std::f32::consts::TAU;
     let d = (to - *a + t / 2.0).rem_euclid(t) - t / 2.0;
