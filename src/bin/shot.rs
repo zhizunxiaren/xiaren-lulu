@@ -655,6 +655,11 @@ fn main() {
             "bind" => {
                 g.settings.keys.bind(v[1], v[2]);
             }
+            // 在界面上点一下：poke 横 竖（像素）
+            "poke" => {
+                (r.ui.size, r.ui.scale) = (vec2(w as f32, h as f32), h as f32 / 900.0);
+                g.ui(&mut r.ui, &Input { mouse: vec2(n(1), n(2)), lmb: true, lmb_down: true, ..idle.clone() });
+            }
             "hud" => g.hud = n(1) > 0.0,
             "size" => (w, h) = (n(1) as u32, n(2) as u32),
             "spawn" => {
@@ -881,6 +886,8 @@ fn main() {
             "tier" => r.tier = Some(n(1) as u8),
             // 内部分辨率，和游戏里的画质一样：高 1，中 0.75，低 0.5。没指定 tier 时画质档跟着走
             "scale" => r.scale = n(1),
+            // 界面字号调大一档：large 1
+            "large" => g.settings.large = n(1) > 0.0,
             // 多帧合成抗锯齿：steady 1。要接着画十来帧才叠得起来，配 reel 用
             "steady" => r.steady = n(1) > 0.0,
             // 固定时刻画 n 帧，量平均耗时。软件渲染的数字只能前后对比，不能当成显卡上的耗时

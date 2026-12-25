@@ -35,6 +35,52 @@ pub(super) fn page(u: &mut Ui, x: f32, y: f32, w: f32, h: f32, title: &str) {
     u.label(x + 24.0, y + 15.0, 23.0, GOLD, title);
     u.rect(x + 24.0, y + 49.0, w - 48.0, 1.5, 0.7, [0.98, 0.80, 0.48, 0.28]);
 }
+/// 记号。形状各不相同，分不清颜色也认得出
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Mark {
+    /// 眼前的事：菱形
+    Now,
+    /// 别的事：方块，里面写着是任务栏里的第几件
+    Side(usize),
+    /// 路碑：圆点
+    Way,
+    /// 落下的背包：圆圈
+    Pack,
+}
+/// 在 p 画一个记号，r 是半径。外面有一圈深边，亮处暗处都看得清
+pub(super) fn mark(u: &mut Ui, p: Vec2, r: f32, m: Mark, c: Rgba) {
+    let edge = [0.05, 0.05, 0.05, 0.85 * c[3]];
+    let dot = |u: &mut Ui, r: f32, round: f32, c| u.rect(p.x - r, p.y - r, r * 2.0, r * 2.0, round * r, c);
+    match m {
+        Mark::Now => {
+            // 一行行叠出来的菱形，每行一个像素高
+            let k = u.scale.max(0.01);
+            for (r, c) in [(r + 3.5, edge), (r + 1.0, c)] {
+                let (n, top) = ((r * 2.0 * k).round().max(1.0), (p.y - r) * k);
+                for i in 0..n as usize {
+                    let half = r * (1.0 - ((i as f32 + 0.5) / n * 2.0 - 1.0).abs());
+                    u.rect(p.x - half, (top.round() + i as f32) / k, half * 2.0, 1.0 / k, 0.0, c);
+                }
+            }
+        }
+        Mark::Side(n) => {
+            dot(u, r + 2.0, 0.35, edge);
+            dot(u, r, 0.25, c);
+            let (s, px) = (n.to_string(), r * 1.9);
+            let w = u.width(&s, px);
+            u.label(p.x - w / 2.0, p.y - px * 0.54, px, [DARK[0], DARK[1], DARK[2], c[3]], &s);
+        }
+        Mark::Way => {
+            dot(u, r + 2.0, 1.0, edge);
+            dot(u, r, 1.0, c);
+        }
+        Mark::Pack => {
+            dot(u, r + 2.0, 1.0, edge);
+            dot(u, r, 1.0, c);
+            dot(u, r * 0.5, 1.0, [0.05, 0.05, 0.05, c[3]]);
+        }
+    }
+}
 /// 游戏的名字和片尾的大字：字加粗，底下垫一层影子，下面一道往两头淡出去的金线。x 是正中间，a 是显出几成
 pub(super) fn crest(u: &mut Ui, x: f32, y: f32, px: f32, a: f32, s: &str) {
     let w = u.width(s, px);
