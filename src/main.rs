@@ -3,6 +3,7 @@
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::io::Write;
 use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,13 +15,16 @@ use engine::base::pace::Pace;
 use engine::view::render::{Boot, Fault, Panel, Power, Renderer, Ui};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::monitor::MonitorHandle;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId};
 
 mod glass;
+mod rest;
 mod tell;
 use glass::{Early, Glass};
+use rest::{Rest, Turn};
 
 /// 各档画质的内部分辨率，名字在 settings.rs
 const QUALITY: [f32; 4] = [1.0, 1.0, 0.75, 0.5];
@@ -48,10 +52,10 @@ struct App {
     /// 显卡还在准备：窗口里先画个进度
     load: Option<Boot>,
     glass: Option<Glass>,
-    /// 这几种走法开得了显卡，却没准备成，下次先试别的
     /// 不等窗口先在后台开的显卡，和它花了多少毫秒
     early: Option<Early>,
     ahead: Option<f32>,
+    /// 这几种走法开得了显卡，却没准备成，下次先试别的
     skip: wgpu::Backends,
     hurt: Option<Hurt>,
     /// 最近几次是什么时候掉线的
@@ -60,9 +64,16 @@ struct App {
     over: Option<(String, String)>,
     /// 正在推进世界。这时出错，世界停在半步上，不能拿去存档
     stepping: bool,
-    /// 上次看显示器是什么时候，全屏对不上它有几次了
-    looked: Instant,
+    /// 在旁边看着显示器的人；全屏对不上它有几次了
+    eyes: Option<Receiver<Seen>>,
     askew: u32,
+    /// 窗口说自己大小变了，下一帧看一眼
+    moved: bool,
+    /// 上一帧以后，处理窗口消息时我们自己花的毫秒数
+    own: f32,
+    rest: Rest,
+    /// 刚醒，还没画过
+    slept: bool,
     game: Game,
     input: Input,
     /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
@@ -106,22 +117,21 @@ impl App {
         }
         w.set_cursor_visible(!on);
         self.grabbed = on;
-        self.look_around();
         self.mouse.reset();
         self.keys.clear();
     }
     /// 窗口在哪个显示器上、它多大、多快。拔插显示器、改分辨率以后，全屏的窗口跟着变
     fn look_around(&mut self) {
-        self.looked = Instant::now();
+        let Some(s) = self.eyes.as_ref().and_then(|e| e.try_iter().last()) else { return };
         let Some(w) = &self.win else { return };
-        let Some(m) = w.current_monitor() else { return };
-        self.screen = vec2(m.size().width as f32, m.size().height as f32);
-        self.hz = m.refresh_rate_millihertz().map_or(60.0, |h| h as f32 / 1000.0).clamp(30.0, 360.0);
-        let size = w.inner_size();
-        let fits = w.fullscreen().is_none() || size.width == 0 || size == m.size();
+        self.screen = vec2(s.size.width as f32, s.size.height as f32);
+        self.hz = s.hz;
+        let (m, size) = (s.which, w.inner_size());
+        let fits = w.fullscreen().is_none() || size.width == 0 || size == s.size;
         self.askew = if fits { 0 } else { self.askew + 1 };
         // 刚换的时候系统自己也在挪窗口，等它停下来；有的系统就是占不满，试两次不再试
         if self.askew == 2 || self.askew == 6 {
+            self.panel.note("全屏没占满，重新占一次".into());
             w.set_fullscreen(None);
             w.set_fullscreen(Some(Fullscreen::Borderless(Some(m))));
         }
@@ -170,7 +180,6 @@ impl App {
                 Ok((g, b)) => {
                     self.panel.say(&format!("显卡重新打开了，等了 {:.1} 秒", h.since.elapsed().as_secs_f32()));
                     (self.glass, self.load, self.hurt) = (Some(g), Some(b), None);
-                    self.look_around();
                     return true;
                 }
                 Err(e) if h.since.elapsed() > GIVE_UP => format!("{}\n{e}", h.why),
@@ -219,16 +228,16 @@ impl App {
         true
     }
     fn frame(&mut self, el: &ActiveEventLoop) {
+        self.refit();
         if !self.mend(el) || self.loading() {
             return;
         }
-        if self.looked.elapsed() > Duration::from_secs(1) {
-            self.look_around();
-        }
+        self.look_around();
         // 第一帧之前的等待算启动，不算一帧
         let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
         self.step("窗口准备好");
-        self.panel.between(self.left.elapsed().as_secs_f32() * 1000.0);
+        self.panel.between(self.left.elapsed().as_secs_f32() * 1000.0, std::mem::take(&mut self.own));
+        let steady = self.rest.steady(Instant::now());
         let dt = self.pace.step(raw);
         self.last = Instant::now();
         // 睡眠醒来隔了几小时，那段时间不算
@@ -251,12 +260,12 @@ impl App {
         time("更新", || self.game.update(&i, dt));
         self.stepping = false;
         self.sim += (t.elapsed().as_secs_f32() * 1000.0 - self.sim) * 0.05;
-        if raw < 0.5 {
+        if raw < 0.5 && steady {
             self.frame += (raw * 1000.0 - self.frame) * 0.05;
         }
         let Some(r) = &mut self.r else { return };
         let quality = self.game.settings.quality;
-        if quality == 0 && self.age > 4.0 {
+        if quality == 0 && self.age > 4.0 && steady {
             let was = self.auto.scale;
             let gpu = r.timed().then(|| r.gpu.now());
             self.auto.step(dt, &Load { gpu, frame: self.frame, sim: self.sim, beat: 1000.0 / self.hz });
@@ -331,9 +340,15 @@ impl App {
         g.ahead(&r.dev);
         self.left = Instant::now();
         let shape = if win.fullscreen().is_some() { "全屏" } else { "窗口" };
-        self.panel.frame(r, raw, &|| {
+        let note = || {
             format!("{shape} {}×{} 内部 {:.0}%　抗锯齿{}　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.0, cfg.1, scale * 100.0, if self.game.settings.steady { "多帧" } else { "单帧" }, view.hour, at.x, -at.z, fx.len())
-        });
+        };
+        // 歇着的时候和刚醒的那一帧隔得很久，不是卡
+        if self.rest.on() || std::mem::take(&mut self.slept) {
+            self.panel.skip();
+        } else {
+            self.panel.frame(r, raw, &note);
+        }
         // 设置页和 F11 都只改设置，这里照着换
         if win.fullscreen().is_some() != self.game.settings.full {
             win.set_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
@@ -348,48 +363,44 @@ impl App {
                 el.exit();
             }
         }
+        self.own += self.left.elapsed().as_secs_f32() * 1000.0;
     }
-}
-impl ApplicationHandler for App {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.win.is_some() {
+    /// 窗口大小变过就重新配画布。等到这时才配，连着变几次也只配一次
+    fn refit(&mut self) {
+        if !std::mem::take(&mut self.moved) {
             return;
         }
-        let a = Window::default_attributes()
-            .with_title("灰湾岛")
-            .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
-            .with_window_icon(icon(32))
-            .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
-        #[cfg(windows)]
-        let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
-        let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
-        self.step("建窗口");
-        let (g, b, ms) = match Glass::first(self.early.take(), &win, el, self.skip) {
-            Ok(x) => x,
-            Err(why) => {
-                self.over = Some((format!("这台电脑的显卡现在打不开这个游戏。\n\n{}", tell::advice()), why));
-                return el.exit();
-            }
-        };
-        self.ahead = ms;
-        self.step("等显卡");
-        (self.glass, self.load) = (Some(g), Some(b));
-        self.win = Some(win);
-        self.last = Instant::now();
+        let dev = self.r.as_ref().map(|r| &r.dev).or_else(|| self.load.as_ref().map(|b| b.dev()));
+        if let (Some(g), Some(dev)) = (&mut self.glass, dev) {
+            time("换大小", || g.refit(dev));
+        }
     }
-    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+    /// 记下窗口出的事；碰了键鼠、切回来，就别歇了
+    fn heard(&mut self, e: &WindowEvent) {
+        match e {
+            WindowEvent::Focused(true) => self.panel.note("切回来".into()),
+            WindowEvent::Focused(false) => {
+                self.panel.note("切走".into());
+                return self.rest.leave();
+            }
+            WindowEvent::Resized(s) => self.panel.note(format!("大小 {}×{}", s.width, s.height)),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.panel.note(format!("放大 {scale_factor}")),
+            WindowEvent::Occluded(on) => self.panel.note(if *on { "被挡住" } else { "露出来" }.into()),
+            // 别的窗口开开关关时，系统也会说鼠标动了，其实还在原处
+            WindowEvent::CursorMoved { position, .. } if self.input.mouse == vec2(position.x as f32, position.y as f32) => return,
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. } => {}
+            _ => return,
+        }
+        self.rest.touch(Instant::now());
+    }
+    fn event(&mut self, el: &ActiveEventLoop, e: WindowEvent) {
         match e {
             WindowEvent::CloseRequested => {
                 if self.game.leave() {
                     el.exit()
                 }
             }
-            WindowEvent::Resized(_) => {
-                let dev = self.r.as_ref().map(|r| &r.dev).or_else(|| self.load.as_ref().map(|b| b.dev()));
-                if let (Some(g), Some(dev)) = (&mut self.glass, dev) {
-                    g.fit(dev);
-                }
-            }
+            WindowEvent::Resized(_) => self.moved = true,
             WindowEvent::Focused(on) => {
                 self.focused = on;
                 if !on {
@@ -470,9 +481,87 @@ impl ApplicationHandler for App {
                     _ => {}
                 }
             }
-            WindowEvent::RedrawRequested => self.frame(el),
             _ => {}
         }
+    }
+    /// 没人看、没人动就歇着。返回下一张等到什么时候
+    fn nap(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        // 还在开机、显卡刚掉的时候都有活要干
+        let busy = self.boot.is_some() || self.hurt.is_some();
+        let r = self.r.as_mut().filter(|_| !busy)?;
+        match self.rest.check(now, self.focused, self.game.paused) {
+            Some(Turn::Down) => self.panel.rest(r),
+            Some(Turn::Up(t)) => {
+                self.slept = true;
+                self.panel.say(&format!("歇了 {:.0} 秒，接着画", t.as_secs_f32()));
+            }
+            None => {}
+        }
+        self.rest.until(now, self.last)
+    }
+}
+/// 窗口所在的显示器
+struct Seen {
+    which: MonitorHandle,
+    size: winit::dpi::PhysicalSize<u32>,
+    hz: f32,
+}
+/// 每秒看一眼显示器。问系统有时要等上几十毫秒，放在旁边做，不耽误画面
+fn eyes(win: &Arc<Window>) -> Option<Receiver<Seen>> {
+    let (tx, rx) = channel();
+    let win = Arc::downgrade(win);
+    let job = move || {
+        while let Some(w) = win.upgrade() {
+            let m = w.current_monitor();
+            drop(w);
+            if let Some(m) = m {
+                let hz = m.refresh_rate_millihertz().map_or(60.0, |h| h as f32 / 1000.0).clamp(30.0, 360.0);
+                if tx.send(Seen { size: m.size(), which: m, hz }).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    };
+    std::thread::Builder::new().name("eyes".into()).spawn(job).ok().map(|_| rx)
+}
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.win.is_some() {
+            return;
+        }
+        let a = Window::default_attributes()
+            .with_title("灰湾岛")
+            .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
+            .with_window_icon(icon(32))
+            .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
+        #[cfg(windows)]
+        let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
+        let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
+        self.step("建窗口");
+        let (g, b, ms) = match Glass::first(self.early.take(), &win, el, self.skip) {
+            Ok(x) => x,
+            Err(why) => {
+                self.over = Some((format!("这台电脑的显卡现在打不开这个游戏。\n\n{}", tell::advice()), why));
+                return el.exit();
+            }
+        };
+        self.ahead = ms;
+        self.step("等显卡");
+        (self.glass, self.load) = (Some(g), Some(b));
+        self.eyes = eyes(&win);
+        self.win = Some(win);
+        self.last = Instant::now();
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        if let WindowEvent::RedrawRequested = e {
+            return self.frame(el);
+        }
+        let t = Instant::now();
+        self.heard(&e);
+        self.event(el, e);
+        self.own += t.elapsed().as_secs_f32() * 1000.0;
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = e {
@@ -482,6 +571,10 @@ impl ApplicationHandler for App {
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(t) = self.nap() {
+            return el.set_control_flow(ControlFlow::WaitUntil(t));
+        }
+        el.set_control_flow(ControlFlow::Poll);
         // 走到这里说明排队的输入都处理完了，这时再算再画，按键不会积压
         self.frame(el);
     }
@@ -565,8 +658,12 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         falls: vec![],
         over: None,
         stepping: false,
-        looked: Instant::now(),
+        eyes: None,
         askew: 0,
+        moved: false,
+        own: 0.0,
+        rest: Rest::new(Instant::now()),
+        slept: false,
         game,
         input: Input::default(),
         keys: Default::default(),

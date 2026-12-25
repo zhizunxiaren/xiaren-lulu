@@ -62,6 +62,8 @@ pub struct Glass {
     win: Arc<Window>,
     pub cfg: wgpu::SurfaceConfiguration,
     misses: u32,
+    /// 系统说画布还能用，但不合适了
+    dull: bool,
     /// 换了几次画布还没等到一张能画的
     renewed: u32,
     /// 画布怎么也建不起来，要连显卡一起重新开
@@ -112,12 +114,20 @@ impl Glass {
         cfg.desired_maximum_frame_latency = 2;
         cfg.present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::AutoVsync };
         let ad = b.adapter().clone();
-        let mut g = Glass { next: None, surface: Some(s), inst, ad, kind, win: win.clone(), cfg, misses: 0, renewed: 0, broken: None };
+        let mut g = Glass { next: None, surface: Some(s), inst, ad, kind, win: win.clone(), cfg, misses: 0, dull: false, renewed: 0, broken: None };
         g.fit(b.dev());
         // 刚打开就掉了：画布没配成，再去要它会当场出错
         match b.fault() {
             Some(f) => Err(f.why.clone()),
             None => Ok((g, b)),
+        }
+    }
+    /// 窗口动过以后看一眼，真变了才重新配：配一次要等显卡空下来，几十毫秒，
+    /// 而系统在切换窗口时会连着说好几遍“大小变了”，其实没变
+    pub fn refit(&mut self, dev: &wgpu::Device) {
+        let size = self.win.inner_size();
+        if size.width == 0 || self.dull || (size.width, size.height) != (self.cfg.width, self.cfg.height) {
+            self.fit(dev);
         }
     }
     /// 照窗口现在的大小重新配画布；最小化了就不动
@@ -154,6 +164,7 @@ impl Glass {
     fn wait(&mut self, dev: &wgpu::Device) -> Option<wgpu::SurfaceTexture> {
         use wgpu::CurrentSurfaceTexture as C;
         let got = time("等画布", || self.surface.as_ref().map(|s| s.get_current_texture()));
+        self.dull = matches!(got, Some(C::Suboptimal(_)));
         if let Some(C::Success(t) | C::Suboptimal(t)) = got {
             (self.misses, self.renewed) = (0, 0);
             return Some(t);
