@@ -4,7 +4,8 @@ use engine::world::sim::*;
 use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
-const HERE: Vec3 = vec3(575.0, 0.0, -135.0);
+/// 沙漠里一片空地，离驿站的旧窑远远的，免得引着那里的木炭
+const HERE: Vec3 = vec3(700.0, 0.0, -100.0);
 /// 四米见方的一片冒泡的泥
 const SRC: &str = "asset mire \"泥塘\" () { marsh_mud() anchor() for (x = [-2, 0]) for (y = [-2, 0]) translate([x, y, -0.3]) cube([2, 2, 0.33]); }";
 
