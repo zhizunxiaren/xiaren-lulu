@@ -66,6 +66,12 @@ pub struct Material {
     pub made: Made,
     /// 几度开始变软
     pub soften: f32,
+    /// 液体有多稠：0 像水，1 几乎不流。没写的按成分算
+    pub thick: f32,
+    /// 塑料、橡胶几度开始冻脆
+    pub snap: f32,
+    /// 溶进水里。糖和盐不用写
+    pub dissolves: bool,
     /// 几度着火；没写的按成分算
     pub ignite: f32,
     /// 每平方米每秒烧掉几公斤；没写的按成分算
@@ -126,6 +132,11 @@ impl Matter {
     pub fn base(&self, m: MatId) -> MatId {
         self.get(m).base.unwrap_or(m)
     }
+    /// 多半是水的液体：清水、盐水、牛奶。浸得湿东西，压得灭火
+    pub fn aqueous(&self, m: MatId) -> bool {
+        let l = self.get(m);
+        l.phase == Phase::Liquid && (l.made.water >= 0.5 || self.find("water") == Some(self.base(m)))
+    }
     pub fn add(&mut self, name: &str, title: &str) -> MatId {
         let id = MatId(self.mats.len() as u16);
         self.names.insert(name.into(), id);
@@ -161,6 +172,9 @@ impl Matter {
             latent_boil: 2257.0,
             made: Made::default(),
             soften: f32::INFINITY,
+            snap: f32::NEG_INFINITY,
+            thick: 0.0,
+            dissolves: false,
             ignite: f32::INFINITY,
             burn: 0.0,
             look: 0,
@@ -234,6 +248,11 @@ impl Matter {
             "metal" => m.made.metal = share()?,
             "soften" => m.soften = num()?,
             "carbon" => m.made.carbon = share()?,
+            "resin" => m.made.resin = share()?,
+            "spirit" => m.made.spirit = share()?,
+            "thick" => m.thick = share()?,
+            "snap" => m.snap = num()?,
+            "dissolves" => m.dissolves = num()? != 0.0,
             "ignite" => m.ignite = num()?,
             "burn" => m.burn = num()?,
             "latent" => m.latent = num()?,

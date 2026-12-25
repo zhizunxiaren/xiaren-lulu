@@ -444,6 +444,7 @@ impl Game {
         self.me.state.mend(0.35 * k);
         self.me.hero.food = m.color;
         self.do_now(Deed::Eat, 1.6);
+        self.sim.event("ate");
         if k > 0.7 {
             self.say("吃饱了，伤也好了些，四分钟内攀爬更省力");
         } else {

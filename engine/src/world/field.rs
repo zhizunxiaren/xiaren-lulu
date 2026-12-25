@@ -100,6 +100,8 @@ pub struct Field {
     dregs: BTreeMap<(usize, MatId), f32>,
     /// 各种液体本来是哪种，见 Material::base
     bases: Vec<MatId>,
+    /// 稠的液体：第几种，和它的材料
+    goo: Vec<(usize, Material)>,
     /// 补流水时上一遍哪些块的水还在动；空的表示要重新找
     hot: Vec<bool>,
     /// 每次重建地形都不同，画面据此决定是否整张重传
@@ -156,6 +158,8 @@ const BED: f32 = 0.02 * AREA * 1500.0;
 /// 冰底下、冰侧面的活水带来多少热（kW/m²/℃；侧面按每米厚、每平方米格子算）
 const UNDER: f32 = 0.9;
 const SIDE: f32 = 4.5;
+/// 一摊化开的奶酪、蜡，散热比敞在空气里的水快这么多倍
+const SINK: f32 = 32.0;
 /// 离开期间化冰每次补算多久（秒）
 const THAW: f32 = 15.0;
 impl Field {
@@ -207,6 +211,7 @@ impl Field {
             owed: 0.0,
             dregs: BTreeMap::new(),
             bases: vec![],
+            goo: vec![],
             hot: vec![],
             id: 0,
             tick: 0,
@@ -214,6 +219,7 @@ impl Field {
         f.water = lib.find("water").and_then(|w| f.slot(w));
         f.lava = lib.find("lava").and_then(|w| f.slot(w));
         f.bases = f.kinds.iter().map(|m| lib.base(*m)).collect();
+        f.goo = f.sticky(lib);
         f
     }
     /// 换了材料表：液体可能多了几种。返回新的每一种原来排第几
@@ -225,8 +231,21 @@ impl Field {
         self.water = lib.find("water").and_then(|w| self.slot(w));
         self.lava = lib.find("lava").and_then(|w| self.slot(w));
         self.bases = self.kinds.iter().map(|m| lib.base(*m)).collect();
+        self.goo = self.sticky(lib);
         self.dregs.clear();
         from
+    }
+    fn sticky(&self, lib: &Matter) -> Vec<(usize, Material)> {
+        self.kinds.iter().map(|m| lib.get(*m)).enumerate().filter(|m| m.1.thick > 0.05 || m.1.congeals()).map(|(k, m)| (k, m.clone())).collect()
+    }
+    /// 这一格的液体有多稠，按各种液体的深浅平均；多半是不是会凝住的
+    fn stiff(&self, i: usize) -> (f32, bool) {
+        if self.goo.iter().all(|(k, _)| self.liq[*k].is_dry()) {
+            return (0.0, false);
+        }
+        let d = self.depth(i).max(1e-6);
+        let sum = |f: &dyn Fn(&Material) -> f32| self.goo.iter().map(|(k, m)| self.liq[*k].at(i) * f(m)).sum::<f32>() / d;
+        (sum(&|m| m.thick_at(self.t[i])), sum(&|m| m.congeals() as u8 as f32) > 0.5)
     }
     /// 窗口里的区块
     pub fn tiles(&self) -> impl Iterator<Item = Tid> {
@@ -451,6 +470,11 @@ impl Field {
     pub fn add_liquid(&mut self, lib: &Matter, p: Vec3, m: MatId, kg: f32, t: f32) {
         let Some(k) = self.slot(m) else { return };
         let md = lib.get(m);
+        // 稠的滴在哪就堆在哪，自己慢慢摊开
+        if let Some(c) = self.cell(p.x, p.z).filter(|_| md.thick_at(t) > 0.3) {
+            self.blend(lib, c, m, kg, t);
+            return;
+        }
         // 摊在 3×3 格上；铁水、玻璃液又稠又重，有坑就只往坑里去
         let cells: Vec<usize> = (-1..=1)
             .flat_map(|a| (-1..=1).map(move |b| (a, b)))
@@ -499,7 +523,10 @@ impl Field {
         let under = if self.ice[i] > 0.0 && air > 0.0 { (if d - self.ice[i] > 0.05 { UNDER } else { 0.1 }) + SIDE * self.bare_side(i) } else { 0.0 };
         // 冷风刮着的水面结冰：头一层结得快，冰越厚隔得越严，越结越慢
         let frost = if self.freezing(i) { FROST * (t.max(0.0) - self.air[i]) / (1.0 + self.ice[i] / 0.05) } else { 0.0 };
-        (up + frost - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
+        // 一摊还淌着的贴着凉地皮，热也往地里走；火一直烤着，底下的地皮也烫了，就不怎么往里走
+        let wet = self.goo.iter().find(|(k, m)| self.liq[*k].at(i) > 0.002 && m.congeals()).filter(|_| t > air + 5.0 && self.fire[i] <= 0.0);
+        let sink = wet.map_or(1.0, |(_, m)| 1.0 + (SINK - 1.0) * (1.0 - (t - m.freeze - 40.0) / 60.0).clamp(0.0, 1.0));
+        (up * sink + frost - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
     }
     /// 冷的地方，水还没冻到该有的厚度；和 frozen 说的是同一回事
     fn freezing(&self, i: usize) -> bool {
@@ -630,7 +657,11 @@ impl Field {
                 let x = ((t - m.boil) * c / m.latent_boil).min(kg);
                 t -= x * m.latent_boil / c;
                 self.liq[k][i] -= x / m.density / AREA;
-                steam += x * (1.0 - m.leave);
+                match m.boils.filter(|b| lib.get(*b).made.known()) {
+                    // 酒精、汽油烧开了，跑出来的是点得着的气
+                    Some(b) => *self.dregs.entry((i, b)).or_insert(0.0) += x,
+                    None => steam += x * (1.0 - m.leave),
+                }
                 self.settle_out(m, i, x);
             }
             if Some(k) == self.water {

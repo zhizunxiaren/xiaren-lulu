@@ -26,7 +26,9 @@ impl Sim {
         for i in self.reached(at, r) {
             if self.parts[i].t < 1300.0 {
                 let a = self.parts[i].area.min(0.8);
-                let kw = if icy(self.lib().get(self.parts[i].mat)) { FLAME } else { 5000.0 * a };
+                // 面上当场化走的，火一直对着冷的一面，给得进去的热多；别的要靠自己往里传
+                let shed = self.lib().get(self.parts[i].mat).sheds();
+                let kw = 5000.0 * a * (1.0 - shed) + FLAME * shed;
                 self.heat_at(i, kw * dt, Spot::Near(at, 0.16));
                 self.ignite_part(i);
                 let inner: Vec<usize> =
@@ -44,10 +46,10 @@ impl Sim {
         if let Some(c) = self.field.cell(at.x, at.z) {
             if at.y - self.field.h[c] < 0.6 + self.field.depth(c) {
                 let pg = self.pg.clone();
-                let water = pg.lib.find("water").and_then(|w| self.field.slot(w));
-                let wet = |f: &Field, i: usize| water.is_some_and(|w| f.liq[w][i] > 0.0) && f.depth(i) > 0.0;
+                // 不管是水、油还是化开的蜡，都是同一团火摊在这一片上；铁水、玻璃液比火苗还烫，剩下的是地上的渣
+                let wet = |f: &Field, i: usize| f.depth(i) > 0.0 && !f.molten(i) && f.main_liquid(i).is_some_and(|m| pg.lib.get(m).freeze < 400.0);
                 if wet(&self.field, c) {
-                    // 对着冰面、水面和积水烧：火舌贴着铺开。冰先化，水再烧热、烧开，薄的一会儿就干
+                    // 对着冰面、水面和地上的一摊烧：火舌贴着铺开。冰先化，水再烧热、烧开，薄的一会儿就干
                     let mut round = self.field.around(vec2(at.x, at.z), 0.8);
                     // 挨着冰的水一直停在冰点，热先拿去化冰
                     if round.iter().any(|i| self.field.ice[*i] > 0.0) {
@@ -59,7 +61,8 @@ impl Sim {
                         if !wet(&self.field, i) {
                             continue;
                         }
-                        let kg = self.field.heat(&pg.lib, i, q);
+                        // 越接近火苗的温度，热越给不进去
+                        let kg = self.field.heat(&pg.lib, i, q * ((1300.0 - self.field.t[i]) / 1200.0).clamp(0.0, 1.0));
                         steam.1 += kg;
                         if kg > 0.0 && self.rng.f() < 0.3 {
                             steam.0 = self.field.pos(i);
@@ -70,7 +73,7 @@ impl Sim {
                         self.fx.push(Fx::Steam { p: vec3(steam.0.x, at.y, steam.0.y), kg: steam.1 });
                     }
                 } else if self.field.t[c] < 1300.0 {
-                    // 水干了还是湿的，再烤一会儿才干透
+                    // 干了还是湿的，再烤一会儿才干透
                     self.field.damp[c] = (self.field.damp[c] - 0.5 * dt).max(0.0);
                     self.field.heat(&pg.lib, c, 700.0 * dt);
                 }
@@ -101,7 +104,7 @@ impl Sim {
         let m = self.lib().get(self.parts[i].mat);
         let p = &self.parts[i];
         // 松的东西火一着就钻进里头，密实的一层层往里烧
-        let (thick, share) = if matches!(m.look, 5 | 6) || m.phase == Phase::Powder {
+        let (thick, share) = if m.airy() || m.phase == Phase::Powder {
             (p.mass, (p.char + 0.25).min(1.0))
         } else {
             (p.mass.min(p.area * p.scale * p.scale * CRUST * m.density), p.char.max(0.1))

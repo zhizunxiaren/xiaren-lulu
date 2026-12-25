@@ -2,6 +2,22 @@
 asset iron_wire "铁丝" (l = 1.2) { translate([-l/2, -0.008, 0]) iron() cube([l, 0.016, 0.016]); }
 asset copper_wire "铜线" (l = 1.2) { translate([-l/2, -0.008, 0]) copper() cube([l, 0.016, 0.016]); }
 
+// 只写了成分的新东西，见 materials.lulu 末尾
+asset cheese_block "奶酪块" () { translate([-0.15, -0.15, 0]) cheese() cube([0.3, 0.3, 0.2]); }
+asset chocolate_bar "巧克力砖" () { translate([-0.18, -0.12, 0]) chocolate() cube([0.36, 0.24, 0.1]); }
+asset wax_block "蜡块" () { wax() cylinder(h = 0.3, r = 0.13); }
+asset big_bone "大骨头" () {
+  bone() translate([-0.3, 0, 0.09]) rotate([0, 90, 0]) cylinder(h = 0.6, r = 0.055);
+  bone() for (x = [-0.32, 0.32]) translate([x, 0, 0.1]) sphere(0.1);
+}
+asset sugar_cube "大糖块" () { translate([-0.12, -0.12, 0]) sugar_lump() cube([0.24, 0.24, 0.24]); }
+asset plastic_crate "塑料箱" () {
+  translate([-0.25, -0.2, 0]) plastic() cube([0.5, 0.4, 0.03]);
+  plastic() for (y = [-0.2, 0.17]) translate([-0.25, y, 0.03]) cube([0.5, 0.03, 0.27]);
+  plastic() for (x = [-0.25, 0.22]) translate([x, -0.17, 0.03]) cube([0.03, 0.34, 0.27]);
+}
+asset rubber_block "橡胶墩" () { rubber() cylinder(h = 0.2, r = 0.17); }
+
 scene lab {
   // 炼药区
   at([4.5, 5]) cauldron();
@@ -52,6 +68,17 @@ scene lab {
   at([-3.4, 11.3], rot = 70) hay();
   for (p = [[-13, 14], [-15, 10], [-11, 17], [0, 19], [8, 20], [17, 17], [18, 7], [-17, 17], [-4, 20], [14, 21]])
     at(p, rot = rand(0, 360)) pine(h = rand(4.6, 6.6));
+
+  // 新东西：一样两份，烤一份，留一份对着看
+  for (k = [0:1]) {
+    at([-9.6, -8.4 - k * 1.1]) cheese_block();
+    at([-8.7, -8.4 - k * 1.1]) chocolate_bar();
+    at([-7.8, -8.4 - k * 1.1]) wax_block();
+    at([-6.8, -8.4 - k * 1.1]) big_bone();
+    at([-5.8, -8.4 - k * 1.1]) sugar_cube();
+    at([-4.8, -8.4 - k * 1.1]) plastic_crate();
+    at([-3.9, -8.4 - k * 1.1]) rubber_block();
+  }
 }
 
 experiment float "木头会漂" { hint = "把木箱或空木桶抓起来，扔进水池。"; when = "float"; }
@@ -68,3 +95,6 @@ experiment fuse "烧断铁丝" { hint = "把细铁丝横搭在电池两边的铜
 experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
 experiment haul "隔着老远拖过来" { hint = "对准木箱或空木桶按 G 系上绳子，退开几步，按住左键往外走。隔着火和水也能拖。"; when = "haul"; }
 experiment snap "烧断吊灯的绳子" { hint = "对着吊灯上面的绳子喷火，或用锤子砸断它。"; when = "burn_rope,cut_rope"; }
+experiment set "化开又凝住" { hint = "把奶酪、巧克力或蜡烤化，停手等它凉。塑料也行。"; when = "set"; }
+experiment snap_cold "冻透了一敲就碎" { hint = "橡胶墩平常砸不坏。对着它喷寒气，冻透了再砸。"; when = "snap_cold"; }
+experiment taste "拿着吃" { hint = "拿起奶酪或巧克力，按 E 咬一口。蜡、塑料咬不动。"; when = "ate"; }

@@ -4,6 +4,8 @@ use crate::base::table::Set;
 
 /// 找东西时几格见方算一块
 const LOT: usize = 4;
+/// 真的要几十秒到半小时才凝透，这里按开方压到几秒到二十几秒：谁先谁后不变
+const BRISK: f32 = 1.2;
 
 impl Sim {
     pub(crate) fn oxygen(&self, p: Vec3) -> bool {
@@ -21,7 +23,7 @@ impl Sim {
         let pg = self.pg.clone();
         let lib = &pg.lib;
         // 窗口里有的、烧得着的液体
-        let fuels: Vec<(usize, &Reaction, f32)> = self.field.kinds.iter().enumerate().filter(|(k, _)| !self.field.liq[*k].is_dry()).filter_map(|(k, m)| Some((k, lib.burns(*m)?, lib.get(*m).density))).collect();
+        let fuels: Vec<(usize, &Reaction, f32, bool)> = self.field.kinds.iter().enumerate().filter(|(k, _)| !self.field.liq[*k].is_dry()).filter_map(|(k, m)| lib.burns(*m).map(|r| (k, r, lib.get(*m).density, lib.get(*m).boil < r.at || lib.get(*m).congeals()))).collect();
         // 会凝住的：铁水、玻璃液，化开的油脂
         let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| !self.field.liq[*k].is_dry() && lib.get(self.field.kinds[*k]).freezes.is_some_and(|s| Some(s) != lib.find("ice"))).collect();
         let mut hot = Set::default();
@@ -40,10 +42,11 @@ impl Sim {
             let p = self.field.pos(i);
             let at = vec3(p.x, self.field.h[i] + self.field.depth(i), p.y);
             let mut flame = 0.0;
-            for &(o, rx, rho) in &fuels {
+            for &(o, rx, rho, damp) in &fuels {
                 let d = self.field.liq[o][i];
                 if d > 0.0004 {
-                    let hot = self.field.t[i] > rx.at || self.field.fire[i] > 0.0;
+                    // 含着水的，旁边有火也只是先烧开，水跑光了才着；化开的蜡、塑料要自己烫到着火点
+                    let hot = self.field.t[i] > rx.at || !damp && self.field.fire[i] > 0.0;
                     if hot && self.oxygen(at) {
                         let x = (rx.rate * AREA * ct).min(d * AREA * rho);
                         self.field.liq[o][i] -= x / rho / AREA;
@@ -53,7 +56,7 @@ impl Sim {
                         flame += x * rx.heat * 0.3;
                         // 油面连着烧
                         for j in [i.wrapping_sub(1), i + 1, i.wrapping_sub(N), i + N] {
-                            if j < N * N && self.field.liq[o][j] > 0.0004 && self.rng.f() < 0.25 {
+                            if !damp && j < N * N && self.field.liq[o][j] > 0.0004 && self.rng.f() < 0.25 {
                                 self.field.t[j] = self.field.t[j].max(rx.at + 50.0);
                             }
                         }
@@ -63,7 +66,8 @@ impl Sim {
                     } else if hot {
                         self.field.fire[i] = 0.0;
                     }
-                    if self.field.liq[o][i] <= 0.0005 {
+                    // 没着火的，会凝住的还得凝回来，不能抹掉
+                    if self.field.liq[o][i] <= 0.0005 && (hot || !damp) {
                         self.field.liq[o][i] = 0.0;
                         self.field.fire[i] = 0.0;
                     }
@@ -75,6 +79,9 @@ impl Sim {
             for &m in &molten {
                 let l = lib.get(self.field.kinds[m]);
                 let d = self.field.liq[m][i];
+                if d > 0.0 && l.freeze <= 400.0 && self.field.t[i] >= l.freeze {
+                    self.setting.remove(&self.setting_key(m, i));
+                }
                 if d > 0.0 {
                     // 红热的才烤得着旁边
                     if l.freeze > 400.0 {
@@ -104,23 +111,34 @@ impl Sim {
             }
         }
     }
-    /// 凉到凝点以下的一格，凝透了没有。从贴地的一面往上凝，热要穿过已经凝住的那层：越厚越慢，凝的时候放热越多越慢。
+    /// 凉到凝点以下的一格，凝透了没有。从贴地和朝天的两面往中间凝，热要穿过已经凝住的那层：越厚越慢，凝的时候放热越多越慢。
     /// 烧红了才化得开的和地面差几百度，当场就凝
     fn set_yet(&mut self, m: usize, i: usize, ct: f32) -> bool {
         let l = self.lib().get(self.field.kinds[m]);
         if l.freeze > 400.0 {
             return true;
         }
-        let d = self.field.liq[m][i];
+        let d = self.field.liq[m][i] / 2.0;
         let whole = l.latent * 1000.0 * l.density * d * d / (2.0 * l.k.max(0.05) * (l.freeze - self.field.t[i]).max(1.0));
-        let key = (m, self.field.at.0 + (i % N) as i32, self.field.at.1 + (i / N) as i32);
+        let key = self.setting_key(m, i);
         let done = self.setting.entry(key).or_insert(0.0);
-        *done += ct / whole.max(0.01);
-        if *done < 1.0 {
-            return false;
+        *done += ct / (BRISK * whole.max(0.01).sqrt());
+        if *done >= 1.0 {
+            return true;
         }
-        self.setting.remove(&key);
-        true
+        // 凉到和四周一样了也还得接着凝，别让这一片睡过去
+        self.field.wake(i);
+        false
+    }
+    pub(super) fn setting_key(&self, m: usize, i: usize) -> (usize, i32, i32) {
+        (m, self.field.at.0 + (i % N) as i32, self.field.at.1 + (i / N) as i32)
+    }
+    /// 第 i 格里的液体凝住了几成，0 还全淌着，1 凝透了。边上薄，先凝。画面用
+    pub fn set_share(&self, i: usize) -> f32 {
+        if self.setting.is_empty() {
+            return 0.0;
+        }
+        (0..self.field.kinds.len()).filter(|m| self.field.liq[*m].at(i) > 0.0).filter_map(|m| self.setting.get(&self.setting_key(m, i))).fold(0.0, |a: f32, x| a.max(*x)).min(1.0)
     }
     /// 两米见方的地块上有没有东西，多算半米
     fn crowded(&self) -> Vec<bool> {

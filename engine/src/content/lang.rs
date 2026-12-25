@@ -1413,7 +1413,12 @@ impl Program {
             // 写了成分的，化开、烤干以后的样子也占个名字，见 made.rs
             let id = pg.lib.find(&b.name).unwrap();
             let num = |k: &str| b.fields.iter().find(|f| f.0 == k).map(|f| pg.eval_const(&f.1, file).ok().and_then(|v| v.num()).map_or(0.0, |x| x as f32));
-            let nums: Vec<(&str, f32)> = crate::content::made::PARTS.into_iter().chain(["melt", "melts", "phase"]).filter_map(|k| Some((k, num(k)?))).collect();
+            let phase = b.fields.iter().find(|f| f.0 == "phase").and_then(|f| pg.eval_const(&f.1, file).ok()).map_or(0.0, |v| match v {
+                Val::Str(s) => ["solid", "powder", "liquid", "gas"].iter().position(|x| *x == &*s).unwrap_or(0) as f32,
+                _ => 0.0,
+            });
+            let keys = ["melt", "melts", "freeze", "freezes", "boil", "boils", "dissolves"];
+            let nums: Vec<(&str, f32)> = crate::content::made::PARTS.into_iter().chain(keys).filter_map(|k| Some((k, num(k)?))).chain([("phase", phase)]).collect();
             let more = pg.lib.sprout(id, |k| nums.iter().find(|n| n.0 == k).map(|n| n.1));
             pg.mats_at.extend(std::iter::repeat_n((file.clone(), b.line), more));
         }

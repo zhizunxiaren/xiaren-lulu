@@ -2509,6 +2509,12 @@ impl Bot {
             self.spray(3, p, 1.0);
             return Ok(());
         }
+        // 路上被狼撞碎了玻璃，手里只剩一块碎的：先放下，再照着提示重新化
+        if has("先放下：按左键") {
+            self.click();
+            self.wait(1.0);
+            return Ok(());
+        }
         if has("轻轻放下") {
             self.drop_at(p - Vec3::Y * 1.2);
             self.wait(2.0);

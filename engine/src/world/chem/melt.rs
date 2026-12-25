@@ -15,13 +15,15 @@ pub enum Spot {
 }
 /// 对着一处烧时，有几成热当场化掉表面的冰，其余的让整块变暖
 const QUICK: f32 = 0.7;
+/// 化断下来不到这么重（公斤）的，算化掉了
+const SHARD: f32 = 0.06;
 /// 化掉几格的量就换一次画面、换一次碰撞；两次之间至少隔几步
 const LOOK: (f32, u64) = (0.4, 3);
 const FEEL: (f32, u64) = (3.0, 12);
 
-/// 是不是冰这样常温就化的东西
+/// 不用烧红就化得开的：冰、奶酪、蜡、塑料。火对着哪就从哪化起，一层层化
 pub(super) fn icy(m: &Material) -> bool {
-    m.melts.is_some() && m.melt < 50.0
+    m.melts.is_some() && m.melt < 400.0
 }
 impl Sim {
     /// 两件东西挨着的地方，在 j 上，大约多宽
@@ -35,9 +37,10 @@ impl Sim {
     pub(super) fn heat_at(&mut self, i: usize, q: f32, spot: Spot) {
         if let (Spot::Near(..), true) = (spot, q > 0.0) {
             let (p, m) = (&self.parts[i], self.lib().get(self.parts[i].mat));
-            if p.alive && p.mix.is_none() && icy(m) {
+            let part = m.sheds();
+            if p.alive && p.mix.is_none() && part > 0.0 {
                 let each = m.latent + m.cp * (m.melt - p.t).max(0.0);
-                let kg = self.melt(i, q * QUICK / each, spot);
+                let kg = self.melt(i, q * QUICK * part / each, spot);
                 return self.heat_all(i, q - kg * each, spot);
             }
         }
@@ -56,7 +59,7 @@ impl Sim {
         }
         at.y = lo.y;
         // 冰化出来的就是冰水，别的化开以后还烫着
-        let warm = if icy(&m) { 0.5 } else { 5.0 };
+        let warm = if m.melt < AMBIENT { 0.5 } else { 5.0 };
         self.emit(to, done, at, m.melt + warm);
         if !icy(&m) {
             self.shrunk(i);
@@ -152,6 +155,15 @@ impl Sim {
         for l in small {
             let p = &self.parts[i];
             let mass = l.cells() * each;
+            // 一丁点碎屑当场就化了，不留一地渣
+            if mass < SHARD {
+                let m = self.lib().get(p.mat);
+                let at = pose * p.local * l.heart();
+                if let Some((to, t)) = m.melts.map(|to| (to, m.melt + 0.5)) {
+                    self.emit(to, mass, at, t);
+                }
+                continue;
+            }
             let part = Part { mass, mass0: mass, level: p.level.max(1), anchor: false, bonds: vec![], col: None, lump: Some(Box::new(l)), ..p.clone() };
             let b = self.new_body(pose, false);
             self.phys.bodies[b].set_linvel(vel, true);

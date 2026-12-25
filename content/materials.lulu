@@ -1,5 +1,5 @@
 // 材料表。单位：密度 kg/m³，比热 cp kJ/(kg·K)，温度 ℃，潜热 kJ/kg
-// 成分写各占几成，加起来不超过 1：water 水 fat 油脂 protein 蛋白 fiber 纤维 sugar 糖和淀粉 salt 盐 lime 石灰质 rock 矿物 metal 金属 carbon 炭。
+// 成分写各占几成，加起来不超过 1：water 水 fat 油脂 protein 蛋白 fiber 纤维 sugar 糖和淀粉 salt 盐 lime 石灰质 rock 矿物 metal 金属 carbon 炭 resin 胶质（塑料、橡胶、漆、松脂） spirit 酒精汽油。
 // 写了成分，再写几度变软 soften、几度化 melt，化开、凝住、烤干、烧、冻脆、怕酸、溶于水就都有了，不用另写反应，见 docs/lulu.md。
 // ignite 几度着火、burn 每平方米每秒烧几公斤，是可选的：不写就按成分算
 // chokes：气，每立方米多少公斤就呛得受不了；stifles = true 的气能闷灭火；corrodes = true 的液体蚀皮肉
@@ -162,6 +162,7 @@ material niter "硝石矿" {
 }
 material rubber "橡胶" {
   color = [0.15, 0.16, 0.18]; density = 1100; cp = 1.9; k = 0.08; tough = 700; hard = 0.05; friction = 0.95; bounce = 0.4;
+  resin = 0.95; rock = 0.05; snap = -35;
 }
 material sand "沙子" {
   color = [0.80, 0.60, 0.38]; density = 1600; cp = 0.83; k = 0.3; absorb = 0.2; tough = 12; hard = 0; friction = 0.8; phase = powder; look = grain;
@@ -204,3 +205,11 @@ material niter_water "硝水" {
 material pulp "软渣" {
   color = [0.46, 0.42, 0.34]; density = 900; cp = 2.4; absorb = 0.4; tough = 6; hard = 0; phase = powder; look = grain;
 }
+
+// ── 物性实验场摆的一排。只写了是什么做的，没有给它们写任何反应 ──
+material cheese "奶酪" { color = [0.95, 0.75, 0.30]; density = 1080; tough = 60; hard = 0.05; water = 0.40; fat = 0.30; protein = 0.25; rock = 0.05; soften = 40; melt = 65; }
+material chocolate "巧克力" { color = [0.24, 0.12, 0.06]; density = 1250; tough = 20; hard = 0.1; fat = 0.35; sugar = 0.5; protein = 0.08; fiber = 0.07; soften = 28; melt = 34; }
+material wax "蜡" { color = [0.92, 0.88, 0.74]; density = 900; tough = 40; hard = 0.05; fat = 1; soften = 38; melt = 62; }
+material bone "骨头" { color = [0.88, 0.84, 0.72]; density = 1800; tough = 90; hard = 0.45; lime = 0.6; protein = 0.3; water = 0.1; }
+material sugar_lump "糖块" { color = [0.95, 0.94, 0.90]; density = 1500; tough = 12; hard = 0.1; sugar = 1; }
+material plastic "塑料" { color = [0.85, 0.30, 0.25]; density = 950; tough = 600; hard = 0.15; resin = 1; melt = 130; }

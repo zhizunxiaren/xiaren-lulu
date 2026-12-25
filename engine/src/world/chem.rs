@@ -42,9 +42,12 @@ pub(crate) fn radiate(t: f32, air: f32) -> f32 {
 const MILD: f32 = 20.0;
 /// 在空气里每平方米散多少热（kW，吸热为负）
 fn airing(m: &Material, t: f32, air: f32) -> f32 {
-    radiate(t, air) * if icy(m) && air > t { MILD } else { 1.0 }
+    radiate(t, air) * if m.melts.is_some() && m.melt < air { MILD } else { 1.0 }
 }
 
+/// 有骨架的东西：烧到这么多分之一就全黑了；烧到几成就整个烧白
+const SCORCH: f32 = 8.0;
+const WHITEN: f32 = 0.45;
 /// 降到着火点的几成以下才算灭透，不会自己复燃
 const EMBER: f32 = 0.5;
 /// 闷着的时候每秒自己热起来着火点的几成
@@ -82,10 +85,13 @@ impl Sim {
             return x.items.iter().map(|(m, k)| k * lib.get(*m).cp).sum::<f32>().max(0.05);
         }
         let m = lib.get(p.mat);
-        let skin = match m.look {
-            3 | 9 => 0.3,
-            5 | 6 => 0.004, // 草叶和布又薄又松
-            _ => 0.015,
+        let skin = if m.phase == Phase::Solid && m.conducts || icy(m) {
+            // 金属传热快；化得开的一层层化，里头也得一起烤热
+            0.3
+        } else if m.airy() {
+            0.004
+        } else {
+            0.015
         };
         let kg = p.mass.min(p.area * p.scale * p.scale * skin * m.density).max(0.02);
         kg * m.cp + p.wet * 4.18
@@ -541,9 +547,22 @@ impl Sim {
         let heat = x * rx.heat;
         let c = self.capacity(i);
         let p = &mut self.parts[i];
-        p.mass -= x;
-        p.char = (p.char + x / p.mass0 * 2.5).min(1.0);
+        // 有机质烧掉，骨架还立着：先焦黑，外面一层烧透了，原地变白
+        let frame = rx.out.iter().find(|o| lib.get(o.0).phase == Phase::Solid).copied();
+        let kept = frame.map_or(0.0, |o| o.1);
+        p.mass -= x * (1.0 - kept);
+        p.char = (p.char + x / p.mass0 * if frame.is_some() { SCORCH } else { 2.5 }).min(1.0);
         p.t = (p.t + heat * 0.35 / c).min(rx.flame);
+        if let Some((bone, left)) = frame {
+            if p.mass <= p.mass0 * (1.0 - (1.0 - left) * WHITEN) {
+                (p.mat, p.mass, p.burning, p.char) = (bone, p.mass0 * left, false, 0.0);
+                p.mass0 = p.mass;
+                let hp = self.toughness(i);
+                (self.parts[i].hp, self.parts[i].hp0) = (hp, hp);
+                self.collider(i);
+            }
+            return self.spread(i, heat * 0.45);
+        }
         // 固体残渣最后一次性留下
         let stub = p.mass < p.mass0 * 0.25;
         // 大块木料烧透了先断开、掉下来，断块接着烧到剩一点；不会整块凭空没了

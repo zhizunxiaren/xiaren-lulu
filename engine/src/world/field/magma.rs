@@ -15,6 +15,11 @@ const RISE: f32 = 0.10;
 /// 又稠又重，流得只有水的几成，坡太缓就不流
 const SLOW: f32 = 0.4;
 const SLOPE: f32 = 0.03;
+/// 最稠的液体，相邻两格差这么高才往下流；摊到这么薄就不再流（米）
+const HEAP: f32 = 0.05;
+const LAYER: f32 = 0.03;
+/// 化开的蜡、奶酪摊到这么薄就停住（米）
+const SKIM: f32 = 0.008;
 
 /// 这个区块第 k 格原样是多少度
 pub(crate) fn calm(t: &Tile, k: usize) -> f32 {
@@ -63,7 +68,19 @@ impl Field {
     /// 这一步从 i 流到 j 多深：熔岩稠，慢
     pub(super) fn ooze(&self, i: usize, j: usize, diff: f32, mv: f32) -> f32 {
         if !self.molten(i) && !self.molten(j) {
-            mv
+            let (g, sets) = self.stiff(i);
+            // 越稠流得越慢，薄到一定、坡缓到一定就停住，不会一直摊下去。
+            // 会凝的贴着凉地皮，流到前头的那一线先凝住，再稀也摊不成一张纸；
+            // 要漫进还干着的一格，得先攒厚一点
+            if sets && self.depth(i) < if self.depth(j) < 0.1 * SKIM { 1.6 * SKIM } else { SKIM } {
+                0.0
+            } else if g <= 0.05 {
+                mv
+            } else if diff < g * HEAP || self.depth(i) < g * LAYER {
+                0.0
+            } else {
+                mv * (1.0 - g) * (1.0 - g)
+            }
         } else if diff < SLOPE {
             0.0
         } else {

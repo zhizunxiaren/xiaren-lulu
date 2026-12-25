@@ -241,7 +241,6 @@ impl Sim {
     pub(super) fn touch_liquids(&mut self, ct: f32) {
         let pg = self.pg.clone();
         let lib = &pg.lib;
-        let water = lib.find("water");
         for i in 0..self.parts.len() {
             if !self.parts[i].alive {
                 continue;
@@ -259,7 +258,7 @@ impl Sim {
                 continue;
             }
             let m = lib.get(self.parts[i].mat);
-            if liquid == water {
+            if liquid.is_some_and(|l| lib.aqueous(l)) {
                 let p = &mut self.parts[i];
                 let cap = (m.absorb * p.mass).min(p.area * 1.2);
                 if p.wet < cap * deep && (p.t < 90.0 || deep > 0.3) {
@@ -281,11 +280,12 @@ impl Sim {
                 let a = self.parts[i].area * deep;
                 let cp = self.capacity(i);
                 // 水在冰边上流来流去，换热比静水快
-                let stir = if icy(m) { 4.0 } else { 1.0 };
+                let thaws = m.melts.is_some() && m.melt < tl.max(AMBIENT);
+                let stir = if thaws { 4.0 } else { 1.0 };
                 let q = ((tp - tl).abs() * a * 1.2 * stir * ct).min((tp - tl).abs() * cp * 0.5) * (tp - tl).signum();
                 self.heat_at(i, -q, Spot::Under(lv));
                 // 冰块把周围的水一起冷下来，不只冻住脚下那一格
-                let round = if icy(m) && q < 0.0 { self.field.around(vec2(c.x, c.z), 2.5) } else { vec![] };
+                let round = if thaws && q < 0.0 { self.field.around(vec2(c.x, c.z), 2.5) } else { vec![] };
                 let round: Vec<_> = round.into_iter().filter(|k| self.field.depth(*k) > 0.05).collect();
                 let s = if round.is_empty() {
                     self.field.heat(lib, cell, q)

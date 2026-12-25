@@ -83,7 +83,13 @@ const TABLE: &[Row] = &[
     ("brine", [(Same, "没变化"), (Turns("steam"), "水汽跑掉，盐留下来"), (Same, "冲淡了"), (Same, "变冷，不冻"), (Conducts, "和水一样带电")]),
     ("niter_water", [(Same, "没变化"), (Turns("steam"), "水汽跑掉，硝石留下来"), (Same, "冲淡了"), (Same, "变冷，不冻"), (Conducts, "和水一样带电")]),
     ("lava", [(Same, "溅不起来，一直滚烫"), (Same, "本来就比火烫"), (Same, "面上结一层黑壳，厚了能站人，过几分钟又化开"), (Same, "几秒就结出能站人的黑壳，过几分钟又化开"), (Same, "没事，靠近先被烫伤")]),
-    ("rubber", [(Same, "软韧，砸不坏"), (Heats, "变烫，点不着"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
+    ("cheese", [(Breaks, "砸成几块"), (Turns("cheese~melt"), "先软，再化成一摊，凉了又凝住；接着烤就干成硬块，再烤着火"), (Sheds, "没变化"), (Chills, "冻硬，一敲就碎"), (Breaks, "打裂成两半，点不着")]),
+    ("chocolate", [(Breaks, "掰成几块"), (Turns("chocolate~melt"), "手一热就化"), (Sheds, "没变化"), (Chills, "冻硬，一敲就碎"), (Same, "没事")]),
+    ("wax", [(Breaks, "裂成几块"), (Turns("wax~melt"), "化成一摊，再烤那一摊着火"), (Sheds, "没变化"), (Chills, "冻硬，一敲就碎"), (Breaks, "打裂，化掉一点")]),
+    ("bone", [(Breaks, "砸得重才裂"), (Burns, "先焦黑，小火，最后烧成发白发脆的一块"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
+    ("sugar_lump", [(Breaks, "一下就碎"), (Turns("sugar_lump~melt"), "化成焦黄的糖浆，凉了是琥珀色的硬糖；接着熬就焦成炭"), (Turns("sugar_lump~sol"), "化进水里，晾干了又析出来"), (Chills, "变冷"), (Same, "没事")]),
+    ("plastic", [(Same, "很韧，砸不坏"), (Turns("plastic~melt"), "变软，化成一摊，凉了又凝住；再烤着火"), (Sheds, "不吸水"), (Chills, "变冷，冻透了发脆"), (Same, "不导电")]),
+    ("rubber", [(Same, "软韧，砸不坏；冻透了一敲就碎"), (Burns, "点得着，火很旺"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
 ];
 /// 拴着的绳子和张开的布，和成捆的不一样
 const SOFT: &[Row] = &[

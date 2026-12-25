@@ -255,6 +255,9 @@ impl Sim {
         let pose = self.pose(i);
         let p = &self.parts[i];
         let mut m = self.pg.lib.get(p.mat).clone();
+        if m.brittle(p.t) > 0.5 && m.brk != Break::Shatter {
+            self.happened.insert("snap_cold".into());
+        }
         m.brk = m.brk_at(p.t);
         let (mat, he) = (p.mat, geom::half_extents(&p.geo, p.size * p.scale));
         let vol = p.vol * p.scale.powi(3);

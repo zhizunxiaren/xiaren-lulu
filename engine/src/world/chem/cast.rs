@@ -1,6 +1,6 @@
 //! 浇铸：烧化的铁和玻璃聚在低处，凉下来凝成那个坑的形状。
 use super::*;
-use crate::base::table::Set;
+use crate::base::table::{Map, Set};
 use crate::content::geom::Shape as Geo;
 use crate::world::lump::Lump;
 use rapier3d::prelude::Pose;
@@ -13,6 +13,11 @@ const DROP: f32 = 3e-4;
 /// 每格采几个点量坑的形状，一件最长分几小格
 const FINE: usize = 12;
 const MOST: usize = 14;
+/// 化开的软东西凝成一张，长边分几小格；平均不到这么薄（米）就缩成一滴，一滴多扁
+const WIDE: usize = 28;
+const FILM: f32 = 0.002;
+const FLAT: f32 = 0.14;
+const MOSTLY: f32 = 0.85;
 
 impl Sim {
     /// 第 i 格的 m 号液体凉到凝固了：连着的一片一起凝。已经处理好了（成了形，或者整片还烫着）返回真。
@@ -36,12 +41,22 @@ impl Sim {
                 }
             }
         }
+        // 不用烧红就化开的，一格格从薄处凝起，大半凝透了才成一张
+        let soft = l.freeze <= 400.0;
+        let done = |c: &usize| self.setting.get(&self.setting_key(m, *c)).map_or(0.0, |x| x.min(1.0)) * self.field.liq[m][*c];
+        if soft && pool.iter().map(done).sum::<f32>() < MOSTLY * pool.iter().map(|c| self.field.liq[m][*c]).sum::<f32>() {
+            hot.extend(pool.into_iter().map(|c| (m, c)));
+            return true;
+        }
         let vol: f32 = pool.iter().map(|c| self.field.liq[m][*c] * AREA).sum();
         let t = pool.iter().map(|c| self.field.t[*c] * self.field.liq[m][*c]).sum::<f32>() * AREA / vol;
         // 薄薄的边先凉，中间还是烫的：整片平均凉到了才一起凝
         if t >= l.freeze {
             hot.extend(pool.into_iter().map(|c| (m, c)));
             return true;
+        }
+        if soft {
+            return self.sheet(m, solid, &pool, vol, t);
         }
         if vol < DROP {
             return false;
@@ -105,5 +120,106 @@ impl Sim {
         self.collider(id);
         self.event("cast");
         true
+    }
+    /// 一摊东西就在原地、照它摊开的样子凝成一张：中间厚边上薄，边缘不齐
+    fn sheet(&mut self, m: usize, solid: MatId, pool: &[usize], vol: f32, t: f32) -> bool {
+        let pg = self.pg.clone();
+        let kg = vol * pg.lib.get(self.field.kinds[m]).density;
+        // 边上只沾了一点油星的不算进形状里，那点分量归到大片上
+        let most = pool.iter().map(|c| self.field.liq[m][*c]).fold(0.0, f32::max);
+        let body: Vec<usize> = pool.iter().copied().filter(|c| self.field.liq[m][*c] > 0.1 * most).collect();
+        let deep: Map<usize, f32> = body.iter().map(|c| (*c, self.field.liq[m][*c])).collect();
+        let mean = deep.values().sum::<f32>() / body.len() as f32;
+        let (lo, hi) = body.iter().map(|c| self.field.pos(*c)).fold((Vec2::MAX, Vec2::MIN), |a, p| (a.0.min(p), a.1.max(p)));
+        for c in pool {
+            self.field.liq[m][*c] = 0.0;
+            self.field.wake(*c);
+            self.setting.remove(&self.setting_key(m, *c));
+        }
+        let heart = body.iter().map(|c| self.field.pos(*c) * deep[c]).sum::<Vec2>() / (mean * body.len() as f32);
+        self.event("set");
+        if vol < DROP || mean < FILM {
+            self.drip(solid, kg, heart, t);
+            return true;
+        }
+        let (lo, hi) = (lo - CELL, hi + CELL);
+        let size = hi - lo;
+        let grain = (size.max_element() / WIDE as f32).max(0.04);
+        let n = [(size.x / grain).ceil() as usize, (size.y / grain).ceil() as usize];
+        let step = size / vec2(n[0] as f32, n[1] as f32);
+        // 边落在湿格子的边上，和化开时画的那一摊一样大；拐角匀圆，再叫它参差一点
+        let depth = |f: &Field, p: Vec2| {
+            let (u, v) = (p.x / CELL, p.y / CELL);
+            let (x, z) = (u.floor(), v.floor());
+            let mut d = Vec2::ZERO;
+            let mut all = 0.0;
+            for k in 0..16 {
+                let (a, b) = ((k % 4) as f32 - 1.0, (k / 4) as f32 - 1.0);
+                let g = (-1.7 * ((u - x - a).powi(2) + (v - z - b).powi(2))).exp();
+                all += g;
+                if let Some(h) = f.cell((x + a) * CELL, (z + b) * CELL).and_then(|c| deep.get(&c)) {
+                    d += vec2(*h, 1.0) * g;
+                }
+            }
+            d /= all;
+            let ragged = (p.x * 17.3 + p.y * 5.1).sin() + (p.y * 14.9 - p.x * 7.7).sin() + (p.x * 31.0 + p.y * 27.0).sin();
+            // 离边还有多远：零是边上，半格往里就是整个厚度
+            let edge = d.y - 0.43 + ragged * 0.03;
+            if edge <= 0.0 { 0.0 } else { d.x / d.y * (0.3 + edge * 2.5).min(1.0) }
+        };
+        let spot = |x: usize, z: usize| lo + (vec2(x as f32, z as f32) + 0.5) * step;
+        let mut grid: Vec<(f32, f32, f32)> = (0..n[0] * n[1]).map(|k| spot(k % n[0], k / n[0])).map(|p| (self.field.ground(p.x, p.y), depth(&self.field, p))).map(|(g, d)| (g, d, g)).collect();
+        // 坡上一格比一格低，底下垫到旁边那格的高度，才连得成一张
+        for k in 0..grid.len() {
+            let (x, z) = (k % n[0], k / n[0]);
+            let by = [(x > 0, k.wrapping_sub(1)), (x + 1 < n[0], k + 1), (z > 0, k.wrapping_sub(n[0])), (z + 1 < n[1], k + n[0])];
+            grid[k].2 = by.into_iter().filter(|b| b.0 && grid[b.1].1 > 0.0).fold(grid[k].0, |a, b| a.min(grid[b.1].0));
+        }
+        let all = grid.iter().map(|g| g.1.max(0.0)).sum::<f32>() * step.element_product();
+        if all <= 0.0 {
+            self.drip(solid, kg, heart, t);
+            return true;
+        }
+        let scale = vol / all;
+        let wet = || grid.iter().filter(|g| g.1 > 0.0);
+        let base = wet().map(|g| g.2).fold(f32::MAX, f32::min);
+        let top = wet().map(|g| g.0 + g.1 * scale).fold(f32::MIN, f32::max);
+        let tall = (((top - base) / (mean * 0.5)).ceil() as usize).clamp(4, MOST);
+        let cell = vec3(step.x, (top - base) / tall as f32, step.y);
+        let mut fill = vec![0.0f32; n[0] * tall * n[1]];
+        for (k, (g, d, low)) in grid.iter().enumerate().filter(|g| g.1.1 > 0.0) {
+            // 太薄的一层也要画得出来
+            let up = g + (d * scale).max(cell.y * 0.9);
+            for h in 0..tall {
+                let f = base + h as f32 * cell.y;
+                fill[(k / n[0] * tall + h) * n[0] + k % n[0]] = ((up.min(f + cell.y) - low.max(f)) / cell.y).clamp(0.0, 1.0);
+            }
+        }
+        let mid = vec3((lo.x + hi.x) / 2.0, (base + top) / 2.0, (lo.y + hi.y) / 2.0);
+        let mut lump = Lump { n: [n[0], tall, n[1]], cell, org: vec3(lo.x, base, lo.y) - mid, fill, trim: 1.0, ..Default::default() };
+        let off = lump.heart();
+        lump.org -= off;
+        let skin = lump.skin();
+        if skin.verts.is_empty() {
+            self.drip(solid, kg, heart, t);
+            return true;
+        }
+        let area = lump.area();
+        let id = self.spawn_piece(solid, Geo::Hull(Arc::new(skin)), Vec3::ONE, Pose::from_translation(mid + off + Vec3::Y * 0.003), kg, Vec3::ZERO, t);
+        let p = &mut self.parts[id];
+        (p.lump, p.vol, p.area) = (Some(Box::new(lump)), kg / pg.lib.get(solid).density, area);
+        self.collider(id);
+        true
+    }
+    /// 一小滴凝成扁扁的一片
+    fn drip(&mut self, solid: MatId, kg: f32, at: Vec2, t: f32) {
+        let g = self.field.ground(at.x, at.y);
+        if kg < 0.05 {
+            return self.emit(solid, kg, vec3(at.x, g + 0.02, at.y), t);
+        }
+        let r = (kg / self.lib().get(solid).density / (3.14 * 2.0 * FLAT)).cbrt();
+        let pose = Pose::from_translation(vec3(at.x, g + r * FLAT + 0.003, at.y));
+        let id = self.spawn_piece(solid, Geo::Cyl(0.85), vec3(r, r * FLAT, r), pose, kg, Vec3::ZERO, t);
+        self.parts[id].level = 1;
     }
 }

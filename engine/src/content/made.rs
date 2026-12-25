@@ -23,8 +23,14 @@ pub struct Made {
     pub metal: f32,
     /// 炭、煤
     pub carbon: f32,
+    /// 胶质：塑料、橡胶、漆、松脂
+    pub resin: f32,
+    /// 会挥发、一点就着的：酒精、汽油、溶剂
+    pub spirit: f32,
 }
-pub const PARTS: [&str; 10] = ["water", "fat", "protein", "fiber", "sugar", "salt", "lime", "rock", "metal", "carbon"];
+/// 有几样成分
+const N: usize = 12;
+pub const PARTS: [&str; N] = ["water", "fat", "protein", "fiber", "sugar", "salt", "lime", "rock", "metal", "carbon", "resin", "spirit"];
 
 /// 每一样自己的脾气
 struct Trait {
@@ -43,7 +49,7 @@ const fn inert(cp: f32) -> Trait {
     fuel(cp, 0.0, 0.0, 0.0, 0.0, 0.0)
 }
 #[rustfmt::skip]
-const TRAITS: [Trait; 10] = [
+const TRAITS: [Trait; N] = [
     inert(4.18),
     fuel(2.0, 3.40, 1.30, 42000.0, 0.00, 250.0),
     fuel(1.6, 1.50, 0.60, 22000.0, 0.20, 330.0),
@@ -51,6 +57,8 @@ const TRAITS: [Trait; 10] = [
     fuel(1.3, 1.07, 0.60, 16000.0, 0.20, 320.0),
     inert(0.9), inert(0.9), inert(0.85), inert(0.45),
     COAL,
+    fuel(1.9, 3.00, 1.00, 38000.0, 0.05, 340.0),
+    fuel(2.4, 2.10, 1.17, 27000.0, 0.00, 365.0),
 ];
 /// 炭再烧掉一公斤的量，留下来没烧的要从上面扣掉
 const COAL: Trait = fuel(1.0, 2.67, 0.0, 32800.0, 0.0, 350.0);
@@ -69,12 +77,12 @@ const SOLUBLE: f32 = 0.8;
 const ROAST: f32 = 75.0;
 
 impl Made {
-    pub fn list(&self) -> [f32; 10] {
-        [self.water, self.fat, self.protein, self.fiber, self.sugar, self.salt, self.lime, self.rock, self.metal, self.carbon]
+    pub fn list(&self) -> [f32; N] {
+        [self.water, self.fat, self.protein, self.fiber, self.sugar, self.salt, self.lime, self.rock, self.metal, self.carbon, self.resin, self.spirit]
     }
-    fn of(l: [f32; 10]) -> Made {
-        let [water, fat, protein, fiber, sugar, salt, lime, rock, metal, carbon] = l;
-        Made { water, fat, protein, fiber, sugar, salt, lime, rock, metal, carbon }
+    fn of(l: [f32; N]) -> Made {
+        let [water, fat, protein, fiber, sugar, salt, lime, rock, metal, carbon, resin, spirit] = l;
+        Made { water, fat, protein, fiber, sugar, salt, lime, rock, metal, carbon, resin, spirit }
     }
     pub fn sum(&self) -> f32 {
         self.list().iter().sum()
@@ -85,14 +93,34 @@ impl Made {
     }
     /// 烧得着的占几成
     pub fn fuel(&self) -> f32 {
-        self.fat + self.protein + self.fiber + self.sugar + self.carbon
+        self.fat + self.protein + self.fiber + self.sugar + self.carbon + self.resin + self.spirit
+    }
+    /// 水和酒精跑掉以后还剩几成
+    fn solids(&self) -> f32 {
+        (1.0 - self.water - self.spirit).max(0.0)
     }
     /// 水全跑掉以后
     fn dried(&self) -> Made {
-        let k = 1.0 / (1.0 - self.water).max(0.05);
-        let mut l = self.list().map(|x| x * k);
-        l[0] = 0.0;
-        Made::of(l)
+        let k = 1.0 / self.solids().max(0.02);
+        Made { water: 0.0, spirit: 0.0, ..Made::of(self.list().map(|x| x * k)) }
+    }
+    /// 化成液体有多稠：蛋白、糖、胶质拉成丝，水一多就稀了；油脂化开和水差不多
+    fn thick(&self) -> f32 {
+        (self.protein * 3.0 + self.sugar * 1.2 + self.resin + self.fiber * 2.0 + self.rock * 0.5).min(1.0) * (1.0 - self.water * self.water) * 0.95
+    }
+    /// 几乎全是糖：化得开，化开就焦黄。面粉那样掺着蛋白的不化，直接焦
+    fn candy(&self) -> bool {
+        self.sugar >= 0.7 && self.protein + self.fiber + self.water < 0.1
+    }
+    /// 有机质烧光了还立着的骨架：骨头、贝壳
+    fn frame(&self) -> f32 {
+        let f = self.lime + self.rock;
+        if f >= 0.4 && self.metal < 0.1 { f } else { 0.0 }
+    }
+    /// 走掉 x 成的水
+    fn less(&self, x: f32) -> Made {
+        let k = 1.0 / (1.0 - x);
+        Made { water: (self.water - x).max(0.0) * k, ..Made::of(self.list().map(|v| v * k)) }
     }
     /// 各样按占比平均
     fn mean(&self, f: impl Fn(&Trait) -> f32) -> f32 {
@@ -109,9 +137,13 @@ impl Material {
         let end = if self.melt.is_finite() { self.melt } else { self.soften + 60.0 };
         part(t, self.soften, end)
     }
-    /// 冻得脆了几成。里头有水的冻成冰碴，油脂冻硬
+    /// 冻得脆了几成。里头有水的冻成冰碴，油脂冻硬，塑料橡胶要冷得多才脆
     pub fn brittle(&self, t: f32) -> f32 {
-        (self.made.water * 2.0 + self.made.fat * 0.8).min(1.0) * part(-t, 0.0, 18.0)
+        ((self.made.water * 2.0 + self.made.fat * 0.8).min(1.0) * part(-t, 0.0, 18.0)).max(self.glassed(t))
+    }
+    /// 塑料、橡胶冷到像玻璃一样了几成
+    fn glassed(&self, t: f32) -> f32 {
+        if self.snap.is_finite() { part(self.snap - t, 0.0, 30.0) } else { 0.0 }
     }
     /// 现在有多硬
     pub fn hard_at(&self, t: f32) -> f32 {
@@ -129,7 +161,26 @@ impl Material {
     }
     /// 现在比平常韧几倍
     pub fn firm(&self, t: f32) -> f32 {
-        (1.0 + 4.0 * self.give(t)) * (1.0 - 0.75 * self.brittle(t))
+        (1.0 + 4.0 * self.give(t)) * (1.0 - 0.75 * self.brittle(t)) * (1.0 - 0.9 * self.glassed(t))
+    }
+    /// 现在流起来有多稠：越热越稀，快凝住的时候成了糊
+    pub fn thick_at(&self, t: f32) -> f32 {
+        let mush = if self.congeals() { 0.5 * (1.0 - part(t, self.freeze, self.freeze + 15.0)) } else { 0.0 };
+        (self.thick * (1.0 - 0.6 * part(t, self.freeze, self.freeze + 100.0))).max(mush)
+    }
+    /// 摊在地上，不等结冰就自己凝得住的：化开的蜡、奶酪、塑料
+    pub fn congeals(&self) -> bool {
+        self.phase == Phase::Liquid && self.made.known() && self.freezes.is_some() && self.freeze > 10.0 && self.freeze < 400.0
+    }
+    /// 明火对着烧，热有几成当场就把面上化掉：化点越低、化出来越稀、传热越快，越是一层层直接化走。
+    /// 冰是一；奶酪化出来又稠又不传热，糊在面上，多半还得慢慢烤；烧红了才化的是零
+    pub fn sheds(&self) -> f32 {
+        let run = 1.0 - self.made.thick();
+        if self.melts.is_some() { part(-self.melt, -400.0, 0.0) * run * run * (self.k / 0.6).min(1.0) } else { 0.0 }
+    }
+    /// 又松又薄的一层纤维、绒毛：热和水一下子就透到里头
+    pub fn airy(&self) -> bool {
+        self.phase == Phase::Solid && self.made.fiber + self.made.protein > 0.5 && self.hard <= 0.05 && self.density <= 500.0
     }
     /// 木料：硬实的纤维
     pub fn timber(&self) -> bool {
@@ -142,8 +193,11 @@ impl Material {
     /// 填肚子顶不顶用：一公斤多少千卡，零就是不能吃。掺了石头、木头纤维太多的咽不下去
     pub fn food(&self) -> f32 {
         let m = &self.made;
-        let (good, bad) = (m.fat + m.protein + m.sugar, m.fiber + m.lime + m.rock + m.metal + m.salt + m.carbon);
-        if self.phase == Phase::Gas || good < 0.2 || bad > 0.25 || m.fat > 0.9 {
+        let (good, bad) = (m.fat + m.protein + m.sugar, m.fiber + m.lime + m.rock + m.metal + m.salt + m.carbon + 3.0 * (m.resin + m.spirit));
+        // 几乎全是干蛋白的是毛、角、皮；油脂化得进水的是肥皂
+        let hide = m.protein > 0.7 && m.water < 0.2;
+        let soap = self.dissolves && m.fat > 0.3;
+        if self.phase == Phase::Gas || good < 0.05 || good < bad * 0.8 || bad > 0.25 || m.fat > 0.9 || hide || soap {
             return 0.0;
         }
         m.fat * 9000.0 + (m.protein + m.sugar) * 4000.0
@@ -159,24 +213,91 @@ impl Material {
 const MELT: &str = "~melt";
 const DRY: &str = "~dry";
 const SOL: &str = "~sol";
+/// 液体冻上的、烫熟凝住的、烧开跑掉的
+const ICE: &str = "~ice";
+const SET: &str = "~set";
+const GAS: &str = "~gas";
+/// 有机质烧光以后剩下的白骨架
+const BONE: &str = "~burnt";
+/// 糖几度化开
+const CANDY: f32 = 160.0;
+/// 化开的糖熬到几度焦成炭，一公斤剩下几成炭，别的都是水
+const SCORCH: f32 = 230.0;
+const CHAR: f32 = 0.42;
+/// 液体里水占到这么多，就像水一样结冰、烧开
+const WATERY: f32 = 0.3;
+/// 蛋白占到这么多，一烫就凝住：蛋液、血
+const CURDS: f32 = 0.08;
+/// 凝住的时候跑掉几成水
+const WEEP: f32 = 0.15;
+/// 酒精占到这么多，烧开跑掉的是一团点得着的气
+const HEADY: f32 = 0.2;
+/// 一公斤净放这么多千焦，液体才烧得起来。牛奶、果汁烧不着
+const LIVELY: f32 = 6000.0;
+
+/// 液体受热以后走哪条路
+#[derive(PartialEq)]
+enum Boil {
+    /// 凝住
+    Set,
+    /// 跑掉水汽，剩下干的
+    Dry,
+    /// 变成点得着的气
+    Fume,
+    No,
+}
+fn boiling(made: &Made, boils: bool) -> Boil {
+    if made.water >= 0.4 && made.protein >= CURDS {
+        Boil::Set
+    } else if made.spirit >= HEADY || boils && made.water < WATERY && made.fuel() > 0.5 {
+        Boil::Fume
+    } else if made.water >= WATERY {
+        Boil::Dry
+    } else {
+        Boil::No
+    }
+}
 
 impl Matter {
     /// 刚登记了 id：看它的成分，把将来会变成的几种也登记上，排在它后面。返回添了几种。
     /// 排在紧后面，以后在材料表末尾添新的，前面的编号都不动
     pub fn sprout(&mut self, id: MatId, num: impl Fn(&str) -> Option<f32>) -> usize {
         let made = Made::of(PARTS.map(|k| num(k).unwrap_or(0.0)));
-        if !made.known() || num("phase").is_some() {
+        let phase = num("phase").unwrap_or(0.0);
+        // 气和自己写明了怎么变的（铁水）不用管
+        if !made.known() || phase == 3.0 || num("freezes").is_some() || num("boils").is_some() {
             return 0;
         }
         let (name, title) = (self.get(id).name.clone(), self.get(id).title.clone());
         let was = self.mats.len();
-        if num("melt").is_some() && num("melts").is_none() {
+        if phase == 2.0 {
+            let way = boiling(&made, num("boil").is_some());
+            if made.water >= WATERY || num("freeze").is_some() {
+                self.add(&(name.clone() + ICE), &format!("冻住的{title}"));
+            }
+            if way == Boil::Set {
+                self.add(&(name.clone() + SET), &format!("凝住的{title}"));
+            }
+            if (way == Boil::Set || way == Boil::Dry) && made.solids() >= DAMP {
+                self.add(&(name.clone() + DRY), &format!("熬干的{title}"));
+            }
+            if way == Boil::Fume {
+                self.add(&(name + GAS), &format!("{title}的气"));
+            }
+            return self.mats.len() - was;
+        }
+        if (num("melt").is_some() || made.candy()) && num("melts").is_none() {
             self.add(&(name.clone() + MELT), &format!("化开的{title}"));
         }
-        if made.fuel() > 0.0 && made.water >= DAMP {
+        if made.candy() {
+            self.add(&(name.clone() + DRY), &format!("焦黄的{title}"));
+        } else if made.fuel() > 0.0 && made.water >= DAMP {
             self.add(&(name.clone() + DRY), &format!("烤干的{title}"));
         }
-        if made.sugar + made.salt >= SOLUBLE {
+        if made.fuel() > 0.05 && made.frame() > 0.0 && phase == 0.0 {
+            self.add(&(name.clone() + BONE), &format!("烧白的{title}"));
+        }
+        if made.sugar + made.salt >= SOLUBLE || num("dissolves").is_some_and(|x| x != 0.0) {
             self.add(&(name + SOL), &format!("{title}水"));
         }
         self.mats.len() - was
@@ -206,18 +327,71 @@ impl Matter {
         let has = |k: &str| given.iter().any(|g| g == k);
         let of = |s: &Matter, tail: &str| s.find(&(s.get(id).name.clone() + tail));
         let (melt, dry, sol) = (of(self, MELT), of(self, DRY), of(self, SOL));
+        let (ice, set, gas) = (of(self, ICE), of(self, SET), of(self, GAS));
+        let (white, coal) = (of(self, BONE), self.find("charcoal"));
         let m = &mut self.mats[id.0 as usize];
+        if !has("melt") && made.candy() {
+            m.melt = CANDY;
+        }
+        if !has("thick") && m.phase == Phase::Liquid {
+            m.thick = made.thick();
+        }
+        if !has("conducts") {
+            m.conducts = made.metal >= 0.5 || m.phase == Phase::Liquid && made.water >= WATERY;
+        }
+        if !has("bounce") && made.resin > 0.3 {
+            m.bounce = 0.5 * made.resin * (1.0 - m.hard);
+        }
+        if !has("snap") && made.resin > 0.3 {
+            m.snap = -20.0;
+        }
         if !has("cp") {
             m.cp = made.mean(|t| t.cp) / made.sum();
         }
         if !has("latent") {
-            m.latent = 334.0 * made.water + 160.0 * made.fat + 120.0 * made.sugar + 200.0 * made.metal + 60.0;
+            m.latent = 334.0 * made.water + 160.0 * made.fat + 120.0 * made.sugar + 200.0 * made.metal + 100.0 * made.resin + 60.0;
         }
         if !has("soften") && m.melt.is_finite() && made.fat + made.sugar > 0.15 {
             m.soften = m.melt - 20.0;
         }
+        // 塑料、松脂没到化开就早早软了
+        if !has("soften") && m.melt.is_finite() && made.resin > 0.3 {
+            m.soften = m.melt - 50.0;
+        }
+        if m.phase == Phase::Liquid {
+            let given = [has("freeze"), has("boil"), has("latent_boil")];
+            return self.unfold_liquid(id, given, [ice, set, dry, gas]);
+        }
         let base = m.clone();
-        if let Some(k) = dry {
+        if let Some(k) = white {
+            // 只剩石灰和矿物：发白、发脆，不烧了，酸里还是冒泡
+            let all = made.lime + made.rock + made.salt;
+            self.mats[k.0 as usize] = Material {
+                name: self.get(k).name.clone(),
+                title: self.get(k).title.clone(),
+                color: std::array::from_fn(|i| base.color[i] * 0.2 + [0.93, 0.92, 0.89][i] * 0.8),
+                density: base.density * all,
+                tough: base.tough * 0.15,
+                hard: base.hard * 0.5,
+                brk: Break::Crumble,
+                melt: f32::INFINITY,
+                soften: f32::INFINITY,
+                melts: None,
+                made: Made { lime: made.lime / all, rock: made.rock / all, salt: made.salt / all, ..Made::default() },
+                ..base.clone()
+            };
+        }
+        if let (Some(k), true) = (dry, made.candy()) {
+            // 化过一回的糖：焦黄，还化得开
+            self.mats[k.0 as usize] = Material {
+                name: self.get(k).name.clone(),
+                title: self.get(k).title.clone(),
+                color: caramel(base.color),
+                brk: Break::Shatter,
+                melts: melt,
+                ..base.clone()
+            };
+        } else if let Some(k) = dry {
             let made = made.dried();
             self.mats[k.0 as usize] = Material {
                 name: self.get(k).name.clone(),
@@ -238,22 +412,28 @@ impl Matter {
         }
         if let Some(k) = melt {
             // 有水的烧开了会干掉，剩下烤干的那种
-            let wet = dry.is_some() && steam.is_some();
+            let wet = dry.is_some() && steam.is_some() && !made.candy();
+            // 糖接着熬就焦：水跑光，剩下炭
+            let coal = coal.filter(|_| made.candy() && steam.is_some());
             self.mats[k.0 as usize] = Material {
+                color: if made.candy() { caramel(base.color) } else { base.color },
+                thick: made.thick(),
                 name: self.get(k).name.clone(),
                 title: self.get(k).title.clone(),
                 phase: Phase::Liquid,
+                // 泡沫、绒毛里的空气跑光了，化出来是实的
+                density: base.density.max(800.0),
                 friction: 0.2,
                 look: 0,
                 melt: f32::INFINITY,
                 soften: f32::INFINITY,
                 freeze: base.melt - 4.0,
-                freezes: Some(id),
-                boil: if wet { 106.0 } else { f32::INFINITY },
-                boils: steam.filter(|_| wet),
-                latent_boil: 2257.0 * base.made.water.max(DAMP),
-                leaves: dry.filter(|_| wet),
-                leave: if wet { 1.0 - base.made.water } else { 0.0 },
+                freezes: Some(dry.filter(|_| made.candy()).unwrap_or(id)),
+                boil: if wet { 106.0 } else if coal.is_some() { SCORCH } else { f32::INFINITY },
+                boils: steam.filter(|_| wet || coal.is_some()),
+                latent_boil: if coal.is_some() { 1200.0 } else { 2257.0 * base.made.water.max(DAMP) },
+                leaves: dry.filter(|_| wet).or(coal),
+                leave: if wet { 1.0 - base.made.water } else if coal.is_some() { CHAR } else { 0.0 },
                 ..base.clone()
             };
             self.mats[id.0 as usize].melts = Some(k);
@@ -280,17 +460,112 @@ impl Matter {
             };
         }
     }
+    /// 液体：冷了冻上，热了凝住、熬干或者跑成气
+    fn unfold_liquid(&mut self, id: MatId, [freeze, boil, latent]: [bool; 3], [ice, set, dry, gas]: [Option<MatId>; 4]) {
+        let steam = self.find("steam");
+        let way = boiling(&self.get(id).made, boil);
+        let m = &mut self.mats[id.0 as usize];
+        let made = m.made;
+        let more = |a: f32, b: f32| (1.0 - a) * b;
+        if let Some(k) = ice {
+            if !freeze {
+                m.freeze = -(6.0 * made.sugar + 60.0 * made.salt + 90.0 * made.spirit).min(60.0);
+            }
+            m.freezes = Some(k);
+        }
+        let (at, need, to, left, leave) = match way {
+            Boil::Set => (72.0, 2257.0 * WEEP, steam, set, 1.0 - WEEP),
+            Boil::Dry => (100.5, 2257.0 * made.water, steam, dry, if dry.is_some() { made.solids() } else { 0.0 }),
+            Boil::Fume => (78.0 + 22.0 * made.water, 850.0 + 1400.0 * made.water, gas, None, 0.0),
+            Boil::No => (f32::INFINITY, 2257.0, None, None, 0.0),
+        };
+        if way != Boil::No {
+            if !boil {
+                m.boil = at;
+            }
+            if !latent {
+                m.latent_boil = need;
+            }
+            (m.boils, m.leaves, m.leave) = (to, left, leave);
+        }
+        let base = m.clone();
+        // 换成另一种样子：名字和自己怎么变都不跟着原来的
+        let turn = |s: &Matter, k: MatId| Material {
+            name: s.get(k).name.clone(),
+            title: s.get(k).title.clone(),
+            phase: Phase::Solid,
+            friction: 0.6,
+            freeze: f32::NEG_INFINITY,
+            freezes: None,
+            boil: f32::INFINITY,
+            boils: None,
+            base: None,
+            leaves: None,
+            leave: 0.0,
+            corrodes: false,
+            conducts: false,
+            ..base.clone()
+        };
+        if let Some(k) = ice {
+            let wet = made.water + made.spirit > 0.5;
+            self.mats[k.0 as usize] = Material {
+                density: base.density * 0.94,
+                tough: if wet { 6.0 } else { 30.0 },
+                hard: if wet { 0.25 } else { 0.08 },
+                friction: 0.1,
+                brk: if wet { Break::Shatter } else { Break::Crumble },
+                melt: base.freeze,
+                melts: Some(id),
+                k: if wet { 0.6 } else { base.k },
+                ..turn(self, k)
+            };
+        }
+        if let Some(k) = set {
+            self.mats[k.0 as usize] = Material {
+                color: std::array::from_fn(|i| more(0.4, base.color[i]) + 0.4 * [0.96, 0.92, 0.80][i]),
+                tough: 40.0,
+                hard: 0.03,
+                made: made.less(WEEP),
+                ..turn(self, k)
+            };
+        }
+        if let Some(k) = dry {
+            let made = made.dried();
+            self.mats[k.0 as usize] = Material {
+                color: std::array::from_fn(|i| more(0.3, base.color[i]) + 0.3 * [0.34, 0.17, 0.07][i]),
+                density: (base.density * 0.6).max(300.0),
+                cp: made.mean(|t| t.cp) / made.sum(),
+                tough: 15.0,
+                hard: 0.1,
+                made,
+                ..turn(self, k)
+            };
+        }
+        if let Some(k) = gas {
+            self.mats[k.0 as usize] = Material { phase: Phase::Gas, density: 1.5, cp: 1.6, ..turn(self, k) };
+        }
+    }
     /// 会发生哪些反应
     fn behave(&mut self, id: MatId) {
         let m = self.get(id).clone();
         let find = |n: &str| self.find(n);
         let (Some(steam), Some(co2), Some(coal), Some(ash)) = (find("steam"), find("co2"), find("charcoal"), find("ash")) else { return };
         let (water, acid, salt, pulp, sand) = (find("water"), find("acid"), find("salt"), find("pulp"), find("sand"));
-        let (made, dry) = (m.made, self.find(&(m.name.clone() + DRY)));
-        if !self.solo.contains_key(&id) && made.fuel() > 0.05 && m.phase != Phase::Gas && m.base.is_none() {
+        // 凝住的蛋接着烤，和蛋液熬干了是同一种东西
+        let root = m.name.split('~').next().unwrap_or(&m.name);
+        let (made, dry) = (m.made, self.find(&(root.to_owned() + DRY)).filter(|d| *d != id && !m.made.candy() && m.phase != Phase::Liquid && !m.name.ends_with(ICE)));
+        if m.phase == Phase::Gas {
+            if !self.solo.contains_key(&id) && made.fuel() > 0.2 {
+                // 遇到火从一头烧到另一头，和沼气一样
+                self.react(Reaction { rate: 1.0, blast: true, ..burning(id, &m, [steam, co2, coal, ash]) });
+            }
+            return;
+        }
+        // 冻着的要先化开
+        if !self.solo.contains_key(&id) && made.fuel() > 0.05 && m.base.is_none() && !m.name.ends_with(ICE) {
             match dry {
                 // 先烤干，烤干的才烧得起来
-                Some(d) if made.water >= MOIST && m.phase == Phase::Solid => self.react(Reaction {
+                Some(d) if made.water >= MOIST => self.react(Reaction {
                     name: format!("{}~roast", m.name),
                     title: format!("{}烤干了", m.title),
                     input: vec![(id, 1.0)],
@@ -303,11 +578,21 @@ impl Matter {
                     flame: 900.0,
                     blast: false,
                 }),
-                _ if made.water < MOIST || m.phase == Phase::Liquid => self.react(burning(id, &m, [steam, co2, coal, ash])),
+                _ if m.phase == Phase::Liquid => {
+                    // 跑得成气的才在面上着火。糖、蛋白跑不成气，只会焦
+                    let airs = Made { fat: made.fat, resin: made.resin, spirit: made.spirit, ..Made::default() };
+                    if airs.mean(|t| t.heat) - 2257.0 * made.water >= LIVELY {
+                        self.react(burning(id, &m, [steam, co2, coal, ash]));
+                    }
+                }
+                _ if made.water < MOIST => match self.find(&(m.name.clone() + BONE)) {
+                    Some(white) => self.react(skeleton(&m, burning(id, &m, [steam, co2, coal, ash]), [white, steam, co2])),
+                    None => self.react(burning(id, &m, [steam, co2, coal, ash])),
+                },
                 _ => {}
             }
         }
-        let Some(acid) = acid.filter(|a| *a != id && !self.pair.contains_key(&(id, *a)) && m.phase != Phase::Gas) else { return };
+        let Some(acid) = acid.filter(|a| *a != id && !self.pair.contains_key(&(id, *a)) && !m.name.ends_with(GAS)) else { return };
         if let (Some(salt), Some(water), Some(rest)) = (salt, water, if made.fuel() > made.rock { pulp } else { sand }) {
             // 石灰质冒泡化掉；蛋白慢慢泡烂；油脂、木头、石头不怕
             let left = 1.0 - made.lime;
@@ -364,6 +649,18 @@ const SOLVED: f32 = 0.3;
 fn norm(v: Vec<(MatId, f32)>, k: f32) -> Vec<(MatId, f32)> {
     v.into_iter().filter(|x| x.1 > 1e-4).map(|(m, x)| (m, x / k)).collect()
 }
+/// 有机质烧掉，骨架留着：先焦黑，烧透了变白，火小，也不那么烫
+fn skeleton(m: &Material, r: Reaction, [white, steam, co2]: [MatId; 3]) -> Reaction {
+    let made = m.made;
+    let (left, air) = (made.lime + made.rock + made.salt, made.mean(|t| t.air));
+    let vapor = made.mean(|t| t.steam) + made.water;
+    Reaction { out: vec![(white, left), (co2, 1.0 + air - left - vapor), (steam, vapor)], air, rate: if m.burn > 0.0 { m.burn } else { 0.025 }, ..r }
+}
+/// 糖熬成的琥珀色
+fn caramel(c: [f32; 3]) -> [f32; 3] {
+    let to = [0.62, 0.30, 0.06];
+    std::array::from_fn(|i| c[i] * 0.2 + to[i] * 0.8)
+}
 /// 烤成焦黄
 fn brown(c: [f32; 3]) -> [f32; 3] {
     let to = [0.34, 0.17, 0.07];
@@ -376,6 +673,8 @@ fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4]) -> Reac
     let thick = ((m.density - LOOSE) / (DENSE - LOOSE)).clamp(0.0, 1.0);
     let left = if m.phase == Phase::Liquid { 0.0 } else { made.mean(|t| t.coal) * thick };
     let fuel = made.fuel();
+    // 掺着很多石头、石灰的，火小，也没那么烫
+    let rich = ((fuel + made.water) / 0.9).min(1.0);
     let lost = made.fiber * SMOKE * (1.0 - thick);
     let burnt = |f: fn(&Trait) -> f32| made.mean(f) - left * f(&COAL) - lost * f(&TRAITS[3]);
     let (air, vapor) = (burnt(|t| t.air).max(0.0), made.mean(|t| t.steam) + made.water);
@@ -383,6 +682,8 @@ fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4]) -> Reac
     let dust = 1.0 - fuel - made.water;
     let gas = 1.0 + air - left - vapor - dust;
     let at = made.mean(|t| if t.heat > 0.0 { t.at } else { 0.0 }) / fuel - 80.0 * (1.0 - thick);
+    // 会挥发的，快烧开时面上那层气先着
+    let at = if m.boils.is_some() && made.water < WATERY.max(made.spirit) && m.phase == Phase::Liquid { at.min(m.boil - 10.0) } else { at };
     Reaction {
         name: format!("burn_{}", m.name),
         title: format!("{}燃烧", m.title),
@@ -391,8 +692,8 @@ fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4]) -> Reac
         air,
         at: if m.ignite.is_finite() { m.ignite } else { at },
         heat: (burnt(|t| t.heat) - 2257.0 * made.water).max(1000.0),
-        rate: if m.burn > 0.0 { m.burn } else { 0.018 + 0.002 * (1.0 - thick) + 0.012 * made.fat / fuel },
-        flame: 850.0 + 100.0 * thick + (100.0 * made.fat + 287.0 * made.carbon) / fuel,
+        rate: if m.burn > 0.0 { m.burn } else { rich * (0.018 + 0.002 * (1.0 - thick) + (0.012 * made.fat + 0.004 * made.resin + 0.006 * made.spirit) / fuel) },
+        flame: (850.0 + 100.0 * thick + (100.0 * (made.fat + made.resin) + 287.0 * made.carbon) / fuel) * rich.powf(0.35),
         blast: false,
     }
 }

@@ -1,5 +1,5 @@
 //! 没见过的东西：材料表里只写它由什么做成、几度化，不写任何反应，看表现对不对。
-//! 这里的材料都不在游戏里。规则改了以后，它们该怎样还得怎样；为了过测试给谁单独写规则，就是错的。
+//! 除了实验场摆的那几样，这里的材料都不在游戏里。规则改了以后，它们该怎样还得怎样；为了过测试给谁单独写规则，就是错的。
 use engine::base::math::*;
 use engine::content::matter::*;
 use engine::world::sim::*;
@@ -8,11 +8,20 @@ use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
 const NEW: &str = r#"
-material cheese "奶酪" { color = [0.95, 0.75, 0.30]; density = 1080; tough = 60; hard = 0.05; water = 0.40; fat = 0.30; protein = 0.25; rock = 0.05; soften = 40; melt = 65; }
-material wax "蜡" { color = [0.92, 0.88, 0.74]; density = 900; tough = 40; hard = 0.05; fat = 1; soften = 38; melt = 62; }
-material chocolate "巧克力" { color = [0.24, 0.12, 0.06]; density = 1250; tough = 20; hard = 0.1; fat = 0.35; sugar = 0.5; protein = 0.08; fiber = 0.07; soften = 28; melt = 34; }
-material bone "骨头" { color = [0.88, 0.84, 0.72]; density = 1800; tough = 90; hard = 0.45; lime = 0.6; protein = 0.3; water = 0.1; }
-material sugar_lump "糖块" { color = [0.95, 0.94, 0.90]; density = 1500; tough = 12; hard = 0.1; sugar = 1; }
+material bakelite "电木" { color = [0.25, 0.12, 0.08]; density = 1350; tough = 40; hard = 0.5; resin = 0.6; fiber = 0.4; }
+material rosin "松脂" { color = [0.80, 0.52, 0.18]; density = 1070; tough = 10; hard = 0.2; resin = 1; melt = 90; }
+material foam "泡沫塑料" { color = [0.95, 0.95, 0.95]; density = 30; tough = 30; hard = 0.02; resin = 1; melt = 110; }
+material alcohol "酒精" { color = [0.80, 0.85, 0.90]; density = 800; phase = liquid; spirit = 0.95; water = 0.05; }
+material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; phase = liquid; spirit = 1; boil = 90; }
+material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
+material egg "蛋液" { color = [0.95, 0.75, 0.25]; density = 1040; phase = liquid; water = 0.75; protein = 0.13; fat = 0.11; rock = 0.01; }
+material soap "肥皂" { color = [0.90, 0.88, 0.75]; density = 1000; tough = 60; hard = 0.05; fat = 0.75; salt = 0.10; water = 0.15; dissolves = true; }
+material flour "面粉" { color = [0.94, 0.91, 0.84]; density = 600; tough = 10; hard = 0; phase = powder; sugar = 0.75; protein = 0.12; fiber = 0.03; water = 0.10; }
+material cotton "棉花" { color = [0.95, 0.95, 0.93]; density = 40; tough = 40; hard = 0; break = splinter; fiber = 1; absorb = 4; }
+material apple "苹果" { color = [0.80, 0.20, 0.15]; density = 850; tough = 40; hard = 0.1; water = 0.85; sugar = 0.12; fiber = 0.03; }
+material wool "羊毛" { color = [0.90, 0.87, 0.80]; density = 90; tough = 60; hard = 0; break = splinter; protein = 0.95; fat = 0.03; absorb = 1; }
+material horn "牛角" { color = [0.35, 0.28, 0.20]; density = 1300; tough = 300; hard = 0.4; protein = 0.93; water = 0.07; }
+material propane "煤气" { density = 1.9; cp = 1.7; phase = gas; fat = 1; }
 material bread "面包" { color = [0.78, 0.58, 0.32]; density = 260; tough = 25; hard = 0; water = 0.35; sugar = 0.5; protein = 0.1; fat = 0.03; fiber = 0.02; absorb = 0.6; }
 material leather "皮革" { color = [0.40, 0.24, 0.13]; density = 900; tough = 500; hard = 0.05; protein = 0.8; fat = 0.1; water = 0.1; break = splinter; }
 "#;
@@ -352,7 +361,243 @@ fn live_edits_say_what_needs_reentering() {
     assert!(engine::world::stream::renew::fits(&old, &build(&more), "island").is_empty());
     let mut bent = more.clone();
     let last = bent.last_mut().unwrap();
-    last.1 = last.1.replace("fat = 1; soften = 38; melt = 62;", "fat = 1;");
+    last.1 = last.1.replace("resin = 1; melt = 90;", "resin = 1;");
     let say = engine::world::stream::renew::fits(&build(&more), &build(&bent), "island");
-    assert!(say[0].msg.contains("wax") && say[0].msg.contains("重新进入"), "{}", say[0].msg);
+    assert!(say[0].msg.contains("rosin") && say[0].msg.contains("重新进入"), "{}", say[0].msg);
+}
+/// 地上倒一摊
+fn pour(name: &str, kg: f32) -> (Sim, Vec3) {
+    let mut s = world();
+    let m = s.lib().find(name).unwrap();
+    let at = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+    s.emit(m, kg, at, 18.0);
+    s.run(0.5);
+    (s, at)
+}
+/// 塑料：烤了变软、化成一摊、那一摊凉了凝住；接着烧着火；不怕酸，不导电，浮在水上
+#[test]
+fn plastics_melt_set_and_burn() {
+    for (n, w, soon) in [("plastic", 0.2, 40.0), ("rosin", 0.2, 40.0), ("foam", 0.6, 20.0)] {
+        let (mut s, i) = put(n, w);
+        let (m0, runny) = (s.parts[i].mass, format!("{n}~melt"));
+        let t = fire(&mut s, i, 60.0, |s| kg(s, &runny) > m0 * 0.2);
+        say(&s, i, &format!("{n} 烤 {t:.1} 秒"), &[n, &runny]);
+        assert!(t < soon, "{n} 没化");
+        let mut cool = 0;
+        while kg(&s, &runny) > 0.02 * m0 && cool < 90 && !s.happened.contains(&format!("burn_{n}~melt")) {
+            s.run(1.0);
+            cool += 1;
+        }
+        say(&s, i, &format!("{n} 凉 {cool} 秒"), &[n, &runny]);
+        // 对着凝住的那一片接着烧
+        let near = |q: &usize| s.parts[*q].alive && s.lib().get(s.parts[*q].mat).name == n;
+        let i = (0..s.parts.len()).filter(near).max_by(|a, b| s.parts[*a].mass.total_cmp(&s.parts[*b].mass)).unwrap();
+        assert!((kg(&s, n) + kg(&s, &runny) - m0).abs() < 0.03 * m0, "{n} 少了");
+        fire(&mut s, i, 60.0, |s| s.happened.iter().any(|h| h.starts_with(&format!("burn_{n}"))));
+        assert!(s.happened.iter().any(|h| h.starts_with(&format!("burn_{n}"))), "{n} 烧不着");
+    }
+    let s = world();
+    let m = |n: &str| s.lib().get(s.lib().find(n).unwrap());
+    let acid = s.lib().find("acid").unwrap();
+    for n in ["plastic", "rubber", "bakelite", "rosin"] {
+        assert!(!m(n).conducts && !s.lib().pair.contains_key(&(s.lib().find(n).unwrap(), acid)), "{n}");
+    }
+    assert!(m("plastic").bounce > 0.3 && m("plastic").give(100.0) > 0.2 && m("bakelite").give(400.0) == 0.0);
+}
+/// 橡胶平常打不碎，在寒气里冻透了一敲就碎；电木、橡胶不化，直接烧
+#[test]
+fn rubber_snaps_when_frozen_and_burns() {
+    for (n, cold) in [("rubber", true), ("bakelite", false)] {
+        let (mut s, i) = put(n, 0.2);
+        let t = fire(&mut s, i, 90.0, |s| s.parts[i].burning);
+        say(&s, i, &format!("{n} 烧 {t:.1} 秒"), &[n]);
+        assert!(s.parts[i].burning && s.lib().find(&format!("{n}~melt")).is_none());
+        if !cold {
+            continue;
+        }
+        let (mut s, i) = put(n, 0.2);
+        let warm = taps(&mut s, i);
+        let (mut s, i) = put(n, 0.2);
+        for _ in 0..60 * 30 {
+            let p = s.pos(i);
+            s.tool_cold(p, DT);
+            s.step();
+        }
+        let (t, m) = (s.parts[i].t, s.lib().get(s.parts[i].mat).clone());
+        let hits = taps(&mut s, i);
+        eprintln!("{n} 平常 {warm} 下，冻到 {t:.0} ℃ 脆 {:.2}，{hits} 下", m.brittle(t));
+        assert!(m.brittle(t) > 0.5 && m.brk_at(t) == Break::Shatter && hits < warm);
+        assert!(m.brittle(-15.0) == 0.0, "普通的冷天不该脆");
+    }
+}
+/// 酒精、汽油：不自己着，一点就着；烧开了跑出来的气遇火就炸开
+#[test]
+fn spirits_flash() {
+    for n in ["alcohol", "petrol", "oil"] {
+        let (mut s, at) = pour(n, 4.0);
+        s.run(5.0);
+        assert!(s.happened.iter().all(|h| !h.starts_with("burn_")), "{n} 自己着了");
+        let m0 = kg(&s, n);
+        let mut t = 0.0;
+        while !s.happened.contains(&format!("burn_{n}")) && t < 30.0 {
+            s.tool_fire(at, DT);
+            s.step();
+            t += DT;
+        }
+        s.run(20.0);
+        eprintln!("{n} {t:.2} 秒点着，20 秒后 {m0:.2} → {:.2}；{:?}", kg(&s, n), s.happened);
+        assert!(t < 5.0 && kg(&s, n) < m0 - 1.0, "{n}");
+    }
+    let mut s = world();
+    let here = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+    let gas = s.lib().find("propane").unwrap();
+    for k in 0..6 {
+        s.emit(gas, 0.5, here + vec3(k as f32 * 0.9 - 2.0, 0.6, 0.0), 18.0);
+    }
+    s.run(1.0);
+    assert!(!s.happened.contains("burn_propane"));
+    fire_at(&mut s, here, 3.0);
+    s.run(1.0);
+    assert!(s.happened.contains("burn_propane"), "煤气没着");
+}
+fn fire_at(s: &mut Sim, at: Vec3, secs: f32) {
+    for _ in 0..(secs / DT) as usize {
+        s.tool_fire(at, DT);
+        s.step();
+    }
+}
+/// 牛奶烧不着，煮干了剩奶皮，冻得成冰；蛋液一烫就凝住，接着烤就干
+#[test]
+fn milk_and_eggs() {
+    for (n, firm) in [("milk", "milk~dry"), ("egg", "egg~set")] {
+        let mut s = world();
+        let here = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+        let e = s.spawn_asset("cauldron", here, 0.0).unwrap();
+        s.run(1.0);
+        let pot = (0..s.parts.len()).find(|i| s.parts[*i].ent == e && s.parts[*i].mix.is_some()).unwrap();
+        let m = s.lib().find(n).unwrap();
+        s.parts[pot].mix.as_mut().unwrap().add(m, 3.0);
+        let has = |s: &Sim, n: &str| s.lib().find(n).and_then(|m| s.parts[pot].mix.as_ref().unwrap().items.iter().find(|q| q.0 == m)).map_or(0.0, |q| q.1);
+        let mut t = 0.0;
+        while has(&s, firm) < 0.32 && t < 240.0 {
+            s.tool_fire(here + Vec3::Y * 0.1, DT);
+            s.step();
+            t += DT;
+        }
+        eprintln!("锅里的 {n} {t:.0} 秒：{:?}；{:?}", s.parts[pot].mix.as_ref().unwrap().items.iter().map(|q| (s.lib().get(q.0).title.as_str(), q.1)).collect::<Vec<_>>(), s.happened);
+        assert!(has(&s, firm) > 0.3, "{n} 没剩下 {firm}");
+        assert!(!s.happened.contains(&format!("burn_{n}")), "{n} 着了");
+        let (mut s, at) = pour(n, 3.0);
+        let mut t = 0.0;
+        while kg(&s, &format!("{n}~ice")) < 1.0 && t < 40.0 {
+            s.tool_cold(at, DT);
+            s.step();
+            t += DT;
+        }
+        eprintln!("{n} {t:.0} 秒冻上 {:.2}，还淌着 {:.2}", kg(&s, &format!("{n}~ice")), kg(&s, n));
+        assert!(kg(&s, &format!("{n}~ice")) >= 1.0, "{n} 冻不上");
+        let mut t = 0.0;
+        while kg(&s, &format!("{n}~ice")) > 0.5 && t < 60.0 {
+            s.tool_fire(at, DT);
+            s.step();
+            t += DT;
+        }
+        eprintln!("{n} 烤 {t:.0} 秒又化开 {:.2}，剩下 {:.2}", kg(&s, n), kg(&s, firm));
+        assert!(t < 60.0, "{n} 化不开");
+    }
+}
+/// 肥皂化进水里；棉花、面粉、羊毛点得着；苹果先烤干；谁能吃谁不能吃
+#[test]
+fn everyday_organics() {
+    let (mut s, i) = put("soap", 0.12);
+    let (m0, at, w) = (s.parts[i].mass, s.pos(i), s.field.slot(s.lib().find("water").unwrap()).unwrap());
+    for c in s.field.around(vec2(at.x, at.z), 5.0) {
+        s.field.liq[w][c] = 0.2;
+        s.field.wake(c);
+    }
+    s.run(30.0);
+    assert!(kg(&s, "soap") < m0 * 0.95 && kg(&s, "soap~sol") > 0.1, "肥皂没化");
+    for (n, soon) in [("cotton", 5.0), ("wool", 15.0), ("flour", 40.0), ("apple", 90.0), ("horn", 60.0)] {
+        let (mut s, i) = put(n, 0.2);
+        let t = fire(&mut s, i, 90.0, |s| s.happened.iter().any(|h| h.starts_with(&format!("burn_{n}"))));
+        say(&s, i, &format!("{n} 烧 {t:.1} 秒"), &[n]);
+        assert!(t < soon, "{n} {t}");
+    }
+    let s = world();
+    let food = |n: &str| s.lib().get(s.lib().find(n).unwrap()).food();
+    for n in ["apple", "milk", "egg", "egg~set", "flour"] {
+        assert!(food(n) > 200.0, "{n} 该能吃");
+    }
+    for n in ["wool", "horn", "leather", "soap", "plastic", "rosin", "alcohol", "petrol", "rubber", "cotton"] {
+        assert!(food(n) == 0.0, "{n} 不该能吃");
+    }
+}
+/// 塑料布、尼龙绳：离火近了先化开断掉，化下来的滴在地上
+#[test]
+fn plastic_sheets_and_nylon_melt_through() {
+    let mut f = lulu::content::builtin();
+    f.push(("t.lulu".into(), NEW.into()));
+    f.push(("u.lulu".into(), r#"
+asset t_line "尼龙绳" () {
+  wood() anchor() translate([-0.08, -0.08, 0]) cube([0.16, 0.16, 2.6]);
+  wood() anchor() translate([0, -0.05, 2.5]) cube([0.9, 0.1, 0.1]);
+  plastic() cord(from = [0.8, 0, 2.5], to = [0.8, 0, 1.4], r = 0.03);
+  iron() translate([0.65, -0.15, 1.1]) cube([0.3, 0.3, 0.3]);
+}
+asset t_sheet "塑料布" () {
+  wood() anchor() translate([-0.05, -0.05, 0]) cube([0.1, 0.1, 3]);
+  plastic() translate([0, 0, 1.2]) drape(u = [0, 0, 1.2], v = [1.4, 0, 0], r = 0.004);
+}
+"#.into()));
+    let pg = Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])));
+    for (n, what, x, y, all) in [("t_line", "burn_rope", 0.8, 1.7, 3.3), ("t_sheet", "burn_cloth", 0.1, 1.5, 7.0)] {
+        let mut s = Sim::vacant(pg.clone(), "island");
+        let here = vec3(9.0, 0.0, -28.0);
+        s.arrive(here);
+        s.sky.hold = true;
+        let here = here.with_y(s.ground(9.0, -28.0));
+        s.spawn_asset(n, here, 0.0).unwrap();
+        s.run(1.0);
+        let (mut t, mut drops) = (0.0, 0.0f32);
+        while !s.happened.contains(what) && t < 20.0 {
+            s.tool_fire(here + vec3(x, y, 0.0), DT);
+            s.step();
+            t += DT;
+        }
+        for _ in 0..60 {
+            s.step();
+            drops = drops.max(kg(&s, "plastic~melt") + kg(&s, "plastic"));
+        }
+        eprintln!("{n} {t:.2} 秒断开，滴下 {drops:.3} 公斤；{:?}", s.happened);
+        assert!(s.happened.contains(what) && drops > 0.01 && drops < all, "{n}");
+    }
+}
+/// 倒在地上的一摊：干地湿地都不会一下变硬，凝住以后还是薄薄一片，盖着原来那块地，一点不少；再稀也摊不成一张纸
+#[test]
+fn puddles_set_slowly_and_in_place() {
+    for (n, damp) in [("cheese", 0.0), ("cheese", 1.0), ("wax", 0.0), ("chocolate", 0.0)] {
+        let mut s = world();
+        let at = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+        for c in s.field.around(vec2(at.x, at.z), 2.0) {
+            s.field.damp[c] = damp;
+        }
+        let (solid, runny) = (s.lib().find(n).unwrap(), s.lib().find(&format!("{n}~melt")).unwrap());
+        let hot = s.lib().get(solid).melt + 10.0;
+        s.emit(runny, 30.0, at, hot);
+        s.run(3.0);
+        let k = s.field.slot(runny).unwrap();
+        let wet = s.field.liq[k].iter().filter(|d| **d > 0.002).count() as f32 * 0.25;
+        assert!(wet < 5.0, "{n} 摊了 {wet} 平方米");
+        assert!(kg(&s, n) < 1.0, "{n} 三秒就硬了 {:.1} 公斤", kg(&s, n));
+        let mut t = 3.0;
+        while s.field.liq[k].iter().sum::<f32>() > 0.0 && t < 90.0 {
+            s.run(1.0);
+            t += 1.0;
+        }
+        let p = s.parts.iter().filter(|p| p.alive && p.mat == solid).max_by(|a, b| a.mass.total_cmp(&b.mass)).unwrap();
+        let size = engine::content::geom::half_extents(&p.geo, p.size * p.scale) * 2.0;
+        println!("{n} 湿 {damp}：摊开 {wet} 平方米，{t:.0} 秒凝住，{:.1} 公斤，{size:.2}", p.mass);
+        assert!(t < 60.0 && p.mass > 29.0, "{n}");
+        assert!(size.y < 0.25 && size.x * size.z > 0.8 * wet && size.x * size.z < 2.5 * wet, "{n} {size}，原来 {wet}");
+    }
 }

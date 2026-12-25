@@ -63,7 +63,7 @@ impl Sim {
         let (cap, kg) = heft(s, m);
         let area = s.patch();
         let rx = pg.lib.solo.get(&s.mat).map(|r| &pg.lib.reactions[*r]);
-        let mut gone = vec![];
+        let (mut gone, mut ran) = (vec![], vec![]);
         for k in 0..n {
             let p = s.pts[k];
             if let Some(c) = self.field.cell(p.x, p.z) {
@@ -101,6 +101,17 @@ impl Sim {
             if d.abs() > 0.5 {
                 let q = (0.03 * d.abs() * area * ct).min(d.abs() * cap * 0.3) * d.signum();
                 self.warm_point(s, k, -q);
+            }
+            // 塑料布、尼龙绳到了熔点就化成滴，从那里断开
+            if let Some(to) = m.melts.filter(|_| s.t[k] >= m.melt) {
+                // 绳子一轮只断一处，断开的那一点才真的没了，见 consume
+                if s.char[k] < 0.98 && (s.w > 1 || gone.is_empty() && ran.is_empty()) {
+                    s.char[k] = 1.0;
+                    ran.push(k);
+                    self.emit(to, kg, p, m.melt + 5.0);
+                }
+                s.t[k] = m.melt;
+                continue;
             }
             self.light(s, k);
             let Some(r) = rx.filter(|_| s.lit[k]) else { continue };
@@ -143,7 +154,7 @@ impl Sim {
                 gone.push(k);
             }
         }
-        if !gone.is_empty() || s.lit.iter().any(|l| *l) {
+        if !gone.is_empty() || !ran.is_empty() || s.lit.iter().any(|l| *l) {
             (s.whole, s.still) = (false, 0);
             if let Some(ash) = pg.lib.find("ash") {
                 for k in &gone {
@@ -151,6 +162,7 @@ impl Sim {
                 }
             }
         }
+        gone.extend(ran);
         gone
     }
     fn breathes(&self, p: Vec3) -> bool {
