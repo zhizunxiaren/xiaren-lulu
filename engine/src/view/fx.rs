@@ -2,7 +2,7 @@
 use crate::view::audio::{Audio, Crunch, Knock, Puff, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light, WEAK};
-use crate::world::sim::{Fx, Part, Sim};
+use crate::world::sim::{Cloud, Fx, Part, Sim};
 use std::collections::{HashMap, HashSet};
 
 struct P {
@@ -926,6 +926,10 @@ impl Effects {
         let lib = sim.lib();
         for (i, c) in sim.clouds.iter().enumerate() {
             let m = lib.get(c.mat);
+            if m.name == "marsh_gas" {
+                marsh(c, i, m.color, c.p.distance(eye)).into_iter().for_each(&mut put);
+                continue;
+            }
             // 视觉浓度取自单位截面上的气体质量
             let a = (c.kg / (c.r * c.r) * if m.name == "hydrogen" { 0.8 } else { 1.0 }).min(0.42);
             let a = a * (c.age * 3.0).min(1.0);
@@ -967,6 +971,38 @@ impl Effects {
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
+}
+/// 沼气：贴着地和水面摊开的一层黄绿，边上化成一缕缕；烧着的时候先蓝后黄，火从里往外滚。远处的少画几团
+pub fn marsh(c: &Cloud, i: usize, color: [f32; 3], far: f32) -> Vec<FxInst> {
+    let mut out = vec![];
+    let a = (c.kg / (c.r * c.r) * 1.3).min(0.40) * (c.age * 2.0).min(1.0);
+    let hot = ((c.t - 350.0) / 500.0).clamp(0.0, 1.0);
+    if a < 0.010 {
+        return out;
+    }
+    for j in (0..6).step_by(if far > 25.0 { 2 } else { 1 }) {
+        let s = i as f32 * 0.37 + j as f32 * 1.047;
+        let turn = s + c.age * 0.09;
+        let o = vec3(turn.cos() * 0.62, -0.22 + 0.16 * (s * 5.1 + c.age * 0.5).sin(), turn.sin() * 0.62) * c.r * if j == 0 { 0.1 } else { 1.0 };
+        let p = c.p + o;
+        let col = vec3(color[0], color[1], color[2]) * 0.8;
+        out.push(FxInst { ps: [p.x, p.y, p.z, c.r * 0.62], c: [col.x, col.y, col.z, a * (1.0 - hot) * 0.75], k: [1.0, s + c.age * 0.07, (s * 0.71).fract(), 0.30], vel: [0.0, 0.0, 0.0, 0.30] });
+        if hot > 0.02 {
+            // 一团团翻滚的火：芯子橙黄，外沿和贴水的一层发蓝
+            let (up, big) = (c.r * 0.22 * (j % 3) as f32, 0.55 + 0.20 * (c.age * 7.0 + s * 3.0).sin());
+            out.push(FxInst { ps: [p.x, p.y + up, p.z, c.r * big], c: [3.4, 1.25, 0.28, 0.75 * hot], k: [-1.0, 0.0, (s * 0.37).fract(), c.age * 1.6 + s], vel: [0.0; 4] });
+            out.push(FxInst { ps: [p.x, p.y - c.r * 0.10, p.z, c.r * 0.70], c: [0.20, 0.55, 1.7, 0.16 * hot], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+        }
+    }
+    // 里面一粒粒微光，夜里也认得出来
+    for j in 0..if far > 25.0 { 0 } else { 5 } {
+        let s = i as f32 * 1.7 + j as f32 * 2.4;
+        let o = vec3((s + c.age * 0.35).sin(), -0.15 + 0.35 * (s * 2.1 + c.age * 0.6).sin(), (s * 1.3 + c.age * 0.28).cos()) * c.r * 0.75;
+        let p = c.p + o;
+        let blink = (0.5f32 + 0.5 * (c.age * 1.6 + s * 4.0).sin()).powi(3);
+        out.push(FxInst { ps: [p.x, p.y, p.z, 0.030], c: [1.1, 1.5, 0.4, a * 1.6 * blink], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
+    }
+    out
 }
 /// 没加载的地方的草火：火舌、火光和烟柱全由时间算出来，不占粒子
 fn blaze(sim: &Sim, eye: Vec3) -> Vec<FxInst> {

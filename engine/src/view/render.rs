@@ -186,8 +186,8 @@ pub struct Renderer {
     pub reveal: Option<Vec3>,
     /// 眼前发黑几成，从画面边缘往里漫；1 是全黑。界面不受影响
     pub dim: f32,
-    /// 地方的气氛各有几成：桦溪的秋天、雪山的冷
-    pub air: [f32; 2],
+    /// 地方的气氛各有几成：桦溪的秋天、雪山的冷、沙漠的沙尘、沼泽的瘴气
+    pub air: [f32; 4],
     pub scale: f32,
     /// 指定画质档：0 低 1 中 2 高。不指定时跟着 scale 走
     pub tier: Option<u8>,

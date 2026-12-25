@@ -563,6 +563,8 @@ mod tests {
         };
         let (calm, birch, peak) = (tune(Tune::Calm), tune(Tune::Birch), tune(Tune::Peak));
         assert!((0.5..1.6).contains(&(birch / calm)) && (0.35..1.4).contains(&(peak / calm)));
+        let (sand, marsh) = (tune(Tune::Sand), tune(Tune::Marsh));
+        assert!((0.5..1.6).contains(&(sand / calm)) && (0.35..1.4).contains(&(marsh / calm)));
         let wild = |a: Ambient| {
             let au = Audio::new(false);
             au.around(a);
@@ -571,7 +573,7 @@ mod tests {
             v.chunks(24000).map(loud).fold(0.0f32, f32::max)
         };
         let still = wild(Ambient::default());
-        for (name, a) in [("啄木鸟", Ambient { pecks: 1.0, ..Default::default() }), ("渡鸦", Ambient { ravens: 1.0, ..Default::default() }), ("冰裂", Ambient { ice: 1.0, ..Default::default() })] {
+        for (name, a) in [("啄木鸟", Ambient { pecks: 1.0, ..Default::default() }), ("渡鸦", Ambient { ravens: 1.0, ..Default::default() }), ("冰裂", Ambient { ice: 1.0, ..Default::default() }), ("鹰", Ambient { hawks: 1.0, ..Default::default() }), ("麻鳽", Ambient { booms: 1.0, ..Default::default() }), ("泥泡", Ambient { mud: 1.0, ..Default::default() })] {
             let on = wild(a);
             println!("{name} {on:.4}");
             assert!(still < 1e-4 && (0.0015..0.15).contains(&on), "{name} 听不见或者太响：{on}");

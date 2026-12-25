@@ -443,6 +443,8 @@ fn main() {
                     "night" => Tune::Night,
                     "birch" => Tune::Birch,
                     "peak" => Tune::Peak,
+                    "sand" => Tune::Sand,
+                    "marsh" => Tune::Marsh,
                     "danger" => Tune::Danger,
                     "ending" => Tune::Ending,
                     _ => Tune::Quiet,
@@ -578,6 +580,21 @@ fn main() {
                 put("wood", Shape::Box, vec3(0.07, 0.07, 0.22), e + 0.7, 2.0);
                 put("straw", Shape::Box, vec3(0.20, 0.12, 0.14), e + 1.3, 1.5);
                 put("rope", Shape::Cyl(1.0), vec3(0.13, 0.045, 0.13), e + 1.85, 1.2);
+            }
+            // 放一团气：gas 材料 东 北 离地 公斤 半径 度
+            "gas" => {
+                let mat = g.sim.lib().find(v[1]).unwrap();
+                let p = vec3(n(2), g.sim.ground(n(2), -n(3)).max(g.sim.field.level(n(2), -n(3)).map_or(-9.0, |l| l.0)) + n(4), -n(3));
+                g.sim.clouds.push(engine::world::sim::Cloud { p, v: Vec3::ZERO, r: n(6), mat, kg: n(5), t: n(7), age: 1.0 });
+            }
+            // 摆一块圆饼：disc 材料 东 北 半径 半厚 度 [绷了几成]
+            "disc" => {
+                let m = g.sim.lib().find(v[1]).unwrap();
+                let he = vec3(n(4), n(5), n(4));
+                let at = vec3(n(2), g.sim.ground(n(2), -n(3)) + n(5) + 0.02, -n(3));
+                let kg = g.sim.lib().get(m).density * he.element_product() * std::f32::consts::PI * 2.0;
+                let i = g.sim.spawn_piece(m, engine::content::geom::Shape::Cyl(1.0), he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, n(6));
+                g.sim.parts[i].char = n(7);
             }
             "heat" => {
                 for i in 0..g.sim.parts.len() {
