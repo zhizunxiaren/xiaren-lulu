@@ -212,7 +212,7 @@ impl Renderer {
                 }),
             ],
         );
-        self.full(r, "遮蔽", &t.ao, true, &self.p.ao, &self.atlas_bg, Some(&t.depth_bg));
+        self.full(r, "遮蔽", &t.ao, true, &self.p.ao, &self.hands.atlas_bg, Some(&t.depth_bg));
         self.full(r, "遮蔽", &t.hdr, false, &self.p.ao_apply, &t.ao_bg, None);
     }
     /// 水和玻璃
@@ -283,11 +283,7 @@ impl Renderer {
         self.full(r, "抗锯齿", out, true, lit.2, &t.ldr_bg, None);
         if s.nui > 0 {
             let mut ps = r.pass("界面", Onto { color: Some(out), depth: None, clear: false, read: false });
-            ps.set_pipeline(&self.p.ui);
-            ps.set_bind_group(0, &self.bg_ui, &[]);
-            ps.set_bind_group(1, &self.atlas_bg, &[]);
-            ps.set_vertex_buffer(0, self.uib.slice(..));
-            ps.draw(0..4, 0..s.nui as u32);
+            self.hands.draw(&mut ps, s.nui);
         }
     }
     /// 铺满整个画布的一步

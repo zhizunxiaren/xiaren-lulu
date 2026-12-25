@@ -2,7 +2,7 @@
 //! 每帧直接读取模拟状态：温度决定发光，含水决定深浅，烧焦程度决定颜色。
 //!
 //! 这里是对外的类型和一帧的主线，每一步在各自的文件里：
-//! `setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`soft` 绳子和布，`mesh` 网格，
+//! `boot` 开机，`setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`soft` 绳子和布，`mesh` 网格，
 //! `passes` 各个画面通道，`steady` 多帧合成，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
 use std::collections::HashMap;
 use std::ops::Range;
@@ -21,6 +21,7 @@ use crate::base::meter::{time, Meter};
 use crate::content::matter::{Material, Phase};
 use crate::world::sim::{Part, Sim};
 use crate::world::soft::{Sheet, Strand};
+mod boot;
 mod cache;
 mod clock;
 mod land;
@@ -36,6 +37,8 @@ mod soft;
 mod steady;
 mod ui;
 
+pub use boot::Boot;
+use boot::Hands;
 use cache::Cache;
 use clock::Clock;
 use land::Land;
@@ -133,7 +136,6 @@ pub struct Renderer {
     pub format: wgpu::TextureFormat,
     p: Pipes,
     globals: wgpu::Buffer,
-    globals_ui: wgpu::Buffer,
     field: wgpu::Buffer,
     liquid: wgpu::Buffer,
     zone: wgpu::Buffer,
@@ -147,11 +149,9 @@ pub struct Renderer {
     bg: wgpu::BindGroup,
     bg_shadow: wgpu::BindGroup,
     bg_post: wgpu::BindGroup,
-    bg_ui: wgpu::BindGroup,
-    tex_l: wgpu::BindGroupLayout,
+    hands: Hands,
     depth_l: wgpu::BindGroupLayout,
     slide_l: wgpu::BindGroupLayout,
-    smp: wgpu::Sampler,
     mesh: wgpu::Buffer,
     /// 基本形状的顶点次序；ranges 和 low 是里面的段落
     corners: wgpu::Buffer,
@@ -175,14 +175,9 @@ pub struct Renderer {
     fx: wgpu::Buffer,
     /// 烟和火正厚得要画在小画布上
     thick: bool,
-    uib: wgpu::Buffer,
     hulls: wgpu::Buffer,
     hull_at: u32,
     hull_map: HashMap<usize, (Arc<Hull>, Range<u32>)>,
-    atlas: wgpu::Texture,
-    /// 东西的小图标
-    tray: wgpu::Texture,
-    atlas_bg: wgpu::BindGroup,
     target: Option<Target>,
     /// 多帧合成抗锯齿。关掉时每帧单独抹平锯齿
     pub steady: bool,
@@ -257,7 +252,7 @@ impl Renderer {
         g.up.w = self.dim.clamp(0.0, 1.0);
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);
-        self.queue.write_buffer(&self.globals_ui, 0, bytemuck::bytes_of(&g));
+        self.queue.write_buffer(&self.hands.globals, 0, bytemuck::bytes_of(&g));
         time("·传地表", || self.upload_land(sim, f.eye));
         let (woods, groves) = time("·挑远景", || self.vista.prepare(&self.queue, sim, f.eye, &|p, r| f.sees(p, r)));
         let land = self.pick_land(sim, &f);
@@ -277,37 +272,7 @@ impl Renderer {
                 self.queue.write_buffer(&self.fx, 0, bytemuck::cast_slice(fx));
             }
         }
-        let nui = self.ui.q.len().min(MAX_UI);
-        if nui > 0 {
-            self.queue.write_buffer(&self.uib, 0, bytemuck::cast_slice(&self.ui.q[..nui]));
-        }
-        for (x, y, w, h, b) in self.ui.text.uploads.drain(..) {
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.atlas,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x, y, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &b,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: None },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            );
-        }
-        for (i, b) in self.ui.icons.uploads.drain(..) {
-            let n = SIDE as u32;
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.tray,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x: i % ui::TRAY * n, y: i / ui::TRAY * n, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &b,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: None },
-                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            );
-        }
+        let nui = self.hands.send(&mut self.ui);
         self.turn += 1;
         let timed = self.every > 0 && self.turn % self.every == 0;
         time("·录制", || self.record(&Scene { f: &f, land, parts, woods, groves, nfx, haze, nui }, out, timed));

@@ -343,7 +343,7 @@ fn settings_page_changes_and_remembers() {
     assert!(g.paused);
     // 暂停菜单第二个按钮进设置
     poke(&mut g, &mut u, 700.0, 216.0 + 76.0 + 58.0 + 20.0, true);
-    let (x, y) = (480.0, 118.0);
+    let (x, y) = (480.0, 95.0);
     // 音乐拖到最左，音效点在中间
     poke(&mut g, &mut u, x + 160.0, y + 94.0, true);
     poke(&mut g, &mut u, x + 170.0 + 170.0, y + 144.0, true);
@@ -356,6 +356,8 @@ fn settings_page_changes_and_remembers() {
     poke(&mut g, &mut u, x + 170.0 + 100.0, y + 502.0, true);
     // 从全屏换成窗口
     poke(&mut g, &mut u, x + 170.0 + 100.0, y + 548.0, true);
+    // 抗锯齿换成单帧
+    poke(&mut g, &mut u, x + 170.0 + 100.0, y + 594.0, true);
     g.settings.zoom = 6.0;
     g.keep_settings();
     let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard, zoom: 6.0, follow: false, invert: true, toggle_run: true, full: false, steady: false };
