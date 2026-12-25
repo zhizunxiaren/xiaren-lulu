@@ -1,4 +1,4 @@
-//! 草的踩痕：走过就倒，过一会儿起来；跳过去不倒；重东西滚过也倒；走远了不留在别处；不动的时候不花钱。
+//! 草的踩痕：走过就倒，过一会儿起来；压在东西底下的一直倒着；跳过去不倒；重东西滚过也倒；走远了不留在别处；不动的时候不花钱。
 use engine::base::math::*;
 use engine::view::tread::Tread;
 use lulu::game::{Game, Input};
@@ -70,4 +70,22 @@ fn marks_stay_where_they_were_made() {
     // 窗口外面的不记
     t.press(vec2(60.0, 700.0), 0.3, 1.0, Vec2::X, 5.0);
     assert_eq!(t.at(vec2(60.0 - 64.0, 700.0), 6.0), 0.0);
+}
+
+/// 平放在草地上的木板底下，草一直倒着，不会从木板里穿出来；拿走以后再慢慢起来
+#[test]
+fn grass_stays_down_under_a_board() {
+    let mut g = meadow();
+    let me = g.me.pos;
+    let at = vec2(me.x + 4.0, me.z);
+    let ground = g.sim.ground(at.x, at.y);
+    let e = g.sim.spawn_asset("plank", vec3(at.x, ground + 0.05, at.y), 0.0).unwrap();
+    wait(&mut g, 40.0);
+    println!("木板底下倒 {:.2}，旁边 {:.2}", g.trod(at), g.trod(at + vec2(0.0, 1.5)));
+    assert!(g.trod(at) > 0.9, "底下的草还立着");
+    assert!(g.trod(at + vec2(0.0, 1.5)) < 0.1, "没盖住的草不该倒");
+    let b = g.sim.parts[g.sim.parts.iter().position(|p| p.alive && p.ent == e).unwrap()].body;
+    g.sim.phys.bodies[b].set_translation(vec3(at.x, ground + 0.5, at.y + 6.0), true);
+    wait(&mut g, 45.0);
+    assert!(g.trod(at) < 0.1, "拿走以后草该起来了：{:.2}", g.trod(at));
 }
