@@ -128,16 +128,16 @@ fn turn(all: &[Ghost]) -> Quat {
 }
 /// 画成 SIDE 见方的一张图，每个像素红绿蓝和不透明度，颜色已经乘过不透明度
 pub fn paint(all: &[Ghost]) -> Vec<u8> {
-    let mut out = vec![0u8; SIDE * SIDE * 4];
-    if all.is_empty() {
-        return out;
-    }
-    let q = turn(all);
+    if all.is_empty() { vec![0u8; SIDE * SIDE * 4] } else { paint_at(all, SIDE, turn(all)) }
+}
+/// 同上，自己定多大、怎么转过来看（看的方向是 -Z，上是 +Y）
+pub fn paint_at(all: &[Ghost], side: usize, q: Quat) -> Vec<u8> {
+    let mut out = vec![0u8; side * side * 4];
     let seen = all.iter().flat_map(corners).map(|p| q * p).fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(p), a.1.max(p)));
     let (mid, half) = ((seen.0 + seen.1) / 2.0, (seen.1 - seen.0) / 2.0);
     // 一格图标对应多少米
     let unit = (half.x.max(half.y) * 2.0 / (1.0 - EDGE * 2.0)).max(1e-3);
-    let px = unit / SIDE as f32;
+    let px = unit / side as f32;
     let back = half.z + unit * 0.2;
     let solids: Vec<Solid> = all.iter().map(|g| {
         let mut h = g.size.max(Vec3::splat(px * 0.6));
@@ -163,9 +163,9 @@ pub fn paint(all: &[Ghost]) -> Vec<u8> {
     }).collect();
     let light = LIGHT.normalize();
     let mut here: Vec<&Solid> = vec![];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let at = vec2(x as f32 + 0.5 - SIDE as f32 / 2.0, SIDE as f32 / 2.0 - y as f32 - 0.5) * px;
+    for y in 0..side {
+        for x in 0..side {
+            let at = vec2(x as f32 + 0.5 - side as f32 / 2.0, side as f32 / 2.0 - y as f32 - 0.5) * px;
             here.clear();
             here.extend(solids.iter().filter(|s| at.x > s.area[0] && at.x < s.area[2] && at.y > s.area[1] && at.y < s.area[3]));
             if here.is_empty() {
@@ -202,7 +202,7 @@ pub fn paint(all: &[Ghost]) -> Vec<u8> {
             // 深色的东西在深色底板上也要看得清轮廓
             let rim = (1.0 - n.z).clamp(0.0, 1.0).powi(3) * 0.07;
             let c = ((c + rim).clamp(Vec3::ZERO, Vec3::ONE)).powf(1.0 / 2.2) * cover * 255.0;
-            let k = (y * SIDE + x) * 4;
+            let k = (y * side + x) * 4;
             out[k..k + 4].copy_from_slice(&[c.x as u8, c.y as u8, c.z as u8, (cover * 255.0) as u8]);
         }
     }

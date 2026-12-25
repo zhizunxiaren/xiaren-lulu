@@ -36,6 +36,12 @@ pub(super) struct Harbor {
     /// 船这一帧的样子
     boat: Option<Boat>,
 }
+impl Harbor {
+    /// 只摆一条船看着，不管靠岸那些事
+    pub fn adrift(&mut self, b: Option<Boat>) {
+        self.boat = b;
+    }
+}
 fn yaw(d: Vec2) -> f32 {
     (-d.x).atan2(-d.y)
 }
@@ -91,6 +97,13 @@ impl Game {
     pub fn boat(&self) -> Option<Boat> {
         if let Some(b) = self.answering() {
             return Some(b);
+        }
+        if self.mode == Mode::Title {
+            // 主菜单背后：一条船在灯塔外面慢慢来回
+            let a = self.time * 0.012;
+            let at = vec3(-14.0 + a.sin() * 26.0, 0.0, -150.0 - a.cos() * 8.0);
+            let go = vec2(a.cos() * 26.0, a.sin() * 8.0);
+            return Some(Boat { at, yaw: yaw(go), time: self.time, furl: 0.0, lit: self.dusk(), rock: 1.0, plank: None });
         }
         let lost = self.story.active.contains_key("q6");
         if self.mode != Mode::Island || !lost && self.story.ending.is_none() && self.harbor.t.is_none() {

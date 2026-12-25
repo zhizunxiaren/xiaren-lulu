@@ -9,7 +9,7 @@
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
 //! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|birch|peak|night|danger|ending|quiet` 换音乐，`stop` 存盘
-//! `reel 文件夹 每几帧一张` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
+//! `reel 文件夹 每几帧一张 [宽 高]` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
 //! `soft 东 北 秒` 摆出一排样品绳子和布：干的、湿的、冻的、烧焦的、烧出洞的
 //! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
@@ -20,6 +20,8 @@
 //! `roll bridge|gate|cast|bolt|ashore|frame|axle` 放一段场面，`sting 名字` 只响那一句
 //! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
+//! `pan 秒 东 北 离地高 键…` 像人一样慢慢把准星转过去，同时按着键，拍片段用
+//! `dolly 秒 东 北 离地高 看向东 北 离地高 东 北 离地高 看向东 北 离地高 键…` 机位从前一处慢慢移到后一处；`free` 还给玩家
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -275,6 +277,8 @@ fn main() {
     let mut last = Input::default();
     let mut film: Option<Film> = None;
     let mut reel: Option<(String, usize, Vec<String>)> = None;
+    let mut wide = (640u32, 360u32);
+    let still = std::cell::Cell::new(None::<(Vec3, Vec3)>);
     let mut rec: Option<(String, Tape, Vec<[f32; 2]>)> = None;
     let mut tune = None;
     for c in script.split(';') {
@@ -290,6 +294,9 @@ fn main() {
                     g.audio.music(t);
                 }
                 let ms = t.elapsed().as_secs_f32() * 1000.0;
+                if still.get().is_some() {
+                    g.cam.shot = still.get();
+                }
                 sum += ms;
                 max = max.max(ms);
                 if let Some(f) = &mut film {
@@ -297,7 +304,7 @@ fn main() {
                 }
                 if let Some((dir, every, track)) = &mut reel {
                     if track.len() % *every == 0 {
-                        g.snap(&mut r, 640, 360, &format!("{dir}/{:04}.png", track.len() / *every), &idle);
+                        g.snap(&mut r, wide.0, wide.1, &format!("{dir}/{:04}.png", track.len() / *every), &idle);
                     }
                     let (v, p) = (g.view(), g.me.pos);
                     track.push(format!("{},{},{},{},{},{},{},{},{}", v.eye.x, v.eye.y, v.eye.z, g.me.yaw, g.me.pitch, p.x, p.y, p.z, g.cam.boom));
@@ -349,6 +356,50 @@ fn main() {
                     ..idle.clone()
                 };
                 go(&mut g, &i, n(1));
+            }
+            "pan" => {
+                let frames = (n(1) * 60.0).max(1.0) as usize;
+                let k = |s: &str| v[5..].contains(&s);
+                let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
+                let from = (g.me.yaw, g.me.pitch);
+                let to = vec3(n(2), g.sim.ground(n(2), -n(3)).max(0.0) + n(4), -n(3));
+                for f in 0..frames {
+                    let d = to - if g.cam.third { g.cam.at } else { g.me.eye() };
+                    let turn = (-d.x).atan2(-d.z) - from.0;
+                    let t = smooth(0.0, 1.0, (f + 1) as f32 / frames as f32);
+                    g.me.yaw = from.0 + turn.sin().atan2(turn.cos()) * t;
+                    g.me.pitch = from.1 + (d.y.atan2(vec2(d.x, d.z).length()) - from.1) * t;
+                    let i = Input {
+                        fwd: ax("w", "s"),
+                        side: ax("d", "a"),
+                        run: k("run"),
+                        jump: k("jump"),
+                        lmb: k("lmb"),
+                        lmb_down: k("lmb") && f == 0,
+                        rmb: k("rmb"),
+                        rmb_down: k("rmb") && f == 0,
+                        ..idle.clone()
+                    };
+                    go(&mut g, &i, 1.0 / 59.0);
+                }
+            }
+            "free" => {
+                still.set(None);
+                g.cam.shot = None;
+            }
+            "dolly" => {
+                let at = |k: usize| vec3(n(k), g.sim.ground(n(k), -n(k + 1)).max(0.0) + n(k + 2), -n(k + 1));
+                let (a, b, c, d) = (at(2), at(5), at(8), at(11));
+                let k = |s: &str| v[14..].contains(&s);
+                let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
+                let i = Input { fwd: ax("w", "s"), side: ax("d", "a"), run: k("run"), lmb: k("lmb"), rmb: k("rmb"), ..idle.clone() };
+                let frames = (n(1) * 60.0).max(1.0) as usize;
+                for f in 0..frames {
+                    let t = smooth(-0.15, 1.15, f as f32 / frames as f32);
+                    let (eye, to) = (a.lerp(c, t), b.lerp(d, t));
+                    still.set(Some((eye, (to - eye).normalize())));
+                    go(&mut g, &Input { lmb_down: i.lmb && f == 0, ..i.clone() }, 1.0 / 59.0);
+                }
             }
             "film" => {
                 let dist = if v.len() > 4 { n(4) } else { 3.4 };
@@ -511,6 +562,7 @@ fn main() {
             }
             "reel" => {
                 std::fs::create_dir_all(v[1]).unwrap();
+                wide = if v.len() > 4 { (n(3) as u32, n(4) as u32) } else { (640, 360) };
                 reel = Some((v[1].into(), n(2).max(1.0) as usize, vec![]));
             }
             "wrap" => {
@@ -745,6 +797,25 @@ fn main() {
                     if g.sim.parts[i].alive && g.sim.parts[i].mix.is_some() && vec2(q.x, q.z).distance(at) < n(3) {
                         g.sim.parts[i].t = 900.0;
                     }
+                }
+            }
+            // 游戏图标：badge 文件夹 存 island.ico 和一张 512 的 png；再给个图名就把几种大小排在一起看
+            "badge" => {
+                use lulu::game::badge::{badge, ico, SIZES};
+                std::fs::write(format!("{}/island.ico", v[1]), ico()).unwrap();
+                if let Some(p) = v.get(2) {
+                    Renderer::png(p, &badge(512), 512, 512);
+                    let wide = SIZES.iter().map(|n| n + 16).sum::<usize>();
+                    let mut o = [44u8, 48, 56, 255].repeat(wide * 272);
+                    let mut x = 8;
+                    for n in SIZES {
+                        for (i, c) in badge(n).chunks(4).enumerate() {
+                            let k = ((i / n + 8) * wide + x + i % n) * 4;
+                            (0..3).for_each(|j| o[k + j] = ((c[j] as u32 * c[3] as u32 + o[k + j] as u32 * (255 - c[3] as u32)) / 255) as u8);
+                        }
+                        x += n + 16;
+                    }
+                    Renderer::png(&p.replace(".png", "-各种大小.png"), &o, wide as u32, 272);
                 }
             }
             "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),

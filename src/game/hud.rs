@@ -274,7 +274,8 @@ impl Game {
         for (i, n) in names.iter().enumerate() {
             let y = y + i as f32 * 58.0;
             let hot = m.x >= x && m.x < x + 300.0 && m.y >= y && m.y < y + 48.0;
-            u.rect(x, y, 300.0, 48.0, 9.0, if hot { HOT } else { [0.115, 0.125, 0.145, 0.90] });
+            u.rect(x, y, 300.0, 48.0, 9.0, if hot { HOT } else { [0.070, 0.070, 0.095, 0.80] });
+            u.rect(x, y + 11.0, 3.0, 26.0, 1.5, if hot { DARK } else { [0.98, 0.76, 0.36, 0.75] });
             u.label(x + 22.0, y + 13.0, 20.0, if hot { DARK } else { INK }, n);
             if hot && input.lmb_down {
                 pick = Some(i);
@@ -290,11 +291,11 @@ impl Game {
         if self.picking {
             return self.chapters(u, input);
         }
-        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.10]);
+        skin::fade(u, w * 0.62, 0.62, false);
         let x = w * 0.09;
-        u.label(x + 2.0, h * 0.17 + 3.0, 76.0, [0.0, 0.0, 0.0, 0.5], "灰湾岛");
-        u.label(x, h * 0.17, 76.0, [0.99, 0.95, 0.86, 1.0], "灰湾岛");
-        u.label(x + 4.0, h * 0.17 + 98.0, 19.0, [0.94, 0.92, 0.86, 1.0], "火会蔓延，水会结冰，酸能蚀铁。办法由你来想。");
+        let name = u.width("灰湾岛", 92.0);
+        skin::crest(u, x + name / 2.0, h * 0.17 - 42.0, 92.0, 1.0, "灰湾岛");
+        u.label(x + 2.0, h * 0.17 + 100.0, 19.0, [0.97, 0.93, 0.86, 1.0], "火会蔓延，水会结冰，酸能蚀铁。办法由你来想。");
         let mut list: Vec<(&str, String)> = vec![];
         if self.has_save() {
             list.push(("go", "继续自己的进度".into()));
@@ -346,6 +347,7 @@ impl Game {
             u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);
         }
         u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.stats);
+        u.label(x, h - 34.0, 14.0, [0.93, 0.90, 0.86, 0.75], concat!("版本 ", env!("CARGO_PKG_VERSION")));
     }
     /// 选章节：从哪一章开头玩都行，另存一份
     fn chapters(&mut self, u: &mut Ui, input: &Input) {
@@ -560,25 +562,53 @@ impl Game {
         }
     }
     fn finale(&self, u: &mut Ui) {
-        let (w, h) = (u.w(), u.h());
+        let h = u.h();
         let t = self.story.ending.unwrap_or(0.0) - film::CARD;
         let a = (t * 0.8).min(1.0);
-        u.rect(0.0, 0.0, w, h, 0.0, [0.01, 0.02, 0.04, 0.38 * a]);
-        let sides = self.sim.pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0);
-        let (all, got) = sides.fold((0, 0), |n, q| (n.0 + 1, n.1 + (self.story.stage(q) == Stage::Done) as u32));
+        skin::fade(u, h * 0.72, 0.80 * a, true);
         let rows = [
-            (46.0, "灯塔又亮了".to_string()),
+            (60.0, "灯塔又亮了".to_string()),
             (19.0, "那条船绕过礁石，慢慢驶进了灰湾。".to_string()),
             (19.0, "船头站着的人，正朝着光挥手。".to_string()),
-            (16.0, format!("用时 {:.0} 分钟　支线 {got} / {all}", self.story.played / 60.0)),
+            (16.0, self.tally()),
             (16.0, "按 E 留在岛上。“放置”已经解锁，按 7 使用，Tab 选物体。".to_string()),
         ];
-        let mut y = h * 0.09;
+        self.roll_text(u, h * 0.08, t, &rows);
+    }
+    /// 玩了多久，支线做了几件
+    fn tally(&self) -> String {
+        let sides = self.sim.pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0);
+        let (all, got) = sides.fold((0, 0), |n, q| (n.0 + 1, n.1 + (self.story.stage(q) == Stage::Done) as u32));
+        format!("用时 {:.0} 分钟　支线 {got} / {all}", self.story.played / 60.0)
+    }
+    /// 大灯点亮以后的片尾。t 是片尾放到第几秒，a 是显出几成
+    pub(super) fn coda(&self, u: &mut Ui, t: f32, a: f32) {
+        let h = u.h();
+        skin::fade(u, h * 0.70, 0.78 * a, true);
+        // 没去点的地方是黑的，就不说都亮了
+        let all = self.hearths(999.0).len() == super::vigil::HEARTHS.len();
+        let lamps = if all { "六处的灯火都亮了，隔着海看得见彼此。" } else { "烬山的大灯亮了，隔着海也看得见。" };
+        let rows = [
+            (76.0, "灰湾岛".to_string()),
+            (20.0, lamps.to_string()),
+            (20.0, "故事到这里讲完了。岛还是你的岛，想去哪都行。".to_string()),
+            (16.0, self.tally()),
+            (18.0, "谢谢你来玩".to_string()),
+        ];
+        self.roll_text(u, h * 0.115, t, &rows);
+    }
+    /// 正中间一行行显出来，第一行是大字
+    fn roll_text(&self, u: &mut Ui, mut y: f32, t: f32, rows: &[(f32, String)]) {
+        let w = u.w();
         for (k, (px, s)) in rows.iter().enumerate() {
             let a = ((t - k as f32 * 0.7) * 1.2).clamp(0.0, 1.0);
-            let tw = u.width(s, *px);
-            let c = if k == 0 { [0.99, 0.85, 0.55, a] } else { [0.96, 0.95, 0.92, a] };
-            u.label(w / 2.0 - tw / 2.0, y, *px, c, s);
+            if k == 0 {
+                skin::crest(u, w / 2.0, y, *px, a, s);
+            } else {
+                let tw = u.width(s, *px);
+                u.label(w / 2.0 - tw / 2.0 + 1.5, y + 1.5, *px, [0.0, 0.0, 0.0, 0.5 * a], s);
+                u.label(w / 2.0 - tw / 2.0, y, *px, [0.97, 0.95, 0.91, a], s);
+            }
             y += px * 1.9 + if k == 0 || k == 2 { 22.0 } else { 0.0 };
         }
     }

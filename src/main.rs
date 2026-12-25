@@ -13,7 +13,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId};
 
 /// 各档画质的内部分辨率，名字在 settings.rs
 const QUALITY: [f32; 4] = [1.0, 1.0, 0.75, 0.5];
@@ -67,6 +67,10 @@ fn canvas(s: &wgpu::Surface, dev: &wgpu::Device, cfg: &wgpu::SurfaceConfiguratio
         }
         _ => None,
     }
+}
+/// 窗口角上和任务栏里的图标
+fn icon(n: usize) -> Option<Icon> {
+    Icon::from_rgba(lulu::game::badge::badge(n), n as u32, n as u32).ok()
 }
 impl App {
     /// 记下从上一步到现在花了多久
@@ -236,7 +240,10 @@ impl ApplicationHandler for App {
         let a = Window::default_attributes()
             .with_title("灰湾岛")
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
+            .with_window_icon(icon(32))
             .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
+        #[cfg(windows)]
+        let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
         self.step("建窗口");
         // 优先 Vulkan，不行再用 DirectX 12

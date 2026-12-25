@@ -35,6 +35,39 @@ pub(super) fn page(u: &mut Ui, x: f32, y: f32, w: f32, h: f32, title: &str) {
     u.label(x + 24.0, y + 15.0, 23.0, GOLD, title);
     u.rect(x + 24.0, y + 49.0, w - 48.0, 1.5, 0.7, [0.98, 0.80, 0.48, 0.28]);
 }
+/// 游戏的名字和片尾的大字：字加粗，底下垫一层影子，下面一道往两头淡出去的金线。x 是正中间，a 是显出几成
+pub(super) fn crest(u: &mut Ui, x: f32, y: f32, px: f32, a: f32, s: &str) {
+    let w = u.width(s, px);
+    let x = x - w / 2.0;
+    for (d, k) in [(px * 0.075, 0.16), (px * 0.050, 0.24), (px * 0.028, 0.34)] {
+        u.label(x + d * 0.4, y + d, px, [0.04, 0.02, 0.05, k * a], s);
+    }
+    let bold = px * 0.012;
+    for (dx, dy) in [(-bold, 0.0), (bold, 0.0), (0.0, -bold), (0.0, bold)] {
+        u.label(x + dx, y + dy, px, [1.0, 0.95, 0.84, a], s);
+    }
+    let (line, n) = (w * 1.08, 24);
+    for k in 0..n {
+        let t = (k as f32 + 0.5) / n as f32;
+        let c = (1.0 - (t * 2.0 - 1.0).abs()).powf(0.6);
+        u.rect(x - w * 0.04 + line * k as f32 / n as f32, y + px * 1.27, line / n as f32 + 0.5, (px * 0.022).max(1.5), 0.0, [0.99, 0.78, 0.40, 0.9 * c * a]);
+    }
+}
+/// 从左边或上边往里淡出去的暗影，字放在上面才看得清
+pub(super) fn fade(u: &mut Ui, size: f32, a: f32, down: bool) {
+    // 一条挨一条地画，接缝处会露出细线。改成都从边上画起、一层比一层长，叠出来就是想要的深浅
+    let n = 48;
+    let deep = |i: usize| {
+        let t = 1.0 - (i as f32 + 0.5) / n as f32;
+        if i == n { 0.0 } else { a * t * t * (3.0 - 2.0 * t) }
+    };
+    let k = u.scale.max(0.01);
+    for i in 0..n {
+        let to = (size * (i + 1) as f32 / n as f32 * k).round() / k;
+        let c = [0.03, 0.025, 0.06, 1.0 - (1.0 - deep(i)) / (1.0 - deep(i + 1)).max(0.01)];
+        if down { u.rect(0.0, 0.0, u.w(), to, 0.0, c) } else { u.rect(0.0, 0.0, to, u.h(), 0.0, c) }
+    }
+}
 /// 一格：指着时亮，选中时半亮。返回上面该用什么颜色的字
 pub(super) fn cell(u: &mut Ui, at: (f32, f32, f32, f32), hot: bool, on: bool) -> Rgba {
     let c = if hot { HOT } else if on { [0.93, 0.70, 0.30, 0.38] } else { CELL };
