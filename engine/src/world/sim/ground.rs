@@ -13,6 +13,8 @@ pub(crate) struct Rubble;
 const BUMP: f32 = 0.004;
 /// 比这还短的棱不看横跨（米）
 const SHORT: f32 = 0.2;
+/// 陷进地里超过这么深才算放不下（米）；再浅的放下去自己会顶出来
+const SUNK: f32 = 0.15;
 
 /// 碰着的一个点：哪块三角形、它的朝向、地上的点、东西上的点（各自的坐标）、陷多深、是哪个角
 struct Hit {
@@ -166,8 +168,16 @@ fn touch(f: &HeightField, h: &Solid, to: &Pose, reach: f32) -> Vec<Hit> {
     out
 }
 impl QueryDispatcher for Rubble {
-    fn intersection_test(&self, _: &Pose, _: &dyn Shape, _: &dyn Shape) -> Result<ShapeIntersection, Unsupported> {
-        Err(Unsupported)
+    /// 放在这里会不会插进地里。碰撞库自己不会答有棱角的东西和地面这一问，当成没碰着
+    fn intersection_test(&self, pos12: &Pose, g1: &dyn Shape, g2: &dyn Shape) -> Result<ShapeIntersection, Unsupported> {
+        let hits = if let (Some(f), Some(h)) = (g1.as_heightfield(), Solid::of(g2)) {
+            touch(f, &h, pos12, -SUNK)
+        } else if let (Some(h), Some(f)) = (Solid::of(g1), g2.as_heightfield()) {
+            touch(f, &h, &pos12.inverse(), -SUNK)
+        } else {
+            return Err(Unsupported);
+        };
+        Ok(ShapeIntersection::new(!hits.is_empty()))
     }
     fn distance(&self, _: &Pose, _: &dyn Shape, _: &dyn Shape) -> Result<ShapeDistance, Unsupported> {
         Err(Unsupported)

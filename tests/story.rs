@@ -210,6 +210,11 @@ impl Bot {
                 self.note(format!("和{name}说完话"));
                 return Ok(());
             }
+            // 两个人凑在一起聊天，离另一个更近：绕到要找的人那一侧再说
+            if let Some(o) = self.g.facing() {
+                let away = (p - self.g.people.npcs[o].pos).with_y(0.0).normalize_or(Vec3::X) * 1.3;
+                let _ = self.walk(p.x + away.x, -(p.z + away.z), 0.3);
+            }
             self.wait(0.3);
         }
         Err(format!("没能和 {name} 说上话"))
@@ -2442,6 +2447,15 @@ impl Bot {
             let i = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive && !sim.is_fixed(*i)).min_by(|a, b| near(sim, *a).total_cmp(&near(sim, *b)));
             if self.dist(p.x, -p.z) > 6.0 {
                 self.go(p, 2.0)?;
+            }
+            // 端坩埚腾不出手，被狼一撞就摔：附近有狼先举着火杖把它们吓跑
+            for _ in 0..if has("端出来") { 60 } else { 0 } {
+                let w = &self.g.wild;
+                if !w.beasts.iter().any(|b| w.kinds[b.kind].hunter && b.pos.distance(self.g.me.pos) < 35.0) {
+                    break;
+                }
+                self.tool(2);
+                self.wait(1.0);
             }
             return self.grab(i.unwrap());
         }
