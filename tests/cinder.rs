@@ -138,8 +138,10 @@ fn coda_follows_the_great_lamp() {
     // 画面还停在大灯那里，天是黑的，不听玩家的
     assert!(g.reel().is_none() && g.coda_at().is_some() && g.filming());
     assert!(g.view().hour > 19.0);
-    step(&mut g, &idle, 14.0);
+    // 两页字放完自己收，接着说一声还有多少没见过
+    step(&mut g, &idle, 27.0);
     assert!(g.coda_at().is_none() && !g.filming());
+    assert!(g.said("没见过"));
     // 按一下跳到片尾，再按一下回到游戏
     let tap = Input { jump: true, ..Default::default() };
     g.roll(Reel::Great);

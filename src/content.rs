@@ -18,7 +18,7 @@ pub const SCHEMA: Schema = Schema {
         // 选章节时从哪开始：start 是这一章头一个任务，它前面的主线都算做完；pos 是人站在哪，way 是亮了的路碑，gear 是到手的穿戴
         ("chapter", &["start", "pos", "way", "gear"]),
         // 见闻本里的一条：on 是世界里发生的事，text 是记下的话
-        ("note", &["on", "text"]),
+        ("note", &["on", "text", "clue"]),
         // 能穿戴的东西，和同名的 asset 是一回事。slot 是穿在哪，warm 多暖和（度），其余 0..1 是挡掉几成；climb 爬得省几成力，hold 多背多少公斤
         ("gear", &["slot", "warm", "shock", "smoke", "fire", "climb", "hold"]),
     ],

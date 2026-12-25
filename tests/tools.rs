@@ -1,6 +1,7 @@
 //! 自己做工具：把两件东西绑成一件，握着挥动。结果只看绑出来的东西是什么样。
 use engine::base::math::*;
 use engine::world::heft::Heft;
+use lulu::game::film::Reel;
 use lulu::game::{Game, Input};
 
 fn yard(name: &str) -> Game {
@@ -157,11 +158,43 @@ fn journal_keeps_what_you_saw() {
     let pg = g.sim.pg.clone();
     assert!(pg.defs("note").count() >= 20);
     // 每条写的事情，世界里真有：是反应的名字，或者代码里会报的
-    let code = [include_str!("../src/game/craft.rs"), include_str!("../src/game/rope.rs"), include_str!("../engine/src/world/craft.rs"), include_str!("../engine/src/world/sim/fracture.rs"), include_str!("../engine/src/world/sim/forces.rs"), include_str!("../engine/src/world/chem.rs"), include_str!("../engine/src/world/chem/air.rs"), include_str!("../engine/src/world/stream.rs"), include_str!("../engine/src/world/sim/assembly.rs")].concat();
+    let code = [include_str!("../src/game/craft.rs"), include_str!("../src/game/rope.rs"), include_str!("../engine/src/world/craft.rs"), include_str!("../engine/src/world/sim/fracture.rs"), include_str!("../engine/src/world/sim/forces.rs"), include_str!("../engine/src/world/chem.rs"), include_str!("../engine/src/world/chem/tools.rs"), include_str!("../engine/src/world/chem/air.rs"), include_str!("../engine/src/world/stream.rs"), include_str!("../engine/src/world/sim/assembly.rs")].concat();
     for d in pg.defs("note") {
         for on in d.str("on").split(',') {
             let known = pg.lib.reactions.iter().any(|r| r.name == on) || code.contains(&format!("\"{on}\"")) || on.strip_prefix("mine_").is_some_and(|m| pg.lib.find(m).is_some());
             assert!(known, "{} 等的 {on} 永远不会发生", d.name);
+        }
+    }
+}
+/// 每条见闻都有线索，线索里不直接说出名字；大灯点亮以后才列出没见过的
+#[test]
+fn clues_for_what_is_left() {
+    let mut g = yard("clues");
+    let pg = g.sim.pg.clone();
+    for d in pg.defs("note") {
+        assert!(!d.str("clue").is_empty() && !d.str("clue").contains(&d.title), "{} 的线索", d.name);
+    }
+    assert!(!g.epilogue());
+    g.story.done.push("a3".into());
+    let (got, all) = g.tale_of_notes();
+    assert!(g.epilogue() && got < all);
+    cord(&mut g);
+    tick(&mut g, &Input::default(), 0.2);
+    assert!(g.tale_of_notes().0 > got);
+    let c = g.credits();
+    assert!(c.iter().any(|r| r.1.contains(&format!("{} / {all}", g.tale_of_notes().0))) && c.iter().any(|r| r.1.contains("老灯")), "{c:?}");
+    if let Ok(dir) = std::env::var("PIC") {
+        use engine::view::render::{all, instance, shot_format, Renderer};
+        let mut r = Renderer::new(None, &instance(None, all()), Some(shot_format())).unwrap();
+        (g.packing, g.reading) = (true, true);
+        g.snap(&mut r, 1280, 720, &format!("{dir}/notes.png"), &Input::default());
+        (g.packing, g.reading) = (false, false);
+        g.roll(Reel::Great);
+        for (name, secs) in [("one", 17.0), ("two", 11.0)] {
+            for _ in 0..(secs * 60.0) as u32 {
+                g.update(&Input::default(), 1.0 / 60.0);
+            }
+            g.snap(&mut r, 1280, 720, &format!("{dir}/{name}.png"), &Input::default());
         }
     }
 }
