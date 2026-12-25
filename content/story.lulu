@@ -4,7 +4,7 @@
 // begin 和 finish 是接下、做完时执行的指令，分号隔开：
 //   bring 人 地点                 把人带到那里，以后就待在那儿
 //   load 地点 材料 几块 每块公斤  装车运走，收走地上最合格的几块
-//   spawn 东西 x y、strike x y、sky 天气、move 人 地点、say 人 话、give 能力
+//   spawn 东西 x y、strike x y、sky 天气（后面加 free 就过几分钟照常变天）、move 人 地点、say 人 话、give 能力
 // when 是完成条件，只看世界的状态，不管玩家用了什么办法：
 //   burning(地点)  有火在烧        link(地点, 地点)  人能走过去
 //   iron(地点, kg) 地上有这么多铁   hot(地点, ℃)     锅里的水有多热
@@ -12,6 +12,9 @@
 //   flock(地点)    羊都在里面     wet(地点, 比例) 地里有这么大一片是湿的
 //   stuff(地点, 材料, 几块, 每块几公斤, 含水不超过几成, 最多几度) 地上有这么多没烧焦、没在烧的整块
 //   holds(地点, 材料, kg) 那里的锅里盛着这么多，材料写 any 就是不管什么   heap(地点, 材料, kg) 散放着这么多
+//   airy(地点, 多浓) 那里的沼气淡到这么多以下，没风又没人管是 1，0.25 以下点不着
+//   任务写 meet = 地点，等着接的时候人就在那儿
+//   任务写 hold = 几秒，就要一直保持这么久才算
 //   thawed(地点)   冰化开了        用 & 连起来表示都要满足
 
 npc ahe "阿禾" { home = "home_he"; work = "camp"; eve = "camp"; size = 0.84; coat = [0.72, 0.42, 0.20]; hair = [0.16, 0.10, 0.08]; hat = "none"; wear = "tuft overalls blush";

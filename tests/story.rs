@@ -3117,3 +3117,100 @@ fn chapters_in_a_row() {
     });
     run(&mut b, "接着玩第二章", r);
 }
+
+// ───────── 第五章：雾沼 ─────────
+/// 瘴气洼中间
+const POOL: (f32, f32) = (-536.0, 182.0);
+impl Bot {
+    fn fumes(&self) -> f32 {
+        self.g.sim.fumes(vec3(POOL.0, 0.0, -POOL.1), 4.0)
+    }
+    /// 等气散干净，任务算成
+    fn cleared(&mut self) -> R {
+        for k in 0..12 {
+            self.wait(10.0);
+            self.note(format!("{} 秒，多浓 {:.2}，风 {:.1?}", k * 10 + 10, self.fumes(), self.g.sim.field.wind.to_array()));
+            if self.g.story.done.iter().any(|d| d == "f2") {
+                return Ok(());
+            }
+        }
+        Err("气没散".into())
+    }
+}
+/// 在雾沼，灯油已经熬好，接下 f2，等气积满
+fn at_pool(name: &str, go: impl Fn(&mut Bot) -> R) {
+    let mut b = after_light(name, &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1"]);
+    b.put(-506.0, 200.0);
+    b.wait(0.5);
+    let r = b.talk("wupo").and_then(|_| b.active("f2")).and_then(|_| {
+        b.wait(60.0);
+        b.note(format!("原来多浓 {:.2}", b.fumes()));
+        assert!(b.fumes() > 0.3 && b.g.story.active.contains_key("f2"), "气本来就积不起来");
+        go(&mut b)
+    });
+    run(&mut b, name, r);
+    b.note(format!("用时 {:.0} 秒，人伤 {:.2}", b.g.story.played, b.g.me.state.hurt));
+}
+/// 把挡风的土坎刨平
+#[test]
+fn f2_level_the_bank() {
+    at_pool("f2_bank", |b| {
+        let mut n = 0;
+        for a in (55..=265).step_by(15) {
+            let (s, c) = (a as f32).to_radians().sin_cos();
+            let (x, y) = (POOL.0 + 5.0 * c, POOL.1 + 5.0 * s);
+            // 站在土坎外面，不进洼地
+            b.go(vec3(POOL.0 + 7.6 * c, 0.0, -(POOL.1 + 7.6 * s)), 0.5)?;
+            for _ in 0..4 {
+                if b.g.sim.ground(x, -y) < 3.2 {
+                    break;
+                }
+                b.dig(x, y, false);
+                n += 1;
+            }
+        }
+        b.pic();
+        b.note(format!("刨了 {n} 下"));
+        b.stand(-524.0, 176.0);
+        b.cleared()
+    });
+}
+/// 用土把冒气的泥盖住
+#[test]
+fn f2_bury_the_mud() {
+    at_pool("f2_bury", |b| {
+        b.walk(-528.0, 178.0, 0.6)?;
+        for (x, y) in [(-526.0, 178.5), (-526.5, 176.4), (-528.0, 175.8), (-529.5, 176.0), (-527.0, 180.2)] {
+            b.dig(x, y, false);
+        }
+        b.note(format!("背着 {:.1} 方土", b.g.me.soil));
+        b.walk(-532.6, 179.6, 0.5)?;
+        for (x, y) in [(-535.1, 181.1), (-536.0, 182.0), (-535.1, 182.9), (-536.9, 181.1), (-536.9, 182.9)] {
+            b.stand(-534.0 + (x + 536.0) * 0.8, 180.2 + (y - 182.0) * 0.8);
+            b.dig(x, y, true);
+        }
+        b.pic();
+        b.note(format!("还背着 {:.1} 方土，人伤 {:.2}", b.g.me.soil, b.g.me.state.hurt));
+        b.stand(-524.0, 176.0);
+        b.cleared()
+    });
+}
+/// 一把火点了，只清静一会儿，不算解决
+#[test]
+fn f2_a_match_is_not_enough() {
+    at_pool("f2_match", |b| {
+        b.put(-522.0, 172.0);
+        let p = vec3(POOL.0 + 1.0, b.g.sim.ground(POOL.0, -POOL.1) + 0.3, -POOL.1);
+        for _ in 0..30 {
+            b.g.sim.tool_fire(p, 1.0 / 60.0);
+            b.wait(0.02);
+        }
+        b.wait(3.0);
+        let low = b.fumes();
+        b.wait(75.0);
+        b.note(format!("点着以后 {low:.2}，过一分多钟 {:.2}", b.fumes()));
+        assert!(low < 0.2 && b.fumes() > 0.25, "{low} {}", b.fumes());
+        assert!(b.g.story.active.contains_key("f2"), "一把火就算完成了");
+        Ok(())
+    });
+}

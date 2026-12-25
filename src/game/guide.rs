@@ -19,6 +19,7 @@
 //!   tall(物体)      还高高地立着，没被放倒
 //!   worn(名称)      正穿着它
 //!   warm(名字, ℃)   它比这还烫，认 axle（灯轴）和 lens（正在凉的那块玻璃，在锅里也算）
+//!   soil(方)        背着这么多刨出来的土
 //!   sunk()          那块玻璃埋在土里
 //!   made()          手里是自己绑成的工具
 //! 任务的 before 写法一样，在去找人接任务的路上说，教一样顺手的本事。不照做也行，说够 45 秒或者走远了就不再提。
@@ -27,7 +28,7 @@
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
-//!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭
+//!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭  mud 还露着、在冒气的泥
 //!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
@@ -175,6 +176,7 @@ impl Game {
                 let (p, at) = (&self.sim.parts[i], self.sim.pos(i));
                 p.alive && self.sim.ents[p.ent].name == first && self.sim.is_fixed(i) && at.y > self.sim.field.ground(at.x, at.z) + 4.0
             }),
+            "soil" => self.me.soil >= num(0),
             "sunk" => self.lens().is_some_and(|i| self.sim.pos(i).y < self.sim.ground(self.sim.pos(i).x, self.sim.pos(i).z)),
             "warm" if first == "lens" => self.lens().or_else(|| self.cast()).is_some_and(|i| self.sim.parts[i].t > num(1)),
             "warm" => self.axle().is_some_and(|i| self.sim.parts[i].t > num(1)),
@@ -296,6 +298,10 @@ impl Game {
             "axle" => self.axle().map(|i| s.pos(i)),
             "lens" => self.lens().map(|i| s.pos(i)),
             // 已经塞进窑膛的不算
+            "mud" => {
+                let ok = |i: &usize| s.parts[*i].alive && s.lib().get(s.parts[*i].mat).seeps.is_some() && s.ground(s.pos(*i).x, s.pos(*i).z) < s.pos(*i).y + 0.2;
+                (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
+            }
             "coal" => {
                 let fire = self.people.spot("sand_fire")?;
                 let ok = |i: &usize| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "charcoal_pile" && vec2(s.pos(*i).x, s.pos(*i).z).distance(fire.at) > fire.r + 0.4;

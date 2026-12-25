@@ -348,9 +348,9 @@ impl Game {
     /// 锤子的另一头：刨开地面、砸开冰；fill 时把背着的土填回去
     fn dig(&mut self, fill: bool) {
         let Some(mut a) = self.aim(3.6) else { return };
-        // 填土时对着躺在地上的东西，就填在它那儿，把它埋起来
+        // 填土时对着躺在地上的东西，就填在它那儿，把它埋起来；冒气的泥也盖得住
         let floor = self.sim.ground(a.at.x, a.at.z);
-        if fill && a.at.y - floor < 0.6 && a.part.is_some_and(|i| !self.sim.is_fixed(i)) {
+        if fill && a.at.y - floor < 0.6 && a.part.is_some_and(|i| !self.sim.is_fixed(i) || self.sim.lib().get(self.sim.parts[i].mat).seeps.is_some()) {
             a = Aim { part: None, at: a.at.with_y(floor), ..a };
         }
         if a.part.is_some() {

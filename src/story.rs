@@ -230,6 +230,8 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
             let ok = |i: &usize| Some(w.parts[*i].mat) == mat && w.parts[*i].mix.is_none() && Some(w.parts[*i].body) != w.held && flat(w.pos(*i)) < s.r;
             ids().filter(ok).map(|i| w.parts[i].mass).sum::<f32>() >= num(2)
         }
+        // 这一片的沼气淡了：平均多浓不超过这么多
+        "airy" => w.fumes(vec3(s.at.x, 0.0, s.at.y), s.r) <= num(1),
         "flock" => {
             let mut n = people.npcs.iter().filter(|n| n.beast).peekable();
             n.peek().is_some() && n.all(|n| flat(n.pos) < s.r + 0.4)
@@ -408,7 +410,8 @@ impl Story {
                 }
                 "sky" => {
                     if let Some(s) = v.get(1).and_then(|s| Sky::parse(s)) {
-                        sim.set_sky(s, true);
+                        // 后面加 free 就只起个头，过几分钟照常变天
+                        sim.set_sky(s, v.get(2) != Some(&"free"));
                     }
                 }
                 "hour" if sim.hour > 4.0 && sim.hour < n(1) => sim.hour = n(1),
@@ -514,6 +517,11 @@ impl Story {
             self.settle(&pg, people);
         }
         for q in pg.defs("quest") {
+            // 写了 meet 的，等着接的时候人就在那儿；老存档里他可能还在水那边
+            let (who, meet) = (q.str("who"), q.str("meet"));
+            if !meet.is_empty() && self.stage(q) == Stage::Open && people.npc(who).is_some_and(|n| n.work != meet) {
+                self.run(sim, people, &format!("bring {who} {meet}"));
+            }
             let Some(t) = self.active.get_mut(&q.name) else { continue };
             *t += dt;
             if *t < q.num("wait", 0.0) {
@@ -525,7 +533,7 @@ impl Story {
             let ok = holds(sim, people, q.str("when"));
             let h = self.hold.entry(q.name.clone()).or_insert(0.0);
             *h = if ok { *h + dt } else { 0.0 };
-            let need = if q.str("when").starts_with("lit") { 4.0 } else { 1.2 };
+            let need = q.num("hold", if q.str("when").starts_with("lit") { 4.0 } else { 1.2 });
             if *h < need {
                 continue;
             }
