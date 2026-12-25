@@ -197,7 +197,8 @@ impl Bot {
             let p = self.g.people.npcs[k].pos;
             self.walk(p.x, -p.z, 1.6)?;
             let p = self.g.people.npcs[k].pos;
-            self.face(p + Vec3::Y * 0.3);
+            // 手里拿着家伙时，低头看地按 E 是放下它，要抬头看着人
+            self.face(p + Vec3::Y * if self.g.wielding() { 0.6 } else { 0.3 });
             if self.g.facing() == Some(k) {
                 let e = Input { take: true, ..Default::default() };
                 self.tick(&e);
