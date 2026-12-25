@@ -81,6 +81,8 @@ pub(crate) struct Aura {
 const TILE: f32 = 4.0;
 /// 电打在水面上传多远（米）
 const SPREAD: f32 = 6.0;
+/// 一立方米里这么一点（公斤）就受不了的气，烧出来的时候隔老远就闻得到
+const REEK: f32 = 0.01;
 /// 从身体中轴到皮肤
 const GIRTH: f32 = 0.28;
 
@@ -110,7 +112,7 @@ impl Sim {
         let flux = if p.burning { glow.max(45.0) } else { glow };
         let (area, fire, (lo, hi)) = (p.area * p.scale * p.scale, p.burning, self.part_aabb(i));
         let lib = self.lib();
-        let reek = fire && lib.find("so2").is_some_and(|g| lib.solo.get(&p.mat).is_some_and(|r| lib.reactions[*r].out.iter().any(|o| o.0 == g)));
+        let reek = fire && lib.burns(p.mat).is_some_and(|r| r.out.iter().any(|o| lib.get(o.0).chokes < REEK));
         self.aura.next.push(Warm { tile: tile((lo + hi) / 2.0), part: i, lo, hi, flux, area, fire, reek });
     }
     pub(crate) fn warm_extra(&mut self, w: Warm) {
@@ -336,15 +338,16 @@ impl Sim {
             return;
         }
         let lib = self.lib();
-        // 每立方米多少公斤就呛得受不了
-        let kinds = [("so2", 0.002), ("smoke", 0.02), ("co2", 0.1)].map(|(n, full)| (lib.find(n), full));
         for c in &self.clouds {
             // 人在一团着了的气里
             if c.t > 500.0 && c.p.distance(feet.with_y(c.p.y.clamp(feet.y, head.y))) < c.r && self.slow_gas(c.mat).is_some() {
                 t.heat += c.t * 0.02;
                 t.flame = true;
             }
-            let Some((_, full)) = kinds.iter().find(|k| k.0 == Some(c.mat)) else { continue };
+            let full = lib.get(c.mat).chokes;
+            if full.is_infinite() {
+                continue;
+            }
             let d = head.distance(c.p);
             if d < c.r {
                 t.smoke += c.kg / (4.2 * c.r.powi(3)) / full * (1.5 * (1.0 - d / c.r)).min(1.0);

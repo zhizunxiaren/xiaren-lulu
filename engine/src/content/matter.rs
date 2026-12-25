@@ -72,6 +72,12 @@ pub struct Material {
     pub burn: f32,
     /// 0 普通 1 木纹 2 石 3 金属 4 玻璃 5 叶 6 布 7 砖 8 颗粒 9 冰
     pub look: u32,
+    /// 气：每立方米有多少公斤就呛得受不了。没写的不呛人
+    pub chokes: f32,
+    /// 气：聚在一起能把火闷灭
+    pub stifles: bool,
+    /// 液体：沾上就蚀皮肉
+    pub corrodes: bool,
     /// 不参与碰撞（树叶）
     pub soft: bool,
 }
@@ -158,6 +164,9 @@ impl Matter {
             ignite: f32::INFINITY,
             burn: 0.0,
             look: 0,
+            chokes: f32::INFINITY,
+            stifles: false,
+            corrodes: false,
             soft: false,
         });
         id
@@ -208,6 +217,9 @@ impl Matter {
                 }
             }
             "soft" => m.soft = num()? != 0.0,
+            "chokes" => m.chokes = num()?,
+            "stifles" => m.stifles = num()? != 0.0,
+            "corrodes" => m.corrodes = num()? != 0.0,
             "melt" => m.melt = num()?,
             "boil" => m.boil = num()?,
             "freeze" => m.freeze = num()?,

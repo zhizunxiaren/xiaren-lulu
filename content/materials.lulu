@@ -2,6 +2,7 @@
 // 成分写各占几成，加起来不超过 1：water 水 fat 油脂 protein 蛋白 fiber 纤维 sugar 糖和淀粉 salt 盐 lime 石灰质 rock 矿物 metal 金属 carbon 炭。
 // 写了成分，再写几度变软 soften、几度化 melt，化开、凝住、烤干、烧、冻脆、怕酸、溶于水就都有了，不用另写反应，见 docs/lulu.md。
 // ignite 几度着火、burn 每平方米每秒烧几公斤，是可选的：不写就按成分算
+// chokes：气，每立方米多少公斤就呛得受不了；stifles = true 的气能闷灭火；corrodes = true 的液体蚀皮肉
 // tough 是打碎每公斤所需的能量（J），hard 是硬度 0..1（木头 0.3，铁 1），k 是接触导热 kW/(m²·K)
 
 // ── 固体 ──
@@ -119,6 +120,7 @@ material oil "油" {
 material acid "酸液" {
   color = [0.55, 0.80, 0.16]; density = 1100; cp = 3.2; k = 0.6; phase = liquid; conducts = true;
   boil = 110; boils = steam; latent_boil = 2257;
+  corrodes = true;
 }
 material molten_iron "铁水" {
   color = [1.0, 0.45, 0.12]; density = 7000; cp = 0.82; k = 3.0; phase = liquid; conducts = true;
@@ -132,10 +134,10 @@ material lye "碱液" {
 // ── 气体 ──
 material air      "空气"     { density = 1.2;   cp = 1.0;  phase = gas; }
 material steam    "水蒸气"   { density = 0.6;   cp = 2.0;  phase = gas; color = [0.95, 0.96, 0.97]; }
-material co2      "二氧化碳" { density = 1.98;  cp = 0.84; phase = gas; color = [0.60, 0.62, 0.66]; }
-material so2      "二氧化硫" { density = 2.6;   cp = 0.64; phase = gas; color = [0.80, 0.80, 0.50]; }
+material co2      "二氧化碳" { density = 1.98;  cp = 0.84; phase = gas; color = [0.60, 0.62, 0.66]; chokes = 0.1; stifles = true; }
+material so2      "二氧化硫" { density = 2.6;   cp = 0.64; phase = gas; color = [0.80, 0.80, 0.50]; chokes = 0.002; }
 material hydrogen "氢气"     { density = 0.084; cp = 14.3; phase = gas; color = [0.80, 0.90, 1.00]; }
-material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color = [0.45, 0.44, 0.43]; }
+material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color = [0.45, 0.44, 0.43]; chokes = 0.02; }
 
 // ── 吃的 ──
 material meat "生肉" { color = [0.52, 0.16, 0.14]; density = 1050; cp = 3.4; k = 0.45; tough = 400; hard = 0.05; friction = 0.7; }

@@ -7,8 +7,7 @@ const LOT: usize = 4;
 
 impl Sim {
     pub(crate) fn oxygen(&self, p: Vec3) -> bool {
-        let co2 = self.lib().find("co2");
-        !self.clouds.iter().any(|c| Some(c.mat) == co2 && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
+        !self.clouds.iter().any(|c| self.lib().get(c.mat).stifles && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
     }
     pub(super) fn under(&self, p: Vec3) -> bool {
         self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c).is_none_or(|m| self.lib().burns(m).is_none()) && !self.field.molten(c))

@@ -200,3 +200,32 @@ fn known_things_burn_as_before() {
         assert!(near(r.at, at, 0.01) && near(r.heat, heat, 0.12) && near(r.rate, rate, 0.06) && near(r.flame, flame, 0.10) && near(r.air, air, 0.15) && (c - coal).abs() < 0.13, "{n}");
     }
 }
+/// 模拟里不许再按名字认材料。只剩两种例外：世界本身有的水、冰、水汽、熔岩、灰；和一个动作做出来的东西（割草得干草，搓出绳子……）
+#[test]
+fn no_material_is_known_by_name() {
+    let allow = ["water", "ice", "steam", "lava", "ash", "straw", "rope", "cut_reed", "wood"];
+    // 这几样只能当产物，不能拿来判断一件东西是什么
+    let made = ["straw", "rope", "cut_reed", "wood"];
+    let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
+    let mut bad = vec![];
+    let mut dirs = vec![std::path::PathBuf::from("engine/src/world")];
+    while let Some(d) = dirs.pop() {
+        for f in std::fs::read_dir(d).unwrap().map(|f| f.unwrap().path()) {
+            if f.is_dir() {
+                dirs.push(f);
+                continue;
+            }
+            for (k, l) in std::fs::read_to_string(&f).unwrap().lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
+                for m in pg.lib.mats.iter().map(|m| m.name.as_str()) {
+                    let q = format!("\"{m}\"");
+                    let named = l.contains(&q) && (l.contains("find(") || l.contains(".name") || l.contains("matches!"));
+                    let ok = allow.contains(&m) && !(made.contains(&m) && l.contains(".name"));
+                    if named && !ok {
+                        bad.push(format!("{}:{} {}", f.display(), k + 1, l.trim()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "按名字认材料，改成看它的特性：{bad:#?}");
+}

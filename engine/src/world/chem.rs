@@ -166,7 +166,7 @@ impl Sim {
         }
         if done {
             self.parts[i].wet = 0.0;
-            if k > 2.0 && self.lib().get(wood).name == "wood" {
+            if k > 2.0 && self.lib().get(wood).timber() {
                 self.event("dried");
             }
         }
@@ -196,7 +196,7 @@ impl Sim {
             }
             if dry {
                 self.parts[i].wet = 0.0;
-                if self.lib().get(self.parts[i].mat).name == "wood" {
+                if self.lib().get(self.parts[i].mat).timber() {
                     self.event("dried");
                 }
             }

@@ -122,7 +122,7 @@ impl Body {
     /// 过去 dt 秒里受的伤。harm 是难度带来的倍数
     pub fn wound(&mut self, t: &Touch, lib: &Matter, tall: f32, dt: f32, harm: f32) {
         let deep = (t.depth / tall).clamp(0.0, 1.0);
-        let acid = t.liquid.is_some_and(|m| lib.find("acid") == Some(m)) && t.depth > 0.03;
+        let acid = t.liquid.is_some_and(|m| lib.get(m).corrodes) && t.depth > 0.03;
         // 一身火烧到自己灭，去掉小半条命；站在铁水里只有几秒
         let burn = self.burn / 22.0 + (t.heat - 40.0).clamp(0.0, 60.0) / 400.0;
         let melt = if t.depth > 0.03 && t.liquid_t > 250.0 { 0.35 } else { 0.0 };
@@ -173,7 +173,7 @@ pub fn water_near(w: &Sim, at: Vec3, far: f32) -> Option<Vec2> {
     let lib = w.lib();
     let f = &w.field;
     let fits = |c: &usize| {
-        (0.4..0.54).contains(&f.depth(*c)) && f.t[*c] < 60.0 && f.ice[*c] < 0.02 && f.main_liquid(*c).is_some_and(|m| lib.get(m).conducts && lib.find("acid") != Some(m))
+        (0.4..0.54).contains(&f.depth(*c)) && f.t[*c] < 60.0 && f.ice[*c] < 0.02 && f.main_liquid(*c).is_some_and(|m| lib.get(m).conducts && !lib.get(m).corrodes)
     };
     // 先看近处，没有再往远找
     [8.0, far].into_iter().find_map(|r| {

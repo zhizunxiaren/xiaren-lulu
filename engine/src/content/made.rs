@@ -130,6 +130,14 @@ impl Material {
     pub fn firm(&self, t: f32) -> f32 {
         (1.0 + 4.0 * self.give(t)) * (1.0 - 0.75 * self.brittle(t))
     }
+    /// 木料：硬实的纤维
+    pub fn timber(&self) -> bool {
+        self.made.fiber > 0.5 && self.hard > 0.2 && self.phase == Phase::Solid
+    }
+    /// 一把松散的软纤维，搓得成绳
+    pub fn wisp(&self) -> bool {
+        self.made.fiber > 0.5 && self.hard < 0.05 && self.density < 150.0 && !self.soft && self.phase == Phase::Solid
+    }
     /// 填肚子顶不顶用：一公斤多少千卡，零就是不能吃。掺了石头、木头纤维太多的咽不下去
     pub fn food(&self) -> f32 {
         let m = &self.made;

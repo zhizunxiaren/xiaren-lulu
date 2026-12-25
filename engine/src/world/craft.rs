@@ -57,8 +57,7 @@ impl Sim {
     /// 把部件 i 所在的那一丛芦苇割倒切成段，堆在原地，分量不变。不是芦苇、或者烧着，返回空
     pub fn chop_reed(&mut self, i: usize) -> Option<usize> {
         let reed = self.lib().find("cut_reed")?;
-        let straw = self.lib().find("straw");
-        let ids = self.stems(i).filter(|v| v.iter().all(|i| Some(self.parts[*i].mat) != straw && !self.parts[*i].burning))?;
+        let ids = self.stems(i).filter(|v| v.iter().all(|i| !self.lib().get(self.parts[*i].mat).wisp() && !self.parts[*i].burning))?;
         let c = self.remake(&ids, reed, Geo::Cyl(0.5), 0.6);
         self.parts[c].ent = self.ents.len();
         self.ents.push(Ent { name: "reed_pile".into(), title: "芦苇段堆".into(), ..Default::default() });
@@ -67,10 +66,10 @@ impl Sim {
     }
     /// 部件 i 所在的那件干草，或者一整丛芦苇。都不是就返回空
     fn stems(&self, i: usize) -> Option<Vec<usize>> {
-        let straw = self.lib().find("straw")?;
+        let wisp = |i: usize| self.lib().get(self.parts[i].mat).wisp();
         // 一丛芦苇是一起割的，几根杆子不一定连着
         let e = self.parts[i].ent;
-        let ids: Vec<usize> = if self.parts[i].mat == straw { self.siblings(i).to_vec() } else { self.ents[e].parts.iter().copied().chain([i]).filter(|j| self.parts[*j].alive && self.parts[*j].ent == e).collect() };
+        let ids: Vec<usize> = if wisp(i) { self.siblings(i).to_vec() } else { self.ents[e].parts.iter().copied().chain([i]).filter(|j| self.parts[*j].alive && self.parts[*j].ent == e).collect() };
         let ids = { let mut v = ids; v.sort_unstable(); v.dedup(); v };
         let kg: f32 = ids.iter().map(|i| self.parts[*i].mass).sum();
         let lib = self.lib();
@@ -81,7 +80,7 @@ impl Sim {
             v.sort_by(f32::total_cmp);
             v[2] > v[1] * 6.0
         };
-        let grass = ids.iter().all(|i| self.parts[*i].mat == straw);
+        let grass = ids.iter().all(|i| wisp(*i));
         let reed = ids.iter().all(|i| lib.get(self.parts[*i].mat).soft) && ids.iter().any(|i| stem(*i)) && kg < 10.0;
         (grass || reed).then_some(ids)
     }
