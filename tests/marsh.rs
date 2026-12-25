@@ -4,7 +4,8 @@ use engine::world::sim::*;
 use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
-const HERE: Vec3 = vec3(575.0, 0.0, -135.0);
+/// 沙漠里一片空地，离驿站的旧窑远远的，免得引着那里的木炭
+const HERE: Vec3 = vec3(700.0, 0.0, -100.0);
 /// 四米见方的一片冒泡的泥
 const SRC: &str = "asset mire \"泥塘\" () { marsh_mud() anchor() for (x = [-2, 0]) for (y = [-2, 0]) translate([x, y, -0.3]) cube([2, 2, 0.33]); }";
 
@@ -143,9 +144,11 @@ fn it_burns_in_a_row() {
         if n > 0 {
             last = k;
         }
-        for (h, at) in hot.iter_mut().zip([near, far]) {
-            *h = h.max(s.touch(at, 1.75).heat);
+        // 火团落在哪儿不一定，泥里前后左右各站一处量
+        for (x, z) in [(0.0, 0.0), (1.2, 0.0), (-1.2, 0.0), (0.0, 1.2), (0.0, -1.2)] {
+            hot[0] = hot[0].max(s.touch(near + vec3(x, 0.0, z), 1.75).heat);
         }
+        hot[1] = hot[1].max(s.touch(far, 1.75).heat);
     }
     let left = thick(&s);
     eprintln!("{was:.2} 点着：烧了 {:.1} 秒，剩 {left:.2}；中间热 {:.0}，十四米外 {:.1}", last as f32 / 60.0, hot[0], hot[1]);

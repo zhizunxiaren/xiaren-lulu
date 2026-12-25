@@ -803,6 +803,12 @@ impl Bot {
         }
         Ok(())
     }
+    /// 这里的火堆还烧着没有
+    fn lit(&self, x: f32, y: f32) -> bool {
+        let at = vec3(x, 0.0, -y);
+        let s = &self.g.sim;
+        (0..s.parts.len()).any(|i| s.parts[i].alive && s.parts[i].burning && s.pos(i).with_y(0.0).distance(at) < 0.6)
+    }
     fn q6_wire(&mut self) -> R {
         self.talk("laodeng")?;
         for x in [12.8, 10.2] {
@@ -1216,15 +1222,22 @@ fn b1_by_the_fire() {
         let away = [(107.5, 381.6), (109.2, 386.2), (111.6, 386.2)];
         for ((i, (x, y)), (ax, ay)) in logs.iter().zip(set).zip(away) {
             // 从没有木料的那一边点，火堆烤人，隔几步点，点着就退开
-            go(b, x - 2.4, y - 2.4);
-            b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
-            b.tool(0);
-            go(b, x + 4.0, y + 4.0);
-            for _ in 0..400 {
+            // 走开一看火没着起来，就和人一样回去再点一次
+            for _ in 0..3 {
+                go(b, x - 2.4, y - 2.4);
+                b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
+                b.tool(0);
+                go(b, x + 4.0, y + 4.0);
+                for _ in 0..400 {
+                    if b.moist(*i) < 0.035 || !b.lit(x, y) {
+                        break;
+                    }
+                    b.wait(0.2);
+                }
                 if b.moist(*i) < 0.035 {
                     break;
                 }
-                b.wait(0.2);
+                b.note("火灭了，回去再点");
             }
             if b.moist(*i) >= 0.035 {
                 return Err(format!("没烘干，含水 {:.2}", b.moist(*i)));
@@ -1261,6 +1274,28 @@ fn b2_haul() {
             true => Err("搬走的木料还是烧着了".into()),
             false => Ok(()),
         }
+    });
+}
+/// 火还没灭就把木料全搬到了工场外头：提示会叫人搬回来，不会干等
+#[test]
+fn b2_left_too_far() {
+    yard_work("b2_far", "b2", |b| {
+        for (k, i) in b.timbers().into_iter().enumerate() {
+            let p = b.ground(121.0 + k as f32 * 0.6, 372.0) - Vec3::Y * 0.6;
+            let h = b.g.sim.parts[i].body;
+            b.g.sim.phys.bodies[h].set_translation(p, true);
+        }
+        b.led("b2", 200)
+    });
+}
+/// 木料烧焦了一根，人一直守在旁边：提示会叫人去找桦伯要，不会守着灰干等
+#[test]
+fn b2_one_burnt() {
+    yard_work("b2_one", "b2", |b| {
+        let i = b.timbers()[0];
+        b.g.sim.parts[i].char = 0.8;
+        b.g.sim.parts[i].mass *= 0.35;
+        b.led("b2", 200)
     });
 }
 /// 什么也不管，木料就烧了，这一步不会自己过去；重新烤三根还能接上
@@ -1368,6 +1403,24 @@ fn chapter_two_by_prompts() {
     let r = b.led("b2", 500);
     run(&mut b, "第二章照着提示做", r);
     b.note(format!("第二章用时 {:.0} 秒", b.g.story.played));
+}
+/// 第四章只看提示：从白牙山过来，找到沙婶，打通山口
+#[test]
+fn chapter_four_by_prompts() {
+    let mut b = after_light("four", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5"]);
+    b.put(-20.0, 648.0);
+    let r = b.led("d2", 600);
+    run(&mut b, "第四章照着提示做", r);
+    b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
+}
+/// 第五章只看提示：从赤砂过来，找到雾婆，走上沼心岛，熬出灯油，把瘴气散掉
+#[test]
+fn chapter_five_by_prompts() {
+    let mut b = after_light("five", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2"]);
+    b.put(560.0, 142.0);
+    let r = b.led("f2", 700);
+    run(&mut b, "第五章照着提示做", r);
+    b.note(format!("第五章用时 {:.0} 秒", b.g.story.played));
 }
 /// 开头十分钟：捡干草引火，火边歇好伤，收一件外套穿上，绑一把石斧放倒大树过河，每样只靠提示学会
 #[test]
@@ -2033,6 +2086,21 @@ impl Bot {
             self.wait(60.0);
             return Ok(());
         }
+        if has("空锅了") {
+            self.stand(564.0, 145.0);
+            self.click();
+            self.wait(0.5);
+            return Ok(());
+        }
+        if has("对准脚前的空地按右键") || has("一直刨") {
+            let d = self.g.me.dir().with_y(0.0).normalize_or(Vec3::Z) * 1.4;
+            self.dig(me.x + d.x, -(me.z + d.z), false);
+            self.note(format!("背着 {:.1} 方，人在 {me:.1}，对着 {:?}", self.g.me.soil, self.g.target()));
+            // 一处刨深了就转个身换一处
+            self.g.me.yaw += 1.1;
+            self.wait(0.1);
+            return Ok(());
+        }
         let Some(p) = at else {
             self.wait(1.0);
             return Ok(());
@@ -2131,10 +2199,83 @@ impl Bot {
             self.spray(3, p, 1.0);
             return Ok(());
         }
-        if has("抱起") {
+        if has("把这根放回") {
+            self.go(p, 2.4)?;
+            self.drop_at(self.ground(p.x, -p.z) - Vec3::Y * 0.5);
+            return Ok(());
+        }
+        // 熬油和瘴气洼那几步
+        if has("对准锅口上方") && (has("芦苇") || has("生石灰")) {
+            return self.tip();
+        }
+        if has("换成锤子") {
+            self.tool(1);
+            return Ok(());
+        }
+        if has("等油浮上来") {
+            self.wait(4.0);
+            return Ok(());
+        }
+        if has("等半分钟") {
+            if has("退到外面") {
+                self.go(p, 1.0)?;
+            }
+            self.wait(8.0);
+            return Ok(());
+        }
+        if has("按住 Shift 点右键") && has("烂泥") {
+            self.dig(p.x, -p.z, true);
+            return Ok(());
+        }
+        // 旧窑那几步
+        if has("对准锅口上方") {
+            return self.feed(1.15, 0.1, 0.0);
+        }
+        if has("把木炭塞进窑膛") {
+            let n = self.named("charcoal_pile").into_iter().filter(|i| self.g.sim.pos(*i).with_y(0.0).distance(vec3(KILN.0, 0.0, -KILN.1)) < 1.0).count();
+            let (n, s) = [(0.0, 0.0), (0.0, 0.3), (0.0, -0.3), (0.45, 0.2), (0.45, -0.2)][n % 5];
+            return self.feed(0.15, n, s);
+        }
+        if has("退开两步") || has("还在烧（坩埚") {
+            let (x, y) = mouth(5.5);
+            self.stand(x, y);
+            self.wait(4.0);
+            return Ok(());
+        }
+        if has("对准坩埚底下的木炭") {
+            let (x, y) = mouth(3.0);
+            self.walk(x, y, 0.4)?;
+            self.spray(2, vec3(KILN.0 - 0.3, self.g.sim.ground(KILN.0, -KILN.1) + 0.1, -KILN.1), 5.0);
+            return Ok(());
+        }
+        if has("慢慢凉") {
+            self.wait(15.0);
+            return Ok(());
+        }
+        if has("按右键把里头的玻璃倒出来") {
+            self.walk(563.0, 141.0, 0.6)?;
+            self.face(me.with_y(self.g.me.pos.y - 0.9) + vec3(-6.0, 0.0, 0.0));
+            self.tick(&Input { rmb_down: true, ..Default::default() });
+            self.wait(2.0);
+            return Ok(());
+        }
+        if has("对准玻璃按住左键") {
+            self.walk(p.x, -p.z, 2.0)?;
+            self.spray(3, p, 1.0);
+            return Ok(());
+        }
+        if has("轻轻放下") {
+            self.drop_at(p - Vec3::Y * 1.2);
+            self.wait(2.0);
+            return Ok(());
+        }
+        if has("抱起") || has("捧起来") || has("端起来") || has("端出来") {
             let near = |s: &engine::world::sim::Sim, i: usize| s.pos(i).distance(p);
             let sim = &self.g.sim;
             let i = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive && !sim.is_fixed(*i)).min_by(|a, b| near(sim, *a).total_cmp(&near(sim, *b)));
+            if self.dist(p.x, -p.z) > 6.0 {
+                self.go(p, 2.0)?;
+            }
             return self.grab(i.unwrap());
         }
         if has("按右键扔出去") {
@@ -2759,4 +2900,518 @@ fn zap_only_blinks_the_lamp() {
     b.wait(6.0);
     assert!(lit, "灯没有闪");
     assert!(!b.g.story.done.iter().any(|d| d == "q6"), "徒手放电也算点亮了");
+}
+
+// ───────── 第四章：旧窑里化玻璃，慢慢凉 ─────────
+/// 旧窑，口子朝西北
+const KILN: (f32, f32) = (570.0, 141.0);
+/// 站在窑口外 d 米
+fn mouth(d: f32) -> (f32, f32) {
+    (KILN.0 - 0.875 * d, KILN.1 + 0.485 * d)
+}
+impl Bot {
+    fn named(&self, ent: &str) -> Vec<usize> {
+        let s = &self.g.sim;
+        (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == ent).collect()
+    }
+    /// 坩埚里装东西的那一件
+    fn pan(&self) -> usize {
+        *self.named("crucible").iter().find(|i| self.g.sim.parts[**i].mix.is_some()).expect("坩埚没了")
+    }
+    fn pan_holds(&self, m: &str) -> f32 {
+        let s = &self.g.sim;
+        let m = s.lib().find(m);
+        s.parts[self.pan()].mix.as_ref().unwrap().items.iter().filter(|q| Some(q.0) == m).map(|q| q.1).sum()
+    }
+    /// 离窑口外面最近的一堆，抱起来
+    fn fetch(&mut self, ent: &str) -> R {
+        let far = |b: &Bot, i: usize| b.g.sim.pos(i).with_y(0.0).distance(vec3(KILN.0, 0.0, -KILN.1));
+        let me = self.g.me.pos;
+        let i = self.named(ent).into_iter().filter(|i| far(self, *i) > 1.4).min_by(|a, b| self.g.sim.pos(*a).distance(me).total_cmp(&self.g.sim.pos(*b).distance(me)));
+        self.grab(i.ok_or(format!("没有 {ent}"))?)
+    }
+    /// 站到窑口，把手里的东西放进窑膛或坩埚：离窑心多近、偏哪边、多高
+    fn feed(&mut self, up: f32, near: f32, side: f32) -> R {
+        let (x, y) = mouth(2.6);
+        self.walk(x, y, 0.4)?;
+        let (x, y) = mouth(1.75);
+        self.stand(x, y);
+        let (x, y) = mouth(near);
+        let p = vec3(x + 0.485 * side, self.g.sim.ground(KILN.0, -KILN.1) + up, -(y + 0.875 * side));
+        self.drop_at(p);
+        let (x, y) = mouth(2.6);
+        self.stand(x, y);
+        self.face(p);
+        Ok(())
+    }
+    /// 窑膛里每一堆在哪、着没着
+    fn hearth(&self) -> String {
+        let s = &self.g.sim;
+        let at = vec3(KILN.0, s.ground(KILN.0, -KILN.1), -KILN.1);
+        let all = ["charcoal_pile", "rust_pile", "aluminum_pile", "sand_heap"].iter().flat_map(|n| self.named(n));
+        let near = all.filter(|i| s.pos(*i).distance(at) < 1.8);
+        near.map(|i| format!("{} {:.1} 公斤 {:.0} 度{} {:.1?}；", s.lib().get(s.parts[i].mat).title, s.parts[i].mass, s.parts[i].t, if s.parts[i].burning { " 着" } else { "" }, (s.pos(i) - at).to_array())).collect()
+    }
+    fn sand_in(&mut self) -> R {
+        for _ in 0..4 {
+            if self.pan_holds("sand") + self.pan_holds("molten_glass") >= 20.0 {
+                return Ok(());
+            }
+            self.fetch("sand_heap")?;
+            self.feed(1.15, 0.1, 0.0)?;
+            self.wait(0.5);
+            self.note(format!("坩埚里有沙 {:.1} 公斤，锅外 {}", self.pan_holds("sand"), self.hearth()));
+            self.pic();
+        }
+        Err("沙子倒不进坩埚".into())
+    }
+    /// 点着窑膛，等化开
+    fn fire_up(&mut self) -> R {
+        let (x, y) = mouth(3.0);
+        self.walk(x, y, 0.4)?;
+        let p = vec3(KILN.0 - 0.3, self.g.sim.ground(KILN.0, -KILN.1) + 0.1, -KILN.1);
+        self.spray(2, p, 5.0);
+        self.tool(0);
+        let (x, y) = mouth(5.5);
+        self.stand(x, y);
+        for n in 0..240 {
+            self.wait(0.5);
+            if n % 20 == 0 {
+                self.note(format!("坩埚 {:.0} 度，风 {:.1?}，{}", self.g.sim.parts[self.pan()].t, self.g.sim.field.wind.to_array(), self.hearth()));
+                self.face(p);
+                self.pic();
+            }
+            if self.g.story.done.iter().any(|d| d == "d1") {
+                self.note(format!("化开了，坩埚 {:.0} 度，人伤 {:.2}", self.g.sim.parts[self.pan()].t, self.g.me.state.hurt));
+                self.pic();
+                return Ok(());
+            }
+        }
+        let i = self.pan();
+        self.pic();
+        Err(format!("没化开：坩埚 {:.0} 度，沙 {:.1}，玻璃液 {:.1}", self.g.sim.parts[i].t, self.pan_holds("sand"), self.pan_holds("molten_glass")))
+    }
+    fn melt_with_coal(&mut self) -> R {
+        self.sand_in()?;
+        for (n, s) in [(0.0, 0.0), (0.0, 0.3), (0.0, -0.3), (0.45, 0.2), (0.45, -0.2)] {
+            self.fetch("charcoal_pile")?;
+            self.feed(0.15, n, s)?;
+        }
+        self.pic();
+        self.fire_up()
+    }
+    fn melt_with_thermite(&mut self) -> R {
+        self.sand_in()?;
+        for (e, s) in [("rust_pile", 0.2), ("aluminum_pile", 0.15), ("rust_pile", -0.2), ("aluminum_pile", -0.15)] {
+            self.fetch(e)?;
+            self.feed(0.2, 0.2, s)?;
+        }
+        self.pic();
+        self.fire_up()
+    }
+    /// 最大的一块玻璃，不在锅里的
+    fn lens(&self) -> Option<usize> {
+        let s = &self.g.sim;
+        let glass = s.lib().find("glass");
+        (0..s.parts.len()).filter(|i| s.parts[*i].alive && Some(s.parts[*i].mat) == glass && s.parts[*i].mix.is_none() && s.pos(*i).with_y(0.0).distance(vec3(565.0, 0.0, -141.0)) < 40.0).max_by(|a, b| s.parts[*a].mass.total_cmp(&s.parts[*b].mass))
+    }
+    /// 九十度以下不怕水了，浇到不烫手
+    fn rinse(&mut self) -> R {
+        let p = self.g.sim.pos(self.lens().ok_or("没有玻璃")?);
+        self.walk(p.x, -p.z, 2.0)?;
+        for _ in 0..10 {
+            let i = self.lens().ok_or("玻璃没了")?;
+            if self.g.sim.parts[i].t < 55.0 {
+                return Ok(());
+            }
+            let p = self.g.sim.pos(i);
+            self.spray(3, p, 1.0);
+        }
+        Err("浇不凉".into())
+    }
+    /// 端到装箱处，轻轻放下
+    fn ship(&mut self) -> R {
+        let i = self.lens().ok_or("没有玻璃")?;
+        self.note(format!("一整块 {:.1} 公斤，{:.0} 度", self.g.sim.parts[i].mass, self.g.sim.parts[i].t));
+        self.grab(i)?;
+        self.note(format!("端起来 {:?}", self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.pos(i)))));
+        let glass = self.g.held_part();
+        for (x, y) in [(560.0, 144.0), (556.0, 146.0), (551.0, 142.0), (549.5, 139.5)] {
+            self.stand(x, y);
+            self.note(format!("端着 {:?} {:?}", self.g.held_part() == glass, self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.pos(i)))));
+        }
+        self.note(format!("到了 {:?}", self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.pos(i)))));
+        let p = self.ground(548.0, 139.0) - Vec3::Y * 0.6;
+        self.drop_at(p);
+        self.note(format!("放下以后 {:?}", self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.parts[i].t, self.g.sim.pos(i)))));
+        self.pic();
+        self.until("d2", 10.0)
+    }
+}
+/// 到赤砂驿，山口已经通了，接下 q
+fn at_kiln(name: &str, q: &str, go: impl Fn(&mut Bot) -> R) {
+    let mut b = after_light(name, &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3"]);
+    b.put(558.0, 142.0);
+    b.wait(0.5);
+    let r = b.talk("shashen").and_then(|_| b.active("d1")).and_then(|_| go(&mut b));
+    run(&mut b, name, r);
+    assert!(b.g.story.done.iter().any(|d| d == q), "{q} 没完成");
+    b.note(format!("用时 {:.0} 秒", b.g.story.played));
+}
+#[test]
+fn d1_coal() {
+    at_kiln("d1_coal", "d1", |b| b.melt_with_coal());
+}
+#[test]
+fn d1_thermite() {
+    at_kiln("d1_thermite", "d1", |b| b.melt_with_thermite());
+}
+/// 留在窑里，人走开去别处，回来倒出来
+#[test]
+fn d2_left_in_kiln() {
+    at_kiln("d2_left", "d2", |b| {
+        b.melt_with_coal()?;
+        b.talk("shashen")?;
+        b.wait(0.5);
+        b.talk("shashen")?;
+        b.active("d2")?;
+        for k in 0..20 {
+            if b.g.sim.parts[b.pan()].t < 90.0 {
+                break;
+            }
+            b.wait(30.0);
+            b.note(format!("{} 秒，坩埚 {:.0} 度，应力 {:.0}", (k + 1) * 30, b.g.sim.parts[b.pan()].t, b.g.sim.strained(b.pan())));
+        }
+        let i = b.named("crucible")[0];
+        b.grab(i)?;
+        b.walk(563.0, 141.0, 0.6)?;
+        b.face(b.g.me.pos + vec3(-1.5, -0.9, 0.0));
+        b.tick(&Input { rmb_down: true, ..Default::default() });
+        for _ in 0..8 {
+            b.wait(0.25);
+            b.note(format!("最大 {:?}", b.lens().map(|i| (b.g.sim.parts[i].mass, b.g.sim.pos(i).y - b.ground(563.0, 141.0).y + 0.95, b.g.sim.strained(i)))));
+        }
+        b.pic();
+        // 锅端到一边放下，别压着玻璃
+        b.stand(564.0, 145.0);
+        b.click();
+        b.wait(0.5);
+        b.rinse()?;
+        b.ship()
+    });
+}
+/// 趁热倒进沙坑，盖上沙
+#[test]
+fn d2_sand_pit() {
+    at_kiln("d2_pit", "d2", |b| {
+        // 先在窑前刨个浅坑
+        let (x, y) = mouth(2.2);
+        b.walk(x, y, 0.4)?;
+        b.dig(566.4, 141.0, false);
+        b.pic();
+        b.melt_with_coal()?;
+        b.talk("shashen")?;
+        b.wait(0.5);
+        b.talk("shashen")?;
+        b.active("d2")?;
+        let i = b.named("crucible")[0];
+        b.walk(x, y, 0.4)?;
+        b.grab(i)?;
+        b.note(format!("端起坩埚 {:.0} 度，人伤 {:.2}", b.g.sim.parts[b.pan()].t, b.g.me.state.hurt));
+        let hot = |b: &Bot, s: &str| b.note(format!("{s}：人伤 {:.2} 热 {:.0} 火 {} 锅 {:.0} 度", b.g.me.state.hurt, b.g.me.felt.heat, b.g.me.felt.flame, b.g.sim.parts[b.pan()].t));
+        b.stand(x, y);
+        b.face(b.ground(566.4, 141.0) - Vec3::Y * 0.5);
+        b.wait(0.4);
+        hot(b, "对准");
+        b.tick(&Input { rmb_down: true, ..Default::default() });
+        for _ in 0..4 {
+            b.wait(0.25);
+            hot(b, "倒");
+        }
+        b.pic();
+        // 空锅端远一点再放下，马上把刨出来的沙土填回去，玻璃埋在里头
+        b.stand(566.2, 144.6);
+        b.click();
+        b.stand(566.6, 143.6);
+        hot(b, "填土");
+        for _ in 0..5 {
+            let l = b.g.sim.pos(b.lens().ok_or("没凝成玻璃")?);
+            if b.g.sim.ground(l.x, l.z) > l.y + 0.2 {
+                break;
+            }
+            b.dig(l.x, -l.z, true);
+            b.note(format!("填到 {:.2}，玻璃在 {:.2}", b.g.sim.ground(l.x, l.z), l.y));
+        }
+        b.stand(564.0, 148.0);
+        let l = b.lens().ok_or("没凝成玻璃")?;
+        b.note(format!("倒出来凝成 {:.1} 公斤，{:.0} 度，在 {:?}，地面 {:.2}", b.g.sim.parts[l].mass, b.g.sim.parts[l].t, b.g.sim.pos(l), b.ground(566.4, 141.0).y - 0.95));
+        b.pic();
+        for k in 0..30 {
+            let Some(l) = b.lens() else { return Err("玻璃没了".into()) };
+            let p = &b.g.sim.parts[l];
+            b.note(format!("{} 秒，{:.1} 公斤 {:.0} 度 应力 {:.0}", k * 30, p.mass, p.t, b.g.sim.strained(l)));
+            let t = p.t;
+            if t < 90.0 {
+                break;
+            }
+            // 二百五十度以下敞着也不裂了，刨开凉得快
+            let at = b.g.sim.pos(l);
+            if t < 250.0 && b.g.sim.ground(at.x, at.z) > at.y {
+                b.stand(at.x - 0.4, -at.z + 2.4);
+                b.dig(at.x, -at.z, false);
+                b.pic();
+                b.stand(564.0, 148.0);
+            }
+            b.wait(30.0);
+        }
+        b.rinse()?;
+        b.ship()
+    });
+}
+/// 前几章在同一局里接着打：上一章留下的东西、时辰和风，都不该让下一章走不通
+#[test]
+fn chapters_in_a_row() {
+    let mut b = Bot::new("row");
+    let r = b.led("q6", 900).and_then(|_| {
+        b.wait(45.0);
+        b.tick(&Input { take: true, ..Default::default() });
+        b.led("b2", 900)
+    });
+    run(&mut b, "接着玩第二章", r);
+}
+
+// ───────── 第五章：雾沼 ─────────
+/// 瘴气洼中间
+const POOL: (f32, f32) = (-536.0, 182.0);
+impl Bot {
+    fn fumes(&self) -> f32 {
+        self.g.sim.fumes(vec3(POOL.0, 0.0, -POOL.1), 4.0)
+    }
+    /// 等气散干净，任务算成
+    fn cleared(&mut self) -> R {
+        for k in 0..12 {
+            self.wait(10.0);
+            self.note(format!("{} 秒，多浓 {:.2}，风 {:.1?}", k * 10 + 10, self.fumes(), self.g.sim.field.wind.to_array()));
+            if self.g.story.done.iter().any(|d| d == "f2") {
+                return Ok(());
+            }
+        }
+        Err("气没散".into())
+    }
+}
+impl Bot {
+    /// 熬油锅里盛东西的那一件
+    fn kettle(&self) -> usize {
+        *self.named("kettle").iter().find(|i| self.g.sim.parts[**i].mix.is_some()).expect("熬油锅没了")
+    }
+    fn boil(&self) -> String {
+        let (s, i) = (&self.g.sim, self.kettle());
+        let all: String = s.parts[i].mix.as_ref().unwrap().items.iter().map(|q| format!("{} {:.1}，", s.lib().get(q.0).title, q.1)).collect();
+        format!("锅 {:.0} 度{}：{all}人伤 {:.2}", s.parts[i].t, if s.parts[i].burning { " 着了" } else { "" }, self.g.me.state.hurt)
+    }
+    /// 把手里的东西倒进熬油锅
+    fn tip(&mut self) -> R {
+        let p = self.g.sim.pos(self.kettle());
+        self.go(p, 2.2)?;
+        let d = (self.g.me.pos - p).with_y(0.0).normalize_or(Vec3::Z) * 1.5;
+        self.stand(p.x + d.x, -(p.z + d.z));
+        let held = self.g.held_part();
+        self.face(p + Vec3::Y * 0.8);
+        self.drop_at(p + Vec3::Y * 0.8);
+        self.wait(0.5);
+        if let Some(i) = held.filter(|i| self.g.sim.parts[*i].alive) {
+            self.note(format!("没倒进去：人在 {:.1?}，它在 {:.2?}", (self.g.me.pos - p).to_array(), (self.g.sim.pos(i) - p).to_array()));
+            self.pic();
+        }
+        Ok(())
+    }
+    /// 离熬油锅最近的一堆，抱过来倒进去
+    fn load(&mut self, ent: &str) -> R {
+        let me = self.g.me.pos;
+        let i = self.named(ent).into_iter().min_by(|a, b| self.g.sim.pos(*a).distance(me).total_cmp(&self.g.sim.pos(*b).distance(me)));
+        self.grab(i.ok_or(format!("没有 {ent}"))?)?;
+        self.tip()
+    }
+    /// 四堆芦苇，三十多公斤水
+    fn reeds_and_water(&mut self) -> R {
+        for _ in 0..4 {
+            self.load("reed_pile")?;
+        }
+        let p = self.g.sim.pos(self.kettle());
+        self.go(p, 2.4)?;
+        for _ in 0..30 {
+            if self.water_in() >= 40.0 {
+                break;
+            }
+            self.spray(3, p, 1.0);
+        }
+        self.tool(0);
+        self.note(self.boil());
+        self.pic();
+        Ok(())
+    }
+    fn water_in(&self) -> f32 {
+        let s = &self.g.sim;
+        let w = s.lib().find("water");
+        s.parts[self.kettle()].mix.as_ref().unwrap().items.iter().filter(|q| Some(q.0) == w).map(|q| q.1).sum()
+    }
+    fn oiled(&mut self) -> R {
+        for _ in 0..12 {
+            self.wait(10.0);
+            self.note(self.boil());
+            if self.g.story.done.iter().any(|d| d == "f1") {
+                self.pic();
+                return Ok(());
+            }
+        }
+        Err("油没熬出来".into())
+    }
+}
+/// 在雾沼，沼心岛走通了、透镜也装了箱，接下 f1
+fn at_kettle(name: &str, go: impl Fn(&mut Bot) -> R) {
+    let mut b = after_light(name, &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6"]);
+    b.put(-506.0, 200.0);
+    b.wait(0.5);
+    let r = b.talk("wupo").and_then(|_| b.active("f1")).and_then(|_| go(&mut b));
+    run(&mut b, name, r);
+    b.note(format!("用时 {:.0} 秒，人伤 {:.2}", b.g.story.played, b.g.me.state.hurt));
+    assert!(b.g.story.played < 600.0);
+}
+/// 生石灰遇水发热，不见一点火，在瘴气里熬
+#[test]
+fn f1_lime() {
+    at_kettle("f1_lime", |b| {
+        b.reeds_and_water()?;
+        b.load("lime_heap")?;
+        b.oiled()?;
+        assert!(!b.g.sim.happened.contains("burn_marsh_gas"), "把瘴气点着了");
+        Ok(())
+    });
+}
+/// 把空锅端到没有瘴气的地方，底下烧一堆木炭
+#[test]
+fn f1_carried_away() {
+    at_kettle("f1_away", |b| {
+        let i = b.kettle();
+        b.go(b.g.sim.pos(i), 2.4)?;
+        b.grab(i)?;
+        b.note(format!("空锅 {:.0} 公斤", b.g.sim.body_mass(i)));
+        b.go(b.ground(-514.0, 186.0), 0.8)?;
+        b.drop_at(b.ground(-514.0, 188.0));
+        b.wait(1.0);
+        b.pic();
+        b.reeds_and_water()?;
+        let p = b.g.sim.pos(b.kettle());
+        let floor = vec3(p.x, b.g.sim.ground(p.x, p.z), p.z);
+        let near = |b: &Bot, to: Vec3| b.named("charcoal_pile").into_iter().min_by(|a, c| b.g.sim.pos(*a).distance(to).total_cmp(&b.g.sim.pos(*c).distance(to))).ok_or("没有木炭");
+        let i = near(b, b.g.me.pos)?;
+        b.grab(i)?;
+        // 从旁边走过去，塞到锅底下
+        b.go(floor + vec3(3.0, 0.0, 0.5), 0.5)?;
+        b.stand(p.x + 1.7, -p.z);
+        b.drop_at(floor + Vec3::X * 0.5 + Vec3::Y * 0.1);
+        b.pic();
+        b.stand(p.x + 2.4, -p.z);
+        let i = near(b, floor)?;
+        b.spray(2, b.g.sim.pos(i), 5.0);
+        b.tool(0);
+        let c = &b.g.sim.parts[i];
+        b.note(format!("炭 {:.2?} {:.1} 公斤 {:.0} 度 着 {}，风 {:.1}", (b.g.sim.pos(i) - floor).to_array(), c.mass, c.t, c.burning, b.g.sim.field.wind.length()));
+        b.stand(p.x + 5.0, -p.z);
+        b.oiled()
+    });
+}
+/// 站在洼地里点火会炸，人被烧伤掀开，锅还在
+#[test]
+fn f1_fire_goes_off() {
+    at_kettle("f1_boom", |b| {
+        b.go(b.ground(-534.8, 181.0), 0.6)?;
+        b.wait(40.0);
+        let p = b.g.sim.pos(b.kettle());
+        b.note(format!("锅边多浓 {:.2}", b.g.sim.fumes(p, 1.5)));
+        for _ in 0..8 {
+            b.spray(2, p, 0.25);
+        }
+        b.note(format!("人伤 {:.2}，锅还在 {}", b.g.me.state.hurt, b.named("kettle").len()));
+        assert!(b.g.sim.happened.contains("burn_marsh_gas") && b.g.sim.parts[b.kettle()].alive);
+        assert!((0.1..0.7).contains(&b.g.me.state.hurt), "伤 {}", b.g.me.state.hurt);
+        Ok(())
+    });
+}
+/// 在雾沼，灯油已经熬好，接下 f2，等气积满
+fn at_pool(name: &str, go: impl Fn(&mut Bot) -> R) {
+    let mut b = after_light(name, &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1"]);
+    b.put(-506.0, 200.0);
+    b.wait(0.5);
+    let r = b.talk("wupo").and_then(|_| b.active("f2")).and_then(|_| {
+        b.wait(60.0);
+        b.note(format!("原来多浓 {:.2}", b.fumes()));
+        assert!(b.fumes() > 0.3 && b.g.story.active.contains_key("f2"), "气本来就积不起来");
+        go(&mut b)
+    });
+    run(&mut b, name, r);
+    b.note(format!("用时 {:.0} 秒，人伤 {:.2}", b.g.story.played, b.g.me.state.hurt));
+}
+/// 把挡风的土坎刨平
+#[test]
+fn f2_level_the_bank() {
+    at_pool("f2_bank", |b| {
+        let mut n = 0;
+        for a in (55..=265).step_by(15) {
+            let (s, c) = (a as f32).to_radians().sin_cos();
+            let (x, y) = (POOL.0 + 5.0 * c, POOL.1 + 5.0 * s);
+            // 站在土坎外面，不进洼地
+            b.go(vec3(POOL.0 + 7.6 * c, 0.0, -(POOL.1 + 7.6 * s)), 0.5)?;
+            for _ in 0..4 {
+                if b.g.sim.ground(x, -y) < 3.2 {
+                    break;
+                }
+                b.dig(x, y, false);
+                n += 1;
+            }
+        }
+        b.pic();
+        b.note(format!("刨了 {n} 下"));
+        b.stand(-524.0, 176.0);
+        b.cleared()
+    });
+}
+/// 用土把冒气的泥盖住
+#[test]
+fn f2_bury_the_mud() {
+    at_pool("f2_bury", |b| {
+        b.walk(-528.0, 178.0, 0.6)?;
+        for (x, y) in [(-526.0, 178.5), (-526.5, 176.4), (-528.0, 175.8), (-529.5, 176.0), (-527.0, 180.2)] {
+            b.dig(x, y, false);
+        }
+        b.note(format!("背着 {:.1} 方土", b.g.me.soil));
+        b.walk(-532.6, 179.6, 0.5)?;
+        for (x, y) in [(-535.1, 181.1), (-536.0, 182.0), (-535.1, 182.9), (-536.9, 181.1), (-536.9, 182.9)] {
+            b.stand(-534.0 + (x + 536.0) * 0.8, 180.2 + (y - 182.0) * 0.8);
+            b.dig(x, y, true);
+        }
+        b.pic();
+        b.note(format!("还背着 {:.1} 方土，人伤 {:.2}", b.g.me.soil, b.g.me.state.hurt));
+        b.stand(-524.0, 176.0);
+        b.cleared()
+    });
+}
+/// 一把火点了，只清静一会儿，不算解决
+#[test]
+fn f2_a_match_is_not_enough() {
+    at_pool("f2_match", |b| {
+        b.put(-522.0, 172.0);
+        let p = vec3(POOL.0 + 1.0, b.g.sim.ground(POOL.0, -POOL.1) + 0.3, -POOL.1);
+        for _ in 0..30 {
+            b.g.sim.tool_fire(p, 1.0 / 60.0);
+            b.wait(0.02);
+        }
+        b.wait(3.0);
+        let low = b.fumes();
+        b.wait(75.0);
+        b.note(format!("点着以后 {low:.2}，过一分多钟 {:.2}", b.fumes()));
+        assert!(low < 0.2 && b.fumes() > 0.25, "{low} {}", b.fumes());
+        assert!(b.g.story.active.contains_key("f2"), "一把火就算完成了");
+        Ok(())
+    });
 }

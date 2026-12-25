@@ -95,6 +95,9 @@ fn apart(a: Vec3, h: f32, lo: Vec3, hi: Vec3) -> (f32, f32) {
     let side = vec2((lo.x - a.x).max(a.x - hi.x).max(0.0), (lo.z - a.z).max(a.z - hi.z).max(0.0)).length();
     ((side - GIRTH).max(0.0), (lo.y - a.y - h).max(a.y - hi.y).max(0.0))
 }
+/// 端着锅的时候，锅上的热有几成烤到人
+const HANDLE: f32 = 0.2;
+
 impl Sim {
     /// 化学算到这个部件时，记下它有多热
     pub(crate) fn note_warm(&mut self, i: usize) {
@@ -279,6 +282,8 @@ impl Sim {
         let (x, z) = tile(feet);
         // 近旁烧着多大一片，屋里会积多少烟
         let mut burning = 0.0;
+        // 端着的锅有把手隔着，伸直了手臂端，烤到身上的只剩一小半；抱着一块烧红的铁就没有这回事
+        let pan = self.held.filter(|b| self.parts.iter().any(|p| p.alive && p.body == *b && p.mix.as_ref().is_some_and(|x| x.open)));
         // 传到身上的热，一件一件记：多少，从哪来，是哪个部件
         let mut rays: Vec<(f32, Vec3, usize)> = vec![];
         for x in x - 1..=x + 1 {
@@ -293,6 +298,10 @@ impl Sim {
                 // 越远，看见的火越小；只有朝着人的那一面算数
                 let face = w.area * 0.33;
                 let heat = w.flux * face / (12.6 * d * d + face.max(0.1));
+                if pan.is_some_and(|b| self.parts[w.part].body == b) {
+                    t.heat += heat * HANDLE;
+                    continue;
+                }
                 if d < 0.05 {
                     t.heat += heat;
                 } else {
