@@ -63,6 +63,7 @@ struct App {
     input: Input,
     keys: std::collections::HashSet<KeyCode>,
     lmb: bool,
+    rmb: bool,
     grabbed: bool,
     focused: bool,
     mouse: engine::host::look::Mouse,
@@ -101,7 +102,7 @@ impl App {
         self.look_around();
         self.mouse.reset();
         self.keys.clear();
-        self.lmb = false;
+        (self.lmb, self.rmb) = (false, false);
     }
     /// 窗口在哪个显示器上、它多大、多快。拔插显示器、改分辨率以后，全屏的窗口跟着变
     fn look_around(&mut self) {
@@ -234,7 +235,7 @@ impl App {
         i.side = ax(KeyCode::KeyD, KeyCode::KeyA);
         i.jump = k(KeyCode::Space);
         i.run = k(KeyCode::ShiftLeft);
-        i.lmb = self.lmb;
+        (i.lmb, i.rmb) = (self.lmb, self.rmb);
         // 方向键也能转镜头，不靠鼠标
         i.look += vec2(ax(KeyCode::ArrowRight, KeyCode::ArrowLeft) * 2.2, ax(KeyCode::ArrowDown, KeyCode::ArrowUp) * 1.3) * dt.min(0.1);
         if self.grabbed {
@@ -392,7 +393,10 @@ impl ApplicationHandler for App {
                         self.lmb = down;
                         self.input.lmb_down |= down;
                     }
-                    MouseButton::Right => self.input.rmb_down |= down,
+                    MouseButton::Right => {
+                        self.rmb = down;
+                        self.input.rmb_down |= down;
+                    }
                     _ => {}
                 }
             }
@@ -578,6 +582,7 @@ fn main() {
         input: Input::default(),
         keys: Default::default(),
         lmb: false,
+        rmb: false,
         grabbed: false,
         focused: true,
         mouse: Default::default(),

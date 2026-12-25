@@ -116,10 +116,16 @@ pub struct Player {
     pub strike: bool,
     /// 这一下是刨地
     pub dig: bool,
+    /// 上一下还没收回来就又按了，先记着，收回来马上抡：还记多久，是不是刨地
+    pub again: Option<(f32, bool)>,
+    /// 这一串是按住左键或右键连着抡的，松开就停
+    pub on: bool,
+    /// 砸实了顿一下，还要顿多久（秒）
+    pub jolt: f32,
     /// 放电的冷却
     pub zap: f32,
     pub(crate) held: Option<Held>,
-    /// 刚放下的易碎东西，手还扶着往下送：哪一件、扶了多久
+    /// 刚放下的东西，手还扶着往下送：哪一件、扶了多久
     pub(crate) ease: Option<(usize, f32)>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
     pub(crate) leash: Option<(Vec3, f32, f32)>,
@@ -168,6 +174,9 @@ impl Player {
             soil: 0.0,
             tool: 0,
             using: 0.0,
+            again: None,
+            on: false,
+            jolt: 0.0,
             swing: 1.0,
             strike: false,
             dig: false,
@@ -606,7 +615,7 @@ impl Player {
     }
 }
 /// 手里这件东西整个有多大：中心、朝向、半边长。箱子由几块板拼成，要按整只箱子算
-fn girth(sim: &Sim, part: usize) -> (Vec3, Quat, Vec3) {
+pub(super) fn girth(sim: &Sim, part: usize) -> (Vec3, Quat, Vec3) {
     let own = sim.seen(part);
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for i in sim.siblings(part) {

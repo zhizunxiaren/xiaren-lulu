@@ -22,6 +22,36 @@ pub const B: usize = 16;
 pub const NB: usize = N.div_ceil(B);
 const AWAKE: u8 = 30;
 
+/// 一轮里要逐格算的活。格子不多就一步算完，多了分四步，免得挤在同一步卡一下
+#[derive(Clone, Default)]
+pub(crate) struct Chore {
+    cells: Vec<usize>,
+    done: usize,
+    each: usize,
+}
+impl Chore {
+    /// 这么多格以内一步算完
+    const BULK: usize = 6000;
+    pub(crate) fn new(cells: Vec<usize>) -> Chore {
+        let n = cells.len();
+        Chore { cells, done: 0, each: if n > Chore::BULK { n.div_ceil(4).next_multiple_of(B * B) } else { n } }
+    }
+    /// 这一步该算的
+    pub(crate) fn next(&mut self) -> Vec<usize> {
+        let to = (self.done + self.each).min(self.cells.len());
+        let v = self.cells[self.done..to].to_vec();
+        self.done = to;
+        v
+    }
+    /// 窗口挪了，没算完的跟着挪
+    fn shift(&mut self, dx: i32, dz: i32) {
+        let n = N as i32;
+        let to = |i: usize| (i as i32 % n - dx, i as i32 / n - dz);
+        let left = self.cells.drain(..).skip(self.done).map(to);
+        self.cells = left.filter(|(x, z)| (0..n).contains(x) && (0..n).contains(z)).map(|(x, z)| (z * n + x) as usize).collect();
+        self.done = 0;
+    }
+}
 #[derive(Clone)]
 pub struct Field {
     /// 窗口左上角的格子坐标（世界上第几格）
@@ -38,6 +68,10 @@ pub struct Field {
     pub flow: Vec<Vec2>,
     /// 正在算的这一步是多少秒；补流水的时候是 0，那几遍不算进流速
     tempo: f32,
+    /// 这一轮地面上还没算完的格子，和其中要算的；还没看过起没起反应的格子
+    chore: Chore,
+    stir: Vec<bool>,
+    pub(crate) react: Chore,
     pub fire: Vec<f32>,
     pub soot: Vec<f32>,
     /// 当地气温和地貌
@@ -148,6 +182,9 @@ impl Field {
             damp: vec![0.0; n],
             flow: vec![Vec2::ZERO; n],
             tempo: 0.0,
+            chore: Chore::default(),
+            stir: vec![],
+            react: Chore::default(),
             fire: vec![0.0; n],
             soot: vec![0.0; n],
             air: vec![AMBIENT; n],
@@ -209,6 +246,10 @@ impl Field {
         self.at = to;
         self.id += 1;
         self.hot.clear();
+        self.chore.shift(dx, dz);
+        self.react.shift(dx, dz);
+        // 波及的邻格会在轮到的时候重新挑
+        self.stir.fill(false);
         slide(&mut self.zone, N, dx, dz);
         for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid] {
             slide(v, N, dx, dz);
@@ -475,7 +516,7 @@ impl Field {
         let mut left = secs;
         for _ in 0..80 {
             let deep = w.map_or(0.0, |w| self.liq[w][i]);
-            let (t, air, q) = (self.t[i], self.rest(i), self.loss(i));
+            let (t, air, q) = (self.t[i], self.rest(i, self.depth(i)), self.loss(i));
             let melting = deep > 0.0 && self.ice[i] > 0.0 && q < 0.0;
             let icing = self.freezing(i);
             if left <= 0.0 || !melting && !icing && (t - air).abs() <= 0.5 {
@@ -508,7 +549,7 @@ impl Field {
                 self.t[i] = to;
             }
         }
-        self.t[i] = self.rest(i);
+        self.t[i] = self.rest(i, self.depth(i));
     }
     /// 薄薄一层水自己晾干 secs 秒。清水先干，溶液后干，溶着的东西留下来
     fn dry_film(&mut self, lib: &Matter, i: usize, secs: f32) {
@@ -588,12 +629,12 @@ impl Field {
         self.arid[i] * (1.0 - self.grass[i] / GREEN).clamp(0.0, 1.0)
     }
     /// 旱地湿透了或者积着浅水，草木正在长回来。烧焦的地方不长
-    fn sprouting(&self, i: usize) -> bool {
+    fn sprouting(&self, i: usize, d: f32) -> bool {
         self.arid[i] > 0.0
             && self.grass[i] < GREEN * self.arid[i] - 1e-4
             && self.fire[i] <= 0.0
             && self.soot[i] < 0.3
-            && self.depth(i) < 0.3
+            && d < 0.3
             && (self.damp[i] > SOAKED || self.flooded(i))
     }
     fn flooded(&self, i: usize) -> bool {
@@ -601,7 +642,7 @@ impl Field {
     }
     /// 过了 secs 秒，草木长回来多少。返回这一步长了没有
     fn sprout(&mut self, i: usize, secs: f32) -> bool {
-        if !self.sprouting(i) {
+        if !self.sprouting(i, self.depth(i)) {
             return false;
         }
         // 地每秒干 0.01，干到不够湿就停；积着水的一直长
@@ -618,9 +659,8 @@ impl Field {
     }
     /// 这一步算下来会不会有变化：水要流、薄水膜在干、地还湿着、冷热没追平、有火。
     /// 条件要和 step 里的一样，少一条就会有格子停住不动
-    fn stirs(&self, i: usize) -> bool {
-        let d = self.depth(i);
-        if self.sprouting(i) || self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - self.rest(i)).abs() > 0.5 {
+    fn stirs(&self, i: usize, d: f32) -> bool {
+        if self.sprouting(i, d) || self.fire[i] > 0.0 || self.t[i] > 260.0 || (self.t[i] - self.rest(i, d)).abs() > 0.5 {
             return true;
         }
         if d < 0.006 {
@@ -638,25 +678,64 @@ impl Field {
     /// 先挑出会变的格子。刚读档、刚走进一片新地方时十几万格都醒着，真有变化的没几格，几个核一起挑很快
     fn stirring(&self, cells: &[usize]) -> Vec<bool> {
         let mut out = vec![false; N * N];
-        if cells.len() < 8 * B * B {
-            cells.iter().for_each(|i| out[*i] = self.stirs(*i));
-            return out;
+        self.pick(cells, &mut out);
+        out
+    }
+    /// 把要算的格子记进 out，原来记着的留着
+    fn pick(&self, cells: &[usize], out: &mut [bool]) {
+        // 叫醒别的核也要花时间，两万多格以内自己看更快
+        if cells.len() < 100 * B * B {
+            self.choose(cells).into_iter().for_each(|i| out[i] = true);
+            return;
         }
         let hit: Vec<Vec<usize>> = crate::base::crew::together(|| {
-            cells.par_chunks(4096).map(|c| c.iter().copied().filter(|i| self.stirs(*i)).collect()).collect()
+            cells.par_chunks(4096).map(|c| self.choose(c)).collect()
         });
         hit.into_iter().flatten().for_each(|i| out[i] = true);
+    }
+    /// 这些格子里会变的。格子多半一排排挨着，液体一排一起加，比一格格查快得多
+    fn choose(&self, cells: &[usize]) -> Vec<usize> {
+        let mut out = vec![];
+        for row in cells.chunks(B) {
+            let (a, n) = (row[0].min(row[row.len() - 1]), row.len());
+            let mut deep = [0.0; B];
+            if row.iter().enumerate().all(|(k, i)| *i == a + k) || row.iter().enumerate().all(|(k, i)| *i == a + n - 1 - k) {
+                for l in &self.liq {
+                    deep[..n].iter_mut().zip(&l[a..a + n]).for_each(|(d, l)| *d += l);
+                }
+                out.extend(row.iter().filter(|i| self.stirs(**i, deep[**i - a])));
+            } else {
+                out.extend(row.iter().filter(|i| self.stirs(**i, self.depth(**i))));
+            }
+        }
         out
     }
     pub fn step(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
         let cells = self.due(dt);
-        let stir = self.stirring(&cells);
-        self.sweep(cells, stir, lib, dt, rng);
+        let mut stir = self.stirring(&cells);
+        self.sweep(cells, &mut stir, lib, dt, rng);
     }
     /// 和 step 一样，只是不挑，每格都算。慢，只用来核对 step 有没有漏掉哪一格
     pub fn step_every(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
         let cells = self.due(dt);
-        self.sweep(cells, vec![true; N * N], lib, dt, rng);
+        self.sweep(cells, &mut vec![true; N * N], lib, dt, rng);
+    }
+    /// 新的一轮开始：排好要算哪些格子。接着每步叫一次 share
+    pub(crate) fn begin(&mut self, dt: f32) {
+        self.chore = Chore::new(self.due(dt));
+        self.stir.clear();
+        self.stir.resize(N * N, false);
+    }
+    /// 算这一步该算的那一份，结果和 step 一样，只是大片的水和火分在四步里
+    pub(crate) fn share(&mut self, lib: &Matter, dt: f32, rng: &mut Rng) {
+        let cells = self.chore.next();
+        if cells.is_empty() {
+            return;
+        }
+        let mut stir = std::mem::take(&mut self.stir);
+        self.pick(&cells, &mut stir);
+        self.sweep(cells, &mut stir, lib, dt, rng);
+        self.stir = stir;
     }
     /// 这一步轮到哪些格子，按什么顺序
     fn due(&mut self, dt: f32) -> Vec<usize> {
@@ -762,7 +841,7 @@ impl Field {
         })
     }
     /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
-    fn sweep(&mut self, cells: Vec<usize>, mut stir: Vec<bool>, lib: &Matter, dt: f32, rng: &mut Rng) {
+    fn sweep(&mut self, cells: Vec<usize>, stir: &mut [bool], lib: &Matter, dt: f32, rng: &mut Rng) {
         self.tempo = dt;
         for i in cells {
             if !stir[i] {
@@ -773,7 +852,7 @@ impl Field {
             let d = self.depth(i);
             // 流动：向更低的邻格按液面差输送，留一层薄膜
             if !edge {
-                self.pour(lib, i, &mut stir);
+                self.pour(lib, i, stir);
             }
             if self.sprout(i, dt) {
                 self.wake(i);
@@ -781,7 +860,7 @@ impl Field {
             // 薄水膜蒸发、散热
             if d > 0.0 && d < 0.006 {
                 self.wake(i);
-                around(i, &mut stir);
+                around(i, stir);
                 self.dry_film(lib, i, dt);
             } else if d <= 0.0 {
                 if self.damp[i] > 0.0 {
@@ -790,14 +869,14 @@ impl Field {
                 self.damp[i] = (self.damp[i] - 0.01 * dt).max(0.0);
                 self.ice[i] = 0.0;
             }
-            let air = self.rest(i);
+            let air = self.rest(i, self.depth(i));
             let icing = self.freezing(i);
             if icing || (self.t[i] - air).abs() > 0.5 {
                 let (c, loss) = (self.capacity(i, lib), self.loss(i));
                 let q = (loss * dt).abs().min(if icing { f32::MAX } else { (self.t[i] - air).abs() * c * 0.5 });
                 self.heat(lib, i, -q * loss.signum());
                 if d > 0.0 {
-                    around(i, &mut stir);
+                    around(i, stir);
                 }
             }
             // 草火（没有加载的地方见 stream/blaze.rs，改规律时两边一起改）

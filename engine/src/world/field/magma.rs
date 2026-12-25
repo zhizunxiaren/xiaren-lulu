@@ -53,8 +53,8 @@ impl Field {
         }
     }
     /// 没人动它的时候，这一格会停在多少度
-    pub(super) fn rest(&self, i: usize) -> f32 {
-        if self.molten(i) { FEED } else { settled(self.air[i], self.depth(i)) }
+    pub(super) fn rest(&self, i: usize, depth: f32) -> f32 {
+        if self.molten(i) { FEED } else { settled(self.air[i], depth) }
     }
     /// 地底下的热供上来：负的散热（kW）
     pub(super) fn rise(&self, i: usize) -> f32 {

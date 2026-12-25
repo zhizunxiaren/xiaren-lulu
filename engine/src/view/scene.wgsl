@@ -944,6 +944,7 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   return vec4f(fog(light(p, n, s), p), 1.0);
 }
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
+  let side = cross(dpdx(o.p), dpdy(o.p)); let slope = side / max(length(side), 1e-9);
   let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
   let thick = max(zs - zw, 0.0) * 0.8;
@@ -986,7 +987,17 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   let wave = noise(vec3f(o.p.xz * 1.1, t * 0.10));
   let line = smoothstep(0.62, 0.95, sin(thick * 9.0 + t * 1.1 + wave * 7.0)) * (1.0 - smoothstep(0.08, 0.80, thick));
   let rim = 1.0 - smoothstep(0.02, 0.22 + 0.10 * wave, thick);
-  let foam = clamp(max(line * 0.75, rim), 0.0, 1.0) * smoothstep(0.38, 0.62, noise(vec3f(o.p.xz * 6.0, t * 0.5))) * film * clear * (1.0 - 0.92 * bog) * (1.0 - out);
+  var foam = clamp(max(line * 0.75, rim), 0.0, 1.0) * film * clear * (1.0 - 0.92 * bog) * (1.0 - out);
+  // 陡得往下掉的水：白沫拉成一道道，顺着落的方向往下跑
+  let fall = smoothstep(0.45, 0.80, 1.0 - abs(slope.y)) * clear * (1.0 - ice) * (1.0 - out);
+  if (foam > 0.004) { foam *= smoothstep(0.38, 0.62, lace(o.p.xz * 6.0, t * 0.5)); }
+  if (fall > 0.004) {
+    let along = normalize(vec2f(-slope.z, slope.x) + vec2f(1e-5, 0.0));
+    let q = vec2f(dot(o.p.xz, along), o.p.y);
+    let bend = (noise(vec3f(q.x * 1.3, q.y * 0.7 + t * 1.6, 3.0)) - 0.5) * 0.5;
+    let fine = noise(vec3f((q.x + bend) * 13.0, q.y * 0.9 + t * 4.2, t * 0.3)); let wide = noise(vec3f((q.x + bend) * 3.1 + 7.0, q.y * 0.6 + t * 3.0, 1.0));
+    foam = mix(foam, 0.18 + 0.82 * smoothstep(0.30, 0.74, fine * 0.68 + wide * 0.32), fall);
+  }
   c = mix(c, vec3f(0.85) * (G.amb.xyz + G.sunc.xyz * G.sun.w * 0.35), foam * 0.65 * (1.0 - glow)); a = max(a, foam * 0.6);
   let crack = smoothstep(0.03, 0.0, abs(noise(o.p * 2.3) - 0.5)) + smoothstep(0.02, 0.0, abs(noise(o.p * 5.1 + 7.0) - 0.5)) * 0.5;
   if (ice > 0.0) {
@@ -1001,14 +1012,27 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   var net = vec3f(0.0);
   // 浅水底下晃动的光网：太阳照进来才有，越深越淡
   if (clear > 0.0 && ice < 0.5 && thick < 2.5 && far < 40.0 && G.sunc.w < 0.5) {
-    let g = o.p.xz - v.xz * thick * 0.6; let m = vec3f(g * 1.7, t * 0.35);
-    let w0 = abs(noise(m) - 0.5); let w1 = abs(noise(m * vec3f(1.6, 1.6, 1.0) + 13.0 - vec3f(0.0, 0.0, t * 0.6)) - 0.5);
+    let g = o.p.xz - v.xz * thick * 0.6;
+    let w0 = abs(weave(g * 1.6, t * 0.35) - 0.5); let w1 = abs(weave(g.yx * 2.5 + 13.0, 5.0 - t * 0.25) - 0.5);
     let line = pow(1.0 - clamp(min(w0, w1 + 0.03) * 9.0, 0.0, 1.0), 3.0);
     net = G.sunc.xyz * G.sun.w * vec3f(0.10, 0.13, 0.10) * line * exp(-thick * 1.3) * smoothstep(0.02, 0.25, thick) * smoothstep(40.0, 18.0, far) * (1.0 - bog) * (1.0 - ice) * shade_shadow(o.p, vec3f(0.0, 1.0, 0.0)) * (1.0 - f);
   }
   var col = fog(c, o.p) * a + net * (1.0 - a * 0.6);
   if (out > 0.0) { col = mix(col, open_sea(o.p, o.d), out); a = mix(a, 1.0, out); }
   return vec4f(col, a);
+}
+// 碎沫的花纹：先把坐标揉弯、转个角度，再叠两层，看不出噪声底下的方格
+fn lace(p: vec2f, t: f32) -> f32 {
+  let w = vec2f(noise(vec3f(p * 0.9 + 3.0, t * 0.6)), noise(vec3f(p.yx * 0.9 + 17.0, t * 0.6))) - 0.5;
+  let q = vec2f(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) + w * 1.9;
+  let r = vec2f(q.x * 0.28 + q.y * 0.96, q.y * 0.28 - q.x * 0.96) * 2.3;
+  return noise(vec3f(q, t)) * 0.62 + noise(vec3f(r + 9.0, t * 1.4)) * 0.38;
+}
+// 一层弯弯的亮线
+fn weave(p: vec2f, t: f32) -> f32 {
+  let w = vec2f(noise(vec3f(p * 0.8 + 5.0, t * 0.5)), noise(vec3f(p.yx * 0.8 + 21.0, t * 0.5))) - 0.5;
+  let q = vec2f(p.x * 0.74 - p.y * 0.67, p.x * 0.67 + p.y * 0.74) + w * 1.6;
+  return noise(vec3f(q, t));
 }
 fn p2(p: vec2f, t: f32) -> vec2f {
   let a = vec3f(p * 1.6, t * 0.45); let b = vec3f(p * 4.3 + 7.0, t * 0.8);

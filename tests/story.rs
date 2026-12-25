@@ -277,6 +277,18 @@ impl Bot {
             self.tick(&Input { wheel: 1.0, ..Default::default() });
             self.wait(0.3);
         }
+        // 被锅沿挡着时推多了，翻过去以后就偏到那头：看见过了就收回来
+        for _ in 0..if short { 6 } else { 0 } {
+            for _ in 0..40 {
+                self.face(p);
+                self.tick(&Input::default());
+            }
+            let me = flat(self.g.me.pos);
+            if self.g.holding().is_none_or(|h| flat(h).distance(me) < flat(p).distance(me) + 0.25) {
+                break;
+            }
+            self.tick(&Input { wheel: -1.0, ..Default::default() });
+        }
         for _ in 0..60 {
             self.face(p);
             self.tick(&Input::default());
@@ -3191,12 +3203,12 @@ impl Bot {
         self.grab(i)?;
         self.note(format!("端起来 {:?}", self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.pos(i)))));
         let glass = self.g.held_part();
-        for (x, y) in [(560.0, 144.0), (556.0, 146.0), (551.0, 142.0), (549.5, 139.5)] {
+        for (x, y) in [(560.0, 139.0), (556.0, 137.0), (553.5, 135.8)] {
             self.stand(x, y);
             self.note(format!("端着 {:?} {:?}", self.g.held_part() == glass, self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.pos(i)))));
         }
         self.note(format!("到了 {:?}", self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.pos(i)))));
-        let p = self.ground(548.0, 139.0) - Vec3::Y * 0.6;
+        let p = self.ground(552.0, 135.0) - Vec3::Y * 0.6;
         self.drop_at(p);
         self.note(format!("放下以后 {:?}", self.lens().map(|i| (self.g.sim.parts[i].mass, self.g.sim.parts[i].t, self.g.sim.pos(i)))));
         self.pic();
@@ -3863,4 +3875,39 @@ fn a2_mishaps() {
         b.wait(1.0);
         b.led("a3", 500)
     });
+}
+/// 0.14 在烬山存的档：后来石台大了一圈、熔岩窄了。站在壳上、石台边、东西搬到一半，读进来都不陷、不烧，接着做得完
+fn old_ash(n: &str, q: &str) {
+    let mut b = Bot::new(&format!("ash14_{n}"));
+    std::fs::copy(format!("tests/data/ash14_{n}.sav"), &b.g.save_path).unwrap();
+    b.g.resume();
+    let (was, hurt) = (b.g.me.pos, b.g.me.state.hurt);
+    for _ in 0..12 {
+        b.wait(0.25);
+        let p = b.g.me.pos;
+        let f = &b.g.sim.field;
+        let sunk = f.ground(p.x, p.z) - (p.y - 0.87);
+        assert!(sunk < 0.15, "{n} 陷进地里 {sunk:.2} 米，在 {p:.1}");
+    }
+    b.note(format!("{n}：原来在 {was:.2}，现在 {:.2}，伤 {hurt:.2} 到 {:.2}，进行中 {:?}，{}", b.g.me.pos, b.g.me.state.hurt, b.g.story.active.keys(), b.laid_out()));
+    b.pic();
+    assert!(b.g.me.pos.distance(was) < 2.0 && b.g.me.state.hurt < hurt + 0.1, "{n} 一读进来就出事：{:.2}，伤 {:.2}", b.g.me.pos, b.g.me.state.hurt);
+    let r = b.led(q, 700);
+    run(&mut b, &format!("ash14_{n}"), r);
+}
+#[test]
+fn old_ash_crust() {
+    old_ash("crust", "a1");
+}
+#[test]
+fn old_ash_rim() {
+    old_ash("rim", "a1");
+}
+#[test]
+fn old_ash_haul() {
+    old_ash("haul", "a2");
+}
+#[test]
+fn old_ash_bowl() {
+    old_ash("bowl", "a3");
 }

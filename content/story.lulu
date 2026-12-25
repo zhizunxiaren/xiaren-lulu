@@ -20,22 +20,43 @@
 //   thawed(地点)   冰化开了        用 & 连起来表示都要满足
 
 npc ahe "阿禾" { home = "home_he"; work = "camp"; eve = "camp"; size = 0.84; coat = [0.72, 0.42, 0.20]; hair = [0.16, 0.10, 0.08]; hat = "none"; wear = "tuft overalls blush";
-  lines = ["海浪把你冲上来的时候，你怀里还抱着那根法杖。", "师父说，火怕水，水怕冷，冷怕火。你说对不对？", "我数过，岛上一共有七只海鸥，都叫阿白。"]; }
+  lines = ["海浪把你冲上来的时候，你怀里还抱着那根法杖。", "师父说，火怕水，水怕冷，冷怕火。你说对不对？", "我数过，岛上一共有七只海鸥，都叫阿白。"];
+  now = ["q2 => 桥通了！我一天能跑三个来回。", "q6 => 灯塔亮着，我昨晚没点灯就看了半本书！", "a3 => 师父的灯和你的灯，两盏都亮着。我看见了！"]; }
 npc song "老松" { home = "home_song"; work = "south"; eve = "fire_square"; coat = [0.40, 0.30, 0.18]; hair = [0.55, 0.52, 0.48]; hat = "straw"; wear = "beard check tan";
-  lines = ["木头会漂，也会烧。桥这东西，两头都得小心。", "想放倒一棵树，就砸它的根。站远点，别让它砸着你。"]; }
+  lines = ["木头会漂，也会烧。桥这东西，两头都得小心。", "想放倒一棵树，就砸它的根。站远点，别让它砸着你。"];
+  now = ["q2 => 那桥我去踩了踩，稳当。", "q6 => 塔一亮，木头上的纹路晚上都看得清。", "a3 => 听说那灯架是桦溪的木料？好眼光。"]; }
 npc haipo "海婆" { home = "home_hai"; work = "square"; eve = "fire_square"; size = 0.92; coat = [0.34, 0.26, 0.42]; hair = [0.80, 0.80, 0.78]; hat = "none"; wear = "bun robe shawl glasses";
-  lines = ["灯塔灭了以后，已经有三条船绕着岛走了。", "我年轻时，海湾冬天会结冰，大家推着车过海。"]; }
+  lines = ["灯塔灭了以后，已经有三条船绕着岛走了。", "我年轻时，海湾冬天会结冰，大家推着车过海。"];
+  now = ["q3 => 矿里又有响动了，听着就踏实。", "q6 => 昨晚有三条船靠过来，一条都没绕着走。", "a3 => 我数过了，今晚海上有七条船的灯。"]; }
 npc tiesheng "铁生" { home = "forge"; work = "anvil"; eve = "fire_square"; size = 1.06; coat = [0.26, 0.26, 0.28]; hair = [0.12, 0.10, 0.09]; hat = "band"; wear = "crop mustache apron tan";
-  lines = ["铁锈配铝粉，点着了比炉子还烫，人要站远。", "铁能导电，铜也能，水也能。所以我从不在雨里打铁。"]; }
+  lines = ["铁锈配铝粉，点着了比炉子还烫，人要站远。", "铁能导电，铜也能，水也能。所以我从不在雨里打铁。"];
+  now = ["q4 => 你那块铁真干净，打起来不掉渣。", "q6 => 灯座我天天去看，一条缝都没有。", "a3 => 三十年前的灯轴还能转？那是谁打的，我得去拜师。"]; }
 npc xiaoman "小满" { home = "home_man"; work = "farm"; eve = "farm"; size = 0.95; coat = [0.52, 0.56, 0.30]; hair = [0.36, 0.20, 0.10]; hat = "straw"; wear = "braid overalls blush";
-  lines = ["羊怕火，也怕人追，可它们看见干草就走不动路。", "这两天风大，火要是起来，顺着风跑得比羊还快。"]; }
+  lines = ["羊怕火，也怕人追，可它们看见干草就走不动路。", "这两天风大，火要是起来，顺着风跑得比羊还快。"];
+  now = ["q5 => 草又长出来了，羊比我还高兴。", "s1 => 三只羊都在，我现在天天数两遍。", "q6 => 晚上牧场也有光了，羊都不肯睡。", "a3 => 羊今晚都朝着南边站，是不是也在看灯？"]; }
 npc laodeng "老灯" { home = "keeper"; work = "yard"; eve = "yard"; coat = [0.20, 0.30, 0.46]; hair = [0.70, 0.70, 0.68]; hat = "cap"; wear = "whisker button";
-  lines = ["四十年了，这座塔只灭过这一次。", "风车还在转，电是有的，只是到不了塔上。"]; }
+  lines = ["四十年了，这座塔只灭过这一次。", "风车还在转，电是有的，只是到不了塔上。"];
+  now = ["q6 => 它在上头亮，我在下头睡不着。高兴的。", "a3 => 南边那盏也亮了。两盏灯对着，这片海就不黑了。"]; }
 npc ahai "阿海" { home = "dock"; work = "dock"; eve = "dock"; coat = [0.30, 0.46, 0.50]; hair = [0.20, 0.16, 0.12]; hat = "band"; wear = "short stripe tan";
-  lines = ["今天的鱼都躲在深水里。", "往水里放寒气？那我可以走着去钓鱼了。", "东北角有一道沙堤，能一直走到北岸。那边大得很，走几天都走不完。"]; }
+  lines = ["今天的鱼都躲在深水里。", "往水里放寒气？那我可以走着去钓鱼了。", "东北角有一道沙堤，能一直走到北岸。那边大得很，走几天都走不完。"];
+  now = ["s2 => 汤又滚了，来一碗？", "q6 => 船多了，鱼也多了，它们也认得灯。", "a3 => 昨晚我划出去老远，回头看，两头都有灯。"]; }
 npc sheep1 "羊" { home = "hill"; beast = 1; }
 npc sheep2 "羊" { home = "hill"; beast = 1; }
 npc sheep3 "羊" { home = "hill"; beast = 1; }
+
+// 村里的闲话，写法见 wilds.lulu
+chat square_dark { who = ["ahe", "haipo"]; after = "q2"; until = "q6";
+  lines = ["ahe 婆婆，灯塔真的四十年没灭过？", "haipo 打雷打不灭，下雹子也打不灭。", "ahe 那它现在怎么不亮？", "haipo 所以才要等一个不怕麻烦的人。"]; }
+chat square_lit { who = ["ahe", "haipo"]; after = "q6"; until = "a3";
+  lines = ["ahe 又有一条船进来了！", "haipo 慢点跑，船又不会走。", "ahe 我要去问它见没见过师父。"]; }
+chat square_two { who = ["ahe", "haipo"]; after = "a3";
+  lines = ["ahe 师父信上说，替他看一眼北边的海。", "haipo 你看了吗？", "ahe 天天看。今天是蓝的。"]; }
+chat fire_dark { who = ["haipo", "tiesheng"]; until = "q6";
+  lines = ["haipo 你那炉子还热着？", "tiesheng 没铁，热着也是白热。"]; }
+chat fire_lit { who = ["haipo", "tiesheng"]; after = "q6";
+  lines = ["tiesheng 今天有船来问，能不能打一副新锚。", "haipo 你怎么说？", "tiesheng 我说排队。", "haipo 口气不小。"]; }
+chat farm_sheep { who = ["xiaoman"]; after = "s1";
+  lines = ["一只，两只，三只。", "再数一遍。一只，两只，三只。"]; }
 
 quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
   say = ["你醒啦！我是阿禾。昨晚的风暴把你的船打翻了。", "你的法杖我捡回来了。火的那一头还亮着，别的都暗了。", "我想把营火生起来，可是柴都湿透了，怎么也点不着。你能帮忙吗？"];
