@@ -67,11 +67,11 @@ impl Nav {
     pub fn new() -> Nav {
         Nav { at: (0, 0), y: vec![BLOCK; N * N], stamp: vec![0; N * N], moved: vec![1; NM * NM], wall: [vec![(0, false); N * N], vec![(0, false); N * N]], hot: Default::default(), fires: vec![], probes: 0 }
     }
-    /// 窗口移动后，记下的格子全部作废
-    pub fn reset(&mut self, at: (i32, i32)) {
+    /// 窗口移动后，记下的格子全部作废。tick 以前探到的也不算：刚铺好的地面，碰撞查询要过几步才认得
+    pub fn reset(&mut self, at: (i32, i32), tick: u32) {
         self.at = at;
         self.stamp.fill(0);
-        self.moved.fill(1);
+        self.moved.fill(tick);
         self.wall.iter_mut().for_each(|w| w.fill((0, false)));
         self.hot.clear();
     }
@@ -89,7 +89,7 @@ impl Nav {
 
 impl Sim {
     /// 刚添上、拆掉的东西记到哪一刻：碰撞查询要等下一步才跟上，那之前探到的都不算
-    pub(super) fn settled(&self) -> u32 {
+    pub(crate) fn settled(&self) -> u32 {
         self.ticks as u32 + 4
     }
     fn tick32(&self) -> u32 {
@@ -172,7 +172,7 @@ impl Sim {
         let (g, d) = (self.field.h[i], self.field.depth(i));
         // 以铺好的冰面（或者熔岩上的壳）为准。冰厚在界线上来回时，看厚度会和冰面对不上，记下来的就一直是错的
         let ice = self.stream.iced.contains(&self.field.global(i));
-        if self.field.molten(i) && !ice {
+        if self.field.molten(i) && !ice && !self.field.baked(i) {
             return None;
         }
         let level = g + d;

@@ -1344,7 +1344,7 @@ impl Bot {
                 && Some(s.parts[*i].mat) == iron
                 && s.parts[*i].mass > 100.0
                 && s.parts[*i].level == 0
-                && s.ents[s.parts[*i].ent].name == "axle_ice"
+                && ["axle", "axle_ice"].contains(&s.ents[s.parts[*i].ent].name.as_str())
         })
     }
 }
@@ -2203,6 +2203,41 @@ impl Bot {
             self.go(p, 2.4)?;
             self.drop_at(self.ground(p.x, -p.z) - Vec3::Y * 0.5);
             return Ok(());
+        }
+        // 烬山那几步
+        if ["a1", "a2", "a3"].iter().any(|q| self.g.story.active.contains_key(*q)) && self.dist(LAMP.0, LAMP.1) < 60.0 {
+            let far = self.dist(LAMP.0, LAMP.1);
+            if has("对准脚前的熔岩") {
+                return self.pave(4, &[-0.8, 0.8], 5.0);
+            }
+            if has("走到熔岩边上") {
+                let (x, y) = self.along(13.8, 0.0);
+                return self.go(self.ground(x, y), 0.5);
+            }
+            if has("到石台中间了") {
+                let side = [-1.6, 0.0, 1.6][self.g.story.played as usize % 3];
+                let (x, y) = self.along(1.0, side);
+                self.drop_at(self.ground(x, y) - Vec3::Y * 0.6);
+                return Ok(());
+            }
+            if has("顺着黑壳走到石台") {
+                if far > 15.6 {
+                    let (x, y) = self.along(15.0, 0.0);
+                    self.go(self.ground(x, y), 0.6)?;
+                }
+                let (x, y) = self.along(3.0, 0.0);
+                self.stand(x, y);
+                return Ok(());
+            }
+            if has("推着它滚过去") {
+                let i = self.axle().ok_or("没有灯轴")?;
+                self.roll(i, LAMP.0, LAMP.1, 4.0);
+                return Ok(());
+            }
+            if has("油盆") {
+                self.spray(2, p, 2.0);
+                return Ok(());
+            }
         }
         // 熬油和瘴气洼那几步
         if has("对准锅口上方") && (has("芦苇") || has("生石灰")) {
@@ -3414,4 +3449,216 @@ fn f2_a_match_is_not_enough() {
         assert!(b.g.story.active.contains_key("f2"), "一把火就算完成了");
         Ok(())
     });
+}
+
+// ───────── 第六章：烬山 ─────────
+/// 石台中间
+const LAMP: (f32, f32) = (490.0, -456.0);
+/// 从卸货处往石台走的方向（东、北），和它右手边的方向
+const WAY: (f32, f32) = (-0.685, 0.728);
+impl Bot {
+    /// 离石台中心 d 米、往右偏 side 米的地方（内容坐标）
+    fn along(&self, d: f32, side: f32) -> (f32, f32) {
+        (LAMP.0 - WAY.0 * d + WAY.1 * side, LAMP.1 - WAY.1 * d - WAY.0 * side)
+    }
+    /// 站在岸边往前喷，走一步喷一段，一直到石台上。wide 是左右各喷多宽
+    fn pave(&mut self, tool: usize, wide: &[f32], secs: f32) -> R {
+        let (x, y) = self.along(13.8, 0.0);
+        self.go(self.ground(x, y), 0.5)?;
+        for d in [11.8, 10.6, 9.4, 8.2, 7.0] {
+            for w in wide {
+                let (x, y) = self.along(d, *w);
+                let p = self.ground(x, y).with_y(self.g.sim.field.level(x, -y).map_or(8.7, |l| l.0));
+                self.spray(tool, p, secs);
+            }
+            let (x, y) = self.along(d + 0.6, 0.0);
+            self.stand(x, y);
+        }
+        self.tool(0);
+        self.note(format!("铺到石台，人伤 {:.2}", self.g.me.state.hurt));
+        self.pic();
+        Ok(())
+    }
+    fn laid_out(&self) -> String {
+        ["lamp_frame", "axle", "lamp_lens", "oil_keg"].iter().map(|n| {
+            let v = self.named(n);
+            let kg: f32 = v.iter().map(|i| self.g.sim.parts[*i].mass).sum();
+            let at = v.first().map(|i| self.g.sim.pos(*i));
+            format!("{n} {} 件 {kg:.0} 公斤 {:.1?}；", v.len(), at.map(|p| [p.x, p.y, -p.z]))
+        }).collect()
+    }
+}
+impl Bot {
+    /// 船长已经靠岸，人在码头
+    fn at_dock(&mut self) {
+        self.put(-24.0, -25.0);
+        self.wait(0.5);
+        let k = self.g.people.npcs.iter().position(|n| n.name == "captain").unwrap();
+        let at = self.g.people.spot("berth").unwrap().at;
+        let p = self.ground(at.x + 1.2, -at.y - 0.6);
+        self.g.people.place_npc(&mut self.g.sim, k, p);
+        let n = &mut self.g.people.npcs[k];
+        (n.work, n.eve, n.home) = ("berth".into(), "berth".into(), "berth".into());
+    }
+}
+/// 前五章做完，去找船长，坐船到烬山
+fn at_ash(name: &str, done: &[&str], go: impl Fn(&mut Bot) -> R) {
+    let mut v = vec!["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2"];
+    v.extend(done);
+    let mut b = after_light(name, &v);
+    if done.is_empty() {
+        b.at_dock();
+    } else {
+        b.put(508.0, -476.0);
+    }
+    b.wait(1.0);
+    let r = b.talk("captain").and_then(|_| {
+        b.wait(1.0);
+        b.note(format!("到了 {:.0}，进行中 {:?}", b.g.me.pos, b.g.story.active.keys()));
+        go(&mut b)
+    });
+    run(&mut b, name, r);
+    b.note(format!("用时 {:.0} 秒，人伤 {:.2}", b.g.story.played, b.g.me.state.hurt));
+}
+#[test]
+fn a1_cold() {
+    at_ash("a1_cold", &[], |b| b.pave(4, &[0.0], 5.0).and_then(|_| b.until("a1", 10.0)));
+}
+#[test]
+fn a1_water() {
+    at_ash("a1_water", &[], |b| b.pave(3, &[0.0], 6.5).and_then(|_| b.until("a1", 10.0)));
+}
+/// 刨土一路填过去
+#[test]
+fn a1_earth() {
+    at_ash("a1_earth", &[], |b| {
+        for n in 0..14 {
+            let (x, y) = b.along(17.0 + (n % 3) as f32 * 1.6, -5.0 + (n / 3) as f32 * 2.0);
+            b.go(b.ground(x, y), 0.8)?;
+            let (x, y) = b.along(18.2 + (n % 3) as f32 * 1.6, -5.0 + (n / 3) as f32 * 2.0);
+            b.dig(x, y, false);
+        }
+        b.note(format!("背着 {:.1} 方", b.g.me.soil));
+        for (d, n) in [(11.2, 1), (10.0, 2), (8.8, 2), (7.6, 2), (6.4, 1)] {
+            let (x, y) = b.along(d + 2.0, 0.0);
+            b.stand(x, y);
+            let (x, y) = b.along(d, 0.0);
+            for _ in 0..n {
+                b.dig(x, y, true);
+            }
+            b.note(format!("{d} 米处地面 {:.2}，还背着 {:.1} 方，人伤 {:.2}", b.g.sim.field.ground(x, -y), b.g.me.soil, b.g.me.state.hurt));
+        }
+        b.pic();
+        b.stand(LAMP.0, LAMP.1);
+        b.until("a1", 10.0)
+    });
+}
+/// 四样东西一样一样搬上去
+#[test]
+fn a2_haul() {
+    at_ash("a2_haul", &["a1"], |b| {
+        b.wait(1.0);
+        b.note(b.laid_out());
+        b.pave(4, &[-0.8, 0.8], 5.0)?;
+        for (n, name) in ["lamp_frame", "lamp_lens", "oil_keg"].into_iter().enumerate() {
+            let (x, y) = b.along(17.0, 0.0);
+            b.go(b.ground(x, y), 1.0)?;
+            let i = b.named(name)[0];
+            b.go(b.g.sim.pos(i), 2.0)?;
+            b.grab(i)?;
+            let (x, y) = b.along(15.0, 0.0);
+            b.go(b.ground(x, y), 0.6)?;
+            let (x, y) = b.along(3.4, 0.0);
+            b.stand(x, y);
+            let (x, y) = b.along(1.0, n as f32 * 1.6 - 1.6);
+            b.drop_at(b.ground(x, y) - Vec3::Y * 0.6);
+            b.wait(0.5);
+            b.note(format!("{name} 搬到了，人伤 {:.2}，{}", b.g.me.state.hurt, b.laid_out()));
+        }
+        b.pic();
+        let i = b.axle().ok_or("没有灯轴")?;
+        for _ in 0..12 {
+            b.roll(i, LAMP.0, LAMP.1, 5.0);
+            let (p, me) = (b.g.sim.pos(i), b.g.me.pos);
+            let c = b.g.sim.field.cell(me.x, me.z).unwrap();
+            b.note(format!("轴离中心 {:.1}，轴 {:.1?} 人 {:.1?}，人伤 {:.2}，脚下壳 {:.2}", b.dist(p.x, -p.z).min(p.with_y(0.0).distance(vec3(LAMP.0, 0.0, -LAMP.1))), p.to_array(), me.to_array(), b.g.me.state.hurt, b.g.sim.field.crust(c)));
+            if b.g.fainted() || p.with_y(0.0).distance(vec3(LAMP.0, 0.0, -LAMP.1)) < 2.5 {
+                break;
+            }
+        }
+        b.pic();
+        b.until("a2", 10.0)?;
+        b.wait(2.0);
+        b.pic();
+        Ok(())
+    });
+}
+/// 不用法杖：拿根木棍在熔岩里引着，伸进油盆
+#[test]
+fn a3_stick() {
+    at_ash("a3_stick", &["a1", "a2"], |b| {
+        b.g.sim.spawn_asset("lamp_bowl", b.ground(LAMP.0, LAMP.1) - Vec3::Y * 0.95, 0.0).unwrap();
+        b.pave(4, &[0.0], 5.0)?;
+        let (x, y) = b.along(15.0, 0.0);
+        b.go(b.ground(x, y), 0.6)?;
+        let i = b.named("stick")[0];
+        b.grab(i)?;
+        let (x, y) = b.along(14.0, 3.0);
+        b.go(b.ground(x, y), 0.4)?;
+        let (x, y) = b.along(12.9, 3.0);
+        b.stand(x, y);
+        let (x, y) = b.along(11.4, 3.0);
+        for _ in 0..20 {
+            b.face(b.ground(x, y) - Vec3::Y * 0.9);
+            b.note(format!("人 {:.1?} 对着 {:?} 握着 {}", b.g.me.pos.to_array(), b.g.target(), b.g.wielding()));
+            b.click();
+            b.wait(1.0);
+            if b.g.sim.parts[i].burning {
+                break;
+            }
+        }
+        b.note(format!("木棍 {:.0} 度，着了 {}，在 {:.1?}，人伤 {:.2}", b.g.sim.parts[i].t, b.g.sim.parts[i].burning, b.g.sim.pos(i).to_array(), b.g.me.state.hurt));
+        b.pic();
+        let (x, y) = b.along(15.0, 0.0);
+        b.go(b.ground(x, y), 0.4)?;
+        let (x, y) = b.along(1.9, 0.0);
+        b.stand(x, y);
+        for _ in 0..20 {
+            b.face(b.ground(LAMP.0, LAMP.1) + Vec3::Y * 0.1);
+            b.click();
+            b.wait(1.0);
+            if b.g.story.done.iter().any(|d| d == "a3") {
+                break;
+            }
+        }
+        b.note(format!("木棍 {:.0} 度，着了 {}，在 {:.1?}", b.g.sim.parts[i].t, b.g.sim.parts[i].burning, b.g.sim.pos(i).to_array()));
+        b.pic();
+        b.until("a3", 10.0)
+    });
+}
+#[test]
+fn a3_wand() {
+    at_ash("a3_wand", &["a1", "a2"], |b| {
+        b.g.sim.spawn_asset("lamp_bowl", b.ground(LAMP.0, LAMP.1) - Vec3::Y * 0.95, 0.0).unwrap();
+        b.pave(4, &[0.0], 5.0)?;
+        let (x, y) = b.along(3.2, 0.0);
+        b.stand(x, y);
+        b.spray(2, b.ground(LAMP.0, LAMP.1), 4.0);
+        b.pic();
+        b.until("a3", 10.0)?;
+        b.pic();
+        b.wait(14.0);
+        b.pic();
+        Ok(())
+    });
+}
+/// 第六章只看提示：雾沼的事做完，回灰湾找船长，过熔岩，搬四样东西，点亮大灯
+#[test]
+fn chapter_six_by_prompts() {
+    let mut b = after_light("six", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2"]);
+    b.at_dock();
+    b.put(-506.0, 200.0);
+    let r = b.led("a3", 500);
+    run(&mut b, "第六章照着提示做", r);
+    b.note(format!("第六章用时 {:.0} 秒", b.g.story.played));
 }

@@ -37,6 +37,21 @@ impl Field {
     pub fn holds(&self, i: usize) -> bool {
         self.ice[i] >= ICE_HOLD || self.crust(i) >= CRUST
     }
+    /// 边上薄薄一层熔岩，整个冻透了：和地面一样踩得
+    pub fn baked(&self, i: usize) -> bool {
+        self.molten(i) && self.liq[self.lava.unwrap()][i] < CRUST && self.crust(i) >= self.liq[self.lava.unwrap()][i]
+    }
+    /// 往第 i 格填了 up 米厚的土：熔岩被土盖住、凝在里头，不会浮到土上面来
+    pub(crate) fn smother(&mut self, i: usize, up: f32) {
+        if let Some(l) = self.lava.filter(|_| up > 0.0 && self.molten(i)) {
+            let left = self.liq[l][i] - up;
+            // 剩下薄薄一层，也跟着土凉了
+            self.liq[l][i] = if left < 0.06 { 0.0 } else { left };
+            if left < 0.06 {
+                self.t[i] = self.t[i].min(200.0);
+            }
+        }
+    }
     /// 没人动它的时候，这一格会停在多少度
     pub(super) fn rest(&self, i: usize) -> f32 {
         if self.molten(i) { FEED } else { settled(self.air[i], self.depth(i)) }

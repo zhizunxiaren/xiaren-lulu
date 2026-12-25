@@ -253,7 +253,8 @@ impl Sim {
             self.fence();
         }
         self.field.id += 1;
-        self.nav.reset(self.field.at);
+        let now = self.settled();
+        self.nav.reset(self.field.at, now);
         bent
     }
     /// 收起来的东西也换上新的数值、新的高度。借草稿的场地打开，改完再收好

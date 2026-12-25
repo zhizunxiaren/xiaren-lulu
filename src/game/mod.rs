@@ -787,6 +787,9 @@ impl Game {
         let done = self.story.done.len();
         self.story.update(&mut self.sim, &mut self.people, dt);
         self.since += dt;
+        if let Some(s) = self.story.sail.take().and_then(|n| self.people.spot(&n).cloned()) {
+            self.ferry(&s);
+        }
         if self.cheer.is_none() && !self.story.cheer.is_empty() {
             self.cheer = Some((self.story.cheer.remove(0), 0.0));
             // 完成任务各有各的曲子，在 film.rs

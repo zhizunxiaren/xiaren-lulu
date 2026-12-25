@@ -479,7 +479,8 @@ impl Sim {
             }
         }
         self.cold_snap = self.field.air.iter().any(|a| (a - AMBIENT).abs() > 1.0);
-        self.nav.reset(self.field.at);
+        let now = self.settled();
+        self.nav.reset(self.field.at, now);
         // 地面碰撞体要用到右边和下边的邻居，所以最外一排没有
         let solid = |t: Tid| t.0 >= corner.0 && t.1 >= corner.1 && t.0 < corner.0 + TILES as i32 - 1 && t.1 < corner.1 + TILES as i32 - 1;
         let drop: Vec<Tid> = self.stream.grounds.keys().copied().filter(|t| !solid(*t)).collect();
@@ -558,6 +559,7 @@ impl Sim {
             // 一处最多挖下去、堆上来几米，免得挖穿世界
             let to = (self.field.h[i] + dh * k).clamp(raw - 4.0, raw + 3.0);
             vol += (self.field.h[i] - to) * AREA;
+            self.field.smother(i, to - self.field.h[i]);
             self.field.h[i] = to;
             if dh < 0.0 {
                 self.field.grass[i] *= 1.0 - k.min(1.0);

@@ -51,6 +51,12 @@ impl Game {
         self.put_down(s.at, hours);
         self.cue(Cue::Travel);
     }
+    /// 坐船长的船过去，到了那里的路碑也算到过，以后按 M 就能来
+    pub(super) fn ferry(&mut self, s: &Spot) {
+        self.sim.happened.insert(key(&s.name));
+        self.travel(s);
+        self.say(format!("船长把你送到了{}", s.title));
+    }
     /// 过了 hours 小时，人站在 to 旁边。离开的地方在这段时间里继续变化
     pub(super) fn put_down(&mut self, to: Vec2, hours: f32) {
         self.sim.journey(vec3(to.x, 0.0, to.y), hours * 150.0);

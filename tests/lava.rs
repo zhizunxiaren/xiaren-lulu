@@ -7,7 +7,8 @@ use lulu::game::*;
 use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
-const HERE: Vec3 = vec3(575.0, 0.0, -135.0);
+/// 沙漠里一片空地，离驿站的旧窑远远的
+const HERE: Vec3 = vec3(700.0, 0.0, -100.0);
 const AWAY: Vec3 = vec3(-300.0, 0.0, -400.0);
 
 /// 平地上一个半径五米的坑，里面七十厘米深的熔岩，离地面还有二十厘米

@@ -41,6 +41,8 @@ pub struct Story {
     /// 完成了但还没听到感谢的话
     pub thanks: Vec<String>,
     hold: HashMap<String, f32>,
+    /// 船要把人送到哪个地点，主循环看到就动身
+    pub sail: Option<String>,
     /// 灯塔点亮后过了多久
     pub ending: Option<f32>,
     pub cheer: Vec<String>,
@@ -452,9 +454,18 @@ impl Story {
                         }
                     }
                 }
-                "spawn" if v.len() == 4 => {
+                "clear" if v.len() == 3 => {
+                    if let Some(s) = people.spot(v[1]).cloned() {
+                        let here = |i: &usize| sim.parts[*i].alive && sim.ents[sim.parts[*i].ent].name == v[2] && vec2(sim.pos(*i).x, sim.pos(*i).z).distance(s.at) < s.r + 1.0;
+                        let all: Vec<usize> = (0..sim.parts.len()).filter(here).collect();
+                        all.into_iter().for_each(|i| sim.remove(i));
+                    }
+                }
+                "sail" if v.len() == 2 => self.sail = Some(v[1].into()),
+                // 第四个数是朝向，度
+                "spawn" if v.len() == 4 || v.len() == 5 => {
                     let p = vec3(n(2), sim.ground(n(2), -n(3)) + 0.25, -n(3));
-                    let _ = sim.spawn_asset(v[1], p, 0.3);
+                    let _ = sim.spawn_asset(v[1], p, if v.len() == 5 { n(4).to_radians() } else { 0.3 });
                 }
                 "strike" => {
                     let p = vec3(n(1), sim.ground(n(1), -n(2)) + 0.6, -n(2));

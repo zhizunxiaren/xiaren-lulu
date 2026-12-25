@@ -13,6 +13,8 @@ use crate::hero::Deed;
 
 /// 比这重的抡不起来（公斤）
 const HEAVY: f32 = 22.0;
+/// 拿着了火的木棍戳一下，顶火杖喷多久（秒）
+const TORCH: f32 = 0.6;
 /// 柄至少这么长才算有柄（米，半长）
 const SHORT: f32 = 0.16;
 /// 绑在一起时留多宽的缝，由绳子收紧
@@ -70,6 +72,19 @@ impl Game {
         };
         f * a.cos() + Vec3::Y * a.sin()
     }
+    /// 木头的家伙往滚烫的熔岩里一戳就引着了；着了的往哪儿戳，哪儿就挨一下火
+    fn torch(&mut self, with: usize, reach: f32) {
+        let Some(at) = self.aim(reach).map(|a| a.at) else { return };
+        let body = self.sim.siblings(with).to_vec();
+        if body.iter().any(|i| self.sim.parts[*i].burning) {
+            return self.sim.tool_fire(at, TORCH);
+        }
+        let f = &self.sim.field;
+        if f.cell(at.x, at.z).is_some_and(|c| f.molten(c) && !f.holds(c) && at.y < f.h[c] + f.depth(c) + 0.3) {
+            let tip = self.sim.pos(with);
+            self.sim.tool_fire(tip, TORCH);
+        }
+    }
     /// 挥动手里的工具。press 是这一帧刚按下
     pub(super) fn wield(&mut self, press: bool) {
         if press && self.me.swing > 0.95 {
@@ -83,6 +98,7 @@ impl Game {
         let dir = self.me.dir();
         let reach = 2.4 + h.reach.min(1.6);
         let force = h.blow() / Heft::HAMMER.blow();
+        self.torch(with, reach);
         let front = self.me.pos + dir * (0.6 + h.reach.min(1.6) * 0.8);
         if self.wild.hurt(front, 1.5, 75.0 * force * (0.6 + 0.4 * h.hard) * (1.0 + h.edge)) {
             self.fx.shake = self.fx.shake.max(0.12);

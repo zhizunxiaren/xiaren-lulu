@@ -23,6 +23,8 @@ land island {
     ["river", 12, -1.6, -420, 120, -470, 140, -505, 150],
     // ── 烬山 ──
     ["mount", 590, -570, 170, 82], ["lake", 590, -570, 26, 44, 5],
+    // 大灯的石台：西北角伸进海里的高台，中间一圈熔岩，围着立灯的石台
+    ["flat", 490, -456, 32, 9.0], ["lava", 490, -456, 16, 8.7, 0.8], ["flat", 490, -456, 9, 9.0],
     // ── 河：从北岸的湖流进海里 ──
     ["lake", 190, 420, 40, 9, 2.4], ["river", 11, -1.5, 330, 330, 260, 350, 170, 300, 60, 250, -20, 262, -90, 240],
     // ── 村子的平地 ──
@@ -43,7 +45,7 @@ land island {
     ["snow", 40, 830, 290], ["snow", -190, 790, 170], ["snow", 290, 780, 150], ["snow", -50, 670, 80],
     ["desert", 660, 120, 330], ["ash", 590, -570, 220], ["swamp", -620, 200, 260],
     // ── 树木疏密：小岛自己的树写在 island.lulu 里 ──
-    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", -536, 182, 11], ["glade", -523, 182, 4], ["glade", 632, 325, 18],
+    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", -536, 182, 11], ["glade", -523, 182, 4], ["glade", 490, -456, 32], ["glade", 632, 325, 18],
     ["woods", -160, 470, 170, 1], ["woods", 230, 560, 120, 1], ["woods", -640, 200, 230, 0.9], ["woods", 40, 320, 60, 0.15], ["woods", -330, 440, 120, 0.8],
     // 两个月没下雨的田
     ["arid", 129.5, 404, 14, 1],
@@ -165,6 +167,8 @@ place marsh_yard "雾婆家门前" { at = [-512, 192]; r = 30; }
 place marsh_pool "瘴气洼" { at = [-536, 182]; r = 4; }
 place marsh_mouth "瘴气洼的口子" { at = [-529, 176]; r = 3; }
 place marsh_isle "沼心岛" { at = [-545, 240]; r = 2.5; }
+place great_lamp "大灯的石台" { at = [490, -456]; r = 4.6; }
+place ash_dock "卸货处" { at = [506, -473]; r = 5; way = 1; }
 place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
 place reef "礁屿" { at = [-430, -420]; r = 10; way = 1; }
 
@@ -412,6 +416,55 @@ quest f2 "吹散瘴气" { who = "wupo"; after = "f1"; at = "marsh_pool"; hold = 
   when = "airy(marsh_pool, 0.25)";
   done = ["闻着了吗？是草的味道，不是烂泥的味道。", "船能靠岸了。你师父最后一封信，就是从南边那座火山寄来的……去吧，孩子。"]; finish = "sky clear free"; }
 
+// ── 烬山 ──
+quest a1 "断了的旧路" { who = "captain"; after = "f2"; also = ["w5", "b2"]; at = "great_lamp";
+  say = ["灯架、灯轴、透镜、灯油，四样都在我舱里了。上船吧，我送你去烬山。", "大灯的石台就在海边的高台上。可这些年山里淌出一圈熔岩，把石台围在了中间。", "你师父去年就是到了这儿，没能过去。熔岩怕冷，也怕土，你想想办法。"];
+  begin = "sail ash_dock; bring captain ash_dock";
+  before = ["!near(dock, 60) => 四样东西齐了，回灰湾的码头去找船长。按 M 打开地图，点一下灰湾的路碑就能回去：{dock}"];
+  guide = ["!near(great_lamp, 90) => 去烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
+    "hurt(0.6) => 离熔岩远一点，歇一会儿，伤好些再过去{@ash_dock}",
+    "!near(great_lamp, 14.5) => 走到熔岩边上，别踩进去：{great_lamp}",
+    "!tool(cold) => 按 5 拿出寒气，把熔岩喷出一层黑壳{@great_lamp}",
+    "=> 对准脚前的熔岩按住左键，喷到变黑，再多喷两三秒，走上去接着往前喷，一直喷到石台：{great_lamp} | 壳没连到对岸，或者太薄又化开了。发红的地方别踩，再喷厚一点：{great_lamp}。用水浇，用锤子刨土填进去也行"];
+  hint = "让人能从卸货处走到大灯的石台上。熔岩喷寒气、浇水都会结出能站人的黑壳，过几分钟又化开；也可以刨土把它填平。";
+  when = "reach(ash_dock, great_lamp)";
+  done = ["过去了……他要是看见就好了。"]; finish = ""; }
+quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; meet = "ash_dock";
+  say = ["东西都卸在这儿了：木头的灯架，铁的灯轴，玻璃的透镜，一桶灯油。", "一样一样搬到石台中间去。木料和油见了熔岩就着，透镜磕不得。灯轴抱不动，推着走。", "壳过几分钟就化，先铺宽一点、喷厚一点再搬。东西弄坏了也别急，我船上还有备的。"];
+  begin = "spawn lamp_frame 501.4 -475.4; spawn axle 503.7 -470.6 45; spawn lamp_lens 503 -478.4; spawn oil_keg 504.4 -479.2";
+  stock = ["lamp_frame 501.4 -475.4 40 0 45", "axle 503.7 -470.6 60 100 45", "lamp_lens 503 -478.4 40", "oil_keg 504.4 -479.2 40"];
+  guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
+    "hold() & near(great_lamp, 3.4) => 到石台中间了，{drop}放下{@great_lamp}",
+    "hold() & !link(ash_dock, great_lamp) => 路又化开了，别踩上去。先在岸上放下：{drop}",
+    "hold() => 端稳了，顺着黑壳走到石台中间：{great_lamp}",
+    "!link(ash_dock, great_lamp) & !tool(cold) => 路化开了。按 5 拿出寒气，重新喷出一条{@great_lamp}",
+    "!link(ash_dock, great_lamp) & !near(great_lamp, 14.5) => 走到熔岩边上：{great_lamp}",
+    "!link(ash_dock, great_lamp) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp} | 喷宽一点，喷厚一点，能多用几分钟：{great_lamp}",
+    "!laid(lamp_frame, great_lamp, 4.6) => 先搬灯架，对准它按左键抱起来：{lamp_frame}",
+    "!laid(lamp_lens, great_lamp, 4.6) => 搬透镜，对准它按左键抱起来，轻拿轻放：{lamp_lens}",
+    "!laid(oil_keg, great_lamp, 4.6) => 搬油桶，对准它按左键抱起来，别磕着：{oil_keg}",
+    "!any(axle) => 灯轴断了，这根不能用了。走远一点，船长会再卸一根下来{@ash_dock}",
+    "warm(axle, 80) & !tool(water) => 灯轴烤得烫手（{glow}）。按 4 拿出水{@axle}",
+    "warm(axle, 80) => 对准铁轴按住左键浇凉它（{glow}，要 80 ℃ 以下）{@axle}",
+    "!near(axle, 12) => 最后是灯轴，推着走：{axle}",
+    "=> 绕到灯轴后面，面朝石台按住 W，推着它滚过去：{great_lamp} | 推歪了，就朝着石台的方向接着推，它会慢慢转正：{great_lamp}"];
+  hint = "把灯架、灯轴、透镜、灯油四样搬到熔岩中间的石台上。先喷出一条又宽又厚的黑壳，再一样一样搬。灯轴抱不动，推着能滚。";
+  when = "stuff(great_lamp, wood, 1, 12) & stuff(great_lamp, iron, 1, 100, 1) & stuff(great_lamp, glass, 1, 15) & holds(great_lamp, oil, 15)";
+  done = ["齐了。我的人这就把灯架起来。", "你看石墩底下压着的这张纸……是你师父的字。先点灯，点着了我念给你听。"];
+  finish = "clear great_lamp lamp_frame; clear great_lamp axle; clear great_lamp lamp_lens; clear great_lamp oil_keg; spawn lamp_bowl 490 -456"; }
+quest a3 "点亮大灯" { who = "captain"; after = "a2"; at = "great_lamp"; meet = "ash_dock";
+  say = ["三十年了。该你来点。", "用你从灰湾带来的火，把盆里的油点着。火杖也行，拿根木棍往熔岩里一戳，引着了再戳进油盆也行。"];
+  stock = ["lamp_bowl 490 -456", "stick 509 -474.6"];
+  guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
+    "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & !tool(cold) => 路化开了。按 5 拿出寒气，重新喷出一条{@great_lamp}",
+    "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & near(great_lamp, 14.5) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp}",
+    "!near(great_lamp, 4) => 顺着黑壳走到石台上，去大灯跟前：{great_lamp}",
+    "!tool(fire) => 按 3 拿出火杖{@lamp_bowl}",
+    "=> 对准灯架中间的油盆，按住左键，点亮大灯{@lamp_bowl}"];
+  hint = "点着大灯石墩上那盆灯油。用火杖，或者拿根木棍往熔岩里一戳引着火，再戳进油盆里。";
+  when = "burning(great_lamp)";
+  done = ["纸上写着：灯不是给自己点的。后来的人，替我看一眼北边的海。", "看见了，一处一处都亮着。孩子，你替他看见了。"]; finish = ""; }
+
 // ───────── 村落的摆设 ─────────
 scene island {
   at([-3.6, -54]) way_stone(); at([-7, 1]) way_stone(); at([-3, 57]) way_stone();
@@ -453,7 +506,7 @@ scene island {
   at([-523.4, 180.6]) reed_pile(); at([-522.6, 180.9]) reed_pile(); at([-523.6, 181.5]) reed_pile(); at([-522.8, 181.8]) reed_pile(); at([-523.2, 182.5]) reed_pile();
   at([-524.6, 183.4]) lime_heap(); at([-523.8, 183.7]) lime_heap(); at([-522.2, 183.4]) charcoal_pile(); at([-521.8, 182.6]) charcoal_pile();
   // ── 没有人住的地方 ──
-  at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
+  at([528, -496]) way_stone(); at([510, -478]) way_stone(); at([509, -474.6], rot = 40) stick(); at([509.6, -473.8], rot = 60) stick(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
   // 上白牙峰的山脊，一路插着小旗
   for (p = [[17, 684], [25, 705], [33, 724], [41, 746], [45, 764], [47, 782]]) at(p) flag();
 }
@@ -499,6 +552,22 @@ asset kiln "旧窑" (w = 1.15, h = 0.95) {
 asset crucible "坩埚" (kg = 0) {
   fireclay() pot(h = 0.42, r = 0.33, wall = 0.025, staves = 10);
   if (kg > 0) inside(open = true) fill(sand, kg = kg); else inside(open = true) fill();
+}
+// 大灯的四样：灯架是三根捆在一起的方木料
+asset lamp_frame "灯架" () {
+  color([0.80, 0.62, 0.40]) wood() for (y = [-0.13, 0.01]) translate([-0.8, y, 0]) cube([1.6, 0.12, 0.12]);
+  color([0.72, 0.54, 0.34]) wood() translate([-0.8, -0.06, 0.12]) cube([1.6, 0.12, 0.12]);
+}
+asset lamp_lens "透镜" () { glass() cylinder(h = 0.07, r = 0.21); }
+asset oil_keg "一桶灯油" (h = 0.52, r = 0.21) {
+  color([0.42, 0.36, 0.24]) wood() tube(h = h, r = r, wall = 0.025, staves = 10);
+  for (z = [0.10, h - 0.10]) translate([0, 0, z]) copper() ring(r = r + 0.005, w = 0.04);
+  inside() fill(oil, kg = 20);
+}
+// 大灯的石墩和油盆，外形由画面那边画
+asset lamp_bowl "大灯的油盆" () {
+  stone() anchor() translate([0, 0, -0.1]) cylinder(h = 0.92, r = 0.44);
+  translate([0, 0, 0.82]) { iron() anchor() pot(h = 0.2, r = 0.47, wall = 0.02, staves = 12); inside(open = true) fill(oil, kg = 20); }
 }
 asset lime_heap "一小堆生石灰" () { quicklime() cylinder(h = 0.24, r1 = 0.225, r2 = 0.056); }
 // 熬油锅：耐火泥的，三条腿架着，底下塞得进一堆木炭。空锅七十多公斤，端得动；装满就端不动了

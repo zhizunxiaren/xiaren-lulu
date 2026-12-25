@@ -437,6 +437,7 @@ impl Game {
         let text = match &main {
             Some((q, Stage::Active)) => q.str("hint").to_string(),
             Some((q, _)) => format!("去找{}聊聊。", name(q.str("who"))),
+            None if self.story.done.iter().any(|d| d == "a3") => "大灯亮了，北岸各处又看得见彼此。岛还是你的岛，想去哪儿就去哪儿。".into(),
             None => "灯塔亮了。东北角的沙堤通往北岸，那边还有桦林、雪山、沙漠和沼泽。".into(),
         };
         let title = main.map_or("尾声".to_string(), |m| m.0.title.clone());
