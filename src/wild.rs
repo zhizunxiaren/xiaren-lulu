@@ -89,6 +89,12 @@ impl Kind {
         }
     }
 }
+impl Beast {
+    /// 追到跟前，正要扑上去
+    pub fn lunging(&self) -> bool {
+        self.mood == Mood::Hunt && self.goal.is_some_and(|g| g.distance(vec2(self.pos.x, self.pos.z)) < 2.4)
+    }
+}
 pub struct Beast {
     pub kind: usize,
     /// 所属的群

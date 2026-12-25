@@ -214,6 +214,11 @@ impl Game {
         self.cue(Cue::Grab);
         self.say("背包捡回来了");
     }
+    /// 做不成：闷响一声，摇摇头
+    pub(super) fn refuse(&mut self) {
+        self.cue(super::cues::Cue::Blocked);
+        self.me.hero.clips.play("refuse");
+    }
     /// 手上开始做一件事，secs 秒做完
     pub(super) fn do_now(&mut self, d: Deed, secs: f32) {
         self.me.deed = Some((d, 0.0, secs));

@@ -17,7 +17,14 @@ pub struct Doing {
     /// 这件事做了多久
     time: f32,
     active: bool,
+    /// 换成现在这件事以后过了多久；刚换、还没量过差多少的是 None
+    seam: Option<f32>,
+    /// 换之前身子和两只手在哪，和新的那件差多少
+    was: (Chore, [Vec3; 2]),
+    gap: (Chore, [Vec3; 2]),
 }
+/// 换一件事时，旧的样子要多久化掉
+const SEAM: f32 = 0.30;
 /// 这一刻身体怎么配合。hand 里 0 是闲着的那只手，1 是干活的那只
 #[derive(Clone, Copy, Default)]
 pub(super) struct Chore {
@@ -29,6 +36,13 @@ pub(super) struct Chore {
     pub sit: f32,
     /// 弯下去够低处的程度
     pub bend: f32,
+}
+impl Chore {
+    /// 身子那几样加上另一份的 k 倍
+    fn plus(self, o: &Chore, k: f32) -> Chore {
+        let f = |a: f32, b: f32| a + b * k;
+        Chore { lean: f(self.lean, o.lean), sink: f(self.sink, o.sink), twist: f(self.twist, o.twist), nod: f(self.nod, o.nod), bend: f(self.bend, o.bend), ..self }
+    }
 }
 /// 几成的时候出声
 fn marks(d: Deed) -> &'static [f32] {
@@ -45,10 +59,11 @@ fn marks(d: Deed) -> &'static [f32] {
 const LOOP: f32 = 0.44;
 impl Doing {
     pub fn new() -> Doing {
-        Doing { force: None, what: Deed::Pick, k: 0.0, on: 0.0, rest: 0.0, time: 0.0, active: false }
+        Doing { force: None, what: Deed::Pick, k: 0.0, on: 0.0, rest: 0.0, time: 0.0, active: false, seam: Some(SEAM), was: Default::default(), gap: Default::default() }
     }
     pub fn update(&mut self, to: Option<(Deed, f32)>, dt: f32, beats: &mut Vec<Beat>) {
         self.time += dt;
+        self.seam = self.seam.map(|t| (t + dt).min(SEAM));
         let to = match self.force {
             Some((d, len)) => Some((d, (self.time / len.max(0.1)).fract())),
             None => to,
@@ -61,7 +76,7 @@ impl Doing {
                 if d != self.what || !self.active {
                     self.time = 0.0;
                 }
-                (self.what, self.k) = (d, k.min(0.1));
+                (self.what, self.k, self.seam) = (d, k.min(0.1), None);
             } else {
                 let k = k.max(self.k);
                 ease(&mut self.k, k, 26.0, dt);
@@ -135,7 +150,31 @@ impl Doing {
         }
     }
     /// high 是要够的东西离脚底多高，go 是走动的程度
-    pub(super) fn pose(&self, high: f32, go: f32) -> Chore {
+    pub(super) fn pose(&mut self, high: f32, go: f32) -> Chore {
+        let o = self.raw(high, go);
+        if self.seam.is_none() {
+            self.gap.0 = self.was.0.plus(&o, -1.0);
+        }
+        self.was.0 = o.plus(&self.gap.0, self.old());
+        self.was.0
+    }
+    /// 旧的样子还剩几成
+    fn old(&self) -> f32 {
+        1.0 - smooth(0.0, SEAM, self.seam.unwrap_or(0.0))
+    }
+    /// 两只手接着原来的地方往新的那件事去。hands 按身子的朝向从脚底量，每一帧都要经过这里
+    pub(super) fn ease_hand(&mut self, k: usize, at: Vec3) -> Vec3 {
+        if self.seam.is_none() {
+            self.gap.1[k] = self.was.1[k] - at;
+        }
+        self.was.1[k] = at + self.gap.1[k] * self.old();
+        self.was.1[k]
+    }
+    /// 这一帧画完了
+    pub(super) fn joined(&mut self) {
+        self.seam.get_or_insert(0.0);
+    }
+    fn raw(&self, high: f32, go: f32) -> Chore {
         let mut o = Chore { on: self.on, sit: self.sat(), ..Default::default() };
         if self.on < 0.005 && self.rest <= 0.0 {
             return o;

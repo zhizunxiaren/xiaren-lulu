@@ -13,6 +13,8 @@ pub struct Manner {
     /// 脸朝哪；None 照原来的方向
     pub face: Option<f32>,
     pub deed: Option<(Deed, f32)>,
+    /// 正听别人说话
+    pub listen: bool,
     /// 抡锤子抡到几成，砸在哪
     pub swing: Option<(f32, Vec3)>,
 }
@@ -148,6 +150,7 @@ impl Game {
                 // 字还在往外冒的时候才打手势
                 let saying = talk.age * 28.0 < talk.lines[talk.at].chars().count() as f32 + 6.0;
                 m.deed = saying.then(|| (Deed::Talk, beat(2.6)));
+                m.listen = !saying;
                 m.face = Some(toward(n.pos, me));
             }
             if flat(n.pos, me) < 6.0 {
@@ -161,7 +164,7 @@ impl Game {
         // 闲聊时看着对方，说到自己才打手势；自言自语的接着做手上的事
         let mate = self.people.chatting(k);
         if let Some(j) = mate.filter(|j| *j != k) {
-            return Manner { face: Some(toward(n.pos, self.people.npcs[j].pos)), deed: n.say.is_some().then(|| (Deed::Talk, beat(2.6))), ..m };
+            return Manner { face: Some(toward(n.pos, self.people.npcs[j].pos)), deed: n.say.is_some().then(|| (Deed::Talk, beat(2.6))), listen: n.say.is_none(), ..m };
         }
         if mate.is_none() && n.say.is_some() && far < 14.0 {
             return Manner { face: Some(toward(n.pos, me)), deed: Some((Deed::Talk, beat(2.6))), ..m };
@@ -224,6 +227,7 @@ impl Game {
             m.face = Some(toward(n.pos, self.people.npcs[j].pos));
             let turn = (self.time / 5.0) as usize % 2;
             m.deed = ((k < j) as usize == turn).then(|| (Deed::Talk, beat(2.6)));
+            m.listen = m.deed.is_none();
         }
         m
     }

@@ -97,6 +97,9 @@ const SCARF: [f32; 3] = [0.78, 0.26, 0.16];
 
 /// 四根法杖头上的宝石：颜色、多亮
 const GEMS: [([f32; 3], f32); 4] = [([1.0, 0.42, 0.10], 0.9), ([0.20, 0.55, 0.95], 0.25), ([0.70, 0.92, 1.0], 0.4), ([0.55, 0.65, 1.0], 0.6)];
+/// 站久了的小动作，前两个拿着工具也能做；隔多少秒做一个，再多等零到几秒
+const FIDGETS: [&str; 4] = ["around", "scratch", "stretch", "dust"];
+const IDLE: (f32, f32) = (8.0, 9.0);
 /// 本帧的动作依据
 #[derive(Clone, Copy)]
 pub struct Act {
@@ -392,6 +395,10 @@ pub struct Hero {
     pub mood: Mood,
     /// 正在放的动作片段，叠在实时动作上
     pub clips: clip::Playing,
+    /// 站久了会不会自己做点小动作；拍片子、摆姿势时不要
+    pub lively: bool,
+    /// 站久了的小动作：下一回等到几时，做到第几个了
+    idle: (f32, usize),
     /// 连着抡时，上一下收到一半的身子
     left: (f32, f32, f32),
     /// 吃的东西是什么颜色
@@ -521,6 +528,8 @@ impl Hero {
             heft: Heft::new(),
             mood: Mood::new(),
             clips: Default::default(),
+            lively: false,
+            idle: (IDLE.0, 0),
             left: (0.0, 0.0, 0.0),
             food: [0.72, 0.45, 0.20],
         }
@@ -777,7 +786,31 @@ impl Hero {
                 self.clips.play("rise");
             }
         }
+        self.fidget(a, dt);
         self.clips.update(dt);
+    }
+    /// 站久了伸个懒腰、挠挠头、往两边看看。一有事就收住
+    fn fidget(&mut self, a: &Act, dt: f32) {
+        if !self.lively {
+            return;
+        }
+        let hands = a.deed.is_some() || self.doing.on > 0.0 || a.using || a.held.is_some() || a.swing < 1.0 || self.aim > 0.05 || self.shove > 0.05;
+        // 站在地上的人也带着一点往下压的速度，只看水平的
+        let body = a.vel.x.hypot(a.vel.z) > 0.1 || !a.grounded || a.swim || a.climb || self.ail.any() || self.mood.mien != Mien::Calm;
+        if hands || body {
+            // 每个人等的长短不一样，不会一起伸懒腰
+            let own = (self.look.coat[0] * 7.3 + self.look.hair[1] * 11.9 + self.look.size * 5.1).fract();
+            self.idle.0 = IDLE.0 + IDLE.1 * own;
+            return FIDGETS.iter().for_each(|n| self.clips.stop(n));
+        }
+        self.idle.0 -= dt;
+        if self.idle.0 > 0.0 {
+            return;
+        }
+        // 拿着工具时只做一只手就够的；主角本来就会往两边看，见 glance
+        let some = &FIDGETS[self.look.pack as usize..if a.tool > 0 { 2 } else { FIDGETS.len() }];
+        self.clips.play(some[self.idle.1 % some.len()]);
+        self.idle = (IDLE.0 + IDLE.1 * (self.time * 0.618).fract(), self.idle.1 + 1);
     }
     /// 抡锤时的身子。连着抡时从上一下没收完的地方接着来
     fn torso(&self) -> (f32, f32, f32) {
@@ -789,7 +822,7 @@ impl Hero {
         let mut to = [0.0, gap.clamp(-1.0, 1.0) * 0.75];
         if self.look.pack && self.calm > 0.0 {
             to = [(gap * 0.42).clamp(-0.50, 0.50), gap.clamp(-1.25, 1.25)];
-            if self.calm > 3.0 {
+            if self.calm > 3.0 && !FIDGETS.iter().any(|n| self.clips.busy(n)) {
                 // 每五秒多挑一个方向看一会儿，再转回来
                 let n = ((self.calm - 3.0) / 5.3).floor();
                 let t = (self.calm - 3.0) / 5.3 - n;
@@ -1172,6 +1205,7 @@ impl Hero {
                     self.chore(hand, &job, s, tooled, a.target, (chest, w, crown, shoulder(s)))
                 };
             }
+            hand = feet + base * self.doing.ease_hand(k, base.inverse() * (hand - feet));
             if clip.moves(k) {
                 // 第一人称时只有坐着才照片段摆手，别的动作在眼前另有一套
                 let most = if first { job.sit } else { 1.0 } * (1.0 - self.carry);
@@ -1234,6 +1268,7 @@ impl Hero {
             hands[k] = b.arm(sh, elbow, hand, chest_q, hold, coat, if me.pack { LEATHER } else { trouser }, me.skin);
         }
         self.grip = (look.inverse() * (hands[1] - neck), look.inverse() * d);
+        self.doing.joined();
 
         // 到这里都是身体，后面是手里的东西
         let flesh = b.out.len();

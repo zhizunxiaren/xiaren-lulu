@@ -1030,3 +1030,89 @@ fn animals_share_the_clips() {
         assert!(a.iter().zip(b).all(|(a, b)| a.pos.distance(b.pos) < 0.02), "惊完没回到原样");
     }
 }
+/// 一件事做到一半改做另一件，手和身子不能一下子跳过去：比单做这两件时最快的一帧快不了多少
+#[test]
+fn deeds_change_without_a_jump() {
+    let all = [Deed::Pick, Deed::Bag, Deed::Lash, Deed::Eat, Deed::Drink, Deed::Rest, Deed::Talk, Deed::Wave, Deed::Cheer];
+    let quick = |deed: &dyn Fn(usize) -> Option<(Deed, f32)>| {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        let (mut last, mut most) = (None::<(Vec<Vec3>, f32)>, [0.0f32; 2]);
+        play(&mut h, &mut at, 110, |n| Act { deed: deed(n), ..act(Vec3::ZERO, Vec3::ZERO) }, |_, b, at| {
+            let mut p: Vec<_> = b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos - at).collect();
+            p.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let now = (p, crown(b) - at.y);
+            if let Some(l) = &last {
+                most[0] = l.0.iter().zip(&now.0).map(|(a, b)| a.distance(*b)).fold(most[0], f32::max);
+                most[1] = most[1].max((l.1 - now.1).abs());
+            }
+            last = Some(now);
+        });
+        most
+    };
+    let k = |n: usize, from: usize| (n - from) as f32 / 80.0;
+    let mut worst = [(0.0f32, String::new()), (0.0, String::new())];
+    let mut bad = vec![];
+    for cut in [42usize, 60] {
+        let alone = all.map(|d| {
+            let (a, b) = (quick(&|n| (20..cut).contains(&n).then(|| (d, k(n, 20)))), quick(&|n| (n >= cut).then(|| (d, k(n, cut)))));
+            [a[0].max(b[0]), a[1].max(b[1])]
+        });
+        for (i, a) in all.into_iter().enumerate() {
+            for (j, b) in all.into_iter().enumerate().filter(|b| b.0 != i) {
+                let q = quick(&|n| if n < 20 { None } else if n < cut { Some((a, k(n, 20))) } else { Some((b, k(n, cut))) });
+                for m in 0..2 {
+                    let more = q[m] - alone[i][m].max(alone[j][m]);
+                    if more > worst[m].0 {
+                        worst[m] = (more, format!("{a:?} 换 {b:?}（第 {cut} 帧）"));
+                    }
+                    if more > [0.07, 0.03][m] {
+                        bad.push(format!("{a:?} 换 {b:?}（第 {cut} 帧）：{}快了 {more:.3}", ["手", "头"][m]));
+                    }
+                }
+            }
+        }
+    }
+    println!("比单做一件时一帧最多多挪：手 {:.3} 米，{}；头 {:.3} 米，{}", worst[0].0, worst[0].1, worst[1].0, worst[1].1);
+    assert!(bad.is_empty(), "换动作时跳了：\n{}", bad.join("\n"));
+}
+/// 站久了自己做点小动作，一走就收住；每个动作的手都不会一帧甩出去太远，做完回到原样
+#[test]
+fn standing_still_is_not_frozen() {
+    let palms = |b: &[Extra], at: Vec3| {
+        let mut p: Vec<_> = b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos - at).collect();
+        p.sort_by(|a, b| a.x.total_cmp(&b.x));
+        p
+    };
+    let names = ["around", "scratch", "stretch", "dust", "refuse"];
+    for name in names {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        let (mut rest, mut last, mut quick, mut far) = (vec![], vec![], 0.0f32, 0.0f32);
+        play(&mut h, &mut at, 60, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| rest = palms(b, at));
+        h.clips.play(name);
+        play(&mut h, &mut at, 280, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| {
+            let p = palms(b, at);
+            if last.len() == 2 {
+                quick = p.iter().zip(&last).map(|(a, b): (&Vec3, &Vec3)| a.distance(*b)).fold(quick, f32::max);
+            }
+            far = p.iter().zip(&rest).map(|(a, b)| a.distance(*b)).fold(far, f32::max);
+            last = p;
+        });
+        // 和一直闲着的人在同一时刻比，站着本来就会轻轻晃
+        play(&mut Hero::new(), &mut at, 340, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| rest = palms(b, at));
+        let off = last.iter().zip(&rest).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+        println!("{name}：手最远挪 {far:.2} 米，一帧最多 {quick:.3}，做完差 {off:.3}");
+        assert!(quick < 0.16 && off < 0.02, "{name}：一帧 {quick:.3}，做完差 {off:.3}");
+        assert!(name == "around" || far > 0.3, "{name} 看不出来");
+    }
+    // 站在地上的人带着往下压的速度，和游戏里一样
+    let doing = |h: &Hero| names[..4].iter().any(|n| h.clips.busy(n));
+    let (mut h, mut at, mut seen) = (Hero::new(), Vec3::ZERO, 0);
+    h.lively = true;
+    play(&mut h, &mut at, 6 * 60, |_| act(Vec3::ZERO, vec3(0.0, -1.3, 0.0)), |h, _, _| assert!(!doing(h), "才站住就动"));
+    play(&mut h, &mut at, 60 * 60, |_| act(Vec3::ZERO, vec3(0.0, -1.3, 0.0)), |h, _, _| seen += doing(h) as i32);
+    println!("站一分钟，有 {:.0} 秒在做小动作", seen as f32 / 60.0);
+    assert!((300..1500).contains(&seen), "一分钟里动了 {seen} 帧");
+    h.clips.play("stretch");
+    play(&mut h, &mut at, 40, |_| act(Vec3::ZERO, vec3(0.0, 0.0, -2.0)), |_, _, _| {});
+    assert!(!doing(&h), "走起来了还在伸懒腰");
+}
