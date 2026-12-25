@@ -149,15 +149,18 @@ impl Sim {
         }
         self.cook_off(&mut all, now);
         self.leave_ash(&all, now);
-        let snug: Vec<f32> = (0..all.len()).map(|k| self.snug(&all, k)).collect();
+        let huddled = self.huddle(&all, now);
         // 锅和锅里的东西一块儿凉
         let mut pots: Set<usize> = Set::default();
-        for (f, snug) in all.iter().zip(&snug).filter(|(f, _)| !f.done && self.parts[f.i].alive && self.parts[f.i].mix.is_some()).map(|(f, s)| (f, *s)).collect::<Vec<_>>() {
+        for f in all.iter().filter(|f| !f.done) {
+            if !self.parts[f.i].alive || self.parts[f.i].mix.is_none() {
+                continue;
+            }
             let walls: Vec<&Fate> = all.iter().filter(|w| self.parts[w.i].alive && !self.parts[w.i].burning && self.parts[f.i].bonds.iter().any(|b| b.0 == w.i)).collect();
-            self.settle_pot(f, &walls, now, snug);
+            self.settle_pot(f, &walls, now);
             pots.extend(walls.iter().map(|w| w.i).chain([f.i]));
         }
-        for (f, snug) in all.iter().zip(snug) {
+        for (f, huddled) in all.iter().zip(huddled) {
             if f.done {
                 continue;
             }
@@ -166,7 +169,7 @@ impl Sim {
                 continue;
             }
             if self.parts[f.i].alive && !self.parts[f.i].burning {
-                self.settle_heat(f, now, snug);
+                self.settle_heat(f, now, huddled);
             }
             if self.parts[f.i].alive {
                 self.settle_water(f, now);
@@ -476,40 +479,88 @@ impl Sim {
             self.emit(m, kg, at, heat);
         }
     }
-    /// 挨在一起的烫东西互相烤着，散得慢：散出去的热有几成回到了自己人身上（chem.rs 里散掉的热六成给近旁）
-    fn snug(&self, all: &[Fate], k: usize) -> f32 {
-        let p = &self.parts[all[k].i];
-        if !p.alive || p.t < RADIANT || p.burning {
-            return 0.0;
+    /// 挨在一起的烫东西互相烤着，散得慢（chem.rs 里散掉的热六成给近旁）：连着的几件一起往前算，
+    /// 旁边的凉了，烤着自己的热也就没了。返回各自最后多少度；不挨着别人的不在里面
+    fn huddle(&self, all: &[Fate], now: f64) -> Vec<Option<f32>> {
+        let mut out = vec![None; all.len()];
+        let hot = |f: &Fate| {
+            let q = &self.parts[f.i];
+            q.alive && !q.burning && !f.done && q.mix.is_none() && q.t > RADIANT
+        };
+        let set: Vec<usize> = (0..all.len()).filter(|k| hot(&all[*k])).collect();
+        // 从 a 到 b 的热占 a 散掉的几成
+        let give = |a: usize| {
+            let (f, p) = (&all[set[a]], &self.parts[all[set[a]].i]);
+            let (r, up) = reach(p.area);
+            let r = r + GLARE.0 + self.lean().length();
+            let (lo, hi) = (f.span.0 - vec3(r, 0.15, r), f.span.1 + vec3(r, up, r));
+            let near = (0..set.len()).filter(|b| *b != a && all[set[*b]].span.0.cmple(hi).all() && lo.cmple(all[set[*b]].span.1).all());
+            let w: Vec<(usize, f32)> = near.map(|b| (b, self.warmth(f.i, f.span, all[set[b]].i, all[set[b]].span))).map(|(b, w)| (b, w.0 + w.1)).filter(|x| x.1 > 0.0).collect();
+            let total = w.iter().map(|x| x.1).sum::<f32>() + p.area * 0.6;
+            w.into_iter().map(|(b, w)| (b, 0.6 * w / total)).collect::<Vec<_>>()
+        };
+        let gives: Vec<Vec<(usize, f32)>> = (0..set.len()).map(give).collect();
+        let mut kin = vec![false; set.len()];
+        for (a, g) in gives.iter().enumerate() {
+            kin[a] |= !g.is_empty();
+            g.iter().for_each(|x| kin[x.0] = true);
         }
-        let (a, (r, up)) = (all[k].span, reach(p.area));
-        let r = r + GLARE.0 + self.lean().length();
-        let (lo, hi) = (a.0 - vec3(r, 0.15, r), a.1 + vec3(r, up, r));
-        let hot = |f: &Fate| { let q = &self.parts[f.i]; q.alive && q.mix.is_none() && q.t > p.t * 0.5 };
-        let near = all.iter().enumerate().filter(|(j, f)| *j != k && hot(f) && f.span.0.cmple(hi).all() && lo.cmple(f.span.1).all());
-        let own: f32 = near.map(|(_, f)| self.warmth(all[k].i, a, f.i, f.span)).map(|w| w.0 + w.1).sum();
-        0.6 * own / (own + p.area * 0.6)
+        if !kin.contains(&true) {
+            return out;
+        }
+        let start = |k: usize| if all[k].lit < NEVER { all[k].out } else { all[k].from };
+        let caps: Vec<f32> = set.iter().map(|k| self.capacity(all[*k].i)).collect();
+        let fades: Vec<Fade> = set.iter().map(|k| self.fade(&all[*k])).collect();
+        let mut t: Vec<f32> = set.iter().map(|k| self.parts[all[*k].i].t).collect();
+        let mut at = set.iter().map(|k| start(*k)).fold(NEVER, f64::min);
+        let mut dt = 0.25;
+        while at < now {
+            let h = (dt as f64).min(now - at) as f32;
+            let on = |a: usize| start(set[a]) <= at;
+            let mut gain = vec![0.0; set.len()];
+            let lose: Vec<f32> = (0..set.len()).map(|a| if on(a) { fades[a].kw(t[a]) } else { 0.0 }).collect();
+            for (a, g) in gives.iter().enumerate().filter(|(a, _)| t[*a] > RADIANT) {
+                g.iter().for_each(|(b, w)| gain[*b] += lose[a] * w);
+            }
+            for a in (0..set.len()).filter(|a| on(*a)) {
+                // 按现在的快慢朝着平衡走，步子再大也不会过头
+                let air = all[set[a]].air;
+                let rate = (lose[a] / (t[a] - air).max(1.0) / caps[a]).max(1e-9);
+                let goal = air + gain[a] / caps[a] / rate;
+                t[a] = goal + (t[a] - goal) * (-rate * h).exp();
+            }
+            at += h as f64;
+            dt *= 1.06;
+        }
+        for (a, k) in set.iter().enumerate().filter(|(a, _)| kin[*a]) {
+            out[*k] = Some(t[a]);
+        }
+        out
+    }
+    /// 一件东西多热的时候散多少热，要看的都先看好
+    fn fade(&self, f: &Fate) -> Fade {
+        let p = &self.parts[f.i];
+        let m = self.lib().get(p.mat).clone();
+        // 散开的粉末表面积更大；玻璃盖着凉得慢；砖石围着散得少
+        let area = p.area * p.scale * p.scale * if m.phase == Phase::Powder { 4.0 } else { 1.0 };
+        let shelter = if glassy(&m) && (f.shut || self.buried(f.i)) { SHELTER } else { 1.0 };
+        Fade { area: area * SPEED * shelter, sides: f.sides, air: f.air, m }
     }
     /// 锅里的东西和锅壁很快就一样热，再一起从锅壁散掉
-    fn settle_pot(&mut self, f: &Fate, walls: &[&Fate], now: f64, snug: f32) {
+    fn settle_pot(&mut self, f: &Fate, walls: &[&Fate], now: f64) {
         let r = self.parts[f.i].mix.as_ref().unwrap().r;
-        let caps: Vec<f32> = walls.iter().map(|w| w.i).chain([f.i]).map(|i| self.capacity(i)).collect();
+        let ids: Vec<usize> = walls.iter().map(|w| w.i).chain([f.i]).collect();
+        let caps: Vec<f32> = ids.iter().map(|i| self.capacity(*i)).collect();
         let c: f32 = caps.iter().sum();
-        let heat: f32 = walls.iter().map(|w| w.i).chain([f.i]).zip(&caps).map(|(i, c)| self.parts[i].t * c).sum::<f32>() + walls.iter().map(|w| w.got).sum::<f32>();
+        let heat = ids.iter().zip(&caps).map(|(i, c)| self.parts[*i].t * c).sum::<f32>() + walls.iter().map(|w| w.got).sum::<f32>();
         let area = walls.iter().map(|w| self.parts[w.i].area * self.parts[w.i].scale.powi(2)).sum::<f32>() + 0.1 * r * r;
-        let m = self.lib().get(self.parts[f.i].mat).clone();
-        let shelter = if glassy(&m) && (f.shut || self.buried(f.i)) { SHELTER } else { 1.0 };
-        let (t, _) = cool(heat / c, f.air, (now - f.from) as f32, |t| {
-            let kept = if t > RADIANT { snug } else { 0.0 };
-            let kiln = if t > kiln::DULL { 1.0 - f.sides as f32 * 0.2 } else { 1.0 };
-            radiate(t, f.air) * area * SPEED * (1.0 - kept) * shelter * kiln / c
-        });
-        for i in walls.iter().map(|w| w.i).chain([f.i]) {
-            self.parts[i].t = t;
-        }
+        let shelter = if glassy(self.lib().get(self.parts[f.i].mat)) && (f.shut || self.buried(f.i)) { SHELTER } else { 1.0 };
+        let kiln = |t: f32| if t > kiln::DULL { 1.0 - f.sides as f32 * 0.2 } else { 1.0 };
+        let (t, _) = cool(heat / c, f.air, (now - f.from) as f32, |t| radiate(t, f.air) * area * SPEED * shelter * kiln(t) / c);
+        ids.into_iter().for_each(|i| self.parts[i].t = t);
     }
     /// 没在烧的：冷热回到当地气温，冰块化掉
-    fn settle_heat(&mut self, f: &Fate, now: f64, snug: f32) {
+    fn settle_heat(&mut self, f: &Fate, now: f64, huddled: Option<f32>) {
         let i = f.i;
         // 还闷着、没到复燃的时候：接着慢慢热
         if let (Some(at), true) = (self.ember(i), f.lit == NEVER) {
@@ -529,33 +580,25 @@ impl Sim {
         }
         let start = if f.lit < NEVER { f.out } else { f.from };
         let left = (now - start) as f32;
-        let shelter = if glassy(self.lib().get(self.parts[i].mat)) && (f.shut || self.buried(i)) { SHELTER } else { 1.0 };
+        let shelter = if f.shut || self.buried(i) { SHELTER } else { 1.0 };
         if self.would_crack(i, f.air, shelter) {
             let at = self.pos(i);
             self.parts[i].t = f.air;
             self.fracture(i, at);
             return;
         }
-        let m = self.lib().get(self.parts[i].mat).clone();
-        let p = &self.parts[i];
-        // 散开的粉末表面积更大
-        let area = p.area * p.scale * p.scale * if m.phase == Phase::Powder { 4.0 } else { 1.0 };
+        let fade = self.fade(f);
+        let (m, c) = (&fade.m, self.capacity(i));
         let melts = m.melts;
-        let c = self.capacity(i);
-        let (mut t, left) = cool(p.t, f.air, left, |t| {
-            // 冰化着的时候温度不动，下面另算
-            if melts.is_some() && t >= m.melt && f.air > m.melt {
-                return 0.0;
-            }
-            let kept = if t > RADIANT { snug } else { 0.0 };
-            let kiln = if t > kiln::DULL { 1.0 - f.sides as f32 * 0.2 } else { 1.0 };
-            airing(&m, t, f.air) * area * SPEED * (1.0 - kept) * shelter * kiln / c
-        });
+        // 冰化着的时候温度不动，下面另算
+        let still = |t: f32| melts.is_some() && t >= m.melt && f.air > m.melt;
+        let alone = || cool(self.parts[i].t, f.air, left, |t| if still(t) { 0.0 } else { fade.kw(t) / c });
+        let (mut t, left) = huddled.map_or_else(alone, |t| (t, 0.0));
         if let (Some(to), true) = (melts, t >= m.melt && f.air > m.melt) {
             t = m.melt;
             let p = &self.parts[i];
             // 边化边变小，露在外面的也越来越少
-            let speed = -airing(&m, m.melt, f.air) * SPEED * area / (3.0 * p.mass * m.latent);
+            let speed = -fade.kw(m.melt) / (3.0 * p.mass * m.latent);
             let at = |left: f32| p.mass * (1.0 - speed * left).max(0.0).powi(3);
             // 早先化出来的水已经渗走、蒸干，只留下最近的
             let (rest, late) = (at(left.max(0.0)), at((left - 60.0).max(0.0)));
@@ -598,6 +641,19 @@ impl Sim {
         }
         let soaked = (pg.lib.get(p.mat).absorb * p.mass).min(p.area * 1.2) * deep;
         p.wet = (p.wet - dry * (now - t).max(0.0) as f32).max(soaked);
+    }
+}
+/// 一件东西敞着放怎么凉
+struct Fade {
+    m: Material,
+    area: f32,
+    sides: usize,
+    air: f32,
+}
+impl Fade {
+    /// t 度的时候散多少热（kW，吸热为负）
+    fn kw(&self, t: f32) -> f32 {
+        airing(&self.m, t, self.air) * self.area * if t > kiln::DULL { 1.0 - self.sides as f32 * 0.2 } else { 1.0 }
     }
 }
 /// 从 t 度起放 secs 秒，变成多少度，还剩几秒没用上。rate：这么热的时候每秒降几度
