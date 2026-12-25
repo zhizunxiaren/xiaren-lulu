@@ -70,9 +70,8 @@ impl Nav {
     /// 窗口移动后，记下的格子全部作废。tick 以前探到的也不算：刚铺好的地面，碰撞查询要过几步才认得
     pub fn reset(&mut self, at: (i32, i32), tick: u32) {
         self.at = at;
-        self.stamp.fill(0);
+        // 探到的结果都带着时刻，比 `moved` 早的不算，不必一格格抹掉
         self.moved.fill(tick);
-        self.wall.iter_mut().for_each(|w| w.fill((0, false)));
         self.hot.clear();
     }
     /// 这一带有东西动过，旧的探测结果作废

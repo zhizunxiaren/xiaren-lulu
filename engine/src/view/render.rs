@@ -173,6 +173,10 @@ pub struct Renderer {
     late: Vec<bool>,
     /// 显存里现在的内容，按显存里的位置放：每个区块先是地表，再是液体
     sent: Vec<Vec4>,
+    /// 变过的地表先一次写进这里，再一段段抄到位：什么、从哪、到哪、多长（字节）
+    relay: Option<wgpu::Buffer>,
+    pack: Vec<u8>,
+    copies: Vec<(land::Dst, u64, u64, u64)>,
     /// 轮到哪个区块，上次画的时候世界走到第几步
     cursor: usize,
     ticks: u64,

@@ -1,5 +1,6 @@
 //! 地表场：0.5 m 一格，记录高度、液体、冰、草和温度。水会流、会冻、会蒸发，草会着火。
 //! 只保存玩家周围的一个窗口；窗口移动时，离开的区块把变化交出去，新来的区块从原样加上旧变化恢复。
+use crate::base::crew::together;
 use crate::base::math::*;
 use crate::content::matter::*;
 pub use crate::world::terrain::{AMBIENT, CELL, T, TILE};
@@ -128,6 +129,10 @@ fn slide<V: Copy>(v: &mut [V], n: usize, dx: i32, dz: i32) {
         (-dz..m).rev().for_each(&mut row);
     }
 }
+/// 一行里和原样差到 most 以上的格子记下来
+fn differ(d: &mut [bool], v: &[f32], most: f32, raw: impl Fn(usize) -> f32) {
+    d.iter_mut().zip(v).enumerate().for_each(|(c, (d, x))| *d |= !((x - raw(c)).abs() < most));
+}
 /// 冷的地方，水面本来就冻着
 pub(crate) fn frozen(air: f32, water: f32) -> f32 {
     if air < -2.0 { water.min(0.3) } else { 0.0 }
@@ -235,9 +240,13 @@ impl Field {
     }
     /// 区块里各格的窗口下标
     pub(crate) fn cells(&self, c: Tid) -> impl Iterator<Item = usize> {
-        let o = self.corner();
-        let a = ((c.1 - o.1) as usize * N + (c.0 - o.0) as usize) * T;
+        let a = self.start(c);
         (0..T * T).map(move |k| a + k / T * N + k % T)
+    }
+    /// 区块左上角那一格的窗口下标
+    fn start(&self, c: Tid) -> usize {
+        let o = self.corner();
+        ((c.1 - o.1) as usize * N + (c.0 - o.0) as usize) * T
     }
     /// 窗口整体移动；留在窗口里的数据跟着挪
     pub fn shift(&mut self, corner: Tid) {
@@ -250,29 +259,34 @@ impl Field {
         self.react.shift(dx, dz);
         // 波及的邻格会在轮到的时候重新挑
         self.stir.fill(false);
-        slide(&mut self.zone, N, dx, dz);
-        for v in [&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid] {
-            slide(v, N, dx, dz);
-        }
-        self.liq.iter_mut().for_each(|v| slide(v, N, dx, dz));
+        // 一共十几兆，各层互不相干，几个核一起挪
+        let zone = &mut self.zone;
+        let mut list = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot, &mut self.air, &mut self.arid];
+        list.extend(self.liq.iter_mut());
+        together(|| rayon::join(|| slide(zone, N, dx, dz), || list.into_par_iter().with_max_len(1).for_each(|v| slide(v, N, dx, dz))));
         slide(&mut self.awake, NB, dx / B as i32, dz / B as i32);
     }
     /// 区块恢复成原样，再加上以前留下的变化
     pub fn load(&mut self, terrain: &Terrain, c: Tid, patch: Option<&Patch>) {
         let t = terrain.tile(c);
-        for (k, i) in self.cells(c).enumerate() {
-            (self.h[i], self.grass[i], self.air[i], self.t[i], self.zone[i]) = (t.h[k], t.grass[k], t.air[k], calm(&t, k), t.zone[k]);
-            self.arid[i] = t.arid[k];
-            self.liq.iter_mut().for_each(|l| l[i] = 0.0);
-            (self.damp[i], self.fire[i], self.soot[i]) = (0.0, 0.0, 0.0);
-            self.ice[i] = 0.0;
-            self.flow[i] = Vec2::ZERO;
+        let from = self.start(c);
+        // 一层一层、一行一行地抄，比一格一格地跳着写快得多
+        for r in 0..T {
+            let (to, k) = (from + r * N..from + r * N + T, r * T..r * T + T);
+            let still = [(&mut self.h, &t.h), (&mut self.grass, &t.grass), (&mut self.air, &t.air), (&mut self.arid, &t.arid)];
+            still.into_iter().for_each(|(a, b)| a[to.clone()].copy_from_slice(&b[k.clone()]));
+            self.zone[to.clone()].copy_from_slice(&t.zone[k.clone()]);
+            self.flow[to.clone()].fill(Vec2::ZERO);
+            for a in [&mut self.damp, &mut self.fire, &mut self.soot, &mut self.ice].into_iter().chain(&mut self.liq) {
+                a[to.clone()].fill(0.0);
+            }
+            self.t[to.clone()].iter_mut().zip(k.clone()).for_each(|(a, k)| *a = calm(&t, k));
             if let Some(w) = self.water {
-                self.liq[w][i] = t.water[k];
-                self.ice[i] = frozen(t.air[k], t.water[k]);
+                self.liq[w][to.clone()].copy_from_slice(&t.water[k.clone()]);
+                self.ice[to.clone()].iter_mut().zip(k.clone()).for_each(|(a, k)| *a = frozen(t.air[k], t.water[k]));
             }
             if let Some(l) = self.lava {
-                self.liq[l][i] = t.lava[k];
+                self.liq[l][to].copy_from_slice(&t.lava[k]);
             }
         }
         let cells: Vec<usize> = if patch.is_some() { self.cells(c).collect() } else { vec![] };
@@ -311,21 +325,33 @@ impl Field {
     /// 区块里和原样不同的格子
     pub fn patch(&self, terrain: &Terrain, c: Tid) -> Patch {
         let t = terrain.tile(c);
-        let mut out = vec![];
-        for (k, i) in self.cells(c).enumerate() {
-            let e = |x: f32, y: f32| (x - y).abs() < 1e-4;
-            let w = |l: usize| if Some(l) == self.water { t.water[k] } else if Some(l) == self.lava { t.lava[k] } else { 0.0 };
-            let same = e(self.h[i], t.h[k])
-                && (self.t[i] - calm(&t, k)).abs() < 0.6
-                && e(self.ice[i], frozen(t.air[k], t.water[k]))
-                && e(self.grass[i], t.grass[k])
-                && self.damp[i].max(self.fire[i]).max(self.soot[i]) < 1e-4
-                && (0..self.liq.len()).all(|l| (self.liq[l][i] - w(l)).abs() < 2e-3);
-            if !same {
-                let mut v = vec![self.h[i], self.t[i], self.ice[i], self.grass[i], self.damp[i], self.fire[i], self.soot[i]];
-                v.extend(self.liq.iter().map(|l| l[i]));
-                out.push((k as u16, v));
+        let a = self.start(c);
+        // 多半一格都没变：一层一层比，变了的记下来再收
+        let mut diff = [false; T * T];
+        for r in 0..T {
+            let (at, k) = (a + r * N..a + r * N + T, r * T..r * T + T);
+            let d = &mut diff[k.clone()];
+            differ(d, &self.h[at.clone()], 1e-4, |c| t.h[k.start + c]);
+            differ(d, &self.t[at.clone()], 0.6, |c| calm(&t, k.start + c));
+            differ(d, &self.ice[at.clone()], 1e-4, |c| frozen(t.air[k.start + c], t.water[k.start + c]));
+            differ(d, &self.grass[at.clone()], 1e-4, |c| t.grass[k.start + c]);
+            for v in [&self.damp, &self.fire, &self.soot] {
+                d.iter_mut().zip(&v[at.clone()]).for_each(|(d, x)| *d |= !(*x < 1e-4));
             }
+            for (l, v) in self.liq.iter().enumerate() {
+                let raw = if Some(l) == self.water { Some(&t.water) } else if Some(l) == self.lava { Some(&t.lava) } else { None };
+                match raw {
+                    Some(w) => differ(d, &v[at.clone()], 2e-3, |c| w[k.start + c]),
+                    None => differ(d, &v[at.clone()], 2e-3, |_| 0.0),
+                }
+            }
+        }
+        let mut out = vec![];
+        for k in (0..T * T).filter(|k| diff[*k]) {
+            let i = a + k / T * N + k % T;
+            let mut v = vec![self.h[i], self.t[i], self.ice[i], self.grass[i], self.damp[i], self.fire[i], self.soot[i]];
+            v.extend(self.liq.iter().map(|l| l[i]));
+            out.push((k as u16, v));
         }
         out
     }

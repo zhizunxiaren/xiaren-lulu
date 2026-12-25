@@ -42,7 +42,7 @@ impl Sim {
                     self.raise(k);
                 }
             }
-            if !self.stream.green.contains(t) {
+            if !self.stream.grown(t) {
                 for (k, p) in terrain.plants(*t).iter().enumerate() {
                     let id = plant_id(*t, k);
                     if p.at.distance(at) < r && !self.stream.src.contains_key(&id) && !self.stream.gone.contains(&id) && !self.stream.crowded(*t, p) {
