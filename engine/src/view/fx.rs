@@ -73,6 +73,8 @@ pub struct Effects {
     pub push: Vec3,
     /// 听得见的火平均在哪里
     pub blaze: Vec3,
+    /// 那里大约有几处在烧（一堆柴算一处），离得多远
+    pub pyre: (f32, f32),
     /// 画质档，0 时材料和身上的粒子减到三分之一
     pub tier: u8,
     /// 带电的东西嗡嗡响、烫的东西和酸滋滋响：多响，在哪里
@@ -95,7 +97,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -715,6 +717,8 @@ impl Effects {
         let fast = self.ps.len() > 2600;
         let mut loud = 0.0f32;
         let mut from = Vec3::ZERO;
+        // 平方和、远近的和：最后推出有几处在烧、离得多远
+        let (mut sq, mut away) = (0.0f32, 0.0f32);
         let lib = sim.lib();
         (self.hum, self.fizz) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
         self.trundle(sim, eye);
@@ -770,6 +774,7 @@ impl Effects {
             let k = p.area.sqrt().clamp(0.25, 1.6);
             let near = k / (1.0 + d * d * 0.05);
             loud += near;
+            (sq, away) = (sq + near * near, away + near * d);
             from += (c - eye) * near;
             fires.push((c + Vec3::Y * 0.4, k * 1.5, vec3(1.7, 0.72, 0.22)));
             let far = if d > 25.0 { 0.35 } else { 1.0 };
@@ -801,6 +806,7 @@ impl Effects {
         }
         let near = self.cords(sim, dt, eye, fast, &mut fires);
         (loud, from) = (loud + near.0, from + near.1);
+        (sq, away) = (sq + near.0 * near.0, away + near.1.length());
         let f = &sim.field;
         // 熔岩照亮四周，但不是火：不出大股的火烟。一大池有几千格，每两米取一格就够
         let mut glow: Vec<(Vec3, f32, Vec3)> = vec![];
@@ -852,6 +858,7 @@ impl Effects {
             let d = p.distance(eye);
             let near = 0.35 / (1.0 + d * d * 0.05);
             loud += near;
+            (sq, away) = (sq + near * near, away + near * d);
             from += (p - eye) * near;
             fires.push((p + Vec3::Y * 0.6, 0.9, vec3(1.7, 0.72, 0.22)));
             if self.rng.f() < 6.5 * dt * if d > 25.0 { 0.4 } else { 1.0 } {
@@ -947,6 +954,7 @@ impl Effects {
             })
             .collect();
         self.blaze = eye + from / loud.max(1e-3);
+        self.pyre = (loud * loud / sq.max(1e-6), away / loud.max(1e-3));
         for h in [&mut self.hum, &mut self.fizz, &mut self.drag, &mut self.roll] {
             *h = ((h.0 * 0.6).min(1.0), eye + h.1 / h.0.max(1e-3));
         }

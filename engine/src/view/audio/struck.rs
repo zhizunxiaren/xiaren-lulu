@@ -101,6 +101,8 @@ pub(super) trait Sound: Send {
     fn over(&self) -> bool;
     fn pan(&self) -> f32;
     fn far(&self) -> f32;
+    /// 本来有多响
+    fn gain(&self) -> f32;
 }
 pub(super) struct Knocking {
     k: Knock,
@@ -161,6 +163,9 @@ impl Sound for Knocking {
     fn far(&self) -> f32 {
         self.k.far
     }
+    fn gain(&self) -> f32 {
+        self.k.gain
+    }
 }
 pub(super) struct Crunching {
     c: Crunch,
@@ -198,6 +203,9 @@ impl Sound for Crunching {
     }
     fn far(&self) -> f32 {
         self.c.far
+    }
+    fn gain(&self) -> f32 {
+        self.c.gain
     }
 }
 pub(super) struct Rumbling {
@@ -249,5 +257,8 @@ impl Sound for Rumbling {
     }
     fn far(&self) -> f32 {
         self.r.far
+    }
+    fn gain(&self) -> f32 {
+        self.r.gain
     }
 }
