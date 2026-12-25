@@ -242,7 +242,7 @@ fn only_water_is_drawn_as_water() {
     let g = Game::new(false);
     let lib = g.sim.lib();
     let blue = |n: &str| {
-        let c = lib.get(lib.id(n)).color.map(|v| v.powf(1.9));
+        let c = lib.get(lib.find(n).unwrap()).color.map(|v| v.powf(1.9));
         c[2] / (c[0] + 0.002)
     };
     println!("水 {:.1}，油 {:.1}，酸 {:.1}，铁水 {:.1}，熔岩 {:.1}", blue("water"), blue("oil"), blue("acid"), blue("molten_iron"), blue("lava"));
