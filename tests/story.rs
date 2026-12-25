@@ -3,6 +3,9 @@ use lulu::game::{Game, Input};
 use engine::base::math::*;
 use engine::view::render::{instance, Renderer};
 
+#[path = "story/wander.rs"]
+mod wander;
+
 struct Bot {
     g: Game,
     log: bool,
@@ -2094,6 +2097,44 @@ impl Bot {
             self.spray(2, p, 0.5);
             return Ok(());
         }
+        if has("把土刨开") {
+            let p = at.unwrap();
+            let d = (me - p).with_y(0.0).normalize_or(Vec3::X) * 2.2;
+            if self.dist(p.x, -p.z) > 3.0 {
+                self.walk(p.x + d.x, -(p.z + d.z), 0.6)?;
+            }
+            self.dig(p.x, -p.z, false);
+            return Ok(());
+        }
+        if has("先走开二十步") {
+            // 往来路退开二十米
+            let a = (0..12).map(|k| Vec2::from_angle(k as f32 * 0.52) * 20.0).map(|v| (me.x + v.x, -me.z + v.y));
+            for (x, y) in a {
+                if self.walk(x, y, 2.0).is_ok() {
+                    break;
+                }
+            }
+            self.wait(25.0);
+            return Ok(());
+        }
+        if has("你站在坑里") {
+            let p = at.unwrap();
+            for _ in 0..120 {
+                let d = p - self.g.me.pos;
+                self.g.me.yaw = (-d.x).atan2(-d.z);
+                self.g.me.pitch = 0.0;
+                self.tick(&Input { fwd: 1.0, jump: true, ..Default::default() });
+            }
+            return Ok(());
+        }
+        if has("走到坑边上") {
+            self.push(at.unwrap(), 0.25);
+            return Ok(());
+        }
+        if has("对准坑底的柴") {
+            self.spray(2, at.unwrap(), 4.0);
+            return Ok(());
+        }
         // 路上教的几样
         if has("松开所有按键") {
             self.wait(4.0);
@@ -2431,6 +2472,9 @@ impl Bot {
         // 旧窑那几步
         if has("对准锅口上方") {
             return self.feed(1.15, 0.1, 0.0);
+        }
+        if has("架回窑里的铁条上：") {
+            return self.feed(0.65, 0.05, 0.0);
         }
         if has("把木炭塞进窑膛") {
             let n = self.named("charcoal_pile").into_iter().filter(|i| self.g.sim.pos(*i).with_y(0.0).distance(vec3(KILN.0, 0.0, -KILN.1)) < 1.0).count();

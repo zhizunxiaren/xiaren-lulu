@@ -712,14 +712,20 @@ impl People {
                 }
             } else if l.next <= 0.0 && l.asked > 0.0 {
                 let (a, b) = (l.a.clone(), l.b.clone());
-                let (Some(a), Some(b)) = (self.spot(&a).cloned(), self.spot(&b).cloned()) else { continue };
+                let me = a == "me";
+                let Some(mut b) = self.spot(&b).map(|s| (s.at, s.r * 0.6)) else { continue };
+                let Some(mut a) = (if me { Some(vec2(w.focus.x, w.focus.z)) } else { self.spot(&a).map(|s| s.at) }) else { continue };
+                if me {
+                    // 头一个写 me：从那头往人这边找。人常站在冰边、板头上，到身边一步就算通
+                    (a, b) = (b.0, (a, 1.5));
+                }
                 // 有一头不在眼前就判断不了，保留上次的结论
-                if !w.awake_at(a.at) || !w.awake_at(b.at) {
+                if !w.awake_at(a) || !w.awake_at(b.0) {
                     self.links[k].next = 1.5;
                     continue;
                 }
-                let y = w.field.ground(a.at.x, a.at.y);
-                let mut s = w.seek(vec3(a.at.x, y, a.at.y), b.at, b.r * 0.6);
+                let y = w.field.ground(a.x, a.y);
+                let mut s = w.seek(vec3(a.x, y, a.y), b.0, b.1);
                 s.bare = true;
                 self.links[k].search = Some(s);
             }

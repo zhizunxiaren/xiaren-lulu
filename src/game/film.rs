@@ -305,6 +305,10 @@ impl Game {
     pub fn coda_at(&self) -> Option<f32> {
         self.film.coda.map(|c| c.0)
     }
+    /// 画面不在玩家身上：放场面或者结局
+    pub fn rolling(&self) -> bool {
+        self.cine().is_some()
+    }
     /// 现在画面该从哪看；None 是平时的镜头
     pub(crate) fn cine(&self) -> Option<Shot> {
         if let Some(p) = &self.film.on {
