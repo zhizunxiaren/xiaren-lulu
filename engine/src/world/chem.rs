@@ -1,6 +1,7 @@
 //! 化学：传热、燃烧、相变、反应、气体和电。
 //! 原则：质量和热量守恒；化学过程的时间整体加快 `SPEED` 倍，这是唯一的“游戏化”倍率。
 mod air;
+mod anneal;
 mod cast;
 pub(crate) mod flow;
 mod kiln;
@@ -11,6 +12,7 @@ mod tools;
 mod vessel;
 
 use crate::world::field::*;
+use anneal::{glassy, BROKEN, tops, COVERED, LOOSE, OVER, SHELTER};
 use melt::{icy, Spot};
 use crate::base::math::*;
 use crate::content::matter::*;
@@ -56,6 +58,11 @@ fn reach(area: f32) -> (f32, f32) {
 const GLARE: (f32, f32) = (1.6, 0.16);
 /// 火苗顺着风斜过去：每米每秒的风斜多少米，最多斜多少
 const LEAN: (f32, f32) = (0.25, 1.2);
+/// 每米每秒的风让炭火烧快几成
+const FAN: f32 = 0.2;
+/// 导热比这还慢的（砖、陶）算炉墙；火苗至少这么热
+const WALL: f32 = 1.0;
+const DULL_RED: f32 = 900.0;
 /// 火光隔几轮算一次，一次给足
 const TURNS: u64 = 4;
 
@@ -192,7 +199,10 @@ impl Sim {
     /// 烧透了断下来的木块四面透风，比整块的木料烧得快
     fn draught(&self, i: usize) -> f32 {
         let p = &self.parts[i];
-        if p.level > 0 && p.char > 0.95 && !self.lib().get(p.mat).soft { 4.0 } else { 1.0 }
+        let m = self.lib().get(p.mat);
+        let split = if p.level > 0 && p.char > 0.95 && !m.soft { 4.0 } else { 1.0 };
+        // 炭火迎着风烧得旺
+        split * if m.phase == Phase::Powder { 1.0 + FAN * self.field.wind.length() } else { 1.0 }
     }
     /// 一堆火药整个炸开
     fn blow(&mut self, i: usize, r: usize) {
@@ -361,8 +371,10 @@ impl Sim {
             return;
         }
         let lib = self.lib();
-        let (ka, kb) = (lib.get(self.parts[a].mat).k, lib.get(self.parts[b].mat).k);
-        let k = 2.0 * ka * kb / (ka + kb).max(1e-3);
+        let (ma, mb) = (lib.get(self.parts[a].mat), lib.get(self.parts[b].mat));
+        let k = 2.0 * ma.k * mb.k / (ma.k + mb.k).max(1e-3);
+        // 沙粒之间是空的，盖在玻璃上吸热慢
+        let k = if glassy(ma) && mb.phase == Phase::Powder || glassy(mb) && ma.phase == Phase::Powder { k * LOOSE } else { k };
         let area = self.parts[a].area.min(self.parts[b].area) * 0.25;
         let (ca, cb) = (self.capacity(a), self.capacity(b));
         let eq = d * ca * cb / (ca + cb);
@@ -415,7 +427,14 @@ impl Sim {
         let c = self.capacity(i);
         let dt0 = self.parts[i].t - air;
         let q = (airing(lib.get(self.parts[i].mat), self.parts[i].t, air) * area * ct).abs().min(dt0.abs() * c * 0.3) * dt0.signum();
+        let glass = glassy(lib.get(self.parts[i].mat));
+        // 玻璃盖着凉得慢，不会裂
+        let q = if glass && q > 0.0 && self.parts[i].t > 120.0 { q * self.shelter(i) } else { q };
+        let q = if q > 0.0 { q * self.hearth(i) } else { q };
         self.heat_part(i, -q);
+        if glass && self.parts[i].alive {
+            self.anneal(i, ct / SPEED);
+        }
         // 高温物体把散掉的热辐射给近旁的东西
         if self.parts[i].alive && self.parts[i].t > 180.0 && !self.parts[i].burning && q > 0.5 {
             self.spread(i, q * 0.6);
@@ -535,6 +554,7 @@ impl Sim {
         let glare = (self.ticks / 4 + i as u64) % TURNS == 0;
         let r = if glare { r + GLARE.0 } else { r } + self.lean().length();
         let near = self.near(lo - vec3(r, 0.15, r), hi + vec3(r, up, r));
+        let hot = self.parts[i].t.max(DULL_RED);
         let mut w = vec![];
         for j in near {
             if j == i || self.parts[j].burning && self.parts[j].t > 700.0 {
@@ -542,6 +562,10 @@ impl Sim {
             }
             let (lick, shine) = self.warmth(i, (lo, hi), j, self.part_aabb(j));
             let k = lick + if glare { shine * TURNS as f32 } else { 0.0 };
+            // 砖石传热慢，烤透了就把热还给炉膛，越热吸得越少
+            let m = self.lib().get(self.parts[j].mat);
+            let wall = m.k < WALL && !self.lib().solo.contains_key(&self.parts[j].mat) && self.parts[j].mix.is_none();
+            let k = if wall { k * (1.0 - self.parts[j].t / hot).clamp(0.0, 1.0) } else { k };
             if k > 0.0 {
                 w.push((j, k));
             }

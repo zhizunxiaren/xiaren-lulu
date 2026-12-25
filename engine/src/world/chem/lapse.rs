@@ -174,8 +174,13 @@ impl Sim {
         let shut = |k: usize| {
             let (lo, hi) = spans[k];
             let c = (lo + hi) / 2.0;
-            if !self.parts[ids[k].0].burning {
+            if !self.parts[ids[k].0].burning && !(glassy(lib.get(self.parts[ids[k].0].mat)) && self.parts[ids[k].0].t > 120.0) {
                 return false;
+            }
+            // 玻璃上面盖满了沙土，见 anneal.rs
+            let over = |p: &Vec3| (0..spans.len()).any(|j| j != k && spans[j].0.y < p.y + OVER && spans[j].1.y > p.y && spans[j].0.x < p.x && spans[j].1.x > p.x && spans[j].0.z < p.z && spans[j].1.z > p.z);
+            if !self.parts[ids[k].0].burning && tops(spans[k]).iter().filter(|p| over(p)).count() >= COVERED {
+                return true;
             }
             let wall = |j: usize| j != k && self.parts[ids[j].0].mix.is_none() && !self.airy(ids[j].0);
             let lid = (0..spans.len()).any(|j| wall(j) && spans[j].0.y >= c.y && spans[j].0.y < c.y + kiln::LID && spans[j].0.x < c.x && spans[j].1.x > c.x && spans[j].0.z < c.z && spans[j].1.z > c.z);
@@ -183,7 +188,10 @@ impl Sim {
                 let to = c + d * kiln::LID;
                 self.ground(to.x, to.z) > c.y || (0..spans.len()).any(|j| wall(j) && spans[j].0.cmple(c.max(to)).all() && spans[j].1.cmpge(c.min(to)).all())
             };
-            lid && [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].into_iter().filter(|d| side(*d)).count() >= 3
+            let gaps: Vec<Vec3> = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].into_iter().filter(|d| !side(*d)).collect();
+            // 口子迎着风的闷不住
+            let wind = self.field.wind;
+            lid && gaps.len() <= 1 && !gaps.iter().any(|d| -(d.x * wind.x + d.z * wind.y) > kiln::GUST)
         };
         let make = |(k, &(i, from)): (usize, &(usize, f64))| {
             let p = &self.parts[i];
@@ -452,6 +460,13 @@ impl Sim {
         }
         let start = if f.lit < NEVER { f.out } else { f.from };
         let mut left = (now - start) as f32;
+        let shelter = if glassy(self.lib().get(self.parts[i].mat)) && (f.shut || self.buried(i)) { SHELTER } else { 1.0 };
+        if self.would_crack(i, f.air, shelter) {
+            let at = self.pos(i);
+            self.parts[i].t = f.air;
+            self.fracture(i, at);
+            return;
+        }
         let m = self.lib().get(self.parts[i].mat).clone();
         let p = &self.parts[i];
         let area = match &p.mix {
@@ -468,7 +483,7 @@ impl Sim {
                 break;
             }
             let kept = if t > RADIANT { snug } else { 0.0 };
-            let rate = airing(&m, t, f.air) * area * SPEED * (1.0 - kept) / c;
+            let rate = airing(&m, t, f.air) * area * SPEED * (1.0 - kept) * shelter / c;
             let dt = ((t - f.air) / rate * 0.3).clamp(0.01, left.max(0.01));
             left -= dt;
             t -= rate * dt;

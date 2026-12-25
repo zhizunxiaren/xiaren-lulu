@@ -1,6 +1,7 @@
 //! 世界模拟：把资产实例化成“部件 + 连接”，用 Rapier 算碰撞，自己处理断裂、承重和浮力。
 //! 不依赖画面，可以直接在测试里运行。
 mod assembly;
+mod bury;
 pub(crate) mod forces;
 pub(crate) mod fracture;
 
@@ -199,6 +200,8 @@ pub struct Sim {
     pub focus: Vec3,
     /// 玩家手里的刚体：小心拿着，不会磕坏，碰到别的东西也轻
     pub held: Option<RigidBodyHandle>,
+    /// 刚放下的刚体，和哪一步放的
+    let_go: Option<(RigidBodyHandle, u64)>,
     /// 手里的东西正握着当工具用
     pub wielded: bool,
     /// 画面上把这个刚体摆在别处：手里挥着的工具跟着手走。只给画面用，不进存档
@@ -231,6 +234,8 @@ pub struct Sim {
     falling: Vec<(Vec<usize>, u64)>,
     /// 烧着的部件是不是盖严了，和哪一步看的
     pub(crate) shut: Map<usize, (bool, u64)>,
+    /// 正在凉的玻璃：上一次多少度，里外差多少度
+    pub(crate) strain: Map<usize, (f32, f32)>,
     pub(crate) aura: crate::world::touch::Aura,
     /// 绳子和布，见 soft.rs
     pub(crate) softs: Vec<crate::world::soft::Soft>,
@@ -292,6 +297,7 @@ impl Sim {
             time: 0.0,
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
+            let_go: None,
             wielded: false,
             show: None,
             was: Map::default(),
@@ -311,6 +317,7 @@ impl Sim {
             blast: false,
             falling: vec![],
             shut: Map::default(),
+            strain: Map::default(),
             aura: Default::default(),
             softs: vec![],
             soft_id: 1,
@@ -648,6 +655,9 @@ impl Sim {
         for b in [self.held, h].into_iter().flatten() {
             // 刚拿起或放下的不一定在动，它占的地方要重新认路
             self.touch_body(b);
+        }
+        if let Some(b) = self.held.filter(|b| Some(*b) != h) {
+            self.let_go = Some((b, self.ticks));
         }
         self.held = h;
     }

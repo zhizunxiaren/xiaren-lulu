@@ -10,6 +10,8 @@ pub(super) const DULL: f32 = 520.0;
 /// 盖子最远多远，九个方向里几个方向挡住才算盖严
 pub(super) const LID: f32 = 1.6;
 const SHUT: usize = 8;
+/// 每秒几米以上的风正对着口子，就灌得进来
+pub(super) const GUST: f32 = 0.6;
 /// 隔多少步再看一次
 const AGAIN: u64 = 90;
 
@@ -47,7 +49,37 @@ impl Sim {
         }
         let round = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0f32)];
         let sides = round.iter().flat_map(|(x, z)| [vec3(*x, 1.0, *z), vec3(*x, 0.05, *z)]);
-        1 + sides.filter(|d| blocked(*d)).count() >= SHUT
+        if 1 + sides.filter(|d| blocked(*d)).count() < SHUT {
+            return false;
+        }
+        // 留的口子迎着风，风灌进来，绕过锅吹到每一堆炭：炉子要这样砌
+        let w = self.field.wind;
+        if w.length() < GUST {
+            return true;
+        }
+        let up = -vec3(w.x, 0.0, w.y).normalize() + Vec3::Y * 0.05;
+        let side = vec3(w.y, 0.0, -w.x).normalize();
+        let free = |from: Vec3, d: Vec3, l: f32| self.phys.cast_ray(&Ray::new(from, d.normalize()), l, true, q).is_none();
+        let blown = free(at, up, LID) || [side, -side].iter().any(|s| (1..4).any(|k| {
+            let k = k as f32 * 0.25;
+            free(at, *s, k) && free(at + *s * k, up, LID)
+        }));
+        !blown
+    }
+    /// 四面有几面被墙、土坑围住：围住的几面把热照回来，敞着的才散掉
+    pub(super) fn hearth(&self, i: usize) -> f32 {
+        let p = &self.parts[i];
+        if p.t < DULL || p.burning || p.mix.is_none() && self.lib().get(p.mat).brk != Break::Ductile {
+            return 1.0;
+        }
+        let at = self.pos(i);
+        let wall = |_: ColliderHandle, c: &Collider| {
+            let u = c.user_data;
+            u == u128::MAX || u < NOT_PART && self.lib().get(self.parts[u as usize].mat).k < WALL && !self.airy(u as usize)
+        };
+        let q = QueryFilter::default().groups(groups(u32::MAX, !G_PLAYER)).predicate(&wall);
+        let n = [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z].iter().filter(|d| self.phys.cast_ray(&Ray::new(at, **d), LID, true, q).is_some()).count();
+        1.0 - n as f32 * 0.2
     }
     /// 焖着烧一轮。烧完了返回真
     pub(super) fn char_slowly(&mut self, i: usize, r: usize, area: f32, ct: f32) {

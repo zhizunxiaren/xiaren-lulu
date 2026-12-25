@@ -25,7 +25,9 @@ pub(crate) fn temper(t: f32, hard: f32) -> f32 {
 impl Sim {
     pub(crate) fn toughness(&self, i: usize) -> f32 {
         let p = &self.parts[i];
-        self.lib().get(p.mat).tough * p.mass.clamp(0.3, 40.0)
+        // 还红着的玻璃是软的，压不碎
+        let soft = if self.pliant(i) { 20.0 } else { 1.0 };
+        self.lib().get(p.mat).tough * p.mass.clamp(0.3, 40.0) * soft
     }
     pub fn surface_dist(&self, i: usize, w: Vec3) -> f32 {
         let p = &self.parts[i];
@@ -166,6 +168,7 @@ impl Sim {
         if !self.parts[i].alive {
             return;
         }
+        self.strain.remove(&i);
         let bonds = std::mem::take(&mut self.parts[i].bonds);
         let hole = self.pos(i);
         for (j, _) in bonds {
