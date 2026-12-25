@@ -350,14 +350,14 @@ impl Game {
             }
             // 箱子边上，迎着光看透镜一点点放下去
             Reel::Lens => {
-                let a = super::freight::CART + side * (0.95 - 0.35 * k);
+                let a = super::freight::CART + side * (1.30 - 0.25 * k);
                 let e = p + vec3(a.sin(), 0.0, a.cos()) * (3.3 - 0.5 * k) + Vec3::Y * (1.35 + 0.25 * k);
                 shot(above(e, 0.9), p + Vec3::Y * (1.05 - 0.45 * k), 44.0)
             }
             // 低低地跟着油桶上车
             Reel::Oil => {
-                let a = super::freight::CART + side * (1.30 - 0.40 * k);
-                let e = p + vec3(a.sin(), 0.0, a.cos()) * (4.6 - 0.6 * k) + Vec3::Y * (1.2 + 0.5 * k);
+                let a = super::freight::CART + side * (0.62 - 0.25 * k);
+                let e = p + vec3(a.sin(), 0.0, a.cos()) * (4.9 - 0.6 * k) + Vec3::Y * (1.2 + 0.5 * k);
                 shot(above(e, 0.8), p + Vec3::Y * 0.95, 46.0)
             }
             Reel::Great => {
@@ -436,6 +436,11 @@ impl Game {
     }
     /// 玩家正好站在镜头和铁砧之间，这一段先不画玩家
     pub(super) fn hidden(&self) -> bool {
+        // 人正好站在箱子、车停的地方，也先不画
+        if let Some(p) = self.film.on.as_ref().filter(|p| matches!(p.reel, Reel::Frame | Reel::Lens | Reel::Oil)) {
+            let d = self.me.pos - self.scene_at(p.reel);
+            return vec2(d.x, d.z).length() < 1.5;
+        }
         let Some(c) = self.film.on.as_ref().filter(|p| p.reel == Reel::Cast).and(self.cine()) else { return false };
         let to = self.scene_at(Reel::Cast) - c.eye;
         let k = ((self.me.pos - c.eye).dot(to) / to.length_squared()).clamp(-0.3, 1.0);

@@ -121,6 +121,11 @@ pub fn chest(at: Vec3, yaw: f32, lens: Option<(Vec3, Quat)>, lid: f32) -> Vec<Ex
         let c = at + q * p;
         // 两面鼓的玻璃：中间一层厚，上下各一层小一圈
         b.put(1, c, turn, vec3(LENS.0, LENS.1 * 0.45, LENS.0), [0.72, 0.90, 0.88], GLASS, 1.0);
+        // 磨过的边，厚的地方发绿
+        for k in 0..20 {
+            let t = turn * Quat::from_rotation_y(k as f32 * TAU / 20.0);
+            b.block(c + t * vec3(0.0, 0.0, LENS.0), t, vec3(0.066, LENS.1 * 0.42, 0.012), [0.56, 0.74, 0.68]);
+        }
         for s in [-1.0f32, 1.0] {
             b.put(1, c + turn * (Vec3::Y * s * LENS.1 * 0.68), turn, vec3(LENS.0 * 0.74, LENS.1 * 0.26, LENS.0 * 0.74), [0.80, 0.94, 0.92], GLASS, 1.0);
         }

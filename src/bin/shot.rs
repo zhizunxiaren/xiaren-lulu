@@ -587,6 +587,33 @@ fn main() {
                 let p = vec3(n(2), g.sim.ground(n(2), -n(3)).max(g.sim.field.level(n(2), -n(3)).map_or(-9.0, |l| l.0)) + n(4), -n(3));
                 g.sim.clouds.push(engine::world::sim::Cloud { p, v: Vec3::ZERO, r: n(6), mat, kg: n(5), t: n(7), age: 1.0 });
             }
+            // 刨个浅坑倒进玻璃液：pit 东 北 公斤 度
+            "pit" => {
+                let at = vec3(n(1), 0.0, -n(2));
+                g.sim.reshape(at.with_y(g.sim.ground(at.x, at.z)), 1.0, -0.35);
+                let (pg, low) = (g.sim.pg.clone(), g.sim.ground(at.x, at.z));
+                g.sim.field.add_liquid(&pg.lib, at.with_y(low), pg.lib.find("molten_glass").unwrap(), n(3), n(4));
+            }
+            // 身边的锅里装上东西：fill 材料 公斤 度
+            "fill" => {
+                let m = g.sim.lib().find(v[1]).unwrap();
+                for i in 0..g.sim.parts.len() {
+                    let near = g.sim.pos(i).distance(g.me.pos) < 5.0;
+                    if let Some(x) = g.sim.parts[i].mix.as_mut().filter(|_| near) {
+                        x.items = vec![(m, n(2))];
+                        (g.sim.parts[i].mat, g.sim.parts[i].t) = (m, n(3));
+                    }
+                }
+            }
+            // 每块玻璃多热、绷了几成
+            "strain" => {
+                for i in 0..g.sim.parts.len() {
+                    let p = &g.sim.parts[i];
+                    if p.alive && g.sim.lib().get(p.mat).name.contains("glass") && g.sim.pos(i).distance(g.me.pos) < 6.0 {
+                        println!("玻璃 {:.1} 公斤 {:.0} 度 绷 {:.0}", p.mass, p.t, g.sim.strained(i));
+                    }
+                }
+            }
             // 铺一片熔岩：lava 东 北 半径 深 度 [壳厚]
             "lava" => {
                 let m = g.sim.lib().find("lava").expect("还没有熔岩这种材料");

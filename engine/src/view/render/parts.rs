@@ -44,6 +44,8 @@ impl Renderer {
             let mut color = p.color.unwrap_or(m.color);
             let (mut pos, mut size) = (pose.translation, p.size * p.scale);
             let mut look = m.look;
+            // 玻璃的这一格是绷了几成：裂纹跟着它长
+            let worn = if look == 4 { (sim.strained(i) / 100.0).clamp(0.0, 1.0) } else { p.char };
             if let Some(x) = &p.mix {
                 let lv = x.level(lib);
                 if x.items.is_empty() || lv < 0.005 {
@@ -55,7 +57,8 @@ impl Renderer {
                 let s: f32 = x.items.iter().map(|q| q.1).sum();
                 let c = x.items.iter().map(|(m, k)| vec3_of(lib.get(*m).color) * *k / s).sum::<Vec3>();
                 color = c.to_array();
-                look = if m.phase == Phase::Liquid { 10 } else { 8 };
+                // 锅里凝住的玻璃还是玻璃，不是一堆粉
+                look = if m.phase == Phase::Liquid { 10 } else if m.look == 4 { 4 } else { 8 };
             }
             let (kind, taper) = match &p.geo {
                 Shape::Box => (0, 2.0),
@@ -71,7 +74,7 @@ impl Renderer {
                 q: pose.rotation.to_array(),
                 sl: [size.x, size.y, size.z, mark(look, soft::etch(p, m), if p.lamp { 0.0 } else { p.power }) as f32],
                 ct: [color[0], color[1], color[2], p.t],
-                st: [(p.wet / (p.area * 0.5).max(0.05)).min(1.0), p.char, p.seed, glow],
+                st: [(p.wet / (p.area * 0.5).max(0.05)).min(1.0), worn, p.seed, glow],
             };
             let glass = look == 4;
             match &p.geo {

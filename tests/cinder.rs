@@ -71,3 +71,26 @@ fn fumes_hug_the_ground() {
     let low = near.iter().filter(|i| i.ps[1] < 0.0).count();
     assert!(low * 2 > near.len() && fumes(&c(0.8), 0, 60.0).len() < near.len() && fumes(&c(0.001), 0, 5.0).is_empty());
 }
+/// 交透镜、交灯油：自己放完，按键能跳过；装箱处还没有的时候不切过去，也不出错
+#[test]
+fn lens_and_oil_get_packed() {
+    use lulu::game::film::Reel;
+    for (reel, quest, place, x, z) in [(Reel::Lens, "d2", "sand_crate", 548.0, -139.0), (Reel::Oil, "f1", "marsh_crate", -508.0, -196.0)] {
+        let mut g = island(x + 3.0, z);
+        let run = |g: &mut Game, i: &Input, s: f32| (0..(s * 60.0) as usize).for_each(|_| g.update(i, 1.0 / 60.0));
+        g.roll(reel);
+        run(&mut g, &Input::default(), 2.0);
+        assert_eq!(g.reel(), Some(reel));
+        run(&mut g, &Input::default(), 4.0);
+        assert_eq!(g.reel(), None);
+        g.roll(reel);
+        run(&mut g, &Input::default(), 1.0);
+        run(&mut g, &Input { jump: true, ..Default::default() }, 0.1);
+        assert_eq!(g.reel(), None);
+        run(&mut g, &Input::default(), 1.0);
+        let there = g.sim.pg.def("place", place).is_some();
+        g.story.done.push(quest.into());
+        run(&mut g, &Input::default(), 0.2);
+        assert_eq!(g.reel() == Some(reel), there, "{place}");
+    }
+}
