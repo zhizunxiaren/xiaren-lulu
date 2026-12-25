@@ -1,4 +1,4 @@
-//! 用寒气灭火：明火压灭以后里头还闷着，再喷几秒才灭透。没灭透的冒着烟，过一会儿又着；灭透的不会再着。
+//! 用寒气、水灭火：明火压灭以后里头还闷着，再喷几秒才灭透。没灭透的冒着烟，过一会儿又着；灭透的不会再着。
 use engine::base::math::*;
 use engine::world::sim::*;
 use std::sync::Arc;
@@ -81,6 +81,45 @@ fn half_done_comes_back_and_done_stays_out() {
             f.s.run(1.0);
             assert_eq!(f.lit(), 0, "{name} 灭透了又着");
         }
+    }
+}
+/// 水也一样：明火一浇就没，里头闷着的热要那么多水才带得走。烧得越久要的水越多，点一下就走不管用
+#[test]
+fn water_has_to_soak_in() {
+    let pour = |f: &mut Fire, on: &dyn Fn(&Fire) -> bool| {
+        let mut t = 0.0;
+        while on(f) && t < 20.0 {
+            // 对准还冒着烟、最热的一块
+            let hot = |i: &usize| f.s.parts[*i].alive && (f.s.parts[*i].burning || f.s.ember(*i).is_some());
+            let Some(i) = f.v.iter().copied().filter(hot).max_by(|a, b| f.s.parts[*a].t.total_cmp(&f.s.parts[*b].t)) else { break };
+            let p = f.s.pos(i);
+            f.s.tool_water(p, -Vec3::Y, DT);
+            f.s.step();
+            t += DT;
+        }
+        t
+    };
+    for name in ["hay", "empty_barrel", "crate"] {
+        let mut f = Fire::new(name);
+        let flame = pour(&mut f, &|f| f.lit() > 0);
+        let mut again = 0.0;
+        while f.lit() == 0 && again < 60.0 {
+            f.s.run(0.5);
+            again += 0.5;
+        }
+        let mut times = vec![];
+        for burnt in [0.0, 15.0] {
+            let mut f = Fire::new(name);
+            f.s.run(burnt);
+            times.push(pour(&mut f, &|_| true));
+            for _ in 0..60 {
+                f.s.run(1.0);
+                assert_eq!(f.lit(), 0, "{name} 浇透了又着");
+            }
+        }
+        eprintln!("{name}：{flame:.1} 秒浇灭明火，停手 {again:.1} 秒后复燃；一直浇，{:.1} 秒浇透，多烧十五秒要 {:.1} 秒", times[0], times[1]);
+        assert!(again < 60.0, "{name} 点一下就灭透了");
+        assert!((1.0..9.0).contains(&times[0]) && times[0] > flame + 0.5, "{name} {times:?}");
     }
 }
 /// 走开了也一样：没灭透的接着烧掉，灭透的原样留着

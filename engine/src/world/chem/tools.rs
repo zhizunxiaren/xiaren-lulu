@@ -3,6 +3,16 @@ use super::*;
 
 /// 闷着火的，寒气每秒只降得下着火点的几成
 const SOAK: f32 = 0.18;
+/// 一公斤水从凉的到烧成汽带走多少热（千焦）
+const BOIL: f32 = 2600.0;
+/// 水往里渗多快：每平方米每秒多少公斤
+const SEEP: f32 = 2.5;
+/// 闷着的地方比开水热多少度
+const HEART: f32 = 600.0;
+/// 木头这样密实的只有外面一层在闷（米），干草和布松，里外一起闷
+const CRUST: f32 = 0.015;
+/// 压灭明火只要浇凉最外面薄薄一层：占平时换热那一层的几成
+const FILM: f32 = 0.3;
 
 impl Sim {
 
@@ -71,6 +81,40 @@ impl Sim {
             }
         }
     }
+    /// 烧着或闷着、还没湿透：返回着火点
+    fn heart(&self, i: usize) -> Option<f32> {
+        let p = &self.parts[i];
+        let rx = &self.lib().reactions[*self.lib().solo.get(&p.mat)?];
+        let hot = rx.air > 0.0 && !rx.blast && p.char > 0.03 && p.t > rx.at * EMBER;
+        (hot && p.wet <= 0.02 * p.mass).then_some(rx.at)
+    }
+    /// 水浇在烧着的东西上：先压灭表面的明火，再往里渗，全烧成汽，把闷着的热带出来。
+    /// 里头有多少热，就要多少水；没浇透就停手，过一会儿又着。返回用掉几公斤水
+    fn souse(&mut self, i: usize, at: f32, kg: f32) -> f32 {
+        let c = self.capacity(i) * FILM;
+        let m = self.lib().get(self.parts[i].mat);
+        let p = &self.parts[i];
+        // 松的东西火一着就钻进里头，密实的一层层往里烧
+        let (thick, share) = if matches!(m.look, 5 | 6) || m.phase == Phase::Powder {
+            (p.mass, (p.char + 0.25).min(1.0))
+        } else {
+            (p.mass.min(p.area * p.scale * p.scale * CRUST * m.density), p.char.max(0.1))
+        };
+        let core = thick * share * m.cp * HEART;
+        let low = at * EMBER;
+        // 表面从火苗的温度降到着火点以下，剩下的水才进得去
+        let skin = ((p.t - at).max(0.0) * c / BOIL).min(kg);
+        let t = p.t - skin * BOIL / c;
+        let deep = ((t - low).max(0.0) / (at - low) * core / BOIL).min(kg - skin);
+        let used = skin + deep;
+        let p = &mut self.parts[i];
+        p.t = t - deep * BOIL * (at - low) / core;
+        p.burning = false;
+        let p = self.pos(i);
+        self.signs.vent(p, used);
+        self.fx.push(Fx::Steam { p, kg: used });
+        used
+    }
     pub fn tool_water(&mut self, at: Vec3, dir: Vec3, dt: f32) {
         self.soft_water(at, dir, dt);
         let pg = self.pg.clone();
@@ -83,14 +127,19 @@ impl Sim {
         let r = 0.45;
         for i in self.reached(at, r) {
             let m = pg.lib.get(self.parts[i].mat);
-            let p = &mut self.parts[i];
-            if p.mix.is_some() {
+            if self.parts[i].mix.is_some() {
                 continue;
             }
             // 粉末松散，水一泼就渗到底
             let loose = if m.phase == Phase::Powder { 8.0 } else { 1.0 };
+            if let Some(at) = self.heart(i) {
+                let used = self.souse(i, at, kg.min(SEEP * dt * self.parts[i].area.min(1.0) * loose));
+                kg -= used;
+                continue;
+            }
+            let p = &mut self.parts[i];
             let cap = (m.absorb * p.mass).min(p.area * 1.2 * loose).max(0.0);
-            p.wet = (p.wet + 2.5 * dt * p.area.min(1.0) * loose).min(cap.max(p.wet));
+            p.wet = (p.wet + SEEP * dt * p.area.min(1.0) * loose).min(cap.max(p.wet));
             p.burning = false;
             // 浇在冰上：水凉下来，冰化掉一层
             if icy(m) && p.t <= m.melt && kg > 0.0 && warm > m.melt {
@@ -133,7 +182,7 @@ impl Sim {
         }
         for (x, z) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5f32)] {
             if let Some(c) = self.field.cell(at.x + x, at.z + z) {
-                self.field.wet(c, 0.3);
+                self.field.wet(c, 4.0 * dt);
             }
         }
     }
