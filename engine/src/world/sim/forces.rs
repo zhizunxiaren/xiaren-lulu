@@ -118,6 +118,17 @@ impl Sim {
         let thick = s[(k + 1) % 3].max(s[(k + 2) % 3]);
         s[k] > thick * 3.0 && (self.pose(i).rotation * axis).dot(n).abs() > 0.9
     }
+    /// 是不是立在那里，正撑着比自己重得多的东西
+    pub(super) fn props(&self, i: usize) -> bool {
+        let Some(h) = self.parts[i].col else { return false };
+        // 飞着、滚着的撞到头上不算撑着
+        if self.pace.get(&self.parts[i].body).is_some_and(|v| v.0.length() > 0.5) {
+            return false;
+        }
+        let held = self.phys.contact_pairs_with(h).filter(|c| c.find_deepest_contact().is_some_and(|(m, _)| self.end_on(i, m.data.normal)));
+        // 上下两头各压一遍，取重的那头
+        held.map(|c| c.total_impulse_magnitude()).fold(0.0, f32::max) / DT > self.parts[i].mass * 9.81 * 3.0
+    }
     pub(super) fn buoyancy(&mut self) {
         let lib = &self.pg.lib;
         let mut splash = vec![];
