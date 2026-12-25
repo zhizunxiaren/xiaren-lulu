@@ -21,6 +21,7 @@
 //! - freight.rs 各章交的货：装车、摆在装箱处、船来应一声
 //! - harbor.rs 船长的船：绕过岛来，靠上栈桥
 //! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
+pub mod badge;
 mod brief;
 pub mod camera;
 mod craft;
@@ -491,7 +492,7 @@ impl Game {
         if i.esc {
             if self.gm.open {
                 self.gm.open = false;
-            } else if self.film.on.take().is_some() {
+            } else if self.film.stop() {
                 self.veil = self.veil.max(0.3);
             } else if self.map {
                 self.map = false;

@@ -72,6 +72,8 @@ impl Game {
         let k = smooth(2.2, 5.2, t);
         let eye = p - to * (6.4 + 6.0 * k) + right * (1.8 - 1.4 * k) + Vec3::Y * (1.9 + 5.3 * k);
         let look = (p + Vec3::Y * 1.75).lerp(eye + to * 100.0 - Vec3::Y * 9.0, k);
+        // 片尾出字的时候慢慢抬头，灯火留在字下面
+        let look = look + Vec3::Y * 17.0 * smooth(END, END + 2.6, t);
         (eye, look, 46.0 + 4.0 * k)
     }
     /// 大灯照亮灯台四周

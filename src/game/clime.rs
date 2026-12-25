@@ -252,7 +252,7 @@ impl Game {
     pub fn plume(&self, eye: Vec3, out: &mut Vec<FxInst>) {
         let far = vec2(eye.x, eye.z).distance(CRATER);
         // 结局的镜头就在火山口上，烟会糊住整个画面
-        if self.mode != Mode::Island || far > 1100.0 || self.reel() == Some(super::film::Reel::Great) {
+        if self.mode != Mode::Island || far > 1100.0 || self.film.time(super::film::Reel::Great).is_some() {
             return;
         }
         let (t, w, night) = (self.time, self.sim.field.wind, self.dusk());

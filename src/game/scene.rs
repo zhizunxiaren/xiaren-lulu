@@ -173,11 +173,13 @@ impl Game {
         }
         self.between(dt);
         self.sim.log.clear();
+        self.harbor.adrift(self.boat());
         self.bodies(dt);
         let v = self.view();
         let right = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
         self.fx.consume(&mut self.sim, &self.audio, v.eye, right);
         self.scene.lights = self.fx.update(&self.sim, dt, self.time, v.eye).0;
+        self.glow();
         self.listen(v.eye, right, 0.0, None);
     }
     /// 村民和羊的身体
@@ -800,32 +802,36 @@ impl Game {
         }
         let mut lit: Vec<Vec3> = (0..self.sim.parts.len()).filter(|i| self.sim.parts[*i].alive && self.sim.parts[*i].lamp && self.sim.parts[*i].power > 0.0).map(|i| self.sim.pos(i)).collect();
         // 点亮以后老灯会守着它：用火点亮的，烧完了灯也不再灭
-        lit.extend(self.lantern().filter(|l| !l.1 && self.story.ending.is_some()).map(|l| l.0));
+        lit.extend(self.lantern().filter(|l| !l.1 && (self.story.ending.is_some() || self.mode == Mode::Title)).map(|l| l.0));
         for p in lit {
-            let far = p.distance(self.cam.at);
+            let far = p.distance(self.view().eye);
             out.push(FxInst { ps: [p.x, p.y, p.z, 0.9 + far * 0.02], c: [4.0, 3.2, 1.8, 0.8], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             if self.mode == Mode::Lab {
                 continue;
             }
-            let a = self.time * 0.5;
+            // 主菜单里转得慢一些，光柱也看得更清楚
+            let (a, show) = if self.mode == Mode::Title { (self.time * 0.22, 2.2) } else { (self.time * 0.5, 1.0) };
             for s in [0.0, std::f32::consts::PI] {
                 let d = vec3((a + s).cos(), -0.02, (a + s).sin());
                 for (w, c) in [(0.5, 0.16), (1.6, 0.05)] {
                     let m = p + d * 42.0;
-                    out.push(FxInst { ps: [m.x, m.y, m.z, w], c: [2.0, 1.7, 1.1, c * (0.25 + 0.75 * self.dusk())], k: [3.0, 0.0, 0.0, 0.0], vel: [d.x, d.y, d.z, 42.0] });
+                    out.push(FxInst { ps: [m.x, m.y, m.z, w], c: [2.0, 1.7, 1.1, c * show * (0.25 + 0.75 * self.dusk())], k: [3.0, 0.0, 0.0, 0.0], vel: [d.x, d.y, d.z, 42.0] });
                 }
             }
         }
     }
     pub fn view(&self) -> View {
         if self.mode == Mode::Title {
-            let a = 1.9 + self.time * 0.018;
-            let eye = vec3(a.cos() * 78.0, 25.0, a.sin() * 78.0);
-            return View { eye, dir: (vec3(0.0, 4.0, 0.0) - eye).normalize(), fov: 48.0, hour: 16.7, time: self.time };
+            // 站在灯塔下面的草坡上，慢慢左右走几步。灯塔偏右，左边留给菜单
+            let a = (self.time * 0.05).sin();
+            let (x, z) = (20.0 + 2.5 * a, -45.0 - 1.2 * a);
+            let eye = vec3(x, self.sim.field.ground(x, z) + 4.2 + 0.25 * (self.time * 0.083).sin(), z);
+            let g = self.sim.field.ground(5.0, -71.0);
+            return View { eye, dir: (vec3(-1.5, g + 5.0, -71.0) - eye).normalize(), fov: 46.0, hour: super::fete::TITLE_HOUR, time: self.time };
         }
         if let Some(c) = self.cine() {
             // 大灯在哪个时辰点亮都一样：看的时候天已经黑了
-            let hour = if self.reel() == Some(super::film::Reel::Great) { 20.4 } else { self.sim.hour };
+            let hour = if self.film.time(super::film::Reel::Great).is_some() { 20.4 } else { self.sim.hour };
             return View { eye: c.eye, dir: c.dir, fov: c.fov, hour, time: self.time };
         }
         if let Some((eye, dir)) = self.cam.shot {

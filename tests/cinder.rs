@@ -125,3 +125,50 @@ fn a_lava_pool_glows_without_burning() {
     // 池边烧着的枯树还有一点光
     assert!(hot.0 > cold.0 * 3.0 + 5.0 && hot.1 > cold.1 && hot.1 < 150);
 }
+/// 大灯那一段放完接着出片尾的字：自己会收，按一下也能收；没放大灯就没有片尾
+#[test]
+fn coda_follows_the_great_lamp() {
+    let mut g = island(579.0, 531.0);
+    g.story.done.push("q6".into());
+    let mut step = |g: &mut Game, i: &Input, secs: f32| (0..(secs * 60.0) as u32).for_each(|_| g.update(i, 1.0 / 60.0));
+    let idle = Input::default();
+    g.roll(Reel::Great);
+    assert!(g.coda_at().is_none());
+    step(&mut g, &idle, 14.0);
+    // 画面还停在大灯那里，天是黑的，不听玩家的
+    assert!(g.reel().is_none() && g.coda_at().is_some() && g.filming());
+    assert!(g.view().hour > 19.0);
+    step(&mut g, &idle, 14.0);
+    assert!(g.coda_at().is_none() && !g.filming());
+    // 按一下跳到片尾，再按一下回到游戏
+    let tap = Input { jump: true, ..Default::default() };
+    g.roll(Reel::Great);
+    step(&mut g, &idle, 2.0);
+    g.update(&tap, 1.0 / 60.0);
+    assert!(g.reel().is_none() && g.coda_at().is_some());
+    step(&mut g, &idle, 2.0);
+    assert!(g.coda_at().is_some());
+    g.update(&tap, 1.0 / 60.0);
+    assert!(!g.filming());
+    // 别的场面放完不出片尾
+    g.roll(Reel::Bridge);
+    step(&mut g, &idle, 4.0);
+    assert!(g.coda_at().is_none());
+}
+/// 主菜单背后：镜头在地面以上，灯塔在菜单右边，一直是傍晚，也不动玩家那座岛的时辰
+#[test]
+fn title_looks_at_the_lighthouse() {
+    let mut g = Game::new(false);
+    let was = g.sim.hour;
+    for k in 0..60 * 40 {
+        g.update(&Input::default(), 1.0 / 60.0);
+        if k % 300 == 0 {
+            let v = g.view();
+            assert!(v.eye.y > g.sim.ground(v.eye.x, v.eye.z) + 2.0 && (17.0..18.0).contains(&v.hour));
+            let d = vec3(5.0, g.sim.ground(5.0, -71.0) + 4.0, -71.0) - v.eye;
+            let x = d.dot(v.dir.cross(Vec3::Y).normalize()) / d.dot(v.dir) / (v.fov.to_radians() * 0.5).tan() / (16.0 / 9.0);
+            assert!((0.05..0.6).contains(&x), "灯塔在 {x}");
+        }
+    }
+    assert!((g.sim.hour - was).abs() < 2.0);
+}

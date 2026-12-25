@@ -737,6 +737,25 @@ fn main() {
                     }
                 }
             }
+            // 游戏图标：badge 文件夹 存 island.ico 和一张 512 的 png；再给个图名就把几种大小排在一起看
+            "badge" => {
+                use lulu::game::badge::{badge, ico, SIZES};
+                std::fs::write(format!("{}/island.ico", v[1]), ico()).unwrap();
+                if let Some(p) = v.get(2) {
+                    Renderer::png(p, &badge(512), 512, 512);
+                    let wide = SIZES.iter().map(|n| n + 16).sum::<usize>();
+                    let mut o = [44u8, 48, 56, 255].repeat(wide * 272);
+                    let mut x = 8;
+                    for n in SIZES {
+                        for (i, c) in badge(n).chunks(4).enumerate() {
+                            let k = ((i / n + 8) * wide + x + i % n) * 4;
+                            (0..3).for_each(|j| o[k + j] = ((c[j] as u32 * c[3] as u32 + o[k + j] as u32 * (255 - c[3] as u32)) / 255) as u8);
+                        }
+                        x += n + 16;
+                    }
+                    Renderer::png(&p.replace(".png", "-各种大小.png"), &o, wide as u32, 272);
+                }
+            }
             "icons" => tray(v[1], v.get(2).map_or(96, |k| k.parse().unwrap())),
             "ail" => {
                 let p = plight(&v[1..]);
