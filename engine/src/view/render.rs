@@ -49,6 +49,7 @@ use mesh::{cells, meshes, share};
 pub use panel::Panel;
 use parts::Parts;
 use passes::{Onto, Rec, Scene};
+pub use setup::Card;
 use setup::{tex, Pipes, Target};
 use sky::{frame, lens, Frame, Globals};
 use steady::{Mesh, Step, Still, Trail};

@@ -37,6 +37,12 @@ pub fn settle() -> Option<String> {
     let _ = std::env::set_current_dir(&home);
     said
 }
+/// 在压缩包里直接双击时，解压软件把程序临时放到系统的临时文件夹，关掉就删，存档也跟着没了
+pub fn fleeting() -> bool {
+    let real = |p: PathBuf| p.canonicalize().ok();
+    let here = std::env::current_exe().ok().and_then(real);
+    cfg!(windows) && here.zip(real(std::env::temp_dir())).is_some_and(|(e, t)| e.starts_with(t))
+}
 /// 相对路径写全，好告诉玩家
 pub fn full(file: &str) -> String {
     std::env::current_dir().map_or(file.into(), |d| d.join(file).to_string_lossy().into())

@@ -97,36 +97,59 @@ fn quads() -> wgpu::VertexBufferLayout<'static> {
     const L: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
     wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Instance, attributes: &L }
 }
-/// 开机的前半截：打开显卡，备好画界面要用的
-pub(super) fn hands(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>, store: Option<&std::path::Path>) -> Result<(Hands, Option<Cache>), String> {
-    fault::listen();
-    let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: surface,
-        ..Default::default()
-    }))
-    .map_err(|e| format!("找不到可用的显卡：{e}"))?;
+/// 打开了的显卡。不用等窗口，可以早早地在后台先开
+pub struct Card {
+    ad: wgpu::Adapter,
+    dev: wgpu::Device,
+    queue: wgpu::Queue,
+    alarm: Alarm,
+}
+impl Card {
+    /// strict 是没有窗口的时候，画法写错了就当场停下
+    pub fn open(inst: &wgpu::Instance, surface: Option<&wgpu::Surface>, strict: bool) -> Result<Card, String> {
+        fault::listen();
+        let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("找不到可用的显卡：{e}"))?;
+        let usual = wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }.using_resolution(ad.limits());
+        let open = |f: wgpu::Features, limits: &wgpu::Limits| {
+            pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
+                required_features: f,
+                required_limits: limits.clone(),
+                ..Default::default()
+            }))
+        };
+        // 计时和存盘只是锦上添花，开不了就不要
+        // 老显卡够不上平常的上限，就按它自己的来；真不够用，编显卡程序时会说
+        let least = wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }.or_worse_values_from(&ad.limits());
+        let (dev, queue) = open(Clock::wants(&ad) | Cache::wants(&ad), &usual)
+            .or_else(|_| open(wgpu::Features::empty(), &usual))
+            .or_else(|_| open(wgpu::Features::empty(), &least))
+            .map_err(|e| format!("{}：显卡初始化失败：{e}{}", ad.get_info().name, fault::heard()))?;
+        let alarm = Alarm::default();
+        alarm.watch(&dev, strict);
+        Ok(Card { ad, dev, queue, alarm })
+    }
+    pub fn adapter(&self) -> &wgpu::Adapter {
+        &self.ad
+    }
+    /// 能不能往这块画布上画。先开的时候还没有画布，要回头问一次
+    pub fn suits(&self, s: &wgpu::Surface) -> bool {
+        self.ad.is_surface_supported(s) && self.alarm.get().is_none()
+    }
+}
+/// 开机的前半截：备好画界面要用的
+pub(super) fn hands(card: Card, surface: Option<&wgpu::Surface>, out: Option<wgpu::TextureFormat>, store: Option<&std::path::Path>) -> Result<(Hands, Option<Cache>), String> {
+    let Card { ad, dev, queue, alarm } = card;
     let info = ad.get_info();
     let fmt = out.or_else(|| {
         let c = surface?.get_capabilities(&ad);
         c.formats.iter().copied().find(|f| *f == f.remove_srgb_suffix()).or(c.formats.first().copied())
     });
     let fmt = fmt.ok_or("显示器不支持所需的颜色格式")?;
-    let usual = wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }.using_resolution(ad.limits());
-    let open = |f: wgpu::Features, limits: &wgpu::Limits| {
-        pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
-            required_features: f,
-            required_limits: limits.clone(),
-            ..Default::default()
-        }))
-    };
-    // 计时和存盘只是锦上添花，开不了就不要
-    // 老显卡够不上平常的上限，就按它自己的来；真不够用，编显卡程序时会说
-    let least = wgpu::Limits { max_texture_dimension_2d: 8192, ..Default::default() }.or_worse_values_from(&ad.limits());
-    let (dev, queue) = open(Clock::wants(&ad) | Cache::wants(&ad), &usual).or_else(|_| open(wgpu::Features::empty(), &usual)).or_else(|_| open(wgpu::Features::empty(), &least))
-    .map_err(|e| format!("{}：显卡初始化失败：{e}{}", info.name, fault::heard()))?;
-    let alarm = Alarm::default();
-    alarm.watch(&dev, surface.is_none());
     let buf = |n: usize, u: wgpu::BufferUsages| {
         dev.create_buffer(&wgpu::BufferDescriptor {
             label: None,
