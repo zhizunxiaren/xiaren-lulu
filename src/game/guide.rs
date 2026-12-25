@@ -140,7 +140,7 @@ impl Game {
                 let say = self.tier(q, k, say);
                 let text = self.fill(q, &say);
                 let known = text.contains('刨') || text.contains("凉着");
-                return if known { text } else { self.unearth(q).unwrap_or(text) };
+                return if known { text } else { self.unearth(q).or_else(|| self.sunk(q)).unwrap_or(text) };
             }
         }
         // 没写步骤的任务：至少说清去哪
@@ -246,6 +246,31 @@ impl Game {
         self.guide.at = Some(at);
         Some(if self.me.tool == 1 { format!("被土埋住了。对准那里按右键，把土刨开：{}", self.way(vec2(at.x, at.z))) } else { "要用的东西被土埋住了。按 2 拿出锤子".into() })
     }
+    /// 要点着的柴掉进了坑里：站在外面往里喷，火全打在坑沿上。让人站到坑边对着坑底喷
+    fn sunk(&mut self, q: &Def) -> Option<String> {
+        if !q.str("when").starts_with("burning(") || self.me.held.is_some() || !self.story.tools[2] {
+            return None;
+        }
+        let l = self.people.spot(q.str("at")).filter(|l| self.off(l.at) < l.r + 6.0)?;
+        let (s, feet, eye) = (&self.sim, self.me.pos.y - 0.9, self.me.pos + Vec3::Y * 0.6);
+        let logs = (0..s.parts.len()).filter(|i| self.wood(*i) && vec2(s.pos(*i).x, s.pos(*i).z).distance(l.at) < l.r);
+        let i = logs.max_by(|a, b| s.pos(*a).y.total_cmp(&s.pos(*b).y))?;
+        let p = s.pos(i);
+        if p.y > feet - 0.8 {
+            return None;
+        }
+        let (d, way) = (p - eye, self.way(vec2(p.x, p.z)));
+        let seen = s.ray(eye, d.normalize(), d.length() + 0.1).is_none_or(|h| h.0.is_some());
+        self.guide.at = Some(p);
+        Some(match seen {
+            false => format!("柴掉进坑里了，坑沿挡着火。走到坑边上，能看见坑底：{way}"),
+            true if self.me.tool != 2 => "柴在坑底。按 3 拿出火杖".into(),
+            true => "就站在坑边，对准坑底的柴一直按住左键".into(),
+        })
+    }
+    fn wood(&self, i: usize) -> bool {
+        self.sim.parts[i].alive && Some(self.sim.parts[i].mat) == self.sim.lib().find("wood")
+    }
     /// 这个地方剩下的东西是不是全在土里
     fn under(&self, at: Vec3) -> bool {
         let s = &self.sim;
@@ -253,12 +278,16 @@ impl Game {
         let counts = |i: &usize| s.parts[*i].alive && off(*i) < 1.2 && (s.pos(*i).y - at.y).abs() < 4.0 && s.parts[*i].mass > 0.3 && (self.timber(*i) || !s.is_fixed(*i));
         let under = |i: usize| {
             let (a, b) = s.part_aabb(i);
-            b.y < s.ground((a.x + b.x) / 2.0, (a.z + b.z) / 2.0) - 0.05
+            // 只露个尖也够不着
+            a.y + (b.y - a.y) * 0.75 < s.ground((a.x + b.x) / 2.0, (a.z + b.z) / 2.0) - 0.05
         };
         let mut all: Vec<usize> = (0..s.parts.len()).filter(counts).collect();
         // 指的就是某一件时只看它，指的是地点时看那里剩下的全部
         if let Some(i) = all.iter().copied().find(|i| s.pos(*i).distance(at) < 0.05) {
             all = vec![i];
+        } else if all.iter().any(|i| self.wood(*i)) {
+            // 围着的石头露在外面不算数，要点的是柴
+            all.retain(|i| self.wood(*i));
         }
         !all.is_empty() && all.into_iter().all(under)
     }

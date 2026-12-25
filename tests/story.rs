@@ -2082,6 +2082,14 @@ impl Bot {
             self.dig(p.x, -p.z, false);
             return Ok(());
         }
+        if has("走到坑边上") {
+            self.push(at.unwrap(), 0.25);
+            return Ok(());
+        }
+        if has("对准坑底的柴") {
+            self.spray(2, at.unwrap(), 4.0);
+            return Ok(());
+        }
         // 路上教的几样
         if has("松开所有按键") {
             self.wait(4.0);
