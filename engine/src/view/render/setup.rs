@@ -414,6 +414,7 @@ impl Renderer {
             dim: 0.0,
             air: [0.0; 4],
             scorch: 0.0,
+            fall: Vec4::ZERO,
             globals,
             globals_ui,
             tex_l,

@@ -33,6 +33,10 @@ pub(super) struct Globals {
     pub hor: Vec4,
     /// 调色、曝光
     pub grade: Vec4,
+    /// 天上有什么：一朵朵的云、高空的细云、压得低的一层、天边烧着的红光，各几成
+    pub loft: Vec4,
+    /// 草木发黄的地方：中心，黄到多远、多远以外不黄
+    pub fall: Vec4,
 }
 /// 一个时刻的天光。画面的气氛全在这张表里调
 struct Mood {
@@ -98,56 +102,82 @@ impl Mood {
     /// 同一个时刻，不同的地方：桦溪的光像隔着黄叶子，雪山的光又薄又冷，沙漠上空蒙着沙尘，沼泽的光发灰发绿。early 是清晨的程度
     fn at(self, [autumn, snow, desert, marsh]: [f32; 4], early: f32) -> Mood {
         let warm = Mood {
-            sun: self.sun * vec3(1.06, 0.95, 0.76),
-            amb: self.amb * vec3(1.16, 1.00, 0.84),
-            zen: self.zen * vec3(1.30, 1.06, 0.90),
-            hor: self.hor.lerp(vec3(0.98, 0.84, 0.62), 0.42),
-            tint: self.tint * vec3(1.035, 1.0, 0.945),
-            sat: self.sat + 0.03,
-            mist: self.mist + 0.16 + 0.5 * early,
+            sun: self.sun * vec3(1.12, 0.93, 0.68),
+            amb: self.amb * vec3(1.26, 1.00, 0.74),
+            zen: self.zen.lerp(vec3(0.26, 0.42, 0.60), 0.50),
+            hor: self.hor.lerp(vec3(1.06, 0.80, 0.46), 0.72),
+            tint: self.tint * vec3(1.05, 0.995, 0.91),
+            sat: self.sat + 0.02,
+            mist: self.mist + 0.34 + 0.5 * early,
         };
         let cold = Mood {
             sun: self.sun * vec3(0.60, 0.69, 0.82),
             amb: self.amb * vec3(0.80, 0.94, 1.10),
-            zen: self.zen * vec3(0.62, 0.78, 0.92),
-            hor: self.hor.lerp(vec3(0.60, 0.76, 0.96), 0.40),
-            tint: self.tint * vec3(0.955, 1.0, 1.055),
-            sat: self.sat - 0.10,
-            mist: self.mist + 0.22,
+            zen: self.zen * vec3(0.75, 0.80, 0.86),
+            hor: self.hor.lerp(vec3(0.74, 0.90, 1.02), 0.75),
+            tint: self.tint * vec3(0.94, 1.0, 1.06),
+            sat: self.sat - 0.20,
+            mist: self.mist + 0.42,
         };
         let dusty = Mood {
             sun: self.sun * vec3(0.92, 0.80, 0.62),
             amb: self.amb * vec3(1.08, 0.92, 0.76),
-            zen: self.zen.lerp(vec3(0.42, 0.48, 0.52), 0.30),
-            hor: self.hor.lerp(vec3(0.94, 0.72, 0.48), 0.55),
-            tint: self.tint * vec3(1.03, 0.995, 0.95),
+            zen: self.zen.lerp(vec3(0.58, 0.46, 0.38), 0.60),
+            hor: self.hor.lerp(vec3(1.08, 0.62, 0.34), 0.85),
+            tint: self.tint * vec3(1.05, 0.985, 0.92),
             sat: self.sat + 0.02,
-            mist: self.mist + 0.22,
+            mist: self.mist + 0.40,
         };
         let murky = Mood {
             sun: self.sun * vec3(0.46, 0.50, 0.38),
             amb: self.amb * vec3(0.80, 0.90, 0.74),
-            zen: self.zen.lerp(vec3(0.34, 0.41, 0.37), 0.72),
-            hor: self.hor.lerp(vec3(0.50, 0.56, 0.45), 0.80),
-            tint: self.tint * vec3(0.99, 1.015, 0.96),
-            sat: self.sat - 0.10,
-            mist: self.mist + 0.70 + 0.5 * early,
+            zen: self.zen.lerp(vec3(0.26, 0.34, 0.25), 0.88),
+            hor: self.hor.lerp(vec3(0.46, 0.55, 0.36), 0.90),
+            tint: self.tint * vec3(0.97, 1.03, 0.92),
+            sat: self.sat - 0.12,
+            mist: self.mist + 1.10 + 0.5 * early,
         };
         self.mix(&warm, autumn).mix(&cold, snow).mix(&dusty, desert).mix(&murky, marsh)
     }
     /// 火山灰遮着的天：太阳发红发暗，天边一层棕红
     fn ashen(self, k: f32) -> Mood {
         let smoky = Mood {
-            sun: self.sun * vec3(0.72, 0.52, 0.36),
-            amb: self.amb * vec3(0.98, 0.80, 0.70),
-            zen: self.zen.lerp(vec3(0.27, 0.21, 0.17), 0.86),
-            hor: self.hor.lerp(vec3(0.62, 0.36, 0.25), 0.72),
-            tint: self.tint * vec3(1.03, 0.99, 0.96),
-            sat: self.sat - 0.06,
+            sun: self.sun * vec3(0.70, 0.42, 0.28),
+            amb: self.amb * vec3(1.12, 0.80, 0.72),
+            zen: self.zen.lerp(vec3(0.115, 0.085, 0.085), 0.92),
+            hor: self.hor.lerp(vec3(0.62, 0.21, 0.10), 0.88),
+            tint: self.tint * vec3(1.06, 0.97, 0.94),
+            sat: self.sat - 0.04,
             mist: self.mist + 0.30,
         };
         self.mix(&smoky, k)
     }
+    /// 这个地方的夜里：灰湾的夜色，照这个地方白天和灰湾差多少来偏，雾也留着；火山的天边是暗红的
+    fn dark(air: [f32; 4], ash: f32) -> Mood {
+        let (n, here) = (Mood::NIGHT, Mood::NOON.at(air, 0.0).ashen(ash));
+        let lean = |a: Vec3, b: Vec3, k: f32| Vec3::ONE.lerp((a / b).clamp(Vec3::splat(0.25), Vec3::splat(2.6)), k);
+        // 只偏颜色，不比灰湾的夜里更黑，看得清路
+        let even = |c: Vec3| c / c.dot(vec3(0.3, 0.5, 0.2)).min(1.0);
+        let glow = vec3(0.095, 0.022, 0.012) * ash;
+        Mood {
+            zen: n.zen * lean(here.zen, Mood::NOON.zen, 0.8),
+            hor: n.hor * lean(here.hor, Mood::NOON.hor, 0.8) * (1.0 + 0.9 * air[3]) + glow,
+            amb: n.amb * even(lean(here.amb, Mood::NOON.amb, 1.0)),
+            sun: n.sun * even(lean(here.sun, Mood::NOON.sun, 0.7)),
+            tint: n.tint * here.tint,
+            mist: n.mist + 0.8 * here.mist,
+            ..n
+        }
+    }
+}
+/// 天上有什么，和 Globals::loft 同一个次序。灰湾是一朵朵的白云，桦溪少一些、上面有细云，
+/// 雪山只有风拉长的细云，沙漠几乎没有云，沼泽和火山顶上压着一层
+fn loft([autumn, snow, desert, marsh]: [f32; 4], ash: f32) -> Vec4 {
+    let mut k = vec4(1.0, 0.0, 0.0, 0.0);
+    for (w, to) in [(autumn, vec4(0.45, 0.75, 0.0, 0.0)), (snow, vec4(0.0, 1.0, 0.0, 0.0)), (desert, vec4(0.0, 0.30, 0.0, 0.0)), (marsh, vec4(0.0, 0.0, 0.85, 0.0)), (ash, vec4(0.0, 0.0, 1.0, 1.0))] {
+        k = k.lerp(to, w);
+    }
+    k
 }
 /// 粗阴影盖住镜头周围多远（米）
 const WIDE: f32 = 115.0;
@@ -213,7 +243,7 @@ impl Frame {
     }
 }
 /// 算出这一帧的取景和传给着色器的全局量
-pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, scorch): ([f32; 4], f32), w: u32, h: u32) -> (Frame, Globals) {
+pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, scorch, fall): ([f32; 4], f32, Vec4), w: u32, h: u32) -> (Frame, Globals) {
     let up = Vec3::Y;
     let fwd = view.dir.normalize();
     let right = fwd.cross(up).normalize();
@@ -229,9 +259,10 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, sc
     let dawn = if view.hour < 12.0 { 1.0 } else { 0.0 };
     let day = Mood::NOON.mix(if dawn > 0.5 { &Mood::DAWN } else { &Mood::DUSK }, low * low * (3.0 - 2.0 * low));
     let day = day.at(air, low * dawn).ashen(scorch);
-    let mood = day.mix(&Mood::NIGHT, night);
+    let dark = Mood::dark(air, scorch);
+    let mood = day.mix(&dark, night);
     // 日月交替时直射光先暗下去再亮起来，影子换方向才不显眼
-    let sc = if night > 0.5 { Mood::NIGHT.sun * ((night - 0.5) * 2.0) } else { day.sun * (1.0 - night * 2.0) };
+    let sc = if night > 0.5 { dark.sun * ((night - 0.5) * 2.0) } else { day.sun * (1.0 - night * 2.0) };
     // 云遮住太阳，光变散变暗；闪电一瞬间照亮一切
     let (cloud, rain) = (sim.sky.cloud, sim.field.rain);
     let sc = sc * (1.0 - 0.9 * cloud);
@@ -263,6 +294,8 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, sc
         zen: mood.zen.extend(shaft),
         hor: mood.hor.extend(mood.sat * (1.0 - 0.16 * cloud)),
         grade: mood.tint.lerp(vec3(0.97, 1.0, 1.04), cloud).extend(1.0),
+        loft: loft(air, scorch),
+        fall,
         vp,
         ivp: vp.inverse(),
         svp,
@@ -293,4 +326,29 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, sc
     let planes = [fwd * th + right, fwd * th - right, fwd * tv + cup, fwd * tv - cup].map(|n| n.normalize());
     let org = vec2(g.org.x, g.org.y);
     (Frame { tier, eye: view.eye, zoom: h as f32 / 2.0 / tv, fwd, planes, sun, near: c, svp, svp2, shaft, org }, g)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 灰湾、桦溪、白牙山、赤砂、雾沼、烬山：白天黑夜，任意两处的天色都差得出来，雾沼的雾最重
+    #[test]
+    fn six_places_have_six_skies() {
+        let places = [("灰湾", [0.0; 4], 0.0), ("桦溪", [1.0, 0.0, 0.0, 0.0], 0.0), ("白牙山", [0.0, 1.0, 0.0, 0.0], 0.0), ("赤砂", [0.0, 0.0, 1.0, 0.0], 0.0), ("雾沼", [0.0, 0.0, 0.0, 1.0], 0.0), ("烬山", [0.0; 4], 1.0)];
+        for (when, base, night) in [("中午", Mood::NOON, false), ("傍晚", Mood::DUSK, false), ("夜里", Mood::NOON, true)] {
+            let skies: Vec<_> = places.iter().map(|(n, air, ash)| {
+                let day = base.mix(&base, 0.0).at(*air, 0.0).ashen(*ash);
+                (n, if night { Mood::dark(*air, *ash) } else { day }, loft(*air, *ash))
+            }).collect();
+            for (i, a) in skies.iter().enumerate() {
+                for b in &skies[..i] {
+                    // 颜色按占比比，明暗另算，再加上云的样子
+                    let hue = |c: Vec3| c / c.element_sum();
+                    let gap = hue(a.1.hor).distance(hue(b.1.hor)) + hue(a.1.zen).distance(hue(b.1.zen)) + 0.12 * a.2.distance(b.2);
+                    assert!(gap > 0.12, "{when}的{}和{}太像：{gap:.2}", a.0, b.0);
+                }
+            }
+            assert!(skies.iter().all(|s| s.1.mist <= skies[4].1.mist));
+        }
+    }
 }
