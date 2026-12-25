@@ -158,8 +158,10 @@ const FROST: f32 = 2.0;
 pub(crate) fn settled(air: f32, water: f32) -> f32 {
     lull(air, water, 0.0)
 }
+/// 不到这么深（米）的一层，跟着空气一起冷下去
+const WET: f32 = 0.005;
 fn lull(air: f32, deep: f32, at: f32) -> f32 {
-    if deep > 0.005 { air.max(at - 0.6) } else { air }
+    if deep > WET { air.max(at - 0.6) } else { air }
 }
 
 /// 一格地皮每热一度要多少热（kJ）
@@ -571,7 +573,8 @@ impl Field {
     }
     /// 冷的地方，水还没冻到该有的厚度；和 frozen 说的是同一回事
     fn freezing(&self, i: usize) -> bool {
-        self.icing(i).is_some_and(|(k, at)| self.liq[k][i] > 0.01 && self.ice[i] < iced(self.air[i], self.liq[k][i], at) - 1e-4)
+        // 够不上任何一种的冰点就不用往下看
+        self.icy.iter().any(|x| self.air[i] < x.1 - 2.0) && self.icing(i).is_some_and(|(k, at)| self.liq[k][i] > 0.01 && self.ice[i] < iced(self.air[i], self.liq[k][i], at) - 1e-4)
     }
     /// 离开了 secs 秒的区块一次补上：冰化掉或冻上、温度回到当地气温、水膜和湿土变干、油烧完。
     /// 和每步计算用同样的规律，只是一步跨过一段平稳的变化

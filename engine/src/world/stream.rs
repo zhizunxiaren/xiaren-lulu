@@ -616,7 +616,8 @@ impl Sim {
         let mut other: std::collections::BTreeMap<crate::content::matter::MatId, u32> = Default::default();
         for i in self.field.live() {
             let (hold, g) = (self.field.holds(i), self.field.global(i));
-            if let Some(m) = self.field.main_liquid(i).filter(|_| hold && !self.field.molten(i)) {
+            // 多半的格子没有冰，不用去问是哪种液体
+            if let Some(m) = (hold && self.field.ice[i] > 0.0).then(|| self.field.main_liquid(i)).flatten() {
                 *other.entry(m).or_default() += 1;
             }
             if hold == self.stream.iced.contains(&g) {
