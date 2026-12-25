@@ -40,6 +40,8 @@ impl Ord for Node {
         o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
     }
 }
+/// 一次搜索先备好记多少格的地方。边找边扩的话，满了要全部搬一次家，那一步就慢
+const ROOM: usize = 50000;
 /// 一次可以分多帧完成的搜索
 pub struct Search {
     from: u32,
@@ -47,6 +49,12 @@ pub struct Search {
     r: f32,
     open: BinaryHeap<Node>,
     seen: std::collections::HashMap<u32, (f32, u32)>,
+    /// 找到以后一格一格的路，正在拉直；理到第几格，理好的拐点
+    way: Vec<u32>,
+    bend: usize,
+    pts: Vec<Vec3>,
+    /// 只问通不通，不要路线
+    pub bare: bool,
     pub done: Option<Route>,
 }
 pub struct Nav {
@@ -61,18 +69,21 @@ pub struct Nav {
     /// 着火或滚烫，要绕开的格子
     hot: std::collections::HashSet<u32>,
     pub fires: Vec<Vec3>,
+    /// 到现在一共实地探了多少次：格子能不能站、两格之间有没有东西挡着
     pub probes: usize,
+    /// 窗口挪动以后，到这一刻为止探到的都不能留
+    fresh: u32,
 }
 impl Nav {
     pub fn new() -> Nav {
-        Nav { at: (0, 0), y: vec![BLOCK; N * N], stamp: vec![0; N * N], moved: vec![1; NM * NM], wall: [vec![(0, false); N * N], vec![(0, false); N * N]], hot: Default::default(), fires: vec![], probes: 0 }
+        Nav { at: (0, 0), y: vec![BLOCK; N * N], stamp: vec![0; N * N], moved: vec![1; NM * NM], wall: [vec![(0, false); N * N], vec![(0, false); N * N]], hot: Default::default(), fires: vec![], probes: 0, fresh: 0 }
     }
     /// 窗口移动后，记下的格子全部作废。tick 以前探到的也不算：刚铺好的地面，碰撞查询要过几步才认得
     pub fn reset(&mut self, at: (i32, i32), tick: u32) {
         self.at = at;
-        self.stamp.fill(0);
+        // 探到的结果都带着时刻，比 `moved` 早的不算，不必一格格抹掉
         self.moved.fill(tick);
-        self.wall.iter_mut().for_each(|w| w.fill((0, false)));
+        self.fresh = tick;
         self.hot.clear();
     }
     /// 这一带有东西动过，旧的探测结果作废
@@ -219,6 +230,7 @@ impl Sim {
             let p = (self.field.pos(a) + self.field.pos(b)) * 0.5;
             let pose = Pose::from_translation(vec3(p.x, ya.max(yb) + 1.0, p.y));
             let f = self.footing(G_SOLID);
+            self.nav.probes += 1;
             let shut = self.phys.intersect_shape(pose, &Capsule::new_y(0.40, 0.20), f).next().is_some();
             self.nav.wall[k][a] = (if self.ticks == 0 { 0 } else { self.tick32() + 1 }, shut);
         }
@@ -238,7 +250,7 @@ impl Sim {
         self.open(a, c) && self.open(c, b) && self.open(a, d) && self.open(d, b)
     }
     pub fn seek(&mut self, from: Vec3, goal: Vec2, r: f32) -> Search {
-        let mut s = Search { from: u32::MAX, goal, r, open: BinaryHeap::new(), seen: Default::default(), done: None };
+        let mut s = Search { from: u32::MAX, goal, r, open: BinaryHeap::new(), seen: std::collections::HashMap::with_capacity(ROOM), way: vec![], bend: 0, pts: vec![], bare: false, done: None };
         // 起点附近找一个能站的格子
         let a = vec2(from.x, from.z);
         let mut near = self.field.around(a, 1.8);
@@ -255,11 +267,25 @@ impl Sim {
         }
         s
     }
-    /// 推进搜索，最多展开 budget 个格子
-    pub fn advance(&mut self, s: &mut Search, budget: usize) {
-        for _ in 0..budget {
-            if s.done.is_some() {
+    /// 推进搜索。展开一个格子、实地探一次各算一份工，做满 work 份就留到下一步。
+    /// 窗口刚挪动的几步里探到的都留不住，同一格要探上百遍，这几步先不找
+    pub fn advance(&mut self, s: &mut Search, work: usize) {
+        if self.ticks > 0 && self.tick32() < self.nav.fresh {
+            return;
+        }
+        self.search(s, work);
+    }
+    fn search(&mut self, s: &mut Search, work: usize) {
+        let start = self.nav.probes;
+        let mut spent = 0;
+        for n in 0.. {
+            if s.done.is_some() || spent + n + (self.nav.probes - start) >= work {
                 return;
+            }
+            if !s.way.is_empty() {
+                let was = self.nav.probes;
+                spent += self.straighten(s) - (self.nav.probes - was);
+                continue;
             }
             let Some(Node(f, id)) = s.open.pop() else {
                 s.done = Some(Route::default());
@@ -273,8 +299,18 @@ impl Sim {
                 continue;
             }
             if p.distance(s.goal) <= s.r {
-                s.done = Some(self.trace(s, id));
-                return;
+                // 理路线也要实地探，探得太多就留到下一步接着理：探过的都记着，不会白探
+                let most = self.nav.probes.saturating_add(work.max(100));
+                match self.trace(s, id, most) {
+                    Some(way) if way.is_empty() => s.done = Some(Route::default()),
+                    Some(_) if s.bare => s.done = Some(Route { ok: true, pts: vec![] }),
+                    Some(way) => s.way = way,
+                    None => {
+                        s.open.push(Node(f, id));
+                        return;
+                    }
+                }
+                continue;
             }
             let Some(y) = self.stand(i) else { continue };
             let (x, z) = (i % N, i / N);
@@ -302,35 +338,54 @@ impl Sim {
             }
         }
     }
-    fn trace(&mut self, s: &Search, mut i: u32) -> Route {
-        let mut cells = vec![i];
+    /// 从终点倒着理出一格一格的路。总共探到 most 次还没理完就是 None，走不通是空的
+    fn trace(&mut self, s: &Search, mut i: u32, most: usize) -> Option<Vec<u32>> {
+        let mut way = vec![i];
         while i != s.from {
             i = s.seen[&i].1;
-            cells.push(i);
+            way.push(i);
         }
-        let Some(mut cells) = cells.into_iter().map(|g| self.field.local(g)).collect::<Option<Vec<_>>>() else { return Route::default() };
-        cells.reverse();
+        way.reverse();
         // 找了好几步才找到，途中冰可能化了、板可能掉了，走不通就不算
-        if !cells.windows(2).all(|w| matches!((self.stand(w[0]), self.stand(w[1])), (Some(a), Some(b)) if (a - b).abs() <= STEP)) {
-            return Route::default();
-        }
-        // 拉直：能直接走到的中间点都去掉
-        let mut out = vec![];
-        let mut k = 0;
-        while k < cells.len() {
-            let mut j = (k + 14).min(cells.len() - 1);
-            while j > k + 1 && !self.clear_walk(cells[k], cells[j]) {
-                j -= 1;
+        for w in way.windows(2) {
+            let (Some(a), Some(b)) = (self.field.local(w[0]), self.field.local(w[1])) else { return Some(vec![]) };
+            if !matches!((self.stand(a), self.stand(b)), (Some(a), Some(b)) if (a - b).abs() <= STEP) {
+                return Some(vec![]);
             }
-            let c = cells[j];
-            let p = self.field.pos(c);
-            out.push(vec3(p.x, self.nav.y[c], p.y));
-            if j == k {
+            if self.nav.probes >= most {
+                return None;
+            }
+        }
+        Some(way)
+    }
+    /// 拉直：能直接走到的中间点都去掉。一次理一个拐点，返回花了多少工
+    fn straighten(&mut self, s: &mut Search) -> usize {
+        let start = self.nav.probes;
+        let mut looked = 0;
+        let (way, k) = (&s.way, s.bend);
+        let mut j = (k + 14).min(way.len() - 1);
+        while j > k + 1 {
+            let (a, b) = (self.field.local(way[k]), self.field.local(way[j]));
+            looked += 1 + (j - k) / 2;
+            if a.zip(b).is_some_and(|(a, b)| self.clear_walk(a, b)) {
                 break;
             }
-            k = j;
+            j -= 1;
         }
-        Route { ok: true, pts: out }
+        let last = j + 1 >= way.len();
+        match self.field.local(way[j]).and_then(|c| Some((c, self.stand(c)?))) {
+            Some((c, y)) => {
+                let p = self.field.pos(c);
+                s.pts.push(vec3(p.x, y, p.y));
+                s.bend = j;
+                if last {
+                    s.done = Some(Route { ok: true, pts: std::mem::take(&mut s.pts) });
+                }
+            }
+            // 理到一半路断了
+            None => s.done = Some(Route::default()),
+        }
+        looked + self.nav.probes - start
     }
     fn clear_walk(&mut self, a: usize, b: usize) -> bool {
         let (p, q) = (self.field.pos(a), self.field.pos(b));
@@ -356,7 +411,7 @@ impl Sim {
     /// 一次找完（测试用）
     pub fn path(&mut self, from: Vec3, goal: Vec2, r: f32) -> Route {
         let mut s = self.seek(from, goal, r);
-        self.advance(&mut s, usize::MAX);
+        self.search(&mut s, usize::MAX);
         s.done.unwrap()
     }
 }

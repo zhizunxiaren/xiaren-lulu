@@ -18,10 +18,12 @@ pub struct Tread {
     /// 哪些行变了还没传
     late: Vec<bool>,
     corner: Option<(i32, i32)>,
+    /// 上次看地上摆着什么是几时
+    looked: f32,
 }
 impl Default for Tread {
     fn default() -> Tread {
-        Tread { cells: vec![[0.0; 2]; (N * N) as usize], late: vec![true; N as usize], corner: None }
+        Tread { cells: vec![[0.0; 2]; (N * N) as usize], late: vec![true; N as usize], corner: None, looked: f32::MIN }
     }
 }
 fn slot(x: i32, z: i32) -> usize {
@@ -82,7 +84,15 @@ impl Tread {
     }
     /// 在地上动的重东西：滚着的石头、推着的箱子、倒下的树
     pub fn weigh(&mut self, sim: &Sim, eye: Vec3, now: f32) {
+        // 摆着不动的矮东西也压着草，不然草叶会从木板里穿出来。每隔一会儿看一遍就够了
+        let look = !(self.looked..self.looked + LIE * 0.5).contains(&now);
+        if look {
+            self.looked = now;
+        }
         for p in sim.parts.iter().filter(|p| p.alive) {
+            if look {
+                self.cover(sim, p, eye, now);
+            }
             let Some(b) = sim.phys.bodies.get(p.body).filter(|b| b.is_dynamic() && !b.is_sleeping() && b.mass() > 4.0) else { continue };
             let Some(k) = p.col.and_then(|c| sim.phys.colliders.get(c)) else { continue };
             let (v, c) = (b.linvel(), k.position().translation);
@@ -103,6 +113,32 @@ impl Tread {
                 let q = c + axes[long] * (n as f32 / count as f32) * (1.0 - r / flat[long].max(r)).max(0.0);
                 if q.y - drop - sim.ground(q.x, q.z) < 0.12 {
                     self.press(vec2(q.x, q.z), r, hard, vec2(v.x, v.z), now);
+                }
+            }
+        }
+    }
+    /// 平放在地上的板子、箱子、石头底下，草全倒着
+    fn cover(&mut self, sim: &Sim, p: &crate::world::sim::Part, eye: Vec3, now: f32) {
+        let Some(k) = p.col.and_then(|c| sim.phys.colliders.get(c)) else { return };
+        let (c, half) = (k.position().translation, p.size * p.scale);
+        if c.distance_squared(eye) > REACH * REACH {
+            return;
+        }
+        let axes = [Vec3::X * half.x, Vec3::Y * half.y, Vec3::Z * half.z].map(|a| k.position().rotation * a);
+        // 哪根轴最竖：它是厚度，另外两根铺成一片
+        let up = (0..3).max_by(|a, b| (axes[*a].y.abs() / half[*a].max(1e-3)).total_cmp(&(axes[*b].y.abs() / half[*b].max(1e-3)))).unwrap_or(1);
+        let (u, v) = (axes[(up + 1) % 3], axes[(up + 2) % 3]);
+        // 高的东西草挨着长没关系，窄的盖不住一格
+        if axes[up].y.abs() > 0.45 || u.length().min(v.length()) < 0.07 {
+            return;
+        }
+        let steps = |a: Vec3| ((a.length() / (STEP * 0.5)).ceil() as i32).clamp(1, 24);
+        let (nu, nv) = (steps(u), steps(v));
+        for i in -nu..=nu {
+            for j in -nv..=nv {
+                let q = c + u * (i as f32 / nu as f32) + v * (j as f32 / nv as f32);
+                if (q.y - axes[up].y.abs() - sim.ground(q.x, q.z)).abs() < 0.15 {
+                    self.press(vec2(q.x, q.z), 0.05, 1.0, Vec2::ZERO, now);
                 }
             }
         }

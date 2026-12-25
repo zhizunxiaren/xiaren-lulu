@@ -438,12 +438,14 @@ impl Game {
     }
     /// 头顶的气泡、感叹号，和任务地点的指引
     fn signs(&self, u: &mut Ui) {
+        let marks = self.marks(u);
         for n in &self.people.npcs {
             let far = n.pos.distance(self.me.pos);
             if far > 45.0 {
                 continue;
             }
             let Some(p) = self.project(u, n.pos + Vec3::Y * (1.05 * n.size)) else { continue };
+            let p = clear(p, &marks);
             if let (Some((s, _)), true) = (&n.say, far < 25.0) {
                 let tw = u.width(s, 16.0);
                 u.rect(p.x - tw / 2.0 - 12.0, p.y - 34.0, tw + 24.0, 28.0, 8.0, [0.97, 0.95, 0.90, 0.94]);
@@ -457,15 +459,28 @@ impl Game {
                 u.label(p.x - tw / 2.0, p.y - 24.0, 15.0, [0.98, 0.96, 0.90, 0.95], &n.title);
             }
         }
+        for m in &marks {
+            m.draw(u);
+        }
         if self.cam.shot.is_some() {
             return;
         }
         for l in &self.me.left {
+            if l.at.distance(self.me.pos) <= 1.8 {
+                self.shadow_text(u, u.h() * 0.62, 17.0, GOLD, "E　捡回背包");
+            }
+        }
+    }
+    /// 屏幕上该有的记号：掉在外面的背包、眼前的事和手上别的事
+    fn marks(&self, u: &Ui) -> Vec<Sign> {
+        let mut v = vec![];
+        if self.cam.shot.is_some() {
+            return v;
+        }
+        for l in &self.me.left {
             let d = l.at.distance(self.me.pos);
             if d > 1.8 {
-                self.point(u, l.at, Mark::Pack, [0.86, 0.72, 0.62, 1.0], &format!("背包 {d:.0} 米"));
-            } else {
-                self.shadow_text(u, u.h() * 0.62, 17.0, GOLD, "E　捡回背包");
+                v.push(self.point(u, l.at, Mark::Pack, [0.86, 0.72, 0.62, 1.0], format!("背包 {d:.0} 米")));
             }
         }
         // 眼前的事指着“下一步”说的那个地方，别的事指着任务地点
@@ -485,11 +500,12 @@ impl Game {
             }
             // 走到跟前就只留圆点，不挡着要对准的东西
             let s = if d < 5.0 && seen { String::new() } else { format!("{d:.0} 米") };
-            self.point(u, at, m, c, &s);
+            v.push(self.point(u, at, m, c, s));
         }
+        v
     }
-    /// 屏幕上指着世界里一处的记号，下面写着 s。在身后时贴着屏幕边缘
-    fn point(&self, u: &mut Ui, at: Vec3, m: Mark, c: [f32; 4], s: &str) {
+    /// 屏幕上指着世界里一处的记号，下面写着 text。在身后时贴着屏幕边缘
+    fn point(&self, u: &Ui, at: Vec3, mark: Mark, c: [f32; 4], text: String) -> Sign {
         let (w, h) = (u.w(), u.h());
         let f = self.me.dir();
         let behind = (at - self.me.pos).dot(vec3(f.x, 0.0, f.z)) < 0.0;
@@ -499,13 +515,7 @@ impl Game {
             let s = (at - self.me.pos).dot(self.me.right());
             p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.64);
         }
-        p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
-        skin::mark(u, p, if m == Mark::Pack { 6.5 } else { 8.0 }, m, c);
-        if !s.is_empty() {
-            let tw = u.width(s, SMALL);
-            u.rect(p.x - tw / 2.0 - 7.0, p.y + 13.0, tw + 14.0, 23.0, 6.0, PLATE);
-            u.label(p.x - tw / 2.0, p.y + 15.0, SMALL, c, s);
-        }
+        Sign { p: p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0)), mark, c, text }
     }
     /// 左上角的任务
     fn journal(&self, u: &mut Ui) {
@@ -749,4 +759,55 @@ pub(crate) fn wrap(u: &mut Ui, s: &str, px: f32, max: f32) -> Vec<String> {
         w += cw;
     }
     out
+}
+
+/// 屏幕上的一个记号，和它底下的一行小字
+struct Sign {
+    p: Vec2,
+    mark: Mark,
+    c: [f32; 4],
+    text: String,
+}
+impl Sign {
+    fn draw(&self, u: &mut Ui) {
+        let p = self.p;
+        skin::mark(u, p, if self.mark == Mark::Pack { 6.5 } else { 8.0 }, self.mark, self.c);
+        if !self.text.is_empty() {
+            let tw = u.width(&self.text, SMALL);
+            u.rect(p.x - tw / 2.0 - 7.0, p.y + 13.0, tw + 14.0, 23.0, 6.0, PLATE);
+            u.label(p.x - tw / 2.0, p.y + 15.0, SMALL, self.c, &self.text);
+        }
+    }
+}
+/// 头顶的字（占 p 上面三十来个点）碰上记号，就挪到记号上头去
+fn clear(mut p: Vec2, marks: &[Sign]) -> Vec2 {
+    let mut order: Vec<&Sign> = marks.iter().filter(|m| (m.p.x - p.x).abs() < 62.0).collect();
+    order.sort_by(|a, b| b.p.y.total_cmp(&a.p.y));
+    for m in order {
+        let foot = m.p.y + if m.text.is_empty() { 12.0 } else { 38.0 };
+        if p.y > m.p.y - 12.0 && p.y - 36.0 < foot {
+            p.y = m.p.y - 14.0;
+        }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 名字、气泡和任务记号不叠在一起；离得远的不动
+    #[test]
+    fn names_step_over_marks() {
+        let sign = |x, y| Sign { p: vec2(x, y), mark: Mark::Now, c: GOLD, text: "6 米".into() };
+        let one = [sign(400.0, 300.0)];
+        for y in [295.0, 310.0, 330.0, 370.0] {
+            let p = clear(vec2(405.0, y), &one);
+            assert!(p.y <= 288.0 || p.y - 36.0 >= 338.0, "{y} 还叠着：{p}");
+        }
+        assert_eq!(clear(vec2(405.0, 380.0), &one), vec2(405.0, 380.0));
+        assert_eq!(clear(vec2(500.0, 310.0), &one), vec2(500.0, 310.0));
+        // 两个记号摞着，要越过上面那个
+        let two = [sign(400.0, 250.0), sign(400.0, 300.0)];
+        assert!(clear(vec2(400.0, 320.0), &two).y <= 238.0);
+    }
 }

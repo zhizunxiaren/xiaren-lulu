@@ -247,14 +247,15 @@ impl People {
         }
         self.links_step(w);
         self.gossip(w);
-        // 找路的计算量由所有人平分
+        // 找路的计算量由正在找的人平分
         let busy = self.npcs.iter().filter(|n| n.search.is_some()).count().max(1);
+        let share = (WORK / busy).max(20);
         for k in 0..self.npcs.len() {
             if self.distant(w, k) {
                 continue;
             }
             if let Some(mut s) = self.npcs[k].search.take() {
-                w.advance(&mut s, (260 / busy).max(40));
+                w.advance(&mut s, share);
                 match s.done.take() {
                     Some(r) => self.set_route(k, r),
                     None => self.npcs[k].search = Some(s),
@@ -271,8 +272,10 @@ impl People {
         let here = vec2(p.x, p.z);
         if w.awake_at(here) {
             if self.npcs[k].away {
-                let spot = w.field.around(here, 6.0).into_iter().filter(|c| w.stand(*c).is_some()).collect::<Vec<_>>();
-                let near = spot.into_iter().min_by(|a, b| w.field.pos(*a).distance(here).total_cmp(&w.field.pos(*b).distance(here)));
+                // 由近到远，找到就停：探一格不便宜，好几个人会同时走近
+                let mut spot = w.field.around(here, 6.0);
+                spot.sort_by(|a, b| w.field.pos(*a).distance(here).total_cmp(&w.field.pos(*b).distance(here)));
+                let near = spot.into_iter().find(|c| w.stand(*c).is_some());
                 let to = near.map_or(vec3(p.x, w.ground(p.x, p.z), p.z), |c| {
                     let q = w.field.pos(c);
                     vec3(q.x, w.stand(c).unwrap(), q.y)
@@ -571,7 +574,6 @@ impl People {
     /// 沿路线走，处理台阶、重力和卡住
     fn stroll(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
-        let feet = pos - Vec3::Y * FEET;
         let (deep, swim) = legs::depth(w, pos);
         // 离得很远又静止的人不用算
         if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.length() < 0.05 && (w.ticks + k as u64) % 30 != 0 {
@@ -601,7 +603,10 @@ impl People {
             }
         } else if let Some(t) = self.npcs[k].route.first().copied() {
             let d = vec3(t.x - pos.x, 0.0, t.z - pos.z);
-            if d.length() < 0.35 {
+            // 拐弯可以早一点拐；要是这么一拐就踩空（比如转上一根独木），得走到正中再拐
+            let near = d.length();
+            let next = self.npcs[k].route.get(1).map(|n| vec3(n.x - pos.x, 0.0, n.z - pos.z));
+            if near < 0.12 || near < 0.35 && next.is_none_or(|n| firm(w, pos, n)) {
                 self.npcs[k].route.remove(0);
                 self.npcs[k].stuck = 0.0;
             } else {
@@ -609,10 +614,7 @@ impl People {
             }
             // 前面忽然着火或者路断了，重新找
             if w.ticks % 15 == k as u64 % 15 && !scared {
-                let ahead = pos + want.normalize_or_zero() * 0.9;
-                let c = w.field.cell(ahead.x, ahead.z);
-                let bad = w.too_hot(ahead - Vec3::Y * FEET) || c.is_some_and(|c| w.stand(c).is_none_or(|y| (y - feet.y).abs() > 1.3));
-                if bad {
+                if !firm(w, pos, want) {
                     self.npcs[k].route.clear();
                     self.npcs[k].goal = None;
                     self.npcs[k].rest = 1.0;
@@ -679,20 +681,28 @@ impl People {
     // ───────────── 两地连通 ─────────────
     /// 两个地点之间现在能不能走通。结果由后台搜索持续更新
     pub fn linked(&mut self, a: &str, b: &str) -> bool {
-        match self.links.iter().find(|l| l.a == a && l.b == b) {
-            Some(l) => l.ok,
+        match self.links.iter_mut().find(|l| l.a == a && l.b == b) {
+            Some(l) => {
+                // 隔了很久才又问：路可能早断了，重新查过才算
+                l.ok &= l.asked > 0.0;
+                l.asked = ASKED;
+                l.ok
+            }
             None => {
-                self.links.push(Link { a: a.into(), b: b.into(), ok: false, search: None, next: 0.0 });
+                self.links.push(Link { a: a.into(), b: b.into(), ok: false, search: None, next: 0.0, asked: ASKED });
                 false
             }
         }
     }
     fn links_step(&mut self, w: &mut Sim) {
+        // 单独一份，不和人抢：任务等着这个结论，人多的时候也不能拖
+        let share = LINKS / self.links.iter().filter(|l| l.search.is_some()).count().max(1);
         for k in 0..self.links.len() {
             let l = &mut self.links[k];
             l.next -= DT;
+            l.asked -= DT;
             if let Some(mut s) = l.search.take() {
-                w.advance(&mut s, 220);
+                w.advance(&mut s, share);
                 match s.done.take() {
                     Some(r) => {
                         self.links[k].ok = r.ok;
@@ -700,7 +710,7 @@ impl People {
                     }
                     None => self.links[k].search = Some(s),
                 }
-            } else if l.next <= 0.0 {
+            } else if l.next <= 0.0 && l.asked > 0.0 {
                 let (a, b) = (l.a.clone(), l.b.clone());
                 let (Some(a), Some(b)) = (self.spot(&a).cloned(), self.spot(&b).cloned()) else { continue };
                 // 有一头不在眼前就判断不了，保留上次的结论
@@ -709,7 +719,9 @@ impl People {
                     continue;
                 }
                 let y = w.field.ground(a.at.x, a.at.y);
-                self.links[k].search = Some(w.seek(vec3(a.at.x, y, a.at.y), b.at, b.r * 0.6));
+                let mut s = w.seek(vec3(a.at.x, y, a.at.y), b.at, b.r * 0.6);
+                s.bare = true;
+                self.links[k].search = Some(s);
             }
         }
     }
@@ -720,6 +732,19 @@ pub struct Link {
     ok: bool,
     search: Option<Search>,
     next: f32,
+    /// 还有多久没人问就不再查了
+    asked: f32,
+}
+/// 问过以后接着查多久（秒）
+const ASKED: f32 = 10.0;
+/// 每一步花在找路上的工，见 `Sim::advance`。村民平分一份
+const WORK: usize = 300;
+/// 查两地通不通平分一份。村子到矿口要看两万多格，得在两三秒里有结论
+const LINKS: usize = 600;
+/// 从 pos 往 to 那边走，前面 0.9 米站不站得住
+fn firm(w: &mut Sim, pos: Vec3, to: Vec3) -> bool {
+    let ahead = pos + to.normalize_or_zero() * 0.9 - Vec3::Y * FEET;
+    !w.too_hot(ahead) && w.field.cell(ahead.x, ahead.z).is_none_or(|c| w.stand(c).is_some_and(|y| (y - ahead.y).abs() <= 1.3))
 }
 fn turn(a: &mut f32, to: f32, k: f32) {
     let t = std::f32::consts::TAU;

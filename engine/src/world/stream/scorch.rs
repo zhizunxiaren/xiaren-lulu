@@ -109,7 +109,7 @@ impl Sim {
         let mut woods: Vec<Tid> = hit.iter().flat_map(|t| nine(*t)).collect();
         woods.sort_unstable();
         woods.dedup();
-        woods.retain(|t| !self.stream.green.contains(t));
+        woods.retain(|t| !self.stream.grown(t));
         for t in woods {
             for (k, p) in terrain.plants(t).iter().enumerate() {
                 let close = |b: &(Vec3, Vec3)| p.at.clamp(b.0, b.1).with_y(0.0).distance(p.at.with_y(0.0)) < BESIDE;

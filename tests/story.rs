@@ -211,10 +211,9 @@ impl Bot {
                 self.note(format!("和{name}说完话"));
                 return Ok(());
             }
-            // 两个人凑在一起聊天，离另一个更近：绕到要找的人那一侧再说
-            if let Some(o) = self.g.facing() {
-                let away = (p - self.g.people.npcs[o].pos).with_y(0.0).normalize_or(Vec3::X) * 1.3;
-                let _ = self.walk(p.x + away.x, -(p.z + away.z), 0.3);
+            if self.g.facing().is_some() {
+                // 有别人站在中间，挡着了：往旁边绕开一点再找
+                (0..25).for_each(|_| self.tick(&Input { side: 1.0, ..Default::default() }));
             }
             self.wait(0.3);
         }
@@ -589,6 +588,15 @@ impl Bot {
         }
         self.note(format!("拿着 {:?}", self.g.sim.describe(i)));
         self.walk(29.8, 0.0, 0.6)?;
+        // 半路被东西挂掉了，就回头捡起来再走
+        for _ in 0..3 {
+            if self.g.holding().is_some() {
+                break;
+            }
+            self.note(format!("掉在 {:?}", self.g.sim.pos(i)));
+            self.grab(i)?;
+            self.walk(29.8, 0.0, 0.6)?;
+        }
         let p = self.ground(30.6, 1.2);
         self.drop_at(p);
         self.around(p, 5.0);
@@ -2334,7 +2342,7 @@ impl Bot {
         // 烬山那几步
         if ["a1", "a2", "a3"].iter().any(|q| self.g.story.active.contains_key(*q)) && self.dist(LAMP.0, LAMP.1) < 60.0 {
             let far = self.dist(LAMP.0, LAMP.1);
-            if has("对准脚前的熔岩") {
+            if has("对准脚前的熔岩") || has("喷宽一点") {
                 return self.pave(4, &[-0.8, 0.8], 5.0);
             }
             if has("走到熔岩边上") || has("别踩上去。走到") {
