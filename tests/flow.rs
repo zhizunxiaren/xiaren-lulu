@@ -53,3 +53,20 @@ fn a_ditch_keeps_running_while_away() {
     assert!(a > 0.4 && b > a - 0.05 && b < a + 0.2);
     assert!(late < 10.0);
 }
+/// 湖岸外坡上不会凭空多出几格水，没人挖沟就一滴也不往田里漏
+#[test]
+fn the_bank_does_not_leak() {
+    let pg = Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap());
+    let mut s = Sim::vacant(pg, "island");
+    s.arrive(DAM);
+    s.sky.hold = true;
+    // 岸顶在 153 米，往西是朝着田的外坡
+    let slope = |s: &Sim| {
+        let f = &s.field;
+        f.around(vec2(147.0, DAM.z), 14.0).iter().filter(|i| f.pos(**i).x < 152.0 && f.pos(**i).x > 136.0).map(|i| f.depth(*i)).fold(0.0, f32::max)
+    };
+    let before = slope(&s);
+    s.run(30.0);
+    eprintln!("外坡上最深的水：一来 {before:.3} 米，半分钟后 {:.3} 米", slope(&s));
+    assert!(before < 0.005 && slope(&s) < 0.005);
+}
