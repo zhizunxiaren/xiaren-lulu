@@ -57,6 +57,8 @@ pub struct Story {
 
 /// 同样记在世界大事里，所以跟着存档走：提前能接的任务、最近接下的任务、玩家自己选来看的任务
 const EARLY: &str = "early:";
+/// 听过了的新鲜话：谁、哪个任务以后的
+const HEARD: &str = "heard:";
 const TRACK: &str = "track:";
 const PIN: &str = "pin:";
 fn mark(sim: &mut Sim, tag: &str, q: Option<&str>) {
@@ -378,8 +380,15 @@ impl Story {
             } else if let Some(q) = pg.defs("quest").find(|q| q.str("who") == name && self.stage(q) == Stage::Active) {
                 lines = vec![q.str("hint").to_string()];
             } else if let Some(d) = pg.def("npc", &name) {
-                let l = d.lines("lines");
-                if !l.is_empty() {
+                // 眼下的事先说，没听过的头一个说；再往后和平常的话轮着来
+                let mut news = self.news(d);
+                news.reverse();
+                let fresh = news.first().is_some_and(|(q, _)| sim.happened.insert(format!("{HEARD}{name}:{q}")));
+                let l: Vec<String> = news.into_iter().map(|x| x.1).take(2).chain(d.lines("lines")).collect();
+                if fresh {
+                    self.chat = 0;
+                    lines = vec![l[0].clone()];
+                } else if !l.is_empty() {
                     self.chat += 1;
                     lines = vec![l[self.chat % l.len()].clone()];
                 }
@@ -602,6 +611,32 @@ impl Story {
             }
         }
     }
+    /// 做完了哪些任务以后，这个人多出来的话，新的在后
+    fn news(&self, d: &Def) -> Vec<(String, String)> {
+        let cut = |l: String| l.split_once("=>").map(|(q, s)| (q.trim().to_string(), s.trim().to_string()));
+        d.lines("now").into_iter().filter_map(cut).filter(|(q, _)| self.done.contains(q)).collect()
+    }
+    /// 岛上的人知道出了什么事：日子跟着变，玩家走近时先招呼一声
+    fn spread(&self, sim: &mut Sim, people: &mut People) {
+        let pg = sim.pg.clone();
+        let asking = people.npcs.iter().filter(|n| !n.beast && self.wants(sim, &n.name)).map(|n| n.name.clone()).collect();
+        people.heed(&self.done, asking);
+        if self.talk.is_some() || self.ending.is_some_and(|t| t < 900.0) {
+            return;
+        }
+        for k in 0..people.npcs.len() {
+            let n = &people.npcs[k];
+            if n.pos.distance(sim.focus) > 8.0 || self.wants(sim, &n.name) {
+                continue;
+            }
+            let Some((q, s)) = pg.def("npc", &n.name).and_then(|d| self.news(d).pop()) else { continue };
+            let key = format!("{HEARD}{}:{q}", n.name);
+            if !sim.happened.contains(&key) && people.hail(k, &s) {
+                sim.happened.insert(key);
+                return;
+            }
+        }
+    }
     /// 每帧推进：检查条件、完成任务
     pub fn update(&mut self, sim: &mut Sim, people: &mut People, dt: f32) {
         self.played += dt;
@@ -613,6 +648,9 @@ impl Story {
             people.npcs[t.npc].busy = 0.6;
         }
         self.wander(sim, people);
+        if sim.ticks % 30 == 0 {
+            self.spread(sim, people);
+        }
         let pg = sim.pg.clone();
         self.supply += dt;
         let refill = self.supply > 20.0;
