@@ -88,6 +88,20 @@ pub fn squeeze(sim: &Sim, pos: Vec3, want: Vec3, dt: f32, q: QueryFilter) -> Opt
     let y = [0.0, -0.03, 0.03].into_iter().find(|y| fits(sim, pos + (to * 0.05 + Vec3::Y * *y), q))?;
     Some((to * 1.5 * dt).clamp_length_max(0.05) + Vec3::Y * y)
 }
+/// 卡在柱子和桥板的缝里，朝哪边都挪不动：找最近一处看得见、待得下的空当。四面只要有一面能动就不算卡住
+pub fn wriggle(sim: &Sim, pos: Vec3, q: QueryFilter) -> Option<Vec3> {
+    let round = |n: usize| (0..n).map(move |k| Quat::from_rotation_y(k as f32 / n as f32 * std::f32::consts::TAU) * Vec3::X);
+    let free = |by: Vec3| fits(sim, pos + by, q);
+    if round(8).any(|d| [0.0, 0.08].iter().any(|y| free(d * 0.15 + Vec3::Y * *y))) {
+        return None;
+    }
+    let seen = |by: Vec3| sim.ray_past(sim.held, pos, by.normalize(), by.length()).is_none();
+    let dry = |by: Vec3| pos.y + by.y - LOW > sim.ground(pos.x + by.x, pos.z + by.z) - 0.05;
+    let near = (1..=8).flat_map(|r| round(16).flat_map(move |d| [0.0, -0.3, 0.3, -0.6, 0.6, 0.9].map(|y| d * r as f32 * 0.2 + Vec3::Y * y)));
+    let mut all: Vec<Vec3> = near.collect();
+    all.sort_by(|a, b| a.length().total_cmp(&b.length()));
+    all.into_iter().find(|by| dry(*by) && free(*by) && seen(*by))
+}
 /// 把碰到的东西推一把。力气有上限：轻的推得动，重的推不动，也不会一碰就碎。
 /// skip 是另有办法推的那个刚体
 pub fn shove(sim: &mut Sim, hits: &[CharacterCollision], pos: Vec3, vel: Vec3, dt: f32, skip: Option<RigidBodyHandle>) {

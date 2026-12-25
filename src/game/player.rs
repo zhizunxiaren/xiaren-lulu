@@ -402,6 +402,11 @@ impl Player {
         if self.jam > 0.25 {
             self.pos += legs::squeeze(sim, self.pos, want, dt, q).unwrap_or(Vec3::ZERO);
         }
+        if self.jam > 1.0 {
+            // 使了一秒的劲还在原地：真卡死了就钻出来
+            self.pos += legs::wriggle(sim, self.pos, q).unwrap_or(Vec3::ZERO);
+            self.jam = 0.5;
+        }
         // 和人贴得太近时互相让开，但不能被挤进墙和桥板里
         for n in &people.npcs {
             let d = self.pos - n.pos;

@@ -277,6 +277,10 @@ impl Game {
     pub fn filming(&self) -> bool {
         self.film.on.is_some()
     }
+    /// 画面不在玩家身上：放场面或者结局
+    pub fn rolling(&self) -> bool {
+        self.cine().is_some()
+    }
     /// 现在画面该从哪看；None 是平时的镜头
     pub(crate) fn cine(&self) -> Option<Shot> {
         if let Some(p) = &self.film.on {
