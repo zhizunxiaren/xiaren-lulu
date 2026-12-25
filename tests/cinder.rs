@@ -130,7 +130,7 @@ fn a_lava_pool_glows_without_burning() {
 fn coda_follows_the_great_lamp() {
     let mut g = island(579.0, 531.0);
     g.story.done.push("q6".into());
-    let mut step = |g: &mut Game, i: &Input, secs: f32| (0..(secs * 60.0) as u32).for_each(|_| g.update(i, 1.0 / 60.0));
+    let step = |g: &mut Game, i: &Input, secs: f32| (0..(secs * 60.0) as u32).for_each(|_| g.update(i, 1.0 / 60.0));
     let idle = Input::default();
     g.roll(Reel::Great);
     assert!(g.coda_at().is_none());

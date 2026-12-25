@@ -9,7 +9,7 @@
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
 //! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|birch|peak|night|danger|ending|quiet` 换音乐，`stop` 存盘
-//! `reel 文件夹 每几帧一张` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
+//! `reel 文件夹 每几帧一张 [宽 高]` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
 //! `soft 东 北 秒` 摆出一排样品绳子和布：干的、湿的、冻的、烧焦的、烧出洞的
 //! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
@@ -20,6 +20,7 @@
 //! `roll bridge|gate|cast|bolt|ashore|frame|axle` 放一段场面，`sting 名字` 只响那一句
 //! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
+//! `pan 秒 东 北 高 键…` 像人一样慢慢把准星转过去，同时按着键，拍片段用
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -275,6 +276,7 @@ fn main() {
     let mut last = Input::default();
     let mut film: Option<Film> = None;
     let mut reel: Option<(String, usize, Vec<String>)> = None;
+    let mut wide = (640u32, 360u32);
     let mut rec: Option<(String, Tape, Vec<[f32; 2]>)> = None;
     let mut tune = None;
     for c in script.split(';') {
@@ -297,7 +299,7 @@ fn main() {
                 }
                 if let Some((dir, every, track)) = &mut reel {
                     if track.len() % *every == 0 {
-                        g.snap(&mut r, 640, 360, &format!("{dir}/{:04}.png", track.len() / *every), &idle);
+                        g.snap(&mut r, wide.0, wide.1, &format!("{dir}/{:04}.png", track.len() / *every), &idle);
                     }
                     let (v, p) = (g.view(), g.me.pos);
                     track.push(format!("{},{},{},{},{},{},{},{},{}", v.eye.x, v.eye.y, v.eye.z, g.me.yaw, g.me.pitch, p.x, p.y, p.z, g.cam.boom));
@@ -349,6 +351,31 @@ fn main() {
                     ..idle.clone()
                 };
                 go(&mut g, &i, n(1));
+            }
+            "pan" => {
+                let frames = (n(1) * 60.0).max(1.0) as usize;
+                let k = |s: &str| v[5..].contains(&s);
+                let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
+                let from = (g.me.yaw, g.me.pitch);
+                for f in 0..frames {
+                    let d = vec3(n(2), n(4), -n(3)) - if g.cam.third { g.cam.at } else { g.me.eye() };
+                    let turn = (-d.x).atan2(-d.z) - from.0;
+                    let t = smooth(0.0, 1.0, (f + 1) as f32 / frames as f32);
+                    g.me.yaw = from.0 + turn.sin().atan2(turn.cos()) * t;
+                    g.me.pitch = from.1 + (d.y.atan2(vec2(d.x, d.z).length()) - from.1) * t;
+                    let i = Input {
+                        fwd: ax("w", "s"),
+                        side: ax("d", "a"),
+                        run: k("run"),
+                        jump: k("jump"),
+                        lmb: k("lmb"),
+                        lmb_down: k("lmb") && f == 0,
+                        rmb: k("rmb"),
+                        rmb_down: k("rmb") && f == 0,
+                        ..idle.clone()
+                    };
+                    go(&mut g, &i, 1.0 / 59.0);
+                }
             }
             "film" => {
                 let dist = if v.len() > 4 { n(4) } else { 3.4 };
@@ -511,6 +538,7 @@ fn main() {
             }
             "reel" => {
                 std::fs::create_dir_all(v[1]).unwrap();
+                wide = if v.len() > 4 { (n(3) as u32, n(4) as u32) } else { (640, 360) };
                 reel = Some((v[1].into(), n(2).max(1.0) as usize, vec![]));
             }
             "wrap" => {
