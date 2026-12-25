@@ -8,7 +8,7 @@ use engine::content::lang::Program;
 use engine::view::audio::Sting;
 use engine::world::sim::Sim;
 
-use super::{Game, Mode};
+use super::{map, Game, Mode};
 use crate::people::People;
 use crate::save;
 use crate::story::Story;
@@ -20,7 +20,21 @@ pub enum Goal {
     New,
     Lab,
     Resume,
+    /// 从第几章开头玩起，从 0 数
+    Chapter(usize),
+    /// 接着玩上次选的章节
+    Again,
     Title,
+}
+impl Goal {
+    /// 从沙滩上醒来的那一段开始
+    fn wakes(self) -> bool {
+        matches!(self, Goal::New | Goal::Chapter(0))
+    }
+    /// 选章节玩的，存在自己的一份里
+    fn apart(self) -> bool {
+        matches!(self, Goal::Chapter(_) | Goal::Again)
+    }
 }
 /// 建好的世界，连同住在里面的人和剧情
 pub(super) struct World {
@@ -51,8 +65,35 @@ pub(super) fn door(sim: &Sim) -> Vec3 {
 pub(super) fn warm(sim: &mut Sim) {
     (0..4).for_each(|_| sim.step());
 }
+/// 站在一章的开头：前面几章算做完，本事、路碑、穿戴都给上，面朝要找的人
+fn opening(sim: &mut Sim, people: &mut People, story: &mut Story, k: usize) -> Option<save::Player> {
+    let pg = sim.pg.clone();
+    let c = pg.defs("chapter").nth(k)?;
+    let first = pg.def("quest", c.str("start"))?;
+    let at = c.nums("pos")?;
+    story.skip(sim, people, c.str("start"));
+    sim.happened.extend(c.lines("way").iter().map(|w| map::key(w)));
+    let feet = |sim: &Sim| vec3(at.x, sim.ground(at.x, -at.y) + 0.95, -at.y);
+    sim.arrive(feet(sim));
+    let mut me = save::Player { pos: feet(sim), pitch: super::camera::REST, ..Default::default() };
+    // 东西先摆到眼前，再收进包里穿上
+    for g in c.lines("gear") {
+        let had = sim.parts.len();
+        if sim.spawn_asset(&g, me.pos + Vec3::Y * 2.0, 0.0).is_ok() {
+            if let Some(p) = (had..sim.parts.len()).find(|i| sim.parts[*i].alive).and_then(|i| sim.pocket(i).ok()) {
+                me.bag.items.push(p);
+                me.bag.wear(me.bag.items.len() - 1, &pg);
+            }
+        }
+    }
+    if let Some(n) = people.npc(first.str("who")) {
+        let d = n.pos - me.pos;
+        me.yaw = (-d.x).atan2(-d.z);
+    }
+    Some(me)
+}
 fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
-    if goal == Goal::Resume {
+    if matches!(goal, Goal::Resume | Goal::Again) {
         let d = std::fs::read(path).map_err(|e| e.to_string())?;
         // 旧存档读进来以后会存成新格式，先留一份原样的
         if save::is_old(&d) {
@@ -65,7 +106,12 @@ fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
     let mut people = people_of(&mut sim);
     let wild = Wild::new(&sim);
     let mut story = Story::new(goal == Goal::Lab);
-    if goal == Goal::New {
+    let mut me = None;
+    if let Goal::Chapter(k @ 1..) = goal {
+        sim.hour = 8.5;
+        me = Some(opening(&mut sim, &mut people, &mut story, k).ok_or("没有这一章")?);
+    }
+    if goal.wakes() {
         sim.hour = 8.5;
         sim.arrive(door(&sim));
         for q in pg.defs("quest") {
@@ -73,15 +119,24 @@ fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
         }
     }
     warm(&mut sim);
-    Ok(World { sim, people, wild, story, me: None })
+    Ok(World { sim, people, wild, story, me })
 }
 
 impl Game {
+    /// 存档文件：自己的进度一份，选章节玩的另有一份，互不相干
+    pub fn file(&self, apart: bool) -> String {
+        if apart { std::path::Path::new(&self.save_path).with_extension("chapter.sav").to_string_lossy().into() } else { self.save_path.clone() }
+    }
+    /// 第几章叫什么
+    pub fn chapter_name(&self, k: usize) -> String {
+        let n = ["一", "二", "三", "四", "五", "六", "七", "八", "九"].get(k).copied().unwrap_or("？");
+        format!("第{n}章　{}", self.sim.pg.defs("chapter").nth(k).map_or("", |c| &c.title))
+    }
     /// 当场建好、当场进去
     pub(super) fn go(&mut self, goal: Goal) {
         self.coming = None;
         let _ = self.desk.finish();
-        let w = build(goal, self.sim.pg.clone(), &self.save_path);
+        let w = build(goal, self.sim.pg.clone(), &self.file(goal.apart()));
         self.land(goal, w);
     }
     /// 放到后台去建，建好以后由 `update` 换进来，这期间画面照常动。
@@ -92,7 +147,7 @@ impl Game {
         }
         let _ = self.desk.finish();
         let (tx, rx) = channel();
-        let (pg, path) = (self.sim.pg.clone(), self.save_path.clone());
+        let (pg, path) = (self.sim.pg.clone(), self.file(goal.apart()));
         let job = move || drop(tx.send(build(goal, pg, &path)));
         match std::thread::Builder::new().name("load".into()).spawn(job) {
             Ok(_) => self.coming = Some(Coming { goal, rx }),
@@ -122,7 +177,7 @@ impl Game {
     fn land(&mut self, goal: Goal, w: Result<World, String>) {
         let w = match w {
             Ok(w) => w,
-            Err(e) => return self.say(if goal == Goal::Resume { format!("存档读不出来：{e}") } else { e }),
+            Err(e) => return self.say(if matches!(goal, Goal::Resume | Goal::Again) { format!("存档读不出来：{e}") } else { e }),
         };
         let old = World {
             sim: std::mem::replace(&mut self.sim, w.sim),
@@ -142,7 +197,11 @@ impl Game {
             Goal::Title => Mode::Title,
             _ => Mode::Island,
         };
-        if goal == Goal::New {
+        self.picking = false;
+        if goal != Goal::Title {
+            self.apart = goal.apart();
+        }
+        if goal.wakes() {
             // 人躺在沙滩上醒来，镜头绕一圈落到背后；同时有人招呼
             self.cam.open(true);
             self.me.hero.lay();
@@ -159,7 +218,10 @@ impl Game {
             self.cam.pivot = self.me.pos.y;
             self.me.hero.yaw = self.me.yaw;
             self.aim_camera();
-            self.say("已读取存档");
+            match goal {
+                Goal::Chapter(k) => self.say(format!("{}。前面几章算做完了", self.chapter_name(k))),
+                _ => self.say("已读取存档"),
+            }
         }
     }
 }

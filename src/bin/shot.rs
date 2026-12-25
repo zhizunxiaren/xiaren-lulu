@@ -478,6 +478,7 @@ fn main() {
             "tool" => g.me.tool = n(1) as usize - 1,
             "hour" => g.sim.hour = n(1),
             "title" => {}
+            "chapters" => g.picking = true,
             "island" => {
                 g.start_new();
                 g.cam.third = true;

@@ -14,7 +14,7 @@ const DOTS: usize = 170;
 /// 同色的一横条：左、上、长度（格）和颜色
 type Strip = (f32, f32, f32, [f32; 4]);
 
-fn key(name: &str) -> String {
+pub(super) fn key(name: &str) -> String {
     format!("way:{name}")
 }
 /// 看见过这处地方

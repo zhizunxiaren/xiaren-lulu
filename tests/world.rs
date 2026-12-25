@@ -476,12 +476,14 @@ fn background_world_is_the_same() {
     let (mut a, mut b) = (Game::new(false), Game::new(false));
     let path = std::env::temp_dir().join(format!("lulu-later-{}.sav", std::process::id())).to_string_lossy().to_string();
     (a.save_path, b.save_path) = (path.clone(), path.clone());
-    for goal in [Goal::New, Goal::Resume, Goal::Lab, Goal::Title] {
+    for goal in [Goal::New, Goal::Resume, Goal::Lab, Goal::Title, Goal::Chapter(4)] {
         match goal {
             Goal::New => a.start_new(),
             Goal::Resume => a.resume(),
             Goal::Lab => a.start_lab(),
             Goal::Title => a.to_title_unsaved(),
+            Goal::Chapter(k) => a.start_chapter(k),
+            Goal::Again => unreachable!(),
         }
         if goal == Goal::Resume {
             b.to_title_unsaved();

@@ -260,6 +260,9 @@ impl Game {
         if self.page.open {
             return self.settings_page(u, input);
         }
+        if self.picking {
+            return self.chapters(u, input);
+        }
         u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.10]);
         let x = w * 0.09;
         u.label(x + 2.0, h * 0.17 + 3.0, 76.0, [0.0, 0.0, 0.0, 0.5], "灰湾岛");
@@ -267,9 +270,10 @@ impl Game {
         u.label(x + 4.0, h * 0.17 + 98.0, 19.0, [0.94, 0.92, 0.86, 1.0], "火会蔓延，水会结冰，酸能蚀铁。办法由你来想。");
         let mut list: Vec<(&str, String)> = vec![];
         if self.has_save() {
-            list.push(("go", "继续".into()));
+            list.push(("go", "继续自己的进度".into()));
         }
         list.push(("new", if self.new_ask > 0.0 { "会覆盖旧存档，再点确认".into() } else { "新游戏".into() }));
+        list.push(("pick", "选章节".into()));
         list.push(("lab", "物性实验场".into()));
         list.push(("set", "设置".into()));
         list.push(("quit", "退出".into()));
@@ -289,6 +293,11 @@ impl Game {
                     self.new_ask = 4.0;
                 }
                 "new" => self.begin(Goal::New),
+                "pick" => {
+                    self.stay();
+                    self.new_ask = 0.0;
+                    self.picking = true;
+                }
                 "lab" => self.begin(Goal::Lab),
                 "set" => {
                     self.stay();
@@ -307,6 +316,36 @@ impl Game {
             u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);
         }
         u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.stats);
+    }
+    /// 选章节：从哪一章开头玩都行，另存一份
+    fn chapters(&mut self, u: &mut Ui, input: &Input) {
+        let (w, h) = (u.w(), u.h());
+        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.30]);
+        let (x, y) = (w * 0.09, h * 0.08);
+        u.label(x, y, 40.0, [0.99, 0.95, 0.86, 1.0], "选章节");
+        u.label(x + 2.0, y + 56.0, 16.0, [0.94, 0.92, 0.86, 1.0], "前面几章算做完，本事和路碑都给上。这里玩的另存一份，不动你自己的进度；再选一章，上次选的就不留了。");
+        let again = self.has_apart();
+        let mut list: Vec<(Option<Goal>, String)> = vec![];
+        if again {
+            list.push((Some(Goal::Again), "接着玩上次选的".into()));
+        }
+        let n = self.sim.pg.defs("chapter").count();
+        list.extend((0..n).map(|k| (Some(Goal::Chapter(k)), self.chapter_name(k))));
+        list.push((None, "返回".into()));
+        let going = self.going();
+        let names: Vec<String> = list.iter().map(|l| if l.0.is_some() && l.0 == going { LOADING.into() } else { l.1.clone() }).collect();
+        if let Some(i) = self.buttons(u, input, x, y + 92.0, &names) {
+            match list[i].0 {
+                Some(g) => self.begin(g),
+                None => {
+                    self.stay();
+                    self.picking = false;
+                }
+            }
+        }
+        for (k, t) in self.toasts.iter().rev().enumerate() {
+            u.label(x + 360.0, h - 60.0 - k as f32 * 26.0, 16.0, [1.0, 0.86, 0.6, 1.0], &t.text);
+        }
     }
     fn pause_menu(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());

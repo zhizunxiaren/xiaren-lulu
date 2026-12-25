@@ -407,6 +407,22 @@ impl Story {
             }
         }
     }
+    /// 从某个任务开始玩：它前面的主线都算做完，学到的本事、搬过去的人也都照办
+    pub fn skip(&mut self, sim: &mut Sim, people: &mut People, to: &str) {
+        let pg = sim.pg.clone();
+        for q in pg.defs("quest").take_while(|q| q.name != to).filter(|q| q.num("side", 0.0) == 0.0) {
+            for c in q.str("begin").split(';').chain(q.str("finish").split(';')) {
+                match c.split_whitespace().next() {
+                    Some("give" | "move" | "bring") => self.run(sim, people, c),
+                    // 灯塔早就点着了，不再放一遍那场戏
+                    Some("end") => self.ending = Some(1000.0),
+                    _ => {}
+                }
+            }
+            self.done.push(q.name.clone());
+        }
+        self.cheer.clear();
+    }
     /// 执行剧情指令，分号隔开
     pub fn run(&mut self, sim: &mut Sim, people: &mut People, script: &str) {
         for c in script.split(';') {

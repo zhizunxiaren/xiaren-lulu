@@ -1414,6 +1414,48 @@ fn chapter_four_by_prompts() {
     b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
 }
 /// 第五章只看提示：从赤砂过来，找到雾婆，走上沼心岛，熬出灯油，把瘴气散掉
+/// 从主菜单选一章进去，什么也不补，照提示能一直做到 q
+fn picked(k: usize, q: &str) {
+    let name = format!("pick{}", k + 1);
+    let mut b = Bot::new(&name);
+    let mine = b.g.file(false);
+    std::fs::write(&mine, b"mine").unwrap();
+    b.g.to_title_unsaved();
+    b.g.start_chapter(k);
+    b.wait(1.0);
+    let who = b.g.story.main_quest(&b.g.sim).unwrap().0.str("who").to_string();
+    let far = b.g.people.npc(&who).map(|n| n.pos.distance(b.g.me.pos)).unwrap();
+    b.note(format!("{}：站在 {:?}，离 {who} {far:.0} 米，做完的 {:?}，本事 {:?}，路碑 {:?}", b.g.chapter_name(k), b.g.me.pos, b.g.story.done, b.g.story.tools, b.g.sim.happened.iter().filter(|h| h.starts_with("way:")).collect::<Vec<_>>()));
+    b.pic();
+    assert!(!b.g.guide().to_string().is_empty(), "一进来没有提示");
+    assert!(k == 0 || far < 12.0, "要找的人太远");
+    // 退出去再接着玩，还是这一章；自己的进度原样没动
+    b.g.to_title();
+    assert!(b.g.has_apart() && std::fs::read(&mine).unwrap() == b"mine", "动了自己的存档");
+    b.g.go_on(true);
+    assert!(b.g.apart && b.g.mode == lulu::game::Mode::Island);
+    let r = b.led(q, 900);
+    run(&mut b, "照提示往下走", r);
+    b.g.save_now();
+    b.note(format!("做到 {q} 用时 {:.0} 秒", b.g.story.played));
+    assert_eq!(std::fs::read(&mine).unwrap(), b"mine", "动了自己的存档");
+    // 回到自己的进度，存档又写回原来那份
+    b.g.to_title_unsaved();
+    b.g.start_new();
+    b.g.save_now();
+    assert!(!b.g.apart && std::fs::read(&mine).unwrap() != b"mine");
+    let _ = std::fs::remove_file(b.g.file(true));
+    let _ = std::fs::remove_file(mine);
+}
+macro_rules! picked {
+    ($($name:ident $k:literal $q:literal)*) => { $(
+        #[test]
+        fn $name() {
+            picked($k, $q);
+        }
+    )* };
+}
+picked! { pick_1 0 "q2" pick_2 1 "w1" pick_3 2 "m1" pick_4 3 "d1" pick_5 4 "f1" pick_6 5 "a3" }
 /// 玻璃留在窑里凉着，人去雾沼把灯油、瘴气都做完，回来玻璃是整的，差不多能上手了
 #[test]
 fn chapter_five_while_it_cools() {

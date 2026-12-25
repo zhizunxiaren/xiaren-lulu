@@ -158,6 +158,8 @@ pub struct Game {
     jog: bool,
     since: f32,
     pub save_path: String,
+    /// 正在玩的是选章节进来的那一份
+    pub apart: bool,
     desk: save::Desk,
     /// 正在后台建、还没进去的世界
     coming: Option<load::Coming>,
@@ -204,6 +206,8 @@ pub struct Game {
     pub(crate) cheer: Option<(String, f32)>,
     pub(crate) errors: Vec<String>,
     pub(crate) new_ask: f32,
+    /// 主菜单里打开了选章节那一页
+    pub picking: bool,
     reset_ask: f32,
 }
 
@@ -255,6 +259,8 @@ impl Game {
             jog: false,
             since: 0.0,
             save_path: "save/island.sav".into(),
+            apart: false,
+            picking: false,
             desk: Default::default(),
             coming: None,
             news: Default::default(),
@@ -340,6 +346,10 @@ impl Game {
     pub fn start_new(&mut self) {
         self.go(Goal::New);
     }
+    /// 从第几章开头玩起，从 0 数
+    pub fn start_chapter(&mut self, k: usize) {
+        self.go(Goal::Chapter(k));
+    }
     pub fn start_lab(&mut self) {
         self.go(Goal::Lab);
     }
@@ -356,10 +366,18 @@ impl Game {
         self.mode = Mode::Title;
     }
     pub fn has_save(&self) -> bool {
-        std::path::Path::new(&self.save_path).is_file()
+        std::path::Path::new(&self.file(false)).is_file()
+    }
+    /// 有上次选章节玩到一半的存档
+    pub fn has_apart(&self) -> bool {
+        std::path::Path::new(&self.file(true)).is_file()
     }
     pub fn resume(&mut self) {
-        self.go(Goal::Resume);
+        self.go_on(false);
+    }
+    /// 接着玩：自己的进度，或者上次选的章节
+    pub fn go_on(&mut self, apart: bool) {
+        self.go(if apart { Goal::Again } else { Goal::Resume });
     }
     /// 立即存档，写完才回来；只有剧情模式需要存
     pub fn save_now(&mut self) {
@@ -377,7 +395,7 @@ impl Game {
         let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state, fed: self.me.fed, rest: self.me.life.rest, bag: std::mem::take(&mut self.me.bag), left: std::mem::take(&mut self.me.left) };
         let d = save::draft(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         (self.me.bag, self.me.left) = (p.bag, p.left);
-        if let Err(e) = self.desk.send(&self.save_path, move || d.done()) {
+        if let Err(e) = self.desk.send(&self.file(self.apart), move || d.done()) {
             self.say(format!("存档没写成：{e}"));
         }
     }
@@ -444,6 +462,10 @@ impl Game {
             return;
         }
         if self.mode == Mode::Title {
+            if i.esc && self.picking {
+                self.picking = false;
+                self.stay();
+            }
             self.audio.music(self.tune());
             return self.backdrop(dt);
         }
