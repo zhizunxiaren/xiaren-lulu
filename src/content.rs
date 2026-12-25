@@ -4,12 +4,14 @@ use engine::content::lang::{Error, Program, Schema};
 pub const SCHEMA: Schema = Schema {
     kinds: &[
         ("place", &["at", "r", "way", "item", "lure", "den"]),
-        ("npc", &["home", "work", "eve", "coat", "hair", "hat", "wear", "size", "beast", "lines", "sad"]),
+        ("npc", &["home", "work", "eve", "coat", "hair", "hat", "wear", "size", "beast", "lines", "day", "now", "sad"]),
         ("quest", &["who", "after", "hint", "when", "say", "done", "gift", "begin", "finish", "side", "at", "wait", "stock", "open", "before", "guide", "early", "aside", "also", "hold", "meet", "fork", "left"]),
         (
             "animal",
             &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
         ),
+        // 凑到一起时聊的闲话：after 和 until 是做完哪个任务以后开始说、不再说；每句写成“谁 话”
+        ("chat", &["who", "after", "until", "lines"]),
         ("experiment", &["hint", "when"]),
         // 选章节时从哪开始：start 是这一章头一个任务，它前面的主线都算做完；pos 是人站在哪，way 是亮了的路碑，gear 是到手的穿戴
         ("chapter", &["start", "pos", "way", "gear"]),
@@ -18,7 +20,7 @@ pub const SCHEMA: Schema = Schema {
         // 能穿戴的东西，和同名的 asset 是一回事。slot 是穿在哪，warm 多暖和（度），其余 0..1 是挡掉几成；climb 爬得省几成力，hold 多背多少公斤
         ("gear", &["slot", "warm", "shock", "smoke", "fire", "climb", "hold"]),
     ],
-    links: &[("home", "place"), ("work", "place"), ("eve", "place"), ("at", "place"), ("who", "npc"), ("after", "quest"), ("start", "quest")],
+    links: &[("home", "place"), ("work", "place"), ("eve", "place"), ("at", "place"), ("who", "npc"), ("after", "quest"), ("start", "quest"), ("until", "quest")],
 };
 pub fn compile(files: &[(String, String)]) -> Result<Program, Vec<Error>> {
     let pg = Program::compile(files, &SCHEMA)?;

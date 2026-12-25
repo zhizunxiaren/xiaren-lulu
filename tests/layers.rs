@@ -41,6 +41,7 @@ fn layers_point_down() {
     only("src/bag.rs", &[], &mut bad);
     only("src/body.rs", &[], &mut bad);
     only("src/people.rs", &["body"], &mut bad);
+    only("src/people", &["body"], &mut bad);
     only("src/wild.rs", &["body"], &mut bad);
     only("src/hero.rs", &[], &mut bad);
     only("src/hero", &[], &mut bad);

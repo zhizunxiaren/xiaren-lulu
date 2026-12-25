@@ -7,6 +7,9 @@ use engine::world::legs::{self, FEET, FOLK};
 use engine::world::nav::{Route, Search};
 use engine::world::sim::*;
 
+mod daily;
+pub use daily::{day, Task};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mood {
     Calm,
@@ -35,6 +38,8 @@ pub struct Npc {
     pub home: String,
     /// 内容里写的白天、傍晚的去处；剧情会让人搬家
     plan: (String, String),
+    /// 一天里几点做什么，内容里没写的人只有上面三个去处
+    day: Vec<Task>,
     /// 头顶冒出的话，和剩余秒数
     pub say: Option<(String, f32)>,
     /// 正在和玩家说话，站住别动
@@ -90,6 +95,12 @@ pub struct People {
     pub npcs: Vec<Npc>,
     pub spots: Vec<Spot>,
     links: Vec<Link>,
+    /// 做完了的任务
+    done: Vec<String>,
+    chat: Option<daily::Chat>,
+    /// 还要安静多久才再起一段闲话，和每一段说过几回
+    hush: f32,
+    told: std::collections::HashMap<String, u32>,
 }
 
 impl People {
@@ -134,6 +145,7 @@ impl People {
                 beast: d.num("beast", 0.0) > 0.0,
                 size: d.num("size", 1.0),
                 plan: (work.clone(), eve.clone()),
+                day: day(d),
                 work,
                 eve,
                 home,
@@ -177,12 +189,13 @@ impl People {
             if let Some(c) = was.col {
                 w.phys.remove_collider(c);
             }
-            let next = Npc { title: new.title.clone(), beast: new.beast, size: new.size, home: new.home.clone(), plan: new.plan.clone(), col: new.col, work, eve, route: vec![], search: None, goal: None, ..was };
+            let next = Npc { title: new.title.clone(), beast: new.beast, size: new.size, home: new.home.clone(), plan: new.plan.clone(), day: std::mem::take(&mut new.day), col: new.col, work, eve, route: vec![], search: None, goal: None, ..was };
             *new = next;
         }
         for c in old.npcs.into_iter().filter_map(|n| n.col) {
             w.phys.remove_collider(c);
         }
+        (self.done, self.told) = (old.done, old.told);
         // 两地走不走得通，问过的接着问，先按上次的答案
         self.links = old.links.into_iter().map(|l| Link { search: None, next: 0.0, ..l }).collect();
     }
@@ -233,6 +246,7 @@ impl People {
             w.nav_watch();
         }
         self.links_step(w);
+        self.gossip(w);
         // 找路的计算量由所有人平分
         let busy = self.npcs.iter().filter(|n| n.search.is_some()).count().max(1);
         for k in 0..self.npcs.len() {
@@ -296,7 +310,7 @@ impl People {
     fn schedule(&self, w: &Sim, k: usize) -> String {
         let n = &self.npcs[k];
         let h = w.hour;
-        if !(6.0..21.0).contains(&h) || w.field.rain > 0.25 { n.home.clone() } else if h < 18.0 { n.work.clone() } else { n.eve.clone() }
+        if !(6.0..21.0).contains(&h) || w.field.rain > 0.25 { n.home.clone() } else if let Some(t) = self.doing(h, k) { t.place.clone() } else if h < 18.0 { n.work.clone() } else { n.eve.clone() }
     }
     fn set_route(&mut self, k: usize, r: Route) {
         let n = &mut self.npcs[k];
@@ -480,7 +494,11 @@ impl People {
                 self.go(w, k, s.at, (s.r * 0.6).max(0.8));
             }
         } else if n.route.is_empty() && n.rest <= 0.0 {
-            let (a, d) = (w.rng.r(0.0, std::f32::consts::TAU), w.rng.f().sqrt() * s.r);
+            let (a, mut d) = (w.rng.r(0.0, std::f32::consts::TAU), w.rng.f().sqrt() * s.r);
+            // 围着火堆，不站进火堆里
+            if s.name.starts_with("fire") {
+                d = d.max(1.6);
+            }
             let to = s.at + vec2(a.cos(), a.sin()) * d;
             self.npcs[k].rest = w.rng.r(5.0, 14.0);
             if w.field.cell(to.x, to.y).is_some_and(|c| w.stand(c).is_some()) {
@@ -625,7 +643,8 @@ impl People {
         }
         let n = &mut self.npcs[k];
         n.fall = if ground { 0.0 } else { n.fall + DT };
-        if want.length() > 0.1 && (p - pos).length() < want.length() * DT * 0.25 {
+        // 只看往前挪了多少：在矮东西上一颠一颠的不算走动
+        if want.length() > 0.1 && (p - pos).dot(want.with_y(0.0).normalize()) < want.length() * DT * 0.25 {
             n.stuck += DT;
         } else {
             n.stuck = (n.stuck - DT * 0.5).max(0.0);

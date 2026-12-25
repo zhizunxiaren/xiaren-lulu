@@ -75,13 +75,13 @@ impl Sim {
                     }
                 }
             }
-            hits.push((a, b, e, blow, at));
+            hits.push((a, b, e, blow, at, spot.map_or(Vec3::Y, |s| s.0)));
         }
         self.bumps.extend(bumps);
         for (_, at, e, push) in knocks {
             self.knock(at, e, push);
         }
-        for (a, b, e, blow, at) in hits {
+        for (a, b, e, blow, at, n) in hits {
             // 抡着的工具打下去的力气由 strike 算过了，不再算一遍；刚摆好的东西头一会儿不算
             let safe = |s: &Sim, i: usize| {
                 let e = &s.ents[s.parts[i].ent];
@@ -104,10 +104,19 @@ impl Sim {
                 if put && e > blow * 3.0 {
                     self.let_go = Some((self.parts[i].body, self.ticks));
                 }
-                let e = if brittle { blow * (SOLID_KG / self.parts[i].mass).min(1.0) } else if put { e.min(blow * 3.0) } else { e };
+                // 竖着的柱子顺着木头受压，稳稳压着的重量压不坏它，只怕撞；横着的梁和板压弯了才会断
+                let e = if brittle { blow * (SOLID_KG / self.parts[i].mass).min(1.0) } else if self.end_on(i, n) { blow } else if put { e.min(blow * 3.0) } else { e };
                 self.damage(i, e * share, at);
             }
         }
+    }
+    /// 力是不是顺着这件东西最长的方向压过来：两头顶着的柱子
+    fn end_on(&self, i: usize, n: Vec3) -> bool {
+        let s = crate::content::geom::half_extents(&self.parts[i].geo, self.parts[i].size);
+        let k = s.max_position();
+        let axis = [Vec3::X, Vec3::Y, Vec3::Z][k];
+        let thick = s[(k + 1) % 3].max(s[(k + 2) % 3]);
+        s[k] > thick * 3.0 && (self.pose(i).rotation * axis).dot(n).abs() > 0.9
     }
     pub(super) fn buoyancy(&mut self) {
         let lib = &self.pg.lib;
