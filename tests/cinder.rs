@@ -1,6 +1,6 @@
 //! 第六章的样子：烬山上飘灰，火山口冒烟；大灯点亮后，只有玩家点过的地方跟着亮，按先后一处处来。
 use engine::base::math::*;
-use engine::view::fx::fumes;
+use engine::view::fx::{fumes, Effects};
 use engine::world::sim::Cloud;
 use lulu::game::film::Reel;
 use lulu::game::{Game, Input, Mode};
@@ -96,4 +96,32 @@ fn lens_and_oil_get_packed() {
         run(&mut g, &Input::default(), 0.2);
         assert_eq!(g.reel() == Some(reel), there, "{place}");
     }
+}
+/// 一大池熔岩：把四周照亮，偶尔冒点火星，不出着火那样的大股浓烟；结了壳就暗下去
+#[test]
+fn a_lava_pool_glows_without_burning() {
+    let mut g = island(486.0, 512.0);
+    let at = vec2(486.0, 529.0);
+    let s = &mut g.sim;
+    let k = s.field.slot(s.lib().find("lava").unwrap()).unwrap();
+    let cells: Vec<usize> = s.field.around(at, 20.0).into_iter().collect();
+    let top = cells.iter().map(|i| s.field.h[*i]).fold(f32::MIN, f32::max) + 0.3;
+    let eye = vec3(at.x, top + 2.0, at.y + 18.0);
+    let mut look = |t: f32| {
+        for i in &cells {
+            (s.field.liq[k][*i], s.field.t[*i]) = (top - s.field.h[*i], t);
+        }
+        s.field.wake_all();
+        let mut fx = Effects::new();
+        let mut lamp = 0.0;
+        let clock = std::time::Instant::now();
+        for n in 0..180 {
+            lamp = fx.update(s, 1.0 / 60.0, n as f32 / 60.0, eye).0.iter().map(|l| l.c.x).sum::<f32>();
+        }
+        (lamp, fx.instances(s, eye, Vec3::NEG_Z).len(), clock.elapsed().as_secs_f32() * 1000.0 / 180.0)
+    };
+    let (hot, cold) = (look(1150.0), look(500.0));
+    println!("{} 格。敞着：光 {:.0}，粒子 {}，每帧 {:.2} 毫秒；结壳：光 {:.0}，粒子 {}", cells.len(), hot.0, hot.1, hot.2, cold.0, cold.1);
+    // 池边烧着的枯树还有一点光
+    assert!(hot.0 > cold.0 * 3.0 + 5.0 && hot.1 > cold.1 && hot.1 < 150);
 }

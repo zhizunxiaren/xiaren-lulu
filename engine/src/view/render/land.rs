@@ -44,7 +44,9 @@ impl Renderer {
                     hot += *m * d;
                 }
             }
-            let a = [vec4(f.h[i], s, f.t[i], f.ice[i]), vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i])];
+            // 熔岩的壳和水面的冰放在同一个数里
+            let shell = if f.molten(i) { f.crust(i) } else { f.ice[i] };
+            let a = [vec4(f.h[i], s, f.t[i], shell), vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i])];
             (a, if s > 0.0 { (c / s).extend(hot / s) } else { Vec4::ZERO })
         };
         let span_of = |b: usize| {

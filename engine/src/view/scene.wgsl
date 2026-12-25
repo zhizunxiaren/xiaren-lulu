@@ -711,6 +711,12 @@ fn open_sea(p: vec3f, d: f32) -> vec3f {
   let wood = o.s.z * smoothstep(380.0, 520.0, dist) * (1.0 - max(o.z.y, o.z.z)) * smoothstep(1.0, 2.5, o.p.y) * smoothstep(0.7, 0.85, o.n.y);
   var s: Surf; s.alb = mix(k[0], vec3f(0.045, 0.075, 0.03) * (0.7 + 0.6 * noise(o.p * 0.11)) + vec3f(0.25, 0.27, 0.30) * o.z.x, wood * 0.8);
   s.rough = 0.95;
+  // 焦痕比烧透还多一档的是熔岩：黑壳中间透着红
+  let pool = smoothstep(0.90, 1.07, o.s.y);
+  if (pool > 0.0) {
+    let v = noise(vec3f(o.p.xz * 0.16, G.cam.w * 0.02)); let web = smoothstep(0.10, 0.02, abs(noise(vec3f(o.p.xz * 0.34, 3.0)) - 0.5));
+    s.emit = (vec3f(0.42, 0.040, 0.005) + vec3f(1.5, 0.36, 0.04) * max(web * 0.7, smoothstep(0.55, 0.80, v))) * pool;
+  }
   return vec4f(fog(light(o.p, k[1], s), o.p), 1.0);
 }
 
@@ -830,17 +836,20 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
   let big = cracks(q); var small = vec3f(1.0);
   // 远了看不清细缝，不算
   if (far < 45.0) { small = cracks(q * 2.7 + 31.0); }
+  // 壳到八厘米就站得住人。没到之前缝里一直透着红，一到就合上、蒙一层灰白，一眼看得出能不能踩
+  let firm = smoothstep(0.077, 0.087, shell - noise(p * 3.1 + 41.0) * 0.006);
   let hot = smoothstep(780.0, 1250.0, t) * (1.0 - smoothstep(0.0, 0.08, shell));
   // 底下翻上来的地方没有壳，一片亮
   let well = smoothstep(0.36, 0.22, noise(vec3f(p.xz * 0.33 + 5.0, slow * 1.5)) + 0.30 * (1.0 - hot));
   let wide = mix(0.012, 0.085, hot) * (0.4 + 1.2 * rough) + 0.30 * well * hot;
   let e = big.x + (grit - 0.5) * 0.05;
-  let seam = smoothstep(wide * 1.5, wide * 0.35, e);
-  let vein = smoothstep(0.05, 0.005, small.x + (grit - 0.5) * 0.03) * mix(0.10, 0.65, hot) * smoothstep(0.42, 0.62, rough + 0.25 * hot);
+  let seam = smoothstep(wide * 1.5, wide * 0.35, e) * (1.0 - firm);
+  let vein = smoothstep(0.05, 0.005, small.x + (grit - 0.5) * 0.03) * mix(0.10, 0.65, hot) * smoothstep(0.42, 0.62, rough + 0.25 * hot) * (1.0 - firm);
   // 靠近缝的壳还烫，发暗红
-  let warm = smoothstep(wide * 1.5 + 0.22, wide, e) * mix(0.25, 1.0, hot);
+  let warm = smoothstep(wide * 1.5 + 0.22, wide, e) * mix(0.35, 1.0, hot) * (1.0 - firm);
   let n = normalize(vec3f((noise(p * 5.0) - 0.5) * 0.9 - big.y * 0.5 * smoothstep(0.16, 0.05, e), 1.0, (noise(p * 5.0 + 9.0) - 0.5) * 0.9 - big.z * 0.5 * smoothstep(0.16, 0.05, e)));
   var s: Surf; s.alb = mix(vec3f(0.005, 0.005, 0.005), vec3f(0.026, 0.023, 0.022), rough) * (0.4 + 1.2 * grit); s.rough = 0.97;
+  s.alb = mix(s.alb, mix(vec3f(0.050, 0.048, 0.047), vec3f(0.105, 0.100, 0.097), rough) * (0.65 + 0.6 * grit) * mix(0.35, 1.0, smoothstep(0.0, 0.05, e)), firm);
   // 缝中间橙黄，往边上转深红；翻上来的地方最亮，但不发白，看得出流动的纹路
   let heart = clamp(smoothstep(wide * 1.1, 0.0, e) * 0.75 + well * 0.35 + (rough - 0.5) * 0.9, 0.0, 1.0) * mix(0.25, 1.0, hot);
   let core = mix(vec3f(0.95, 0.075, 0.008), vec3f(2.3, 0.80, 0.10), heart);
