@@ -403,8 +403,8 @@ fn large_interface_stays_on_screen() {
                 assert_eq!(u.scale, size.y / 900.0);
                 let out = u.q.iter().find(|r| r.r[0] < -3.0 || r.r[1] < -3.0 || r.r[0] + r.r[2] > size.x + 3.0 || r.r[1] + r.r[3] > size.y + 3.0);
                 assert!(out.is_none(), "{what} 出了屏幕 {size}：{:?}", out.map(|r| r.r));
-                let words: Vec<f32> = u.q.iter().filter(|r| r.uv[2] > 0.0 && r.r[3] < 40.0).map(|r| r.r[3]).collect();
-                words.iter().sum::<f32>() / words.len() as f32
+                // 最大的字（页面标题）有多高
+                u.q.iter().filter(|r| r.k[1] == 1.0).map(|r| r.r[3]).fold(0.0, f32::max)
             };
             look(&mut g, "平时");
             for (what, i) in [("地图", Input { map: true, ..Default::default() }), ("背包", Input { bag: true, ..Default::default() }), ("操作", Input { help: true, ..Default::default() })] {
