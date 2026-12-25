@@ -35,6 +35,8 @@ pub struct Panel {
     /// 最近一段的帧耗时：中位数、最慢的百分之一
     last: (f32, f32),
     log: Option<Log>,
+    /// 这一段里窗口出过的事，和是什么时候
+    events: Vec<(f32, String)>,
 }
 /// 在后台写日志的人。硬盘忙、杀毒软件要先查一遍的时候，画面不跟着停
 struct Log(Option<std::sync::mpsc::Sender<String>>, Option<std::thread::JoinHandle<()>>);
@@ -139,6 +141,15 @@ fn hitches(f: &[Took], usual: f32, start: f32) -> String {
     }
     out
 }
+/// 窗口出过的事，一件一行太长，排成一行
+fn happened(l: &[(f32, String)]) -> String {
+    if l.is_empty() {
+        return String::new();
+    }
+    let one = |(at, s): &(f32, String)| format!("{}:{:05.2} {s}", *at as u32 / 60, at % 60.0);
+    let more = if l.len() > 16 { format!("……一共 {} 件", l.len()) } else { String::new() };
+    format!("\n  窗口动静　{}{more}", l.iter().take(16).map(one).collect::<Vec<_>>().join("；"))
+}
 /// 显卡用了一拍的这么多还没画完，下一张就多半赶不上了
 const HEAVY: f32 = 0.8;
 
@@ -217,7 +228,7 @@ fn rank(v: &[f32], k: f32) -> f32 {
 impl Panel {
     /// 写不了文件也照常运行
     pub fn new(path: &str, title: &str) -> Panel {
-        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), screen: os::screen(), turns: None, since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), turn: 0, gpu: vec![], log: Log::open(path) };
+        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), screen: os::screen(), turns: None, since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), turn: 0, gpu: vec![], log: Log::open(path), events: vec![] };
         p.say(&format!("{title}\n每 {EVERY:.0} 秒一段。每项是“平均/最长”，单位毫秒；名字前有点的，时间已算在外面那一段里"));
         p
     }
@@ -227,9 +238,22 @@ impl Panel {
             let _ = tx.send(s.to_string());
         }
     }
-    /// 上一帧画完以后、这一帧开始以前花的时间：处理窗口消息、存东西
-    pub fn between(&mut self, ms: f32) {
+    /// 上一帧画完以后、这一帧开始以前花的时间：处理窗口消息、存东西。
+    /// own 是其中我们自己的活，其余是在等系统
+    pub fn between(&mut self, ms: f32, own: f32) {
         add(&mut self.done, "窗口消息", ms);
+        add(&mut self.done, "·自己处理", own);
+    }
+    /// 窗口出了什么事：切走、切回、换大小。和停顿对着看，就知道是不是它带来的
+    pub fn note(&mut self, s: String) {
+        self.events.push((self.age, s));
+    }
+    /// 开始歇着：把手上的先写出来，歇着的时候不记
+    pub fn rest(&mut self, r: &mut Renderer) {
+        if self.since > 0.5 {
+            self.write(r, &|| "没画满十秒就歇了".into());
+        }
+        self.say("\n歇着：没人看或没人动，一秒只画五张");
     }
     /// 窗口最小化了，这段时间什么也没画，不算数
     pub fn skip(&mut self) {
@@ -267,9 +291,11 @@ impl Panel {
         self.gpu.append(&mut r.took);
         self.since += dt;
         self.age += dt;
-        if self.since < EVERY {
-            return;
+        if self.since >= EVERY {
+            self.write(r, note);
         }
+    }
+    fn write(&mut self, r: &mut Renderer, note: &dyn Fn() -> String) {
         // 最多有三张排着队，等画布等的是它们里最慢的一张
         for t in &mut self.frames {
             let near = self.gpu.iter().filter(|g| g.0 <= t.turn && g.0 + 2 >= t.turn);
@@ -285,7 +311,7 @@ impl Panel {
         };
         let s = self.age as u32;
         self.say(&format!(
-            "\n[{}:{:02}] {:.0} 帧/秒，每帧中位 {:.1}，最慢的百分之一 {:.1}，最长 {:.1}　{}\n  {}\n  显卡 {gpu}\n  处理器 {}{}{}",
+            "\n[{}:{:02}] {:.0} 帧/秒，每帧中位 {:.1}，最慢的百分之一 {:.1}，最长 {:.1}　{}\n  {}\n  显卡 {gpu}\n  处理器 {}{}{}{}",
             s / 60,
             s % 60,
             f.len() as f32 / self.since,
@@ -296,9 +322,11 @@ impl Panel {
             tardy(&self.frames, self.last.0),
             self.cpu.report(),
             hitches(&self.frames, self.last.0, self.age - self.since),
+            happened(&self.events),
             screen(&self.frames, self.last.0, self.age - self.since, self.screen.map_or(0.0, |x| x.hz))
         ));
         self.frames.clear();
+        self.events.clear();
         // 最后几张下一段还要用
         self.gpu.drain(..self.gpu.len().saturating_sub(4));
         self.since = 0.0;
@@ -349,6 +377,13 @@ mod tests {
         let v = [f(7.0, &[("等画布", 6.0)]), f(14.0, &[("等画布", 13.0)]), f(1.0, &[]), f(500.0, &[("更新", 1.0), ("窗口消息", 480.0)])];
         assert_eq!(hitches(&v, 7.0, 60.0), "\n  停顿 1:00.52　500.0 毫秒：窗口消息 480.0  没量到的 19.0\n  不忙却晚了一拍的 1 帧，其中下一帧马上补回来的 1 帧");
         assert_eq!(hitches(&v[..1], 7.0, 0.0), "");
+    }
+    #[test]
+    fn window_events_are_listed() {
+        assert_eq!(happened(&[]), "");
+        assert_eq!(happened(&[(526.4, "切走".into()), (527.0, "切回来".into())]), "\n  窗口动静　8:46.40 切走；8:47.00 切回来");
+        let many = vec![(1.0, "换大小".to_string()); 20];
+        assert!(happened(&many).ends_with("……一共 20 件"));
     }
     #[test]
     fn late_frames_say_who_was_late() {

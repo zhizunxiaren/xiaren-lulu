@@ -14,6 +14,9 @@ use crate::hero::Deed;
 
 /// 比这轻的端得起来（公斤），再重只能拖。木箱约 115
 pub(super) const LIGHT: f32 = 130.0;
+/// 一顿吃下多少千卡，吃饱了顶多少秒
+const MEAL: f32 = 800.0;
+const FULL: f32 = 240.0;
 /// 扶着易碎的东西往下送，一秒最多几米
 const SETTLE: f32 = 0.7;
 /// 平常的东西往下送得快些
@@ -418,27 +421,35 @@ impl Game {
         self.say("喝了几口水，喘匀了气");
         true
     }
-    /// 吃掉手里的烤肉
+    /// 吃手里的东西。能不能吃、顶不顶饱都看它由什么做成，一顿吃不完的剩在手里
     fn eat(&mut self) -> bool {
         let Some(p) = self.me.held.as_ref().map(|h| h.part) else { return false };
-        match self.sim.lib().get(self.sim.parts[p].mat).name.as_str() {
-            "roast" => {
-                self.me.held = None;
-                self.sim.held = None;
-                self.sim.remove(p);
-                self.sim.rebuild();
-                (self.me.breath, self.me.fed) = (1.0, 240.0);
-                self.me.state.mend(0.35);
-                self.do_now(Deed::Eat, 1.6);
-                self.say("吃饱了，伤也好了些，四分钟内攀爬更省力");
-                true
-            }
-            "meat" => {
-                self.say("还是生的，找火烤一烤");
-                false
-            }
-            _ => false,
+        let m = self.sim.lib().get(self.sim.parts[p].mat).clone();
+        // 刚吃饱就不再吃了，按 E 是放下
+        if m.food() <= 0.0 || m.phase != Phase::Solid || self.sim.siblings(p).len() > 1 || self.me.fed > FULL - 5.0 {
+            return false;
         }
+        if m.raw() {
+            self.say("还是生的，找火烤一烤");
+            return false;
+        }
+        let k = (self.sim.take_off(p, MEAL / m.food()) * m.food() / MEAL).min(1.0);
+        if !self.sim.parts[p].alive {
+            self.me.held = None;
+            self.sim.held = None;
+        }
+        self.sim.rebuild();
+        self.me.breath = 1.0;
+        self.me.fed = (self.me.fed + FULL * k).min(FULL);
+        self.me.state.mend(0.35 * k);
+        self.me.hero.food = m.color;
+        self.do_now(Deed::Eat, 1.6);
+        if k > 0.7 {
+            self.say("吃饱了，伤也好了些，四分钟内攀爬更省力");
+        } else {
+            self.say(format!("吃了点{}，垫了垫肚子", m.title));
+        }
+        true
     }
     /// 准星指着什么。指在小东西旁边的地面上，也算指着它：薄石片、细木棍不用瞄得很准
     pub(super) fn pointed(&self, max: f32) -> Option<Aim> {

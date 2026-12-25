@@ -6,6 +6,10 @@ use rapier3d::prelude::Pose;
 use std::sync::Arc;
 use Kind::*;
 
+/// 材料表里手写的。化开的、烤干的由成分自动得来，在 stuff.rs 里查
+fn own(m: &Material) -> bool {
+    !m.name.contains('~')
+}
 const HOW: [&str; 5] = ["砸", "火", "水", "寒气", "电"];
 /// 一格里应该发生的事
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,7 +117,7 @@ fn world(pg: &Arc<engine::content::lang::Program>) -> Sim {
     s
 }
 fn kit(lib: &Matter) -> String {
-    let solid = lib.mats.iter().filter(|m| m.phase != Phase::Gas && m.phase != Phase::Liquid);
+    let solid = lib.mats.iter().filter(|m| own(m) && m.phase != Phase::Gas && m.phase != Phase::Liquid);
     let mut s: String = solid.map(|m| {
         let g = if m.phase == Phase::Powder { "cylinder(h = 0.26, r1 = 0.20, r2 = 0.04)" } else { "translate([-0.2, -0.2, 0]) cube([0.4, 0.4, 0.4])" };
         format!("asset t_{0} \"块\" () {{ {0}() {g}; }}\n", m.name)
@@ -247,7 +251,7 @@ fn fits(k: Kind, how: usize, o: &Seen) -> bool {
 fn every_cell_is_as_written() {
     let bare = lulu::content::compile(&lulu::content::builtin()).unwrap();
     let pg = program(&kit(&bare.lib));
-    let all: Vec<&str> = bare.lib.mats.iter().filter(|m| m.phase != Phase::Gas).map(|m| m.name.as_str()).collect();
+    let all: Vec<&str> = bare.lib.mats.iter().filter(|m| own(m) && m.phase != Phase::Gas).map(|m| m.name.as_str()).collect();
     for m in &all {
         assert_eq!(TABLE.iter().filter(|r| r.0 == *m).count(), 1, "{m} 还没有写进材料表");
     }
@@ -422,7 +426,7 @@ fn pairs_work_as_written() {
 }
 /// 会互相撞的材料：成块的固体，布和草叶不算
 fn firm(lib: &Matter) -> Vec<MatId> {
-    (0..lib.mats.len() as u16).map(MatId).filter(|m| { let m = lib.get(*m); m.phase == Phase::Solid && !m.soft && m.tough > 0.0 && !["rope", "straw", "cloth"].contains(&m.name.as_str()) }).collect()
+    (0..lib.mats.len() as u16).map(MatId).filter(|m| { let m = lib.get(*m); own(m) && m.phase == Phase::Solid && !m.soft && m.tough > 0.0 && !["rope", "straw", "cloth"].contains(&m.name.as_str()) }).collect()
 }
 /// 两块一样大的迎面撞上，返回各自掉了几成耐久
 fn crash(pg: &Arc<engine::content::lang::Program>, a: MatId, b: MatId, speed: f32) -> [f32; 2] {

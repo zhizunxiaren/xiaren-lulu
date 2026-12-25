@@ -247,6 +247,13 @@ impl Sim {
             }
         }
     }
+    /// 从 i 上取走最多 kg 公斤，剩得太少就整个没了。返回取走几公斤
+    pub fn take_off(&mut self, i: usize, kg: f32) -> f32 {
+        let got = kg.min(self.parts[i].mass);
+        self.parts[i].mass -= got;
+        self.shrunk(i);
+        got
+    }
     fn react_event(&mut self, r: usize, at: Vec3) {
         let n = self.pg.lib.reactions[r].name.clone();
         if self.happened.insert(n) {
@@ -422,7 +429,7 @@ impl Sim {
     /// 紧挨着比燃点热得多的东西时，局部先着火，整体不必都到燃点
     pub(crate) fn ignite_near(&mut self, i: usize, source: f32) {
         let p = &self.parts[i];
-        if !p.alive || p.burning || p.mix.is_some() {
+        if !p.alive || p.burning || p.mix.is_some() || self.drenched(i) {
             return;
         }
         let Some(&r) = self.lib().solo.get(&p.mat) else { return };
@@ -609,7 +616,7 @@ impl Sim {
         let hot = self.parts[i].t.max(DULL_RED);
         let mut w = vec![];
         for j in near {
-            if j == i || self.parts[j].burning && self.parts[j].t > 700.0 {
+            if j == i || self.drenched(j) || self.parts[j].burning && self.parts[j].t > 700.0 {
                 continue;
             }
             let (lick, shine) = self.warmth(i, (lo, hi), j, self.part_aabb(j));

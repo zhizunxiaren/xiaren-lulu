@@ -167,6 +167,69 @@ fn bread_and_leather_burn() {
         assert!(t < 60.0, "{n} 烧不着");
     }
 }
+/// 丢进锅里烧：化开；倒出来是一摊，凉了又凝住，一点不少
+#[test]
+fn cheese_in_a_pot() {
+    let mut s = world();
+    let here = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+    let e = s.spawn_asset("cauldron", here, 0.0).unwrap();
+    s.run(1.0);
+    let pot = (0..s.parts.len()).find(|i| s.parts[*i].ent == e && s.parts[*i].mix.is_some()).unwrap();
+    let m = s.lib().find("cheese").unwrap();
+    for k in 0..3 {
+        let at = Pose::from_translation(s.pos(pot) + Vec3::Y * (0.5 + 0.2 * k as f32));
+        s.spawn_piece(m, engine::content::geom::Shape::Box, Vec3::splat(0.06), at, 1.8, Vec3::ZERO, 18.0);
+    }
+    s.run(3.0);
+    let has = |s: &Sim, n: &str| s.lib().find(n).and_then(|m| s.parts[pot].mix.as_ref().unwrap().items.iter().find(|q| q.0 == m)).map_or(0.0, |q| q.1);
+    assert!(has(&s, "cheese") > 5.0, "没掉进锅里");
+    let mut t = 0.0;
+    while has(&s, "cheese~melt") < 5.0 && t < 120.0 {
+        s.tool_fire(here + Vec3::Y * 0.1, DT);
+        s.step();
+        t += DT;
+    }
+    eprintln!("锅里 {t:.1} 秒化开，{:.0} ℃：{:?}", s.parts[pot].t, s.parts[pot].mix.as_ref().unwrap().items.iter().map(|q| (s.lib().get(q.0).title.as_str(), q.1)).collect::<Vec<_>>());
+    assert!(has(&s, "cheese~melt") >= 5.0, "锅里没化开");
+    s.spill(pot);
+    s.run(3.0);
+    let runny = kg(&s, "cheese~melt");
+    let mut secs = 3;
+    while kg(&s, "cheese~melt") > 0.1 && secs < 90 {
+        s.run(1.0);
+        secs += 1;
+    }
+    let (set, melt, crust) = (kg(&s, "cheese"), kg(&s, "cheese~melt"), kg(&s, "cheese~dry"));
+    eprintln!("倒出来淌着 {runny:.2}，{secs} 秒凝住 {set:.2}，还淌着 {melt:.2}，烤干 {crust:.2}");
+    assert!(runny > 1.0 && melt < 0.1 && set + crust / 0.6 > 4.8, "倒出来该先淌一会儿再凝住");
+}
+/// 拿在手里按 E：奶酪吃得下，吃饱了剩下的还在手里；生肉要先烤；石头、蜡吃不了
+#[test]
+fn eats_what_is_food() {
+    use lulu::game::{Game, Input};
+    for (n, kg, eaten) in [("cheese", 1.0, true), ("bread", 0.1, true), ("roast", 2.0, true), ("meat", 2.0, false), ("wax", 1.0, false), ("stone", 2.0, false)] {
+        let mut g = Game::new(false);
+        g.save_path = std::env::temp_dir().join(format!("lulu-eat-{}.sav", std::process::id())).to_string_lossy().into();
+        g.start_new();
+        let mut f = lulu::content::builtin();
+        f.push(("t.lulu".into(), NEW.into()));
+        let pg = Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])));
+        g.sim = Sim::vacant(pg, "island");
+        g.me.pos = vec3(9.0, 0.0, -28.0);
+        g.sim.arrive(g.me.pos);
+        g.me.pos.y = g.sim.ground(9.0, -28.0) + 0.95;
+        let m = g.sim.lib().find(n).unwrap();
+        let w = (kg / g.sim.lib().get(m).density).cbrt() / 2.0;
+        let at = g.me.pos + vec3(0.0, 0.3, -0.9);
+        let i = g.sim.spawn_piece(m, engine::content::geom::Shape::Box, Vec3::splat(w), Pose::from_translation(at), kg, Vec3::ZERO, 18.0);
+        g.take_hold(i, at, 0.9);
+        g.update(&Input { take: true, ..Default::default() }, 1.0 / 60.0);
+        let left = if g.sim.parts[i].alive { g.sim.parts[i].mass } else { 0.0 };
+        eprintln!("{n} {kg} 公斤：还剩 {left:.2}，顶 {:.0} 秒", g.me.fed);
+        assert_eq!(g.me.fed > 0.0, eaten, "{n}");
+        assert_eq!(left < kg - 0.01, eaten, "{n}");
+    }
+}
 /// 能不能吃，也从成分看
 #[test]
 fn what_is_food() {

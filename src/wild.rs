@@ -130,7 +130,6 @@ pub struct Wild {
     pub dread: f32,
     booms: usize,
     meat: Option<MatId>,
-    roast: Option<MatId>,
 }
 fn hash(a: i32, b: i32, c: i32) -> f32 {
     let mut n = (a.wrapping_mul(374761393) ^ b.wrapping_mul(668265263) ^ c.wrapping_mul(1442695041)) as u32;
@@ -143,7 +142,7 @@ fn flat(p: Vec3) -> Vec2 {
 
 impl Wild {
     pub fn new(w: &Sim) -> Wild {
-        Wild { kinds: w.pg.defs("animal").map(Kind::of).collect(), meat: w.lib().find("meat"), roast: w.lib().find("roast"), reach: 17.0, dread: 13.0, ..Default::default() }
+        Wild { kinds: w.pg.defs("animal").map(Kind::of).collect(), meat: w.lib().find("meat"), reach: 17.0, dread: 13.0, ..Default::default() }
     }
     /// 内容更新了：样子和脾气换上新的。种类有增减时编号全变，重新放出来
     pub fn renew(&mut self, w: &mut Sim) {
@@ -428,9 +427,13 @@ impl Wild {
         if self.beasts[i].wary > 0.0 {
             return false;
         }
-        let meat = [self.meat, self.roast];
+        // 有肉味的：蛋白多、又吃得下去
+        let meat = |m: MatId| {
+            let m = w.lib().get(m);
+            m.made.protein > 0.15 && m.food() > 0.0
+        };
         let food = (0..w.parts.len())
-            .filter(|j| w.parts[*j].alive && meat.contains(&Some(w.parts[*j].mat)))
+            .filter(|j| w.parts[*j].alive && meat(w.parts[*j].mat))
             .map(|j| (j, w.pos(j)))
             .filter(|(_, q)| q.distance(p) < 32.0)
             .min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p)));

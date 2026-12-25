@@ -10,6 +10,8 @@ pub const SCHEMA: Schema = Schema {
             "animal",
             &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
         ),
+        // 动作片段，写法见 moves.lulu 开头
+        ("clip", &["len", "cycle", "fade", "hips", "chest", "head", "tail", "face", "right", "left"]),
         // 凑到一起时聊的闲话：after 和 until 是做完哪个任务以后开始说、不再说；每句写成“谁 话”
         ("chat", &["who", "after", "until", "lines"]),
         ("experiment", &["hint", "when"]),
@@ -34,9 +36,18 @@ pub const DIR: &str = "content";
 /// 内容文件的后缀
 pub const EXT: &str = "lulu";
 
+static AT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// 内容文件夹在哪。没说过就在当前目录下
+pub fn dir() -> &'static std::path::Path {
+    AT.get().map_or(DIR.as_ref(), |p| p)
+}
+/// 存档放在别处时，内容仍然从程序旁边读。启动时说一次
+pub fn at(p: std::path::PathBuf) {
+    let _ = AT.set(p);
+}
 /// 内置内容。程序旁边有 content 文件夹时优先读那里的文件，方便直接改。
 pub fn sources() -> Vec<(String, String)> {
-    let v = engine::host::watch::read(DIR.as_ref(), EXT);
+    let v = engine::host::watch::read(dir(), EXT);
     if !v.is_empty() {
         return v;
     }
@@ -54,6 +65,7 @@ pub fn builtin() -> Vec<(String, String)> {
         ("wilds.lulu", include_str!("../content/wilds.lulu")),
         ("places.lulu", include_str!("../content/places.lulu")),
         ("notes.lulu", include_str!("../content/notes.lulu")),
+        ("moves.lulu", include_str!("../content/moves.lulu")),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .to_vec()

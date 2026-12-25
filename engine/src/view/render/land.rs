@@ -1,5 +1,6 @@
 //! 活动窗口的地表：把变过的格子传给显卡，挑出要画的区块。
 use crate::base::crew::together;
+use crate::content::matter::Break;
 use rayon::prelude::*;
 
 use super::*;
@@ -45,11 +46,11 @@ impl Renderer {
     pub(super) fn upload_land(&mut self, sim: &Sim, eye: Vec3) {
         let f = &sim.field;
         let lib = sim.lib();
-        let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), match lib.get(*m).name.as_str() {
-            // 1 是一般的熔化的东西，2 是熔岩：面上结着黑壳
-            "lava" => 2.0,
-            n if n.starts_with("molten_") => 1.0,
-            _ => 0.0,
+        let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), match lib.get(*m) {
+            // 1 是烧化的玻璃、金属，2 是烧化的石头：面上结着黑壳
+            m if m.freeze < 400.0 || !m.freeze.is_finite() => 0.0,
+            m if m.freezes.is_none_or(|k| lib.get(k).brk == Break::Crumble) => 2.0,
+            _ => 1.0,
         })).collect();
         // 一个区块：先高低冷热，每格两个，再是液体，每格一个
         let fill = |b: usize, out: &mut [Vec4], zone: &mut [u32]| {

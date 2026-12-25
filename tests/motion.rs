@@ -966,3 +966,67 @@ fn faces_and_bodies_show_the_mood() {
     let top = |b: &[Extra]| b.iter().map(|e| e.pos.y).filter(|y| *y < 1.9).fold(0.0, f32::max);
     assert!(top(&duck) < top(&calm) - 0.05, "吓着了没有缩下去");
 }
+/// 动作片段叠在走路上：手真的举起来，脚下和没挥手时一模一样；进出、中途打断都不会一跳
+#[test]
+fn clips_blend_over_the_walk() {
+    let walk = |deed: &dyn Fn(usize) -> Option<(Deed, f32)>| {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        let (mut feet, mut palms) = (vec![], vec![]);
+        play(&mut h, &mut at, 300, |n| Act { deed: deed(n), ..act(Vec3::ZERO, vec3(0.0, 0.0, -1.6)) }, |_, b, at| {
+            feet.push(soles(b).into_iter().map(|p| p - at).collect::<Vec<_>>());
+            let mut p: Vec<_> = b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos - at).collect();
+            p.sort_by(|a, b| a.x.total_cmp(&b.x));
+            palms.push(p);
+        });
+        (feet, palms)
+    };
+    let top = |p: &[Vec<Vec3>]| p.iter().flatten().map(|p| p.y).fold(0.0, f32::max);
+    let quick = |p: &[Vec<Vec3>]| p.windows(2).skip(60).flat_map(|w| w[0].iter().zip(&w[1]).map(|(a, b)| a.distance(*b)).collect::<Vec<_>>()).fold(0.0, f32::max);
+    let plain = walk(&|_| None);
+    // 挥到一半改成欢呼，再改成说话，最后停下
+    let mixed = walk(&|n| match n {
+        80..130 => Some((Deed::Wave, 0.5)),
+        130..171 => Some((Deed::Cheer, 0.5)),
+        171..220 => Some((Deed::Talk, 0.5)),
+        _ => None,
+    });
+    println!("手最高 {:.2} 米，平常 {:.2}；一帧最多挪 {:.3} 米，平常 {:.3}", top(&mixed.1), top(&plain.1), quick(&mixed.1), quick(&plain.1));
+    assert!(top(&mixed.1) > top(&plain.1) + 0.5);
+    assert!(quick(&mixed.1) < 0.16, "手一帧跳了 {:.3} 米", quick(&mixed.1));
+    let slip = |r: std::ops::Range<usize>| r.flat_map(|n| mixed.0[n].iter().zip(&plain.0[n]).map(|(a, b)| a.distance(*b)).collect::<Vec<_>>()).fold(0.0, f32::max);
+    // 挥手、说话不动脚；欢呼本来就要蹦，不算在内
+    assert!(slip(80..130) < 0.03 && slip(270..300) < 0.03, "上身的动作带歪了脚：{:.3} {:.3}", slip(80..130), slip(270..300));
+    let off = mixed.1[299].iter().zip(&plain.1[299]).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+    assert!(off < 0.03, "停下后手没回来，差 {off:.3} 米");
+}
+/// 同一条片段，羊和野兽也能用：前蹄离地再落回原处，后蹄不动，不穿地
+#[test]
+fn animals_share_the_clips() {
+    let (mut h, mut c) = (Hero::new(), lulu::hero::clip::Playing::default());
+    let s = lulu::hero::Shape { coat: [0.5; 3], pale: [0.8; 3], size: 1.0, legs: 0.6, neck: 0.4, horn: true, curl: false, hump: false, fierce: false, ear: 1.0, tail: 0.3 };
+    let look = |h: &mut Hero, c: &mut lulu::hero::clip::Playing| {
+        h.pace(Vec3::ZERO, DT);
+        c.update(DT);
+        let mut out = vec![];
+        lulu::hero::animal::posed(&s, Vec3::ZERO, 0.0, 0.0, 0.0, 1.0, 0.0, false, &c.pose(false), &mut out);
+        [h.sheep(Vec3::ZERO, 0.0, true), out]
+    };
+    let calm = look(&mut h, &mut c);
+    h.clips.play("startle");
+    c.play("startle");
+    let mut most = [0.0f32; 2];
+    let mut last = calm.clone();
+    for _ in 0..90 {
+        last = look(&mut h, &mut c);
+        for (m, (a, b)) in most.iter_mut().zip(last.iter().zip(&calm)) {
+            assert_eq!(a.len(), b.len());
+            assert!(lowest(a) > -0.03, "穿到地里 {:.3}", lowest(a));
+            *m = a.iter().zip(b).map(|(a, b)| a.pos.y - b.pos.y).fold(*m, f32::max);
+        }
+    }
+    println!("羊和鹿惊起来，身上最多抬高 {most:?} 米");
+    assert!(most.iter().all(|m| *m > 0.12));
+    for (a, b) in last.iter().zip(&calm) {
+        assert!(a.iter().zip(b).all(|(a, b)| a.pos.distance(b.pos) < 0.02), "惊完没回到原样");
+    }
+}

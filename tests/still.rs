@@ -40,7 +40,7 @@ fn skipping_still_cells_changes_nothing() {
         }
         a.step(lib, 4.0 / 60.0, &mut ra);
         b.step_every(lib, 4.0 / 60.0, &mut rb);
-        for (name, x, y) in [("温度", &a.t, &b.t), ("冰", &a.ice, &b.ice), ("草", &a.grass, &b.grass), ("湿", &a.damp, &b.damp), ("火", &a.fire, &b.fire), ("水", &a.liq[0], &b.liq[0])] {
+        for (name, x, y) in [("温度", &a.t[..], &b.t[..]), ("冰", &a.ice[..], &b.ice[..]), ("草", &a.grass[..], &b.grass[..]), ("湿", &a.damp[..], &b.damp[..]), ("火", &a.fire[..], &b.fire[..]), ("水", &a.liq[0][..], &b.liq[0][..])] {
             let bad = (0..x.len()).find(|i| x[*i].to_bits() != y[*i].to_bits());
             assert!(bad.is_none(), "第 {k} 步，{name} 在第 {} 格不一样", bad.unwrap());
         }
@@ -132,7 +132,7 @@ fn saved_later_is_saved_the_same() {
     }
     let all = |s: &Sim| {
         let f = &s.field;
-        [&f.h, &f.t, &f.ice, &f.grass, &f.damp, &f.fire, &f.soot].into_iter().chain(&f.liq).map(|v| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>()).collect::<Vec<_>>()
+        [&f.h, &f.t, &f.ice, &f.grass, &f.damp, &f.fire, &f.soot].into_iter().map(|v| &v[..]).chain(f.liq.iter().map(|v| &v[..])).map(|v| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>()).collect::<Vec<_>>()
     };
     let (a, b) = (all(&s), all(&t));
     for k in 0..a.len() {

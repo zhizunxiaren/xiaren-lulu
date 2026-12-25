@@ -25,6 +25,12 @@ impl Sim {
         // 会凝住的：铁水、玻璃液，化开的油脂
         let molten: Vec<usize> = (0..self.field.kinds.len()).filter(|k| !self.field.liq[*k].is_dry() && lib.get(self.field.kinds[*k]).freezes.is_some_and(|s| Some(s) != lib.find("ice"))).collect();
         let mut hot = Set::default();
+        // 流走了、又化开了的不用再记着
+        let f = &self.field;
+        self.setting.retain(|(m, x, z), _| {
+            let (x, z) = (x - f.at.0, z - f.at.1);
+            (0..N as i32).contains(&x) && (0..N as i32).contains(&z) && f.liq[*m][z as usize * N + x as usize] > 0.0
+        });
         // 多半的格子什么都不会发生，先挑出来，不用一样样看
         let quiet = |f: &Field, i: usize| f.fire[i] <= 0.3 && fuels.iter().all(|o| f.liq[o.0][i] <= 0.0004) && molten.iter().all(|m| f.liq[*m][i] <= 0.0) && !f.molten(i);
         let cells: Vec<usize> = cells.into_iter().filter(|i| !quiet(&self.field, *i)).collect();
@@ -75,7 +81,7 @@ impl Sim {
                         flame += 60.0 * AREA * ct;
                     }
                     // 冷却凝固
-                    if self.field.t[i] < l.freeze && !self.cast(m, i, &mut hot) {
+                    if self.field.t[i] < l.freeze && self.set_yet(m, i, ct) && !self.cast(m, i, &mut hot) {
                         self.field.liq[m][i] = 0.0;
                         let kg = d * AREA * l.density;
                         let solid = l.freezes.unwrap();
@@ -97,6 +103,24 @@ impl Sim {
                 }
             }
         }
+    }
+    /// 凉到凝点以下的一格，凝透了没有。从贴地的一面往上凝，热要穿过已经凝住的那层：越厚越慢，凝的时候放热越多越慢。
+    /// 烧红了才化得开的和地面差几百度，当场就凝
+    fn set_yet(&mut self, m: usize, i: usize, ct: f32) -> bool {
+        let l = self.lib().get(self.field.kinds[m]);
+        if l.freeze > 400.0 {
+            return true;
+        }
+        let d = self.field.liq[m][i];
+        let whole = l.latent * 1000.0 * l.density * d * d / (2.0 * l.k.max(0.05) * (l.freeze - self.field.t[i]).max(1.0));
+        let key = (m, self.field.at.0 + (i % N) as i32, self.field.at.1 + (i / N) as i32);
+        let done = self.setting.entry(key).or_insert(0.0);
+        *done += ct / whole.max(0.01);
+        if *done < 1.0 {
+            return false;
+        }
+        self.setting.remove(&key);
+        true
     }
     /// 两米见方的地块上有没有东西，多算半米
     fn crowded(&self) -> Vec<bool> {

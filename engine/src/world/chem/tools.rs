@@ -13,6 +13,8 @@ const HEART: f32 = 600.0;
 const CRUST: f32 = 0.015;
 /// 压灭明火只要浇凉最外面薄薄一层：占平时换热那一层的几成
 const FILM: f32 = 0.3;
+/// 水柱挪开以后，面上那层水还挡得住火多少步
+const SHEET: u64 = 20;
 
 impl Sim {
 
@@ -81,6 +83,10 @@ impl Sim {
             }
         }
     }
+    /// 这会儿正浇着水
+    pub(super) fn drenched(&self, i: usize) -> bool {
+        !self.doused.is_empty() && self.doused.get(&i).is_some_and(|t| self.ticks <= t + SHEET)
+    }
     /// 烧着或闷着、还没湿透：返回着火点
     fn heart(&self, i: usize) -> Option<f32> {
         let p = &self.parts[i];
@@ -117,6 +123,8 @@ impl Sim {
     }
     pub fn tool_water(&mut self, at: Vec3, dir: Vec3, dt: f32) {
         self.soft_water(at, dir, dt);
+        let now = self.ticks;
+        self.doused.retain(|_, t| now <= *t + SHEET);
         let pg = self.pg.clone();
         let Some(w) = pg.lib.find("water") else { return };
         let (mut kg, mut warm) = (14.0 * dt, AMBIENT);
@@ -133,6 +141,7 @@ impl Sim {
             // 粉末松散，水一泼就渗到底
             let loose = if m.phase == Phase::Powder { 8.0 } else { 1.0 };
             if let Some(at) = self.heart(i) {
+                self.doused.insert(i, self.ticks);
                 let used = self.souse(i, at, kg.min(SEEP * dt * self.parts[i].area.min(1.0) * loose));
                 kg -= used;
                 continue;

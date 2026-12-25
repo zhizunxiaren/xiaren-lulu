@@ -104,9 +104,10 @@ fn part(t: f32, a: f32, b: f32) -> f32 {
     if a.is_finite() && b.is_finite() && b > a { ((t - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 }
 }
 impl Material {
-    /// 热得软了几成：0 照常，1 已经化开。不会化、也没写几度变软的一直是 0
+    /// 热得软了几成：0 照常，1 已经化开。没写几度变软、也推不出来的一直是 0
     pub fn give(&self, t: f32) -> f32 {
-        part(t, self.soften, self.melt)
+        let end = if self.melt.is_finite() { self.melt } else { self.soften + 60.0 };
+        part(t, self.soften, end)
     }
     /// 冻得脆了几成。里头有水的冻成冰碴，油脂冻硬
     pub fn brittle(&self, t: f32) -> f32 {
@@ -146,6 +147,12 @@ impl Material {
             return 0.0;
         }
         m.fat * 9000.0 + (m.protein + m.sugar) * 4000.0
+    }
+}
+impl Material {
+    /// 还是生的，要弄熟了吃：水多、蛋白也多，像肉、鱼、蛋
+    pub fn raw(&self) -> bool {
+        self.made.water >= 0.6 && self.made.protein >= 0.1
     }
 }
 /// 由别的材料变来的那几种，名字怎么接
