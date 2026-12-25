@@ -432,7 +432,9 @@ impl Game {
         let score = |k: usize| {
             let v = self.people.npcs[k].pos - self.me.pos;
             let l = vec2(v.x, v.z).length();
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || vec2(v.x, v.z).dot(flat) > l * 0.55)).then_some(l)
+            // 两个人凑在一起聊天时，找的是正对着的那个，不是离得近的那个
+            let ahead = vec2(v.x, v.z).dot(flat);
+            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * (l - ahead))
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }

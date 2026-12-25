@@ -108,10 +108,14 @@ impl Game {
         }
         // 低头时也不往地里按
         to.y = to.y.max(self.sim.field.ground(to.x, to.z) + low);
+        // 对着一口锅、一只桶，锅沿或里头的东西顶着放不进去：抬到上面，松手正好落在里头
+        if h.bulk.is_some() && m < LIGHT && self.over_pot(to) && !self.fits(i, to - at) {
+            to.y += (1..=6).map(|n| n as f32 * 0.15).find(|up| self.fits(i, to - at + Vec3::Y * *up)).unwrap_or(0.0);
+        }
         let d = to - at;
         // 被门框、树枝挂住了：手边有空位就直接拿过来
         let stuck = if d.length() > if m < LIGHT { 1.2 } else { 0.7 } { h.stuck + DT } else { 0.0 };
-        if stuck > 0.35 && m < LIGHT && self.fits(i, d) {
+        if stuck > 0.35 && m < LIGHT && self.clear(to) && self.fits(i, d) {
             let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
             let p = b.translation() + d;
             b.set_translation(p, true);
@@ -209,6 +213,17 @@ impl Game {
             (toward.abs() > 0.05).then(|| (n * toward.signum(), hit.time_of_impact * toward.abs()))
         });
         hits.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, x)| (n, GENTLE + (2.0 * BRAKE * x).sqrt()))
+    }
+    /// 从眼睛到那儿有没有墙隔着：隔着墙的空位拿不过去
+    fn clear(&self, to: Vec3) -> bool {
+        let eye = self.me.eye();
+        let d = to - eye;
+        d.length() < 0.1 || self.sim.ray_past(self.sim.held, eye, d.normalize(), d.length()).is_none()
+    }
+    /// 这个位置正下方是不是一件盛得了东西的家伙
+    fn over_pot(&self, at: Vec3) -> bool {
+        let hit = self.sim.ray_past(self.sim.held, at + Vec3::Y * 0.9, Vec3::NEG_Y, 1.8).and_then(|h| h.0);
+        hit.is_some_and(|i| self.sim.parts[i].mix.is_some())
     }
     /// 整个物体平移 d 之后会不会撞到别的东西
     fn fits(&self, i: usize, d: Vec3) -> bool {
