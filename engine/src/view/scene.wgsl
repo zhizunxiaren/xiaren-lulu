@@ -1056,19 +1056,22 @@ fn unproject(uv: vec2f, z: f32) -> vec3f { let q = G.ivp * vec4f(uv.x * 2.0 - 1.
 }
 
 // ───────── 液面 ─────────
-struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32 };
+struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32, @location(6) haze: f32 };
+// 颜色里藏着多浑，见 guise.rs 的 haze。返回颜色，和多浑
+fn tint(c: vec4f) -> vec4f { return vec4f(c.x - 2.0 * floor(c.x * 0.5), c.yzw); }
+fn hazy(c: vec4f) -> f32 { return floor(c.x * 0.5); }
 @vertex fn vs_water(@builtin(vertex_index) i: u32) -> WO {
   var o: WO; let x = i32(i) % N; let z = i32(i) / N; let i0 = at(x, z);
-  let a = field[i0 * 2]; o.d = a.y; o.c = liquid[i0]; o.ice = a.w; o.t = a.z;
+  let a = field[i0 * 2]; o.d = a.y; o.c = tint(liquid[i0]); o.haze = hazy(liquid[i0]); o.ice = a.w; o.t = a.z;
   var y = a.x + a.y; o.near = 1.0;
   if (a.y < 0.002) {
     // 岸边取相邻液面高度，让水面切进地形
     var sum = 0.0; var n = 0.0; var c = vec4f(0.0);
     for (var k = 0; k < 9; k++) {
       let j = at(clamp(x + k % 3 - 1, 0, N - 1), clamp(z + k / 3 - 1, 0, N - 1));
-      if (field[j * 2].y >= 0.002) { sum += field[j * 2].x + field[j * 2].y; n += 1.0; c += liquid[j]; }
+      if (field[j * 2].y >= 0.002) { sum += field[j * 2].x + field[j * 2].y; n += 1.0; c += tint(liquid[j]); o.haze += hazy(liquid[j]); }
     }
-    if (n > 0.0) { y = min(sum / n, a.x + 0.02) ; o.c = c / n; } else { y = a.x - 0.05; o.near = 0.0; }
+    if (n > 0.0) { y = min(sum / n, a.x + 0.02) ; o.c = c / n; o.haze /= n; } else { y = a.x - 0.05; o.near = 0.0; }
     if (n > 0.0 && sum / n < a.x) { y = sum / n; }
     // 稠的摊在地上，边由着色器收，不能被旁边高一点点的地面切掉；旁边是坎就还是切
     if (o.c.w < -0.05 && y < a.x + 0.006 && y > a.x - 0.08) { y = a.x + 0.006; }
@@ -1209,7 +1212,10 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
   if (ice > 0.0) { n = normalize(n + (vec3f(noise(o.p * 7.0), 0.5, noise(o.p * 7.0 + 9.0)) - 0.5) * 0.25 * ice * (1.0 - 0.9 * pool)); }
   let f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   // 水的蓝远多于红；油、酸、铁水都不是
-  let clear = smoothstep(1.2, 2.5, o.c.z / (o.c.x + 0.002)) * (1.0 - glow);
+  var clear = smoothstep(1.2, 2.5, o.c.z / (o.c.x + 0.002)) * (1.0 - glow);
+  // 别的液体照特性来：made 是归不归这里管，murk 是有多浑
+  let haze = o.haze / max(o.near, 0.5); let made = clamp(haze, 0.0, 1.0); let murk = max(haze - 1.0, 0.0) / 254.0;
+  clear *= 1.0 - smoothstep(0.0, 0.05, murk);
   // 浅处透着青绿，深处沉成墨蓝
   let deep = 1.0 - exp(-thick * 0.55);
   // 沼泽的水：浑，黄绿发黑，看不见底
@@ -1218,6 +1224,15 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
   var s: Surf; s.alb = mix(o.c.xyz * 0.6, mix(shoal, mix(o.c.xyz * vec3f(0.65, 0.62, 0.64), vec3f(0.016, 0.021, 0.010), bog), deep), clear * step(o.c.x, 0.05)); s.rough = mix(0.05, 0.2, ice);
   var a = clamp(1.0 - exp(-thick * mix(8.0, 0.95 + 5.5 * bog, clear)), 0.0, 0.96);
   a = max(a, 0.30 * film);
+  if (made * (1.0 - clear) > 0.0) {
+    // 清的：颜色越深吃光越快，越深越暗；浑的：光进去就散回来，几厘米就只剩它自己的颜色
+    let k = -log(max(o.c.xyz, vec3f(0.001))); let eat = 2.0 * pow((k.x + k.y + k.z) / 3.0, 1.6);
+    let cloud = 1.0 - exp(-thick * murk * 600.0); let own = made * (1.0 - clear);
+    let pure = o.c.xyz * mix(0.85, 0.22, 1.0 - exp(-thick * eat * 0.5));
+    s.alb = mix(s.alb, mix(pure, matte(o.c.xyz) * 0.80, smoothstep(0.0, 0.05, murk)), own);
+    s.rough = mix(s.rough, 0.14, own * cloud);
+    a = mix(a, clamp(1.0 - exp(-thick * (eat + murk * 600.0)), 0.0, 0.985), own);
+  }
   var c = light(o.p, n, s);
   // 靠近细算范围的边，慢慢换成远处海面的画法，接缝才看不出来
   let l = o.p.xz - G.org.xy; let brink = min(min(l.x, l.y), min(SIZE - l.x, SIZE - l.y));
