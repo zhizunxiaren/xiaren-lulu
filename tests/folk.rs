@@ -261,3 +261,37 @@ fn chats_are_well_formed() {
     }
     assert!(n >= 15);
 }
+/// 身边炸了抱头看过去，过两秒缓过来；灯塔点亮大家朝着它欢呼，读档读到的不算
+#[test]
+fn people_flinch_and_cheer() {
+    use engine::world::sim::Fx;
+    use lulu::hero::Mien;
+    let mut g = island("stir", 12.0);
+    put(&mut g, 1.0, -39.0);
+    run(&mut g, 1.0);
+    let k = who(&g, "song");
+    let mien = |g: &Game, k: usize| g.mien(k, &g.manner(k));
+    let p = g.people.npcs[k].pos + vec3(8.0, 0.0, 0.0);
+    g.sim.fx.push(Fx::Boom { p, r: 1.0 });
+    run(&mut g, 0.3);
+    assert_eq!(mien(&g, k), (Mien::Fright, false, true), "炸了没有反应");
+    run(&mut g, 4.0);
+    assert_ne!(mien(&g, k).0, Mien::Fright, "一直缓不过来");
+    // 读档：一下子多出好几个做完的任务
+    g.story.done = ["q1", "q2", "q3", "q4", "q5"].map(String::from).into();
+    run(&mut g, 0.2);
+    let glad = |g: &Game| (0..g.people.npcs.len()).filter(|k| g.manner(*k).deed.map(|d| d.0) == Some(Deed::Cheer)).count();
+    assert_eq!(glad(&g), 0);
+    g.story.done.push("q6".into());
+    run(&mut g, 0.5);
+    let n = glad(&g);
+    println!("灯塔亮了，{n} 个人在欢呼");
+    assert!(n >= 3, "灯塔亮了没人高兴");
+    let k = (0..g.people.npcs.len()).find(|k| g.manner(*k).deed.map(|d| d.0) == Some(Deed::Cheer)).unwrap();
+    let (at, yaw) = (g.people.npcs[k].pos, g.manner(k).face.unwrap());
+    let to = g.people.spot("beacon").unwrap().at - vec2(at.x, at.z);
+    assert!(vec2(-yaw.sin(), -yaw.cos()).dot(to.normalize()) > 0.99, "没朝着灯塔");
+    assert_eq!(mien(&g, k).0, Mien::Glad);
+    run(&mut g, 25.0);
+    assert_eq!(glad(&g), 0, "高兴起来没完");
+}

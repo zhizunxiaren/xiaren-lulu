@@ -5,6 +5,7 @@
 //! 能用的词都在 WEAR 和 HATS 里。词写错了 tests/motion.rs 会指出来。
 //! 加一种新发型、衣服或帽子：在 hair、trunk、hat 里加一个分支，再把词登记到 WEAR 或 HATS。
 //! 看效果：shot "island; at 0 58; cam 1; face 180 0; wait 0.4; folk 图.png 25 3"
+use super::mien::Face;
 use super::{Body, Look, LEATHER, TAU};
 use engine::base::math::*;
 
@@ -214,7 +215,8 @@ impl Body {
             self.block(p, q * Quat::from_rotation_y(-a) * Quat::from_rotation_z(turn), vec3(0.036, 0.011, 0.005) * big, [0.94, 0.86, 0.70]);
         }
     }
-    pub(super) fn head(&mut self, at: Vec3, q: Quat, me: &Look, blink: f32, frown: f32) {
+    pub(super) fn head(&mut self, at: Vec3, q: Quat, me: &Look, face: &Face) {
+        let (blink, frown) = (face.eye, face.frown);
         let (r, tall) = HEAD;
         let first = self.out.len();
         let h = |x: f32, y: f32, z: f32| at + q * vec3(x, y, z);
@@ -237,18 +239,31 @@ impl Body {
                 let (p, t) = on(s * 0.36 + 0.035, 0.022, 0.010);
                 self.put(1, p, t * flat, vec3(0.005, 0.003, 0.006), [0.95; 3], PLASTIC, 1.0);
             }
-            let (p, t) = on(s * 0.36, 0.062 - 0.012 * frown, 0.002);
-            self.block(p, t * Quat::from_rotation_z(s * (0.32 * frown - 0.12)), vec3(0.027, if old { 0.010 } else { 0.0065 }, 0.006), tone(me.hair, 0.85, 0.0));
+            let (p, t) = on(s * (0.36 - 0.03 * face.plead), 0.062 - 0.012 * frown + 0.020 * face.brow, 0.002);
+            self.block(p, t * Quat::from_rotation_z(s * (0.32 * frown - 0.12 - 0.34 * face.plead)), vec3(0.027, if old { 0.010 } else { 0.0065 }, 0.006), tone(me.hair, 0.85, 0.0));
             if me.has("blush") {
                 let (p, t) = on(s * 0.66, -0.034, 0.0);
                 self.put(1, p, t * flat, vec3(0.019, 0.003, 0.015), [0.88, 0.48, 0.40], PLASTIC, 1.0);
             }
         }
-        // 嘴：一条弯线；使劲时抿直
-        for k in -2..=2 {
-            let k = k as f32;
-            let (p, t) = on(k * 0.080, -0.066 + k * k * 0.0042 * (1.0 - frown), 0.0);
-            self.block(p, t * Quat::from_rotation_z(k * 0.30 * (1.0 - frown)), vec3(0.0080, 0.0050, 0.004), [0.36, 0.13, 0.11]);
+        // 嘴：一条弯线，笑时两头翘，难过时两头往下；使劲时抿直；张开时是一个深色的口子
+        let bend = face.smile * (1.0 - frown);
+        let open = face.open;
+        if open > 0.08 {
+            let (p, t) = on(0.0, -0.070 - 0.010 * open, -0.002);
+            let wide = 0.024 + 0.014 * face.smile.max(0.0);
+            self.put(1, p, t * flat, vec3(wide, 0.006, 0.007 + 0.021 * open), [0.30, 0.09, 0.08], PLASTIC, 1.0);
+            if open > 0.3 && face.smile > 0.3 {
+                // 笑开了露出一排牙
+                let (p, t) = on(0.0, -0.062 + 0.006 * open, 0.003);
+                self.block(p, t, vec3(wide * 0.62, 0.005, 0.003), [0.95, 0.94, 0.90]);
+            }
+        } else {
+            for k in -2..=2 {
+                let k = k as f32;
+                let (p, t) = on(k * 0.080, -0.066 + (k * k - 1.6 * (bend < 0.0) as u32 as f32) * 0.0084 * bend, 0.0);
+                self.block(p, t * Quat::from_rotation_z(k * 0.60 * bend), vec3(0.0080, 0.0050, 0.004), [0.36, 0.13, 0.11]);
+            }
         }
         let hair = me.hair;
         if me.has("mustache") || me.has("whisker") || me.has("beard") {

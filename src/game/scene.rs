@@ -42,6 +42,10 @@ pub(super) struct Scene {
     pub tread: Tread,
     /// 手里正牵着、还没系好的绳子
     pub cord: Option<Strand>,
+    /// 惊着人、让人高兴的事
+    pub(super) stir: super::folk::Stir,
+    /// 动物走到哪了、步子迈到一圈的几成
+    steps: HashMap<usize, (Vec3, f32)>,
 }
 /// 朝几个方向听
 const WAYS: usize = 12;
@@ -179,6 +183,7 @@ impl Game {
     /// 村民和羊的身体
     pub(super) fn bodies(&mut self, dt: f32) {
         self.trample();
+        self.stir();
         let eye = if self.mode == Mode::Title || self.cine().is_some() { self.view().eye } else { self.cam.at };
         let (smith, mut lamp, landing) = (self.smith(), vec![], self.aboard("captain"));
         self.casting(&mut lamp);
@@ -186,6 +191,7 @@ impl Game {
         self.trim(&mut lamp);
         let manners: Vec<Manner> = (0..self.people.npcs.len()).map(|k| if self.people.npcs[k].pos.distance(eye) < 50.0 { self.manner(k) } else { Manner::default() }).collect();
         self.scene.faces.resize(self.people.npcs.len(), f32::NAN);
+        let miens: Vec<_> = manners.iter().enumerate().map(|(k, m)| self.mien(k, m)).collect();
         let pg = self.sim.pg.clone();
         self.stand(&mut lamp);
         self.fleet(dt, &mut lamp);
@@ -196,6 +202,7 @@ impl Game {
         let right = self.me.right();
         let (tick, blend, folk) = (self.sim.ticks, self.sim.blend, self.people.npcs.len());
         let glide = &mut self.scene.glide;
+        let steps = &mut self.scene.steps;
         let mut seen = |k: usize, p: Vec3, yaw: f32| glide.entry(k).or_insert(Glide::new(p, yaw)).see(tick, blend, p, yaw);
         self.scene.crowd.extend(lamp);
         for l in self.me.left.iter().filter(|l| l.at.distance(eye) < 80.0) {
@@ -219,8 +226,16 @@ impl Game {
             };
             let d = vec2(-yaw.sin(), -yaw.cos()) * 0.5;
             let tilt = if far < 60.0 { f.ground(pos.x + d.x, pos.z + d.y) - f.ground(pos.x - d.x, pos.z - d.y) } else { 0.0 };
+            // 步子按画出来的身子真走了多远来迈，脚才踩得住地
+            let (last, phase) = steps.entry(b.id).or_insert((pos, b.phase));
+            let went = (pos - *last).dot(vec3(-yaw.sin(), 0.0, -yaw.cos()));
+            if went.abs() < 1.0 {
+                *phase = (*phase + went / shape.steps(v).stride).rem_euclid(1.0);
+            }
+            *last = pos;
+            let phase = *phase;
             let from = self.scene.crowd.len();
-            hero::beast(&shape, pos, yaw, b.phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
+            hero::beast(&shape, pos, yaw, phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
             let p = super::player::plight(&b.body);
             if far < 40.0 && p != Plight::default() {
                 let soot = hero::ail::coat(&mut self.scene.crowd, from, &p, self.time);
@@ -298,6 +313,12 @@ impl Game {
                     self.audio.knock(Knock { stuff: Stuff::Metal, size: 0.42, hard: 0.85, gain: 0.42 * e.near, pan: e.pan, far: e.far, wait: 0.0 });
                     (0..3).for_each(|_| self.fx.ember(at + Vec3::Y * 0.03));
                 }
+            }
+            if smith.is_none() || m.swing.is_some() {
+                let (mien, talking, duck) = miens[k];
+                (h.mood.mien, h.mood.talking, h.mood.fear) = (mien, talking, duck as u32 as f32);
+            } else {
+                (h.mood.mien, h.mood.talking, h.mood.fear) = (hero::Mien::Work, false, 0.0);
             }
             h.update(&act, dt);
             if still {
@@ -625,6 +646,8 @@ impl Game {
     }
     /// 脚步、落地、用力的声音和扬尘，并量出脚下的真实高度
     pub(super) fn footfall(&mut self) {
+        // 正往地上送的那件，手跟着送下去
+        self.me.hero.heft.lay = self.me.ease.map(|(i, _)| super::player::girth(&self.sim, i));
         let feet = self.me.pos - Vec3::Y * 0.87;
         for b in std::mem::take(&mut self.me.hero.beats) {
             if b.ailing() {

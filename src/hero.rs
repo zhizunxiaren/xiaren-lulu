@@ -9,11 +9,16 @@ pub mod brick;
 pub mod cargo;
 pub mod deed;
 pub mod gait;
+pub mod heft;
+pub mod mien;
 use ail::Ail;
 use deed::Doing;
 pub use animal::{beast, Shape};
 use brick::{CHEST, HIP, LEG, PLASTIC, SHOULDER};
 use gait::{Gait, Move};
+use heft::Heft;
+pub use mien::Mien;
+use mien::Mood;
 
 const TAU: f32 = std::f32::consts::TAU;
 /// 长相和衣着
@@ -178,6 +183,8 @@ pub enum Deed {
     Talk,
     /// 举起手来招呼人
     Wave,
+    /// 看见灯亮了，两只手举起来欢呼
+    Cheer,
 }
 /// 动作里值得出声、扬尘的瞬间
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -376,6 +383,12 @@ pub struct Hero {
     strain: f32,
     /// 上一帧手里是哪样工具
     tool: usize,
+    /// 手里东西的分量
+    pub heft: Heft,
+    /// 脸上的神气
+    pub mood: Mood,
+    /// 连着抡时，上一下收到一半的身子
+    left: (f32, f32, f32),
     /// 吃的东西是什么颜色
     pub food: [f32; 3],
 }
@@ -499,6 +512,9 @@ impl Hero {
             face: (Vec3::ZERO, Vec3::Z),
             strain: 0.0,
             tool: 0,
+            heft: Heft::new(),
+            mood: Mood::new(),
+            left: (0.0, 0.0, 0.0),
             food: [0.72, 0.45, 0.20],
         }
     }
@@ -510,6 +526,7 @@ impl Hero {
     pub fn throw(&mut self) {
         self.toss = 0.0;
         self.pitch.v -= 2.6;
+        self.heft.throw(self.load);
         self.beats.push(Beat::Toss { load: self.load });
     }
     /// 膝盖正弯下去多少（米），镜头跟着沉一点
@@ -658,7 +675,7 @@ impl Hero {
         }
         if (0.0..1.3).contains(&self.blow) {
             // 跑着抡锤时腿顾着迈步，不蹲下去
-            low += body(self.blow).2 * (1.0 - 0.8 * (v / 3.0).min(1.0));
+            low += self.torso().2 * (1.0 - 0.8 * (v / 3.0).min(1.0));
         }
         self.drop.go(low * a.grounded as u32 as f32, 15.0, 0.62, dt);
         self.skid -= dt;
@@ -670,6 +687,7 @@ impl Hero {
 
         // ── 手上的动作 ──
         if a.swing < self.swing - 0.2 {
+            self.left = self.torso();
             self.blow = 0.0;
             self.from = self.grip;
         } else if a.swing > self.swing {
@@ -677,7 +695,9 @@ impl Hero {
             self.rate = ((a.swing - self.swing) / dt.max(1e-4)).clamp(0.6, 2.6);
         }
         let old = self.blow;
-        self.blow += dt * self.rate;
+        // 砸中时玩法让锤子顿一下，身子也顿住
+        let stuck = a.swing == self.swing && a.swing < 0.999 && self.blow >= 0.44;
+        self.blow += if stuck { 0.0 } else { dt * self.rate };
         if old < 0.28 && self.blow >= 0.28 {
             self.beats.push(Beat::Swing);
         }
@@ -731,6 +751,14 @@ impl Hero {
         ease(&mut self.sore, if p < 1.0 { (p * TAU / 2.0).sin() * self.limp * go } else { 0.0 }, 20.0, dt);
         self.doing.update(a.deed, dt, &mut self.beats);
         self.tool = a.tool;
+        let stride = self.gait.sweep(1) * go;
+        self.heft.update(a.grip, self.load, self.heave, a.feet, stride, dt);
+        self.mood.update(dt, self.time);
+    }
+    /// 抡锤时的身子。连着抡时从上一下没收完的地方接着来
+    fn torso(&self) -> (f32, f32, f32) {
+        let (a, b, k) = (self.left, body(self.blow), smooth(0.0, 0.20, self.blow));
+        (mix(a.0, b.0, k), mix(a.1, b.1, k), mix(a.2, b.2, k))
     }
     /// 上身和头往哪边转：跟着视线走，站久了自己四处看看
     fn glance(&mut self, a: &Act, gap: f32, dt: f32) {
@@ -778,7 +806,7 @@ impl Hero {
         let tooled = (1..=5).contains(&a.tool) && a.held.is_none() && !a.glide && !a.climb && !self.stowed();
         let blow = tooled && a.tool == 1 && self.blow < 1.6;
         let two = (2..=4).contains(&a.tool) as u32 as f32;
-        let swung = if blow { body(self.blow) } else { (0.0, 0.0, 0.0) };
+        let swung = if blow { self.torso() } else { (0.0, 0.0, 0.0) };
         // 侧着身子举杖；跑着抡锤时身子本来就往前倾，少弯一点腰
         let side = self.aim * (1.0 - self.carry) * if a.tool == 1 { 0.0 } else { 0.24 - 0.14 * two };
         Upper { work: self.work, twist: side + swung.0, lean: swung.1 * (1.0 - 0.5 * (self.speed / 4.0).min(1.0)), two, tooled, blow }
@@ -834,9 +862,21 @@ impl Hero {
         // 使着大劲时身子微微打颤
         let shake = (self.time * 31.0).sin() * 0.006 * shove * smooth(0.6, 1.0, self.hard);
         if !first {
-            job.lean -= shove * (0.18 + 0.50 * self.hard + 0.42 * reach) + shake;
+            job.lean -= shove * (0.27 + 0.47 * self.hard + 0.42 * reach) + shake;
             job.sink += shove * (0.01 + 0.05 * self.hard + 0.17 * reach);
             job.nod -= shove * (0.10 + 0.22 * self.hard);
+        }
+        // 分量：弯腰拿、慢慢起、往后仰着抱、扔出去收势
+        let toil = if first { heft::Toil::default() } else { self.heft.pose(self.carry, self.time) };
+        // 受惊：先一缩，再抱着头蹲低。跑着的时候只举着手
+        let (start, afraid) = (self.mood.start(), self.mood.afraid() * (1.0 - low.go));
+        job.lean += toil.lean + 0.20 * start - 0.42 * afraid;
+        job.sink += toil.sink - 0.05 * start + 0.17 * afraid;
+        job.twist += toil.twist;
+        job.nod += toil.nod - 0.12 * start + 0.35 * afraid;
+        if self.doing.what == Deed::Cheer {
+            // 欢呼时一颠一颠
+            job.sink += 0.035 * (self.time * 12.0).sin() * job.on;
         }
         let (sit, lie) = (job.sit.max(ail.sit), ail.lie);
         (self.limp, self.sit) = (ail.limp, (sit, lie));
@@ -846,11 +886,15 @@ impl Hero {
         let hold = 1.0 - 0.7 * first as u32 as f32;
         let mut hip_y = HIP - coil - 0.035 * go - 0.02 * run - self.drop.x.clamp(-0.05, 0.40) + bounce + breath * 0.003 * still - ail.sink - job.sink - 0.040 * sore;
         let w = |l: Vec3| feet + base * l;
-        let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold + 0.20 * sit + 0.12 * job.bend + shove * (0.10 + 0.22 * self.hard + 0.10 * reach) * hold);
+        let (hx, hz) = (sway + self.drift[0].x * hold, (self.drift[1].x + self.drop.x.max(0.0) * 0.30) * hold + 0.20 * sit + 0.12 * job.bend + toil.back + 0.10 * afraid + shove * (0.17 + 0.23 * self.hard + 0.08 * reach) * hold);
         // 坐着、躺着时量屁股和头底下的地
         let flat = (a.feet.y - ground(a.feet.x, a.feet.z)).abs() < 0.16;
         let under = |z: f32| if flat { let p = w(vec3(0.0, 0.0, z)); (ground(p.x, p.z) - a.feet.y).clamp(-0.3, 0.3) } else { 0.0 };
         let (seat, pillow) = if sit > 0.0 { (under(hz), under(hz + 0.65)) } else { (0.0, 0.0) };
+        // 弯腰去够手里的东西时蹲得再低，屁股也不坐到地上
+        if !first {
+            hip_y = mix(hip_y, hip_y.max(0.44), self.carry);
+        }
         hip_y = mix(hip_y, 0.125 + seat + breath * 0.002, sit);
         // 迈哪条腿，哪边的胯就往前送；悬空的那边往下掉
         let pelvis = base * Quat::from_rotation_y(self.hips * 0.75 + stride * mix(0.10, 0.17, run)) * Quat::from_rotation_z(tip);
@@ -914,7 +958,7 @@ impl Hero {
         let lean = mix((up.lean + over.lean) * mix(1.0, 0.25, sit) + (ail.lean + job.lean) * hold - 0.10 * job.sit * (1.0 - lie), flop, lie);
         let spine = base
             * Quat::from_rotation_y(self.hips * 0.25)
-            * Quat::from_rotation_z(over.roll + shift * 1.3 - tip * mix(0.75, 1.0, up.work) * go + (ail.roll + 0.13 * sore) * hold)
+            * Quat::from_rotation_z(over.roll + shift * 1.3 - tip * mix(0.75, 1.0, up.work) * go + (ail.roll + 0.13 * sore + toil.roll) * hold)
             * Quat::from_rotation_x(lean + breath * 0.014 * still);
         // 肩与胯反向扭转；手上有活时上身稳住，只有胯在扭
         let wind = -stride * mix(0.16, 0.56, run) * (1.0 - 0.8 * up.work) + (up.twist + over.twist) * (1.0 - lie) + (ail.twist + job.twist) * hold;
@@ -978,7 +1022,15 @@ impl Hero {
             let mid = chest(vec3(0.0, 0.215, 0.0)) + hq * vec3(0.0, 0.152, -0.004);
             self.mouth = (feet + (mid + hq * vec3(0.0, -0.075, -0.19) - feet) * me.size, hq * Vec3::NEG_Z);
             crown = (mid + hq * vec3(0.0, 0.17, 0.02), hq);
-            b.head(mid, hq, &me, blink, effort * (1.0 - ail.shut));
+            let mut face = self.mood.face;
+            // 身上难受的时候，那边说了算
+            let pain = ail.frown.max(ail.wide).max(ail.shut);
+            face.eye = mix(face.eye * if blink < 0.5 { blink } else { 1.0 }, blink, pain.max((blink < 0.5) as u32 as f32));
+            face.frown = face.frown.max(effort * (1.0 - ail.shut));
+            face.smile = mix(face.smile, -0.4, pain.max(effort * 0.8));
+            face.open = face.open.max(ail.wide * 0.7) * (1.0 - ail.shut);
+            face.brow = face.brow.max(ail.wide);
+            b.head(mid, hq, &me, &face);
             b.plaster(mid, hq, smooth(0.36, 0.46, self.ail.now.hurt));
         }
 
@@ -1100,6 +1152,19 @@ impl Hero {
                 let to = grip.unwrap_or(to);
                 hand = hand.lerp(to, self.carry);
             }
+            if self.heft.tend > 0.01 && a.held.is_none() {
+                // 放下去的东西，两只手扶着送到地上
+                let g = self.heft.rest;
+                let near = palm(g, shoulder(s), look, s).unwrap_or(g.0 - (g.0 - shoulder(s)).normalize_or(Vec3::Y) * 0.16 + look * Vec3::X * s * 0.13);
+                hand = hand.lerp(near, self.heft.tend * (1.0 - self.carry));
+            }
+            // 受惊：一惊时两手往外一扎；蹲着抱头；跑着时手举在头两边乱摆
+            let mood = self.mood.afraid() * !tooled as u32 as f32;
+            if (start > 0.0 || mood > 0.01) && !first {
+                hand = hand.lerp(chest(vec3(s * 0.42, 0.12, -0.22)), start * 0.8);
+                let run = chest(vec3(s * (0.26 + 0.07 * (self.time * 13.0 + s).sin()), 0.50 + 0.05 * (self.time * 17.0 + s * 2.0).sin(), -0.10));
+                hand = hand.lerp((crown.0 + crown.1 * vec3(s * 0.20, 0.06, -0.10)).lerp(run, low.go), mood);
+            }
             if shove > 0.0 {
                 // 手掌平贴在那一面上，比肩低一点；东西矮就按在上沿
                 let (at, out) = (a.feet + self.face.0, self.face.1);
@@ -1107,10 +1172,15 @@ impl Hero {
                 let y = at.y.min(shoulder(s).y - 0.10);
                 hand = hand.lerp(vec3(at.x, y, at.z) + across + out * 0.045, smooth(0.0, 0.9, shove));
             }
-            if self.toss < 0.45 {
-                // 两手往前一推，再垂下来
-                let k = smooth(0.0, 0.07, self.toss) * (1.0 - smooth(0.16, 0.45, self.toss));
-                hand = hand.lerp(shoulder(s) + look * vec3(-s * 0.06, 0.08, -0.50), k);
+            if self.toss < self.heft.follow() {
+                // 两手往前一推，再垂下来；轻的是右手甩出去，左手往后带
+                let one = heft::light(self.heft.thrown);
+                let end = mix(0.45, self.heft.follow(), 1.0 - one);
+                let k = smooth(0.0, 0.07, self.toss) * (1.0 - smooth(end * 0.36, end, self.toss));
+                let both = shoulder(s) + look * vec3(-s * 0.06, 0.08, -0.50);
+                let (at, on) = heft::fling(self.toss, self.heft.follow());
+                let (at, on) = if s > 0.0 { (neck + near + look * at, on) } else { (shoulder(s) + base * vec3(-0.20, -0.30, 0.22), on * 0.8) };
+                hand = hand.lerp(both, k * (1.0 - one)).lerp(at, on * one);
             }
             let sh = shoulder(s);
             let elbow = joint(sh, &mut hand, 0.27, 0.25, base * vec3(s * 0.55, -0.7, 0.55).lerp(vec3(s * 0.7, 0.8, 0.5), lie));
@@ -1256,6 +1326,10 @@ impl Hero {
                 let high = chest(side * (0.34 + 0.11 * (self.time * 9.0).sin()) + vec3(0.0, 0.52, -0.06));
                 Some(hand.lerp(high, up))
             }
+            Deed::Cheer => {
+                let t = self.time * 12.0;
+                Some(chest(vec3(s * (0.27 + 0.06 * (t * 0.5).sin()), 0.55 + 0.05 * (t + s).sin(), -0.10)))
+            }
             _ => None,
         };
         let hand = to.map_or(hand, |t| hand.lerp(t, job.on));
@@ -1323,7 +1397,7 @@ impl Hero {
     pub fn pace(&mut self, vel: Vec3, dt: f32) {
         self.time += dt;
         ease(&mut self.speed, vel.length(), 8.0, dt);
-        self.phase += self.speed * dt * 0.9;
+        self.phase += self.speed * dt / animal::Steps::of(self.speed, animal::SHEEP).stride;
     }
 }
 /// 身上的状况让手去做什么。s 是哪边的手；拿着工具时只剩左手可用

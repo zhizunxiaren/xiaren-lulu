@@ -357,6 +357,7 @@ fn main() {
             // 真的推几样东西，每排一样：shove 图片 角度 距离 名字…
             "shove" => {
                 let g = &mut g;
+                g.cam.third = true;
                 let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
                 for name in &v[4..] {
                     let at = vec3(0.0, g.sim.ground(0.0, 16.0) + 0.02, 16.0);
@@ -395,6 +396,46 @@ fn main() {
                     g.me.body = h.build(&act, |_, _| y, false);
                     f.frame(g, &mut r);
                 }
+                f.save();
+            }
+            // 各种神气一排拍下来：mien 图 角度 距离
+            "mien" => {
+                use hero::{Deed, Mien};
+                let g = &mut g;
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
+                let feet = g.me.pos - Vec3::Y * 0.87;
+                let pg = g.sim.pg.clone();
+                let looks: Vec<_> = pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(hero::Look::of).collect();
+                let all = [(Mien::Calm, false, 0.0, None), (Mien::Calm, true, 0.0, Some(Deed::Talk)), (Mien::Work, false, 0.0, Some(Deed::Lash)), (Mien::Glad, false, 0.0, Some(Deed::Cheer)), (Mien::Fright, false, 0.0, None), (Mien::Fright, false, 1.0, None), (Mien::Worry, false, 0.0, None)];
+                for (k, (mien, talking, fear, deed)) in all.into_iter().enumerate() {
+                    let mut h = hero::Hero::new();
+                    h.look = looks[k % looks.len()].clone();
+                    h.yaw = g.me.yaw;
+                    let act = hero::Act { deed: deed.map(|d| (d, 0.4)), ..hero::Act::plain(feet, Vec3::ZERO, g.me.yaw) };
+                    for _ in 0..70 {
+                        (h.mood.mien, h.mood.talking, h.mood.fear) = (mien, talking, fear);
+                        h.update(&act, 1.0 / 60.0);
+                    }
+                    g.me.body = h.build(&act, |_, _| feet.y, false);
+                    f.frame(g, &mut r);
+                }
+                f.save();
+            }
+            // 一种动物走一圈的步子：trot 图 角度 距离 第几种 速度
+            "trot" => {
+                let g = &mut g;
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
+                let feet = g.me.pos - Vec3::Y * 0.87;
+                let k = &g.wild.kinds[n(4) as usize];
+                let s = hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
+                g.me.pos.y = feet.y + s.size * (s.legs + 0.10);
+                for i in 0..8 {
+                    let mut out = vec![];
+                    hero::beast(&s, feet, g.me.yaw, i as f32 / 8.0, n(5), 0.8, 0.0, false, &mut out);
+                    g.me.body = out;
+                    f.frame(g, &mut r);
+                }
+                g.me.pos = feet + Vec3::Y * 0.87;
                 f.save();
             }
             "zoo" => {
