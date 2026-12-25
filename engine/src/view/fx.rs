@@ -1,9 +1,11 @@
 //! 粒子与动态光：火、烟、蒸汽、火星、水花、闪电都从模拟状态直接生成。
 use crate::view::audio::{Audio, Crunch, Knock, Puff, Rumble, Stuff, Voice};
 use crate::base::math::*;
+use crate::view::guise;
 use crate::view::render::{FxInst, Light, WEAK};
 use crate::view::rubble::Rubble;
 use crate::view::torrent::{Torrent, Wet};
+use crate::content::matter::MatId;
 use crate::world::field;
 use crate::world::sim::{Cloud, Fx, Part, Sim};
 use std::collections::{HashMap, HashSet};
@@ -419,6 +421,14 @@ impl Effects {
             }
         }
     }
+    /// 这附近那种材料的东西现在多热。只有样子由特性推出来的才用得上，别的不找
+    fn warmth(sim: &Sim, mat: MatId, p: Vec3) -> f32 {
+        if guise::unknown(sim.pg.lib.get(mat)) {
+            return 18.0;
+        }
+        let near = (0..sim.parts.len()).filter(|i| sim.parts[*i].alive && sim.parts[*i].mat == mat).map(|i| (sim.pos(i).distance_squared(p), sim.parts[i].t));
+        near.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < 9.0).map_or(18.0, |n| n.1)
+    }
     /// 从耳朵听过去：剩多响、偏左还是偏右、多远、晚多久传到
     fn ear(eye: Vec3, right: Vec3, p: Vec3) -> (f32, f32, f32, f32) {
         let d = p - eye;
@@ -480,14 +490,16 @@ impl Effects {
                         continue;
                     }
                     let (near, pan, far, wait) = Self::ear(eye, right, p);
+                    let t = Self::warmth(sim, mat, p);
+                    let look = guise::like(m, t);
                     if k * near > 0.01 {
                         // 撞得越重，多半东西越大
                         let size = 0.14 + 0.40 * k * self.rng.r(0.8, 1.2);
-                        au.knock(Knock { stuff: Stuff::of(m.look), size, hard: k * 0.8, gain: k * 0.62 * near, pan, far, wait });
+                        au.knock(Knock { stuff: guise::stuff(m, t, 0.0), size, hard: k * 0.8, gain: k * 0.62 * near, pan, far, wait });
                     }
                     // 人手边的敲打才崩得出碎屑，滚过去的石头不算
                     let struck = k > 0.35 && p.distance(eye) < 3.6;
-                    if m.look == 3 && k > 0.4 {
+                    if look == 3 && k > 0.4 {
                         // 敲在烧红的铁上，火花又多又亮
                         let red = struck && sim.parts.iter().enumerate().any(|(i, q)| q.alive && q.t > 600.0 && q.mix.is_none() && sim.pos(i).distance(p) < (q.size * q.scale).length() + 0.1);
                         for _ in 0..(k * if red { 24.0 } else { 10.0 }) as usize {
@@ -495,7 +507,7 @@ impl Effects {
                             let life = if red { self.rng.r(0.35, 0.8) } else { 0.35 };
                             self.spark(p, v, vec3(9.0, 5.0, 1.8), life);
                         }
-                    } else if m.look == 2 && struck {
+                    } else if look == 2 && struck {
                         // 敲石头和矿石：越硬火星越多、声音越脆，崩出带颜色的碎屑
                         let hard = smooth(0.4, 0.9, m.hard);
                         for _ in 0..(k * 16.0 * hard) as usize {
@@ -533,8 +545,11 @@ impl Effects {
                     let m = pg.lib.get(mat);
                     let c = Vec3::from_array(m.color);
                     let (near, pan, far, wait) = Self::ear(eye, right, p);
+                    // 碎掉的那件已经不在了，挨着的碎块和它一样热
+                    let t = Self::warmth(sim, mat, p);
+                    let look = guise::like(m, t);
                     if near > 0.01 {
-                        let stuff = Stuff::of(m.look);
+                        let stuff = guise::stuff(m, t, 0.0);
                         let knock = |size: f32, hard, gain: f32, late| au.knock(Knock { stuff, size, hard, gain: gain * near, pan, far, wait: wait + late });
                         // 先是一声断，再是碎块落下来的几声
                         knock(size.clamp(0.1, 1.5), 1.0, 0.75, 0.0);
@@ -547,6 +562,8 @@ impl Effects {
                             Stuff::Wood => (1300.0, 260.0, 0.22),
                             Stuff::Glass | Stuff::Ice => (5200.0, 420.0, 0.40),
                             Stuff::Soft | Stuff::Grain => (900.0, 1600.0, 0.25),
+                            // 越软碎得越没声：噗的一下
+                            Stuff::Made(r) => (700.0 + 4000.0 * r.firm(), 1500.0 - 1000.0 * r.firm(), 0.22),
                             _ => (1100.0, 520.0, 0.34),
                         };
                         au.crunch(Crunch { freq, grains, time, gain: 0.34 * near, pan, far, wait });
@@ -556,9 +573,9 @@ impl Effects {
                         let v = self.rng.v() * 0.7;
                         self.smoke(p + o, size.clamp(0.08, 0.35), v, c * 0.55 + 0.22, 0.26, 1.1);
                     }
-                    if size > 0.22 && matches!(m.look, 1 | 2 | 7) {
+                    if size > 0.22 && matches!(look, 1 | 2 | 7) {
                         // 断口迸出茬子，屑和灰腾起来
-                        self.rubble.burst(&mut self.rng, p, 5, (size * 0.16).clamp(0.05, 0.12), 3.0, c, m.look);
+                        self.rubble.burst(&mut self.rng, p, 5, (size * 0.16).clamp(0.05, 0.12), 3.0, c, look);
                         for _ in 0..self.rubble.ration(3.0) {
                             let j = self.rng.v();
                             self.billow(p + j * size * 0.4, j * 0.8 + Vec3::Y * 0.3, (size * 0.6).clamp(0.2, 0.5), c * 0.4 + vec3(0.32, 0.28, 0.23));
@@ -784,7 +801,7 @@ impl Effects {
                 // 锅里化着的，和已经炼出来的铁
                 let molten = x.items.iter().find(|m| m.1 > 0.02 && lib.get(m.0).freeze > 400.0);
                 if let Some(m) = molten.map(|m| lib.get(m.0)) {
-                    pools.insert((true, i), Pool { p: c, t: p.t, freeze: m.freeze, to: Stuff::of(m.freezes.map_or(3, |s| lib.get(s).look)) });
+                    pools.insert((true, i), Pool { p: c, t: p.t, freeze: m.freeze, to: m.freezes.map_or(Stuff::Metal, |s| guise::stuff(lib.get(s), 18.0, 0.0)) });
                 }
                 let iron = x.items.iter().any(|m| m.1 > 0.01 && lib.get(m.0).look == 3);
                 if (iron || molten.is_some()) && c.distance(eye) < 24.0 {
@@ -878,7 +895,7 @@ impl Effects {
             };
             let kind = if f.t[i] > 100.0 { (0..f.kinds.len()).filter(|k| f.liq[*k][i] > 0.0).map(|k| lib.get(f.kinds[k])).find(|m| m.freeze > 400.0) } else { None };
             if let Some(m) = kind {
-                pools.insert((false, i), Pool { p: at(), t: f.t[i], freeze: m.freeze, to: Stuff::of(m.freezes.map_or(3, |s| lib.get(s).look)) });
+                pools.insert((false, i), Pool { p: at(), t: f.t[i], freeze: m.freeze, to: m.freezes.map_or(Stuff::Metal, |s| guise::stuff(lib.get(s), 18.0, 0.0)) });
             }
             if b <= 0.01 && !hot {
                 continue;

@@ -91,6 +91,10 @@ impl Doing {
             self.on = 0.0;
         }
     }
+    /// 这件事做了多久
+    pub(super) fn span(&self) -> f32 {
+        self.time
+    }
     /// 坐下的程度
     pub(super) fn sat(&self) -> f32 {
         smooth(0.0, 1.0, self.rest)
@@ -166,13 +170,8 @@ impl Doing {
                 // 嚼的时候头一点一点
                 o.nod = (0.05 - 0.06 * self.sip() + 0.022 * (self.time * 15.0).sin() * (1.0 - self.sip())) * self.on;
             }
-            Deed::Rest => {}
-            Deed::Talk => {
-                o.nod = (0.05 + 0.07 * (self.time * 4.1).sin()) * on;
-                o.twist = 0.05 * (self.time * 1.7).sin() * on;
-            }
-            Deed::Wave => o.twist = 0.10 * on,
-            Deed::Cheer => (o.lean, o.nod) = (0.08 * on, -0.16 * on),
+            // 这几件由动作片段来做，见 clip.rs
+            Deed::Rest | Deed::Talk | Deed::Wave | Deed::Cheer => {}
         }
         o.sink += 0.42 * o.bend;
         o.lean -= 0.86 * o.bend;

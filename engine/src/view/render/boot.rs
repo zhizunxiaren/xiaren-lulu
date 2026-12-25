@@ -75,7 +75,11 @@ pub struct Boot {
 impl Boot {
     /// store 是放显卡程序存盘的文件夹。出了画面以后要调用 `Renderer::keep`，才会存下来
     pub fn open(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>, store: Option<&Path>) -> Result<Boot, String> {
-        let (hands, cache) = setup::hands(surface, inst, out, store)?;
+        Boot::with(Card::open(inst, surface, surface.is_none())?, surface, out, store)
+    }
+    /// 显卡已经开好了，接着往下
+    pub fn with(card: Card, surface: Option<&wgpu::Surface>, out: Option<wgpu::TextureFormat>, store: Option<&Path>) -> Result<Boot, String> {
+        let (hands, cache) = setup::hands(card, surface, out, store)?;
         let done = Arc::new(AtomicUsize::new(0));
         let kept = cache.as_ref().is_some_and(|c| c.hit());
         let (h, d) = (hands.clone(), done.clone());

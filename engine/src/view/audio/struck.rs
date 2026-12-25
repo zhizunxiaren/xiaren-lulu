@@ -17,6 +17,32 @@ pub enum Stuff {
     Grain,
     /// 光面塑料，积木人和积木动物
     Brick,
+    /// 没有现成的，音色由特性推出来，见 guise.rs
+    Made(Ring),
+}
+/// 由特性推出来的音色。存成整数，好比较
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ring {
+    /// 基准音高（赫兹）
+    pitch: u16,
+    /// 最久的那个共鸣多久衰减（毫秒的十分之一）
+    last: u16,
+    /// 多实，千分之几
+    firm: u16,
+}
+impl Ring {
+    pub fn of(pitch: f32, last: f32, firm: f32) -> Ring {
+        Ring { pitch: pitch.clamp(40.0, 4000.0) as u16, last: (last.clamp(0.004, 1.5) * 1e4) as u16, firm: (firm.clamp(0.0, 1.0) * 1e3) as u16 }
+    }
+    pub fn pitch(self) -> f32 {
+        self.pitch as f32
+    }
+    pub fn last(self) -> f32 {
+        self.last as f32 / 1e4
+    }
+    pub fn firm(self) -> f32 {
+        self.firm as f32 / 1e3
+    }
 }
 impl Stuff {
     /// 由材料的外观编号得到
@@ -42,6 +68,13 @@ impl Stuff {
             Stuff::Ice => (1150.0, [1.0, 1.83, 3.2, 5.1], [0.075, 0.055, 0.03, 0.02], [0.45, 0.40, 0.30, 0.2], 4200.0, 0.55, 0.010),
             Stuff::Soft => (120.0, [1.0, 1.6, 2.3, 3.1], [0.030, 0.020, 0.012, 0.01], [0.40, 0.18, 0.08, 0.0], 620.0, 0.85, 0.050),
             Stuff::Grain => (95.0, [1.0, 1.5, 2.2, 3.0], [0.022, 0.014, 0.01, 0.01], [0.30, 0.12, 0.05, 0.0], 1500.0, 0.95, 0.070),
+            Stuff::Made(r) => {
+                // 实的东西共鸣多、敲击声又短又尖；软的只有一声闷响
+                let (f, d, k) = (r.pitch(), r.last(), r.firm().sqrt());
+                let up = |a: f32, b: f32| a + (b - a) * k;
+                let amp = [up(0.40, 0.46), up(0.16, 0.42), up(0.06, 0.27), up(0.0, 0.17)];
+                (f, [1.0, up(1.6, 2.45), up(2.3, 4.6), up(3.1, 7.2)], [d, d * 0.64, d * 0.36, d * 0.2], amp, 600.0 * 8.0f32.powf(k), up(0.90, 0.32), 0.050 * 0.1f32.powf(k))
+            }
             Stuff::Brick => (760.0, [1.0, 1.94, 3.3, 5.2], [0.024, 0.016, 0.010, 0.006], [0.60, 0.42, 0.26, 0.12], 3200.0, 0.40, 0.005),
         }
     }

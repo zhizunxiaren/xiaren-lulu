@@ -10,6 +10,7 @@ description = "灰湾岛：用 Lulu 引擎做的游戏"
 engine = { package = "lulu-engine", path = "engine" }
 winit = "0.30"
 wgpu = "31"
+taffy = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 rapier3d = { version = "0.36", features = ["enhanced-determinism", "parallel"] }
 [profile.release]
 debug = 1

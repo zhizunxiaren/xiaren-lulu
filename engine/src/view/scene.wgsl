@@ -252,6 +252,8 @@ struct VO {
 // 外观编号后面还捎着两样：被酸蚀了几成（0..7）、有没有通电。见 render.rs 的 mark
 fn plain(look: u32) -> u32 { return look & 31u; }
 fn etched(look: u32) -> f32 { return f32((look >> 5u) & 7u) / 7.0; }
+// 没指定外观的材料（14 号）：油光、丝纹、颗粒、透光、金属各几成。见 guise.rs
+fn guise(look: u32, k: u32) -> f32 { return f32((look >> (10u + 3u * k)) & 7u) / 7.0; }
 fn live(look: u32) -> bool { return (look & 256u) != 0u; }
 fn flows(look: u32) -> bool { return (look & 512u) != 0u; }
 fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
@@ -297,6 +299,14 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   } else if (look == 2u && i.pt.w > 2.5) {
     l += nn * (noise(l * 2.2 + i.st.z * 30.0) - 0.5) * s.x * 0.22;
     nn = normalize(nn + (vec3f(noise(l * 3.0), noise(l * 3.0 + 9.0), noise(l * 3.0 + 17.0)) - 0.5) * 0.7);
+  }
+  if (look == 14u && i.st.w < 0.0) {
+    // 热得发软：往下塌，底下摊开，上头收圆
+    let g = -i.st.w; let up = qrot(vec4f(-i.q.xyz, i.q.w), vec3f(0.0, 1.0, 0.0)); let tall = dot(abs(up), s);
+    let y = dot(l, up); let f = clamp(y / max(tall, 0.001) * 0.5 + 0.5, 0.0, 1.0); let side = l - up * y;
+    let run = noise(normalize(side + vec3f(1e-4)) * 2.6 + i.st.z * 40.0);
+    l = side * (1.0 + g * (0.34 * (1.0 - f) * (0.6 + 0.8 * run) - 0.24 * f * f)) + up * (f * 2.0 * tall * (1.0 - 0.42 * g) - tall);
+    nn = normalize(nn + up * g * 0.5 * f);
   }
   o.p = i.pt.xyz + qrot(i.q, l);
   o.n = qrot(i.q, nn);
@@ -502,6 +512,26 @@ fn surface(o: VO, foot: f32) -> Skin {
       c *= mix(0.80, (0.42 + 0.62 * groove) * (0.86 + 0.26 * noise(vec3f(a * 60.0, q0.y * 90.0, turn * 9.0))), mid);
       s.rough = 0.92; h = groove * o.sz.x * 0.22 * near;
     }
+    case 14u: {
+      let gloss = guise(o.look, 0u); let fib = guise(o.look, 1u); let grit = guise(o.look, 2u); let lucid = guise(o.look, 3u); let met = f32((o.look >> 22u) & 3u) / 3.0; let slump = max(-o.st.w, 0.0);
+      // 大块的深浅，谁都有
+      let a = fbm(l * 3.1); let b = noise(l * 14.0);
+      c *= 0.80 + 0.36 * a;
+      // 丝纹顺着最长的方向走
+      let long = select(select(vec3f(70.0, 70.0, 5.0), vec3f(70.0, 5.0, 70.0), o.sz.y > max(o.sz.x, o.sz.z)), vec3f(5.0, 70.0, 70.0), o.sz.x > max(o.sz.y, o.sz.z));
+      let thread = noise(l * long + b * 1.5); c *= mix(1.0, 0.66 + 0.62 * thread, fib * mid);
+      // 颗粒和小坑
+      let q = h31(floor(l * 95.0)); let pit = smoothstep(0.66, 0.80, noise(l * 24.0));
+      c *= mix(1.0, (0.76 + 0.42 * q) * (1.0 - 0.38 * pit), grit * near) * mix(1.0, 0.84 + 0.3 * b, grit * mid);
+      // 金属：深浅不一的旧色，棱上磨亮
+      if (met > 0.0) { let worn = smoothstep(0.030, 0.0, edge) * smoothstep(0.25, 0.7, b + 0.2); c = mix(c, (c * 1.7 + 0.03) * (0.75 + 0.4 * a) * (1.0 + 0.8 * worn), met); }
+      // 里头透亮的：云雾一样的浅斑，棱边亮一点
+      c = mix(c, c * 1.22 + 0.015, lucid * smoothstep(0.42, 0.62, noise(l * 6.0 + 7.0)) * 0.7); c *= 1.0 + 0.30 * lucid * smoothstep(0.035, 0.0, edge);
+      s.trans = lucid * 0.55; s.metal = met * 0.92;
+      s.rough = mix(mix(0.92, 0.34, gloss), 0.30 + 0.2 * a, met); s.rough = mix(s.rough, 0.14, slump);
+      c = mix(c, c * vec3f(1.05, 0.94, 0.76), slump * 0.6);
+      h = (a * 0.006 + thread * 0.0012 * fib * near + (q * 0.0010 - pit * 0.0026) * grit * near) * mid * (1.0 - 0.7 * slump);
+    }
     case 13u: {
       // 布：经纬线，每隔一段有一道深一点的织纹；迎光的一面透一点亮
       let u = o.l.xy; let w = sin(u.x * 520.0) * sin(u.y * 520.0) * smoothstep(0.0034, 0.0012, foot);
@@ -599,7 +629,7 @@ fn surface(o: VO, foot: f32) -> Skin {
     let puff = 0.45 + 0.55 * noise(vec3f(l.xz * 2.2, G.cam.w * 0.7 + l.y));
     e += vec3f(1.5, 0.13, 0.010) * vein * puff * k * smoothstep(120.0, 290.0, t);
   }
-  s.emit = e + o.ct.xyz * o.st.w * 7.0;
+  s.emit = e + o.ct.xyz * max(o.st.w, 0.0) * 7.0;
   s.alb = c;
   return Skin(s, h);
 }
