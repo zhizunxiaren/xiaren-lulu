@@ -102,6 +102,8 @@ pub struct Field {
     bases: Vec<MatId>,
     /// 稠的液体：第几种，和它的材料
     goo: Vec<(usize, Material)>,
+    /// 从面上往下结冰的液体排第几、几度结
+    icy: Vec<(usize, f32)>,
     /// 补流水时上一遍哪些块的水还在动；空的表示要重新找
     hot: Vec<bool>,
     /// 每次重建地形都不同，画面据此决定是否整张重传
@@ -139,7 +141,11 @@ fn differ(d: &mut [bool], v: &[f32], most: f32, raw: impl Fn(usize) -> f32) {
 }
 /// 冷的地方，水面本来就冻着
 pub(crate) fn frozen(air: f32, water: f32) -> f32 {
-    if air < -2.0 { water.min(0.3) } else { 0.0 }
+    iced(air, water, 0.0)
+}
+/// deep 米深、at 度结冰的一格，待在 air 度的地方会冻多厚
+fn iced(air: f32, deep: f32, at: f32) -> f32 {
+    if air < at - 2.0 { deep.min(0.3) } else { 0.0 }
 }
 
 /// 流速多久跟上变化（秒）
@@ -150,7 +156,10 @@ const OWED: f32 = 300.0;
 const FROST: f32 = 2.0;
 /// 冰下的水停在冰点附近，不会跟着空气一直冷下去
 pub(crate) fn settled(air: f32, water: f32) -> f32 {
-    if water > 0.005 { air.max(-0.6) } else { air }
+    lull(air, water, 0.0)
+}
+fn lull(air: f32, deep: f32, at: f32) -> f32 {
+    if deep > 0.005 { air.max(at - 0.6) } else { air }
 }
 
 /// 一格地皮每热一度要多少热（kJ）
@@ -159,7 +168,9 @@ const BED: f32 = 0.02 * AREA * 1500.0;
 const UNDER: f32 = 0.9;
 const SIDE: f32 = 4.5;
 /// 一摊化开的奶酪、蜡，散热比敞在空气里的水快这么多倍
-const SINK: f32 = 32.0;
+const SINK: f32 = 45.0;
+/// 只比四周热一点点的（化开的巧克力）真要凉半个钟头，热得不到这么多度的，按最多快三倍算
+const MILD: f32 = 45.0;
 /// 离开期间化冰每次补算多久（秒）
 const THAW: f32 = 15.0;
 impl Field {
@@ -212,6 +223,7 @@ impl Field {
             dregs: BTreeMap::new(),
             bases: vec![],
             goo: vec![],
+            icy: vec![],
             hot: vec![],
             id: 0,
             tick: 0,
@@ -220,6 +232,7 @@ impl Field {
         f.lava = lib.find("lava").and_then(|w| f.slot(w));
         f.bases = f.kinds.iter().map(|m| lib.base(*m)).collect();
         f.goo = f.sticky(lib);
+        f.icy = f.skins(lib);
         f
     }
     /// 换了材料表：液体可能多了几种。返回新的每一种原来排第几
@@ -232,11 +245,39 @@ impl Field {
         self.lava = lib.find("lava").and_then(|w| self.slot(w));
         self.bases = self.kinds.iter().map(|m| lib.base(*m)).collect();
         self.goo = self.sticky(lib);
+        self.icy = self.skins(lib);
         self.dregs.clear();
         from
     }
     fn sticky(&self, lib: &Matter) -> Vec<(usize, Material)> {
         self.kinds.iter().map(|m| lib.get(*m)).enumerate().filter(|m| m.1.thick > 0.05 || m.1.congeals()).map(|(k, m)| (k, m.clone())).collect()
+    }
+    /// 从面上往下结冰的液体，各在几度结：水、牛奶、酒
+    fn skins(&self, lib: &Matter) -> Vec<(usize, f32)> {
+        self.kinds.iter().enumerate().filter(|k| lib.crusts(*k.1)).map(|(k, m)| (k, lib.get(*m).freeze)).collect()
+    }
+    /// 第 k 种液体是不是从面上往下结冰的
+    pub(crate) fn crusts(&self, k: usize) -> bool {
+        self.icy.iter().any(|x| x.0 == k)
+    }
+    /// 这一格面上结的是哪种液体的冰（最多的那种），几度结
+    fn icing(&self, i: usize) -> Option<(usize, f32)> {
+        let deep = |k: usize| self.liq[k].at(i);
+        self.icy.iter().copied().filter(|x| deep(x.0) > 0.0).reduce(|a, b| if deep(b.0) > deep(a.0) { b } else { a })
+    }
+    /// 这一格的液体几度结冰。没有会结冰的，算水的
+    pub fn frost_at(&self, i: usize) -> f32 {
+        self.icing(i).map_or(0.0, |x| x.1)
+    }
+    /// 把这一格的冰敲开推走，露出底下的活水。返回原来有没有冰
+    pub(crate) fn chip(&mut self, i: usize) -> bool {
+        let had = self.ice[i] > 0.0;
+        if had {
+            self.ice[i] = 0.0;
+            self.t[i] = self.t[i].max(self.frost_at(i) + 2.0);
+            self.wake(i);
+        }
+        had
     }
     /// 这一格的液体有多稠，按各种液体的深浅平均；多半是不是会凝住的
     fn stiff(&self, i: usize) -> (f32, bool) {
@@ -517,20 +558,20 @@ impl Field {
             return self.rise(i);
         }
         let (t, d) = (self.t[i], self.depth(i));
-        let air = settled(self.air[i], d);
+        let (air, at) = (self.rest(i, d), self.frost_at(i));
         let k = |t: f32| (t + 273.0).max(0.0).powi(4);
         let up = 0.02 * (t - air) + 5.67e-11 * (k(t) - k(air));
-        let under = if self.ice[i] > 0.0 && air > 0.0 { (if d - self.ice[i] > 0.05 { UNDER } else { 0.1 }) + SIDE * self.bare_side(i) } else { 0.0 };
+        let under = if self.ice[i] > 0.0 && air > at { (if d - self.ice[i] > 0.05 { UNDER } else { 0.1 }) + SIDE * self.bare_side(i) } else { 0.0 };
         // 冷风刮着的水面结冰：头一层结得快，冰越厚隔得越严，越结越慢
-        let frost = if self.freezing(i) { FROST * (t.max(0.0) - self.air[i]) / (1.0 + self.ice[i] / 0.05) } else { 0.0 };
+        let frost = if self.freezing(i) { FROST * (t.max(at) - self.air[i]) / (1.0 + self.ice[i] / 0.05) } else { 0.0 };
         // 一摊还淌着的贴着凉地皮，热也往地里走；火一直烤着，底下的地皮也烫了，就不怎么往里走
         let wet = self.goo.iter().find(|(k, m)| self.liq[*k].at(i) > 0.002 && m.congeals()).filter(|_| t > air + 5.0 && self.fire[i] <= 0.0);
-        let sink = wet.map_or(1.0, |(_, m)| 1.0 + (SINK - 1.0) * (1.0 - (t - m.freeze - 40.0) / 60.0).clamp(0.0, 1.0));
-        (up * sink + frost - under * (air - t.min(0.0)).max(0.0)) * AREA * 8.0
+        let sink = wet.map_or(1.0, |(_, m)| 1.0 + (SINK * (MILD / (t - air)).clamp(1.0, 3.0) - 1.0) * (1.0 - (t - m.freeze - 40.0) / 60.0).clamp(0.0, 1.0));
+        (up * sink + frost - under * (air - t.min(at)).max(0.0)) * AREA * 8.0
     }
     /// 冷的地方，水还没冻到该有的厚度；和 frozen 说的是同一回事
     fn freezing(&self, i: usize) -> bool {
-        self.liq[self.water.unwrap_or(0)][i] > 0.01 && self.ice[i] < frozen(self.air[i], self.depth(i)) - 1e-4
+        self.icing(i).is_some_and(|(k, at)| self.liq[k][i] > 0.01 && self.ice[i] < iced(self.air[i], self.liq[k][i], at) - 1e-4)
     }
     /// 离开了 secs 秒的区块一次补上：冰化掉或冻上、温度回到当地气温、水膜和湿土变干、油烧完。
     /// 和每步计算用同样的规律，只是一步跨过一段平稳的变化
@@ -540,7 +581,7 @@ impl Field {
         }
         // 冰从边上往里化，要一段一段算，先化的让出水面，后面的才挨得着
         let mut last = secs;
-        while last > THAW && self.cells(c).any(|i| self.ice[i] > 0.0 && self.air[i] > 0.0) {
+        while last > THAW && self.cells(c).any(|i| self.ice[i] > 0.0 && self.air[i] > self.frost_at(i)) {
             self.cells(c).collect::<Vec<_>>().into_iter().for_each(|i| self.temper(lib, i, THAW));
             last -= THAW;
         }
@@ -571,38 +612,39 @@ impl Field {
         }
     }
     fn temper(&mut self, lib: &Matter, i: usize, secs: f32) {
-        let w = self.water;
+        let w = self.icing(i);
+        let at = w.map_or(0.0, |w| w.1);
         let mut left = secs;
         for _ in 0..80 {
-            let deep = w.map_or(0.0, |w| self.liq[w][i]);
+            let deep = w.map_or(0.0, |w| self.liq[w.0][i]);
             let (t, air, q) = (self.t[i], self.rest(i, self.depth(i)), self.loss(i));
             let melting = deep > 0.0 && self.ice[i] > 0.0 && q < 0.0;
             let icing = self.freezing(i);
             if left <= 0.0 || !melting && !icing && (t - air).abs() <= 0.5 {
                 return;
             }
-            let latent = w.map_or(0.0, |w| lib.get(self.kinds[w]).latent) * 1000.0 * AREA;
+            let latent = w.map(|w| lib.get(self.kinds[w.0])).map_or(0.0, |m| m.latent * m.density) * AREA;
             let room = deep.min(0.3) - self.ice[i];
-            if melting && t >= 0.0 {
+            if melting && t >= at {
                 let x = (-q * left / latent).min(self.ice[i]);
                 left -= x * latent / -q;
                 self.ice[i] = if self.ice[i] - x < 1e-5 { 0.0 } else { self.ice[i] - x };
                 continue;
             }
-            if deep > 0.0 && q > 0.0 && t <= 0.0 && room > 1e-5 {
+            if deep > 0.0 && q > 0.0 && t <= at && room > 1e-5 {
                 let x = (q * left / latent).min(room).min(0.01);
                 left -= x * latent / q;
                 self.ice[i] += x;
                 continue;
             }
             // 朝着气温变，遇到冰点先停下
-            let stop = deep > 0.0 && (melting && t < 0.0 || q > 0.0 && t > 0.0 && air < 0.0);
+            let stop = deep > 0.0 && (melting && t < at || q > 0.0 && t > at && air < at);
             let rate = q / self.capacity(i, lib);
             let dt = (((t - air) / rate).abs() * 0.3).max(0.05).min(left);
             let to = t - rate * dt;
-            if stop && (to >= 0.0) != (t > 0.0) {
-                left -= t / rate;
-                self.t[i] = 0.0;
+            if stop && (to >= at) != (t > at) {
+                left -= (t - at) / rate;
+                self.t[i] = at;
             } else {
                 left -= dt;
                 self.t[i] = to;
@@ -646,6 +688,10 @@ impl Field {
         let c = self.capacity(i, lib);
         let mut t = self.t[i] + q / c;
         let mut steam = 0.0;
+        let icing = self.icing(i).map(|x| x.0);
+        if icing.is_none() {
+            self.ice[i] = 0.0;
+        }
         for k in 0..self.kinds.len() {
             let m = lib.get(self.kinds[k]);
             let d = self.liq[k].at(i);
@@ -664,7 +710,7 @@ impl Field {
                 }
                 self.settle_out(m, i, x);
             }
-            if Some(k) == self.water {
+            if Some(k) == icing {
                 // 水结成冰仍计入深度，ice 记录已冻厚度
                 if t < m.freeze && self.ice[i] < d.min(0.3) {
                     let x = ((m.freeze - t) * c / m.latent / m.density / AREA).min(d.min(0.3) - self.ice[i]);
@@ -680,6 +726,17 @@ impl Field {
         }
         self.t[i] = t.clamp(-60.0, 2600.0);
         steam
+    }
+    /// 第 i 格里第 k 种液体凝住了 done 成（0..1）：凉过凝点，散掉的热先拿去凝，凝透了才接着凉；
+    /// 又热过凝点就反过来化。厚的要散的热多，凝得慢。返回现在凝住了几成
+    pub(crate) fn harden(&mut self, lib: &Matter, i: usize, k: usize, done: f32) -> f32 {
+        let m = lib.get(self.kinds[k]);
+        let c = self.capacity(i, lib);
+        let whole = (m.latent * m.density * self.liq[k][i] * AREA).max(1e-6);
+        let now = (done + (m.freeze - self.t[i]) * c / whole).clamp(0.0, 1.0);
+        self.t[i] += (now - done) * whole / c;
+        self.wake(i);
+        now
     }
     pub fn ignite(&mut self, i: usize) {
         if self.grass[i] > 0.12 && self.fire[i] <= 0.0 && self.moist(i) < 0.35 && self.depth(i) < 0.01 {

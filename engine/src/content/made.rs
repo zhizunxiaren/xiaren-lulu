@@ -515,7 +515,8 @@ impl Matter {
         if let Some(k) = ice {
             let wet = made.water + made.spirit > 0.5;
             self.mats[k.0 as usize] = Material {
-                density: base.density * 0.94,
+                // 水结冰会胀，浮在面上；油一凉就缩，沉到底下
+                density: base.density * if wet { 0.94 } else { 1.05 },
                 tough: if wet { 6.0 } else { 30.0 },
                 hard: if wet { 0.25 } else { 0.08 },
                 friction: 0.1,

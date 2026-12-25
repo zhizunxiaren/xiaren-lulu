@@ -26,6 +26,8 @@ pub const SPEED: f32 = 8.0;
 /// 草火烤旁边东西的火力（kW/平方米），和火苗的温度
 pub(crate) const GRASS_FIRE: f32 = 60.0;
 pub(super) const GRASS_FLAME: f32 = 800.0;
+/// 比这还热的铁和玻璃，挨着就焊在一起
+const WELD: f32 = 1000.0;
 /// 多烫的东西挨着干草丛就着，草有多高（米）
 const GRASS_AT: f32 = 350.0;
 const GRASS_TALL: f32 = 0.12;

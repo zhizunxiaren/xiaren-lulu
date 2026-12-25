@@ -89,7 +89,7 @@ impl Sim {
     /// 生成物并入近旁同种材料的小堆
     fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> bool {
         // 烧得通红的产物流到一起，凝成一块
-        let e = Vec3::splat(if t > 1000.0 { 0.9 } else { 0.45 });
+        let e = Vec3::splat(if t > WELD { 0.9 } else { 0.45 });
         let j = self.near(at - e, at + e).into_iter().find(|j| {
             let p = &self.parts[*j];
             p.mat == m && p.mix.is_none() && p.mass < 40.0 && self.siblings(*j).len() == 1 && !self.is_fixed(*j)

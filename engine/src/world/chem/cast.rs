@@ -1,4 +1,4 @@
-//! 浇铸：烧化的铁和玻璃聚在低处，凉下来凝成那个坑的形状。
+//! 浇铸：化开的东西凉下来凝住。聚在坑里的凝成坑的形状，摊在平地上的凝成一张；铁水、玻璃液、奶酪、蜡都一样。
 use super::*;
 use crate::base::table::{Map, Set};
 use crate::content::geom::Shape as Geo;
@@ -6,29 +6,31 @@ use crate::world::lump::Lump;
 use rapier3d::prelude::Pose;
 use std::sync::Arc;
 
-/// 平均不到这么深（米）的一层不成形，还是凝成零散的小块
+/// 平均不到这么深（米）的一层，不照坑的样子，照摊开的样子
 const THIN: f32 = 0.006;
-/// 不到这么多（立方米，约两公斤铁）的一小滴也不成形，不用去量坑
+/// 不到这么多（立方米，约两公斤铁）的一小滴凝成一滴，不用去量坑
 const DROP: f32 = 3e-4;
 /// 每格采几个点量坑的形状，一件最长分几小格
 const FINE: usize = 12;
 const MOST: usize = 14;
-/// 化开的软东西凝成一张，长边分几小格；平均不到这么薄（米）就缩成一滴，一滴多扁
+/// 照水平面一量，外圈有这么多被漫到，就是没有坑兜着，是平地上的一摊；坑沿上溢出去一点的不算
+const BRIM: f32 = 0.25;
+/// 摊着的凝成一张，长边分几小格；平均不到这么薄（米）就缩成一滴，一滴多扁
 const WIDE: usize = 28;
 const FILM: f32 = 0.002;
 const FLAT: f32 = 0.14;
 const MOSTLY: f32 = 0.85;
 
 impl Sim {
-    /// 第 i 格的 m 号液体凉到凝固了：连着的一片一起凝。已经处理好了（成了形，或者整片还烫着）返回真。
-    /// hot 记着这一轮看过、还烫着的格子，同一片不用重看
-    pub(super) fn cast(&mut self, m: usize, i: usize, hot: &mut Set<(usize, usize)>) -> bool {
+    /// 第 i 格的 m 号液体凉到凝固了：连着的一片一起成形；大半还淌着就先等着。
+    /// hot 记着这一轮看过、还没凝够的格子，同一片不用重看
+    pub(super) fn cast(&mut self, m: usize, i: usize, hot: &mut Set<(usize, usize)>) {
         if hot.contains(&(m, i)) {
-            return true;
+            return;
         }
         let pg = self.pg.clone();
         let l = pg.lib.get(self.field.kinds[m]);
-        let Some(solid) = l.freezes else { return false };
+        let Some(solid) = l.freezes else { return };
         let mut pool = vec![i];
         let mut seen = Set::from_iter([i]);
         let mut k = 0;
@@ -41,25 +43,18 @@ impl Sim {
                 }
             }
         }
-        // 不用烧红就化开的，一格格从薄处凝起，大半凝透了才成一张
-        let soft = l.freeze <= 400.0;
+        // 一格格从薄处凝起，大半凝透了才成一整块
         let done = |c: &usize| self.setting.get(&self.setting_key(m, *c)).map_or(0.0, |x| x.min(1.0)) * self.field.liq[m][*c];
-        if soft && pool.iter().map(done).sum::<f32>() < MOSTLY * pool.iter().map(|c| self.field.liq[m][*c]).sum::<f32>() {
+        if pool.iter().map(done).sum::<f32>() < MOSTLY * pool.iter().map(|c| self.field.liq[m][*c]).sum::<f32>() {
             hot.extend(pool.into_iter().map(|c| (m, c)));
-            return true;
+            return;
         }
         let vol: f32 = pool.iter().map(|c| self.field.liq[m][*c] * AREA).sum();
         let t = pool.iter().map(|c| self.field.t[*c] * self.field.liq[m][*c]).sum::<f32>() * AREA / vol;
-        // 薄薄的边先凉，中间还是烫的：整片平均凉到了才一起凝
-        if t >= l.freeze {
-            hot.extend(pool.into_iter().map(|c| (m, c)));
-            return true;
-        }
-        if soft {
-            return self.sheet(m, solid, &pool, vol, t);
-        }
+        // 离开很久再回来时，早就凉透了
+        let t = t.min(1200.0);
         if vol < DROP {
-            return false;
+            return self.sheet(m, solid, &pool, vol, t);
         }
         let (lo, hi) = pool.iter().map(|c| self.field.pos(*c)).fold((Vec2::MAX, Vec2::MIN), |a, p| (a.0.min(p), a.1.max(p)));
         let (lo, hi) = (lo - CELL, hi + CELL);
@@ -77,8 +72,12 @@ impl Sim {
         }
         let y = b;
         let wet: Vec<usize> = (0..floor.len()).filter(|k| floor[*k] < y).collect();
-        if wet.is_empty() || vol / (wet.len() as f32 * step * step) < THIN {
-            return false;
+        // 平地上摊着薄薄一层的，照摊开的样子成一张；聚在坑里的，照坑的样子，面上是平的
+        let rim = |k: usize| k % nx == 0 || k % nx == nx - 1 || k < nx || k >= nx * (nz - 1);
+        let out = wet.iter().filter(|k| rim(**k)).count() as f32 / (2 * (nx + nz)) as f32;
+        let runs = out > BRIM;
+        if runs || vol / (wet.len().max(1) as f32 * step * step) < THIN {
+            return self.sheet(m, solid, &pool, vol, t);
         }
         let (p0, p1) = wet.iter().map(|k| spot(*k)).fold((Vec2::MAX, Vec2::MIN), |a, p| (a.0.min(p), a.1.max(p)));
         let (p0, p1) = (p0 - step / 2.0, p1 + step / 2.0);
@@ -105,24 +104,24 @@ impl Sim {
         lump.org -= heart;
         let skin = lump.skin();
         if skin.verts.is_empty() {
-            return false;
+            return self.sheet(m, solid, &pool, vol, t);
         }
         let kg = vol * l.density;
         for c in &pool {
             self.field.liq[m][*c] = 0.0;
             self.field.wake(*c);
+            self.setting.remove(&self.setting_key(m, *c));
         }
         let at = mid + heart + Vec3::Y * 0.004;
         let area = lump.area();
-        let id = self.spawn_piece(solid, Geo::Hull(Arc::new(skin)), Vec3::ONE, Pose::from_translation(at), kg, Vec3::ZERO, t.min(1200.0));
+        let id = self.spawn_piece(solid, Geo::Hull(Arc::new(skin)), Vec3::ONE, Pose::from_translation(at), kg, Vec3::ZERO, t);
         let p = &mut self.parts[id];
         (p.lump, p.vol, p.area) = (Some(Box::new(lump)), kg / pg.lib.get(solid).density, area);
         self.collider(id);
         self.event("cast");
-        true
     }
     /// 一摊东西就在原地、照它摊开的样子凝成一张：中间厚边上薄，边缘不齐
-    fn sheet(&mut self, m: usize, solid: MatId, pool: &[usize], vol: f32, t: f32) -> bool {
+    fn sheet(&mut self, m: usize, solid: MatId, pool: &[usize], vol: f32, t: f32) {
         let pg = self.pg.clone();
         let kg = vol * pg.lib.get(self.field.kinds[m]).density;
         // 边上只沾了一点油星的不算进形状里，那点分量归到大片上
@@ -139,8 +138,7 @@ impl Sim {
         let heart = body.iter().map(|c| self.field.pos(*c) * deep[c]).sum::<Vec2>() / (mean * body.len() as f32);
         self.event("set");
         if vol < DROP || mean < FILM {
-            self.drip(solid, kg, heart, t);
-            return true;
+            return self.drip(solid, kg, heart, t);
         }
         let (lo, hi) = (lo - CELL, hi + CELL);
         let size = hi - lo;
@@ -179,8 +177,7 @@ impl Sim {
         }
         let all = grid.iter().map(|g| g.1 * g.3).sum::<f32>() * step.element_product();
         if all <= 0.0 {
-            self.drip(solid, kg, heart, t);
-            return true;
+            return self.drip(solid, kg, heart, t);
         }
         let scale = vol / all;
         let wet = || grid.iter().filter(|g| g.1 > 0.0);
@@ -205,20 +202,19 @@ impl Sim {
         lump.org -= off;
         let skin = lump.skin();
         if skin.verts.is_empty() {
-            self.drip(solid, kg, heart, t);
-            return true;
+            return self.drip(solid, kg, heart, t);
         }
         let area = lump.area();
         let id = self.spawn_piece(solid, Geo::Hull(Arc::new(skin)), Vec3::ONE, Pose::from_translation(mid + off + Vec3::Y * 0.003), kg, Vec3::ZERO, t);
         let p = &mut self.parts[id];
         (p.lump, p.vol, p.area) = (Some(Box::new(lump)), kg / pg.lib.get(solid).density, area);
         self.collider(id);
-        true
     }
     /// 一小滴凝成扁扁的一片
     fn drip(&mut self, solid: MatId, kg: f32, at: Vec2, t: f32) {
         let g = self.field.ground(at.x, at.y);
-        if kg < 0.05 {
+        // 铁和玻璃落下来的时候还红热着，几滴挨着就焊成一堆，见 pile_up
+        if kg < 0.05 || self.lib().get(solid).melt >= WELD {
             return self.emit(solid, kg, vec3(at.x, g + 0.02, at.y), t);
         }
         let r = (kg / self.lib().get(solid).density / (3.14 * 2.0 * FLAT)).cbrt();
