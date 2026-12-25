@@ -188,3 +188,87 @@ fn rolls_away_downhill() {
         assert!(went > 1.5 && g.me.push.is_none(), "{n} 松手后只滚了 {went} 米");
     }
 }
+/// 顺着接缝、横着、斜着，反复过地皮的接缝（x、z 是 16 的倍数处是两块地皮相接，每半米还有小格子的缝）。
+/// 推、滚、拖、走都是一路顺着过去：不会忽然一顿，手不会松开，也不会从旁边溜掉
+#[test]
+fn nothing_catches_on_seams() {
+    // 速度比十二分之一秒前少了三成多，就是绊了一下
+    let trips = |v: &[f32]| (5..v.len()).find(|k| v[k - 5] > 0.5 && v[*k] < v[k - 5] * 0.7);
+    let put = |name: &str, x: f32, z: f32, back: Vec3, yaw: f32| {
+        let mut g = Game::lab(false);
+        let at = vec3(x, g.sim.ground(x, z) + 0.02, z);
+        let e = g.sim.spawn_asset(name, at, yaw).unwrap();
+        let i = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.parts[*i].ent == e).unwrap();
+        let p = at + back;
+        g.me.pos = vec3(p.x, g.sim.ground(p.x, p.z) + 0.9, p.z);
+        g.me.yaw = yaw;
+        (0..60).for_each(|_| g.update(&Input::default(), DT));
+        (g, i)
+    };
+    let mut bad = vec![];
+    for name in ["acid_jar", "crate", "oil_barrel", "ice_block", "iron_ball"] {
+        for (x, yaw) in [(-2.0, 0.0), (-1.0, 0.0), (0.0, 0.0), (0.4, 0.0), (1.0, 0.0), (3.3, 0.0), (1.5, 0.4), (-1.5, -0.4), (3.0, 0.8)] {
+            let to = vec3(-f32::sin(yaw), 0.0, -f32::cos(yaw));
+            let (mut g, i) = put(name, x, 18.0, -to * 2.2, yaw);
+            let (from, mut v, mut held, mut let_go) = (mid(&g, i), vec![], false, 0);
+            for _ in 0..400 {
+                g.update(&fwd(false), DT);
+                let on = g.me.push.is_some();
+                let_go += (held && !on) as usize;
+                held |= on;
+                if held {
+                    v.push(g.sim.phys.bodies[g.sim.parts[i].body].linvel().dot(to));
+                }
+            }
+            let d = mid(&g, i) - from;
+            let side = (d - to * d.dot(to)).with_y(0.0).length();
+            // 头一秒是撞上去以后慢下来，不算
+            let trip = trips(v.get(60..).unwrap_or(&[]));
+            if !held || let_go > 0 || side > 0.45 || trip.is_some() || d.dot(to) < 4.0 {
+                bad.push(format!("推 {name} x {x} 朝 {yaw}：走 {:.2} 偏 {side:.2} 松手 {let_go} 次 顿在 {trip:?}", d.dot(to)));
+            }
+        }
+    }
+    for name in ["oil_barrel", "ice_block"] {
+        for x in [-1.0, 0.0, 0.3, 1.2] {
+            let (mut g, i) = put(name, x, 14.6, Vec3::Z * 1.7, 0.0);
+            g.cam.third = false;
+            for _ in 0..20 {
+                let to = g.sim.pos(i) - g.me.eye();
+                (g.me.yaw, g.me.pitch) = ((-to.x).atan2(-to.z), (to.y / to.length()).asin());
+                g.update(&Input::default(), DT);
+            }
+            g.update(&Input { lmb: true, lmb_down: true, ..Default::default() }, DT);
+            let (from, mut v) = (mid(&g, i), vec![]);
+            for _ in 0..180 {
+                let was = g.me.pos;
+                g.update(&Input { fwd: -1.0, ..Default::default() }, DT);
+                // 立着的桶拖起来会一路翻，快慢看人：绊住了人就被拽停
+                v.push((g.me.pos - was).with_y(0.0).length() / DT);
+            }
+            let held = g.held_part().is_some_and(|h| g.sim.parts[h].body == g.sim.parts[i].body);
+            let (far, trip) = (mid(&g, i).z - from.z, trips(&v[60..]));
+            if !held || far < 1.6 || trip.is_some() {
+                bad.push(format!("拖 {name} x {x}：走 {far:.2} 还抓着 {held} 顿在 {trip:?}"));
+            }
+        }
+    }
+    for (x, yaw) in [(-1.0f32, 0.0f32), (0.0, 0.0), (0.25, 0.0), (1.5, 0.3), (3.0, 0.8)] {
+        for run in [false, true] {
+            let mut g = Game::lab(false);
+            g.me.pos = vec3(x, g.sim.ground(x, 20.0) + 0.9, 20.0);
+            g.me.yaw = yaw;
+            let mut v = vec![];
+            for _ in 0..if run { 100 } else { 180 } {
+                let was = g.me.pos;
+                g.update(&fwd(run), DT);
+                v.push((g.me.pos - was).with_y(0.0).length() / DT);
+            }
+            let slow = v[40..].iter().fold(f32::MAX, |a, b| a.min(*b)) / v[40..].iter().fold(0.0f32, |a, b| a.max(*b));
+            if slow < 0.8 {
+                bad.push(format!("走 x {x} 朝 {yaw} 跑 {run}：最慢是最快的 {slow:.2}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
