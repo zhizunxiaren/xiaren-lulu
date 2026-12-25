@@ -406,14 +406,15 @@ fn large_interface_stays_on_screen() {
                 let words: Vec<f32> = u.q.iter().filter(|r| r.uv[2] > 0.0 && r.r[3] < 40.0).map(|r| r.r[3]).collect();
                 words.iter().sum::<f32>() / words.len() as f32
             };
-            tall.push(look(&mut g, "平时"));
+            look(&mut g, "平时");
             for (what, i) in [("地图", Input { map: true, ..Default::default() }), ("背包", Input { bag: true, ..Default::default() }), ("操作", Input { help: true, ..Default::default() })] {
                 press(&mut g, i.clone());
                 look(&mut g, what);
                 press(&mut g, i);
             }
             press(&mut g, Input { esc: true, ..Default::default() });
-            look(&mut g, "暂停");
+            // 暂停页的字最固定，拿它比高矮
+            tall.push(look(&mut g, "暂停"));
         }
         assert!(tall[1] > tall[0] * 1.05, "{size} 没有变大 {tall:?}");
     }
