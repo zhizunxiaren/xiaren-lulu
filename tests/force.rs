@@ -94,3 +94,22 @@ fn soft_landings() {
     eprintln!("硬地 {hard:.0}，草垛 {hay:.0}，水 {wet:.0}");
     assert!(hard == 3500.0 && hay < hard * 0.3 && wet < hard * 0.1);
 }
+/// 赤砂那两根撑着石头的柱子：稳稳压着不会自己坏，走过来、碰醒了也不会
+#[test]
+fn a_loaded_post_stays_whole() {
+    let pg = std::sync::Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap());
+    let mut s = Sim::vacant(pg, "island");
+    s.arrive(vec3(300.0, 0.0, -326.3));
+    s.run(1.5);
+    s.arrive(vec3(645.0, 0.0, -326.3));
+    let posts = |s: &Sim| (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "prop_post").collect::<Vec<_>>();
+    for _ in 0..6 {
+        s.run(2.0);
+        for i in posts(&s) {
+            s.phys.bodies[s.parts[i].body].wake_up(true);
+        }
+    }
+    let v = posts(&s);
+    eprintln!("两根柱子还剩 {:?}", v.iter().map(|i| s.parts[*i].hp / s.parts[*i].hp0).collect::<Vec<_>>());
+    assert!(v.len() == 2 && v.iter().all(|i| s.parts[*i].hp > s.parts[*i].hp0 * 0.98 && s.parts[*i].level == 0));
+}

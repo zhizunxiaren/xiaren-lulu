@@ -407,7 +407,8 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
                 let shore = g(3) + 0.5 + bump;
                 h += (h.max(shore) - h) * (1.0 - smooth(1.05, 1.24, d));
                 h += (g(3) - g(4) - h) * bed;
-                if d < 1.0 {
+                // 只有挖到液面以下的地方才有水。岸外的坡后来再削低，也不会凭空多出水来
+                if d < 1.0 && h < g(3) {
                     (lv, hot) = (g(3), k == "lava");
                 }
                 if k == "lava" {
