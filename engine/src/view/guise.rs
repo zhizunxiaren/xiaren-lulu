@@ -33,21 +33,22 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-/// 里头有多浑，挡住多少光：蛋白、纤维、矿物本来就不透，油里混着水或糖也发白不透；纯的油、蜡、糖浆是清的
+/// 里头有多浑，挡住多少光：蛋白、纤维、矿物本来就不透，油里混着水或糖也发白不透；塑料、橡胶半清不清；纯的油、蜡、糖浆是清的
 fn murk(m: &Material) -> f32 {
     let d = m.made;
-    (d.protein * 3.0 + d.fiber * 5.0 + (d.lime + d.rock + d.metal + d.carbon) * 4.0 + d.fat.min(d.water + d.sugar) * 2.0).clamp(0.0, 1.0)
+    (d.protein * 3.0 + d.fiber * 5.0 + (d.lime + d.rock + d.metal + d.carbon) * 4.0 + d.fat.min(d.water + d.sugar) * 2.0 + d.resin * 0.55).clamp(0.0, 1.0)
 }
 /// 化开的这种液体该不该照它凝住以后的材料来画：样子由特性推出来的才算。
-/// 水、油、酸、铁水、玻璃液各有各的画法，不归这里
+/// 水、油、酸、铁水、玻璃液各有各的画法，不归这里；冷到结冰才硬的牛奶、果汁、酒精也还是水的样子
 pub fn paste(lib: &Matter, m: MatId) -> bool {
     let m = lib.get(m);
-    m.phase == Phase::Liquid && m.freezes.is_some_and(|k| !unknown(lib.get(k)))
+    m.congeals() && m.freezes.is_some_and(|k| !unknown(lib.get(k)))
 }
 /// 一摊化开的浆在 t 度时怎么画，一个数带两件事：0 到 1 是有多不透，1 到 2 是表面凝得多哑。
-/// 离凝固还有十几度时开始挂不住光
-pub fn curd(m: &Material, t: f32) -> f32 {
-    let set = smooth(m.freeze + 14.0, m.freeze, t);
+/// 离凝固还有十几度时开始挂不住光，share 是已经凝住了几成，凝透了就全哑
+pub fn curd(m: &Material, t: f32, share: f32) -> f32 {
+    let cool = 0.45 * smooth(m.freeze + 14.0, m.freeze, t);
+    let set = cool + (1.0 - cool) * share.clamp(0.0, 1.0);
     let thick = 0.5 + 0.5 * murk(m);
     thick + (2.0 - thick) * set
 }
@@ -58,6 +59,24 @@ pub fn scorch(m: &Material) -> f32 {
     let q = |x: f32| (x * 7.0).round();
     2.0 * (q(smooth(0.25, 0.6, d.lime / dry)) + 8.0 * q(smooth(0.55, 0.9, d.sugar / dry)))
 }
+/// 烧起来什么样：火苗多大，烟多浓。木头那样的都是 1
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blaze {
+    pub tall: f32,
+    pub smut: f32,
+}
+/// 木头一平方米放多少热（千瓦）
+const WOOD: f32 = 360.0;
+/// 火苗跟着放热走。塑料、橡胶、油脂烧起来冒黑烟，酒精、炭几乎没有烟；没写成分的当木头
+pub fn blaze(lib: &Matter, m: MatId) -> Blaze {
+    let d = lib.get(m).made;
+    let Some(r) = lib.burns(m).filter(|_| d.fuel() > 0.0) else { return Blaze { tall: 1.0, smut: 1.0 } };
+    let q = r.rate * r.heat / WOOD;
+    // 和木头差不多的就当木头，差得多才看得出来
+    let tall = if (0.7..1.4).contains(&q) { 1.0 } else { q.powf(0.4).clamp(0.4, 1.5) };
+    let smut = (d.fiber + d.protein * 1.4 + d.fat * 1.3 + d.sugar * 0.8 + d.resin * 2.6 + d.carbon * 0.3 + d.spirit * 0.15) / d.fuel();
+    Blaze { tall, smut }
+}
 impl Guise {
     /// t 是温度，wet 是表面湿了几成
     pub fn of(m: &Material, t: f32, wet: f32) -> Guise {
@@ -67,17 +86,19 @@ impl Guise {
         let powder = m.phase == Phase::Powder;
         let mineral = d.lime + d.rock + d.salt;
         let water = (d.water + wet * 0.3).min(1.0);
+        // 又轻又软的干蛋白是毛、羽，一丝一丝的；实的是角、甲、皮
+        let fluff = d.protein * (1.0 - smooth(150.0, 500.0, m.density)) * (1.0 - smooth(0.05, 0.2, m.hard)) * (1.0 - water);
         // 冻硬了就结实，化开了就没有骨头
         let firm = ((m.hard + (1.0 - m.hard) * 0.55 * stiff) * (1.0 - 0.95 * slump)).clamp(0.0, 1.0);
         // 水、油、蛋白、纤维和颗粒之间的缝都吃声音；冻硬以后吃得少；一块整的玻璃和金属几乎不吃
-        let eat = water * 1.3 + d.fat * 1.3 + d.protein * 1.0 + (d.fiber + d.carbon) * 0.72 + d.sugar * 0.5 + mineral * if sleek { 0.12 } else { 0.86 };
+        let eat = water * 1.3 + d.fat * 1.3 + d.protein * 1.0 + (d.fiber + d.carbon) * 0.72 + d.sugar * 0.5 + d.resin * (0.95 - 1.5 * m.hard).max(0.25) + mineral * if sleek { 0.12 } else { 0.86 };
         let deaf = (eat * (1.0 - 0.45 * stiff) * (1.0 - 0.9 * d.metal)).max(slump).max(if powder { 0.95 } else { 0.0 }).clamp(0.0, 1.0);
         Guise {
-            gloss: (d.fat * 1.1 + water * 0.45 + d.sugar * 0.25 + if sleek { 0.7 } else { 0.0 } + slump * 0.6 - stiff * 0.3 - d.fiber * 0.3).clamp(0.0, 1.0),
-            fiber: (d.fiber * 1.1 + d.protein * d.water * 0.5).clamp(0.0, 1.0) * (1.0 - slump),
+            gloss: (d.fat * 1.1 + water * 0.45 + d.sugar * 0.25 + d.resin * (0.30 + 0.9 * m.hard).min(0.65) + if sleek { 0.7 } else { 0.0 } + slump * 0.6 - stiff * 0.3 - d.fiber * 0.3).clamp(0.0, 1.0),
+            fiber: (d.fiber * 1.1 + d.protein * d.water * 0.5 + fluff).clamp(0.0, 1.0) * (1.0 - slump),
             grain: if powder { 1.0 } else { (if sleek { 0.0 } else { mineral * 0.9 } + d.sugar * 0.35).clamp(0.0, 1.0) * (1.0 - slump) },
             // 浑的只有薄薄一层透光
-            lucid: (1.0 - 0.75 * murk(m)) * (water * 0.7 + d.fat * 0.5 + if sleek { 0.5 } else { 0.0 } - mineral * if sleek { 0.0 } else { 0.8 } - d.fiber * 0.6 - d.metal).clamp(0.0, 1.0),
+            lucid: (1.0 - 0.75 * murk(m)) * (water * 0.7 + d.fat * 0.5 + d.resin * 0.12 + if sleek { 0.5 } else { 0.0 } - mineral * if sleek { 0.0 } else { 0.8 } - d.fiber * 0.6 - d.metal).clamp(0.0, 1.0),
             metal: d.metal.clamp(0.0, 1.0),
             slump,
             firm,
@@ -208,12 +229,48 @@ mod tests {
             l.mats[a.0 as usize].freezes = Some(b);
         }
         assert!(paste(&l, soup) && paste(&l, clear) && !paste(&l, oil) && !paste(&l, water) && !paste(&l, hard));
-        let at = |m: MatId, t: f32| curd(l.get(m), t);
+        let at = |m: MatId, t: f32| curd(l.get(m), t, 0.0);
         assert!(at(soup, 95.0) > 0.95 && at(soup, 95.0) <= 1.0, "奶酪浆不透");
         assert!(at(clear, 95.0) < 0.6, "化开的蜡半透");
         for m in [soup, clear] {
-            assert!(at(m, 50.0) == 2.0 && at(m, 66.0) > at(m, 72.0), "凝住是全哑的，慢慢变过去");
+            let half = curd(l.get(m), 50.0, 0.5);
+            assert!(at(m, 66.0) > at(m, 72.0) && half > at(m, 50.0) && curd(l.get(m), 50.0, 1.0) == 2.0, "先凉得发暗，边凝边哑，凝住是全哑的");
         }
+    }
+    /// 塑料、橡胶、毛、角都只写特性，样子和声音各是各的
+    #[test]
+    fn plastics_and_hides_tell_apart() {
+        let plastic = made(&[("density", 950.0), ("hard", 0.15), ("resin", 1.0)], "crumble");
+        let shell = made(&[("density", 1200.0), ("hard", 0.5), ("resin", 1.0)], "crumble");
+        let rubber = made(&[("density", 1100.0), ("hard", 0.05), ("resin", 0.95), ("rock", 0.05)], "crumble");
+        let wool = made(&[("density", 120.0), ("hard", 0.0), ("protein", 0.95), ("fat", 0.05)], "crumble");
+        let horn = made(&[("density", 1300.0), ("hard", 0.4), ("protein", 0.95), ("water", 0.05)], "crumble");
+        let g = |m: &Material| Guise::of(m, 18.0, 0.0);
+        println!("硬塑料、塑料、橡胶、角、毛的音高和长短：{:?}", [&shell, &plastic, &rubber, &horn, &wool].map(|m| ring(m, 18.0)));
+        assert!(g(&shell).gloss > g(&plastic).gloss && g(&plastic).gloss > g(&rubber).gloss, "越硬越光");
+        assert!(ring(&shell, 18.0).0 > ring(&rubber, 18.0).0 * 1.5 && ring(&rubber, 18.0).1 < 0.05, "橡胶闷，硬塑料脆");
+        assert!(g(&wool).fiber > 0.7 && g(&horn).fiber < 0.1, "毛是一丝丝的，角不是");
+        assert!(ring(&horn, 18.0).0 > ring(&wool, 18.0).0 * 1.5);
+    }
+    /// 火苗跟着放热，烟跟着成分
+    #[test]
+    fn fires_differ() {
+        let mut l = Matter::default();
+        let mut add = |name: &str, props: &[(&str, f64)], rate: f32, heat: f32| {
+            let id = l.add(name, name);
+            props.iter().for_each(|(k, v)| l.set(id, k, &Val::Num(*v)).unwrap());
+            l.solo.insert(id, l.reactions.len());
+            l.reactions.push(crate::content::matter::Reaction { name: name.into(), title: name.into(), input: vec![(id, 1.0)], out: vec![], air: 1.0, at: 300.0, heat, rate, flame: 900.0, blast: false });
+            id
+        };
+        let wood = add("wood", &[("fiber", 0.95), ("rock", 0.05)], 0.02, 18000.0);
+        let plastic = add("plastic", &[("resin", 1.0)], 0.024, 38000.0);
+        let bone = add("bone", &[("lime", 0.6), ("protein", 0.3), ("water", 0.1)], 0.006, 6000.0);
+        let booze = add("booze", &[("spirit", 1.0)], 0.026, 27000.0);
+        let odd = add("odd", &[], 0.1, 90000.0);
+        let b = [wood, plastic, bone, booze, odd].map(|m| blaze(&l, m));
+        assert_eq!((b[0], b[4]), (Blaze { tall: 1.0, smut: 1.0 }, Blaze { tall: 1.0, smut: 1.0 }));
+        assert!(b[1].tall > 1.2 && b[2].tall < 0.6 && b[1].smut > 2.0 && b[3].smut < 0.3, "{b:?}");
     }
     /// 烧焦以后的颜色跟着成分走：骨头发白，糖成焦糖，皮革、木头成炭
     #[test]
