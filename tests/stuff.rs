@@ -647,3 +647,26 @@ fn metal_glass_and_wax_set_alike() {
         assert!((pool.1 - mold).abs().max_element() < 0.02, "{n}：坑里凝成 {}，铁是 {mold}", pool.1);
     }
 }
+/// 锅里有两千度的东西：铁锅烧穿了底，耐火泥的坩埚烧不化，一直兜得住
+#[test]
+fn fireclay_holds_what_burns_through_iron() {
+    for (asset, holds) in [("cauldron", false), ("crucible", true)] {
+        let mut s = world();
+        let here = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+        let e = s.spawn_asset(asset, here, 0.0).unwrap();
+        s.run(1.0);
+        let pot = (0..s.parts.len()).find(|i| s.parts[*i].ent == e && s.parts[*i].mix.is_some()).unwrap();
+        let walls = s.parts[pot].bonds.len();
+        let iron = s.lib().find("molten_iron").unwrap();
+        s.parts[pot].mix.as_mut().unwrap().add(iron, 20.0);
+        for _ in 0..(8.0 / DT) as usize {
+            if s.parts[pot].alive {
+                s.parts[pot].t = 2000.0;
+            }
+            s.step();
+        }
+        let left = s.parts[pot].mix.as_ref().map_or(0.0, |x| x.mass());
+        eprintln!("{asset}：{walls} 块锅壁剩 {}，锅里还有 {left:.1} 公斤", s.parts[pot].bonds.len());
+        assert_eq!(s.parts[pot].bonds.len() == walls && left > 19.0, holds, "{asset}");
+    }
+}
