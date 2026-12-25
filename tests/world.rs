@@ -483,7 +483,7 @@ fn background_world_is_the_same() {
             Goal::Lab => a.start_lab(),
             Goal::Title => a.to_title_unsaved(),
             Goal::Chapter(k) => a.start_chapter(k),
-            Goal::Again => unreachable!(),
+            Goal::Again | Goal::Test => unreachable!(),
         }
         if goal == Goal::Resume {
             b.to_title_unsaved();
