@@ -276,17 +276,22 @@ impl Sim {
                 self.field.catch_up(&pg.lib, dt, false);
             }
             2 => {
-                let pg = self.pg.clone();
-                let mut rng = self.rng.clone();
-                self.field.step(&pg.lib, dt, &mut rng);
-                self.rng = rng;
-                self.strew(false);
+                self.field.begin(dt);
             }
             _ => {
-                self.field_reacts(ct);
+                self.field.react = Chore::new(self.field.live());
                 self.signs.settle(dt);
             }
         }
+        // 水流、草火和地面上的反应：平时各在一步里算完，水和火铺开一大片时分在四步
+        let pg = self.pg.clone();
+        let mut rng = self.rng.clone();
+        self.field.share(&pg.lib, dt, &mut rng);
+        self.rng = rng;
+        if turn == 2 {
+            self.strew(false);
+        }
+        self.field_reacts(ct);
         // 这一轮里新生成的排在最后，轮到了就算
         for i in (turn..self.parts.len()).step_by(4) {
             if !self.parts[i].alive {

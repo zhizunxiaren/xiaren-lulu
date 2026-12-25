@@ -353,3 +353,37 @@ fn lake_drains_while_away() {
     let slow = log.report("湖水补流");
     assert!(slow < 14.0, "补流水时 99% 的步要 {slow:.1} 毫秒");
 }
+/// 湖决了口，四周的草又烧成一大片：几万格水和火摊在四步里算，不能都挤在同一步
+#[test]
+fn flood_and_grass_fire() {
+    let mut s = world("island", vec3(130.0, 0.0, -405.0));
+    s.run(1.0);
+    for k in 0..12 {
+        for z in [-6.0, 0.0, 6.0] {
+            s.reshape(vec3(140.0 + k as f32 * 2.0, 0.0, -409.0 + z), 4.0, -3.5);
+        }
+    }
+    s.run(10.0);
+    for i in s.field.around(vec2(120.0, -400.0), 60.0).into_iter().step_by(7) {
+        s.field.ignite(i);
+    }
+    let water = |s: &Sim| s.field.around(vec2(130.0, -405.0), 90.0).iter().map(|i| s.field.depth(*i)).sum::<f32>();
+    let full = water(&s);
+    let mut turns = vec![vec![]; 4];
+    let (mut wide, mut l) = (0, Log::default());
+    engine::base::meter::take();
+    for _ in 0..600 {
+        l.run(&mut s, 1.0 / 60.0);
+        wide = wide.max(s.field.fire.iter().filter(|f| **f > 0.0).count());
+        let spans = engine::base::meter::take();
+        turns[s.ticks as usize % 4].push(spans.iter().filter(|x| x.0 == "·化学").map(|x| x.1).sum::<f32>());
+    }
+    let mid: Vec<f32> = turns.iter_mut().map(|v| (v.sort_by(f32::total_cmp), v[v.len() / 2]).1).collect();
+    eprintln!("最多 {wide} 格草火；化学四步的中位 {mid:.2?} 毫秒");
+    l.pass("决口加草火", 60);
+    let left = water(&s);
+    assert!((left / full - 1.0).abs() < 0.01, "分开算以后水多了或少了：{full:.0} 变成 {left:.0}");
+    assert!(wide > 6000, "只烧起来 {wide} 格，算不上大火");
+    let (sum, most) = (mid.iter().sum::<f32>(), mid.iter().copied().fold(0.0, f32::max));
+    assert!(most < sum * 0.5, "又挤到同一步里了：{mid:.2?}");
+}
