@@ -3,6 +3,7 @@ use crate::view::audio::{Audio, Crunch, Knock, Puff, Rumble, Stuff, Voice};
 use crate::base::math::*;
 use crate::view::render::{FxInst, Light, WEAK};
 use crate::view::rubble::Rubble;
+use crate::view::torrent::{Torrent, Wet};
 use crate::world::field;
 use crate::world::sim::{Cloud, Fx, Part, Sim};
 use std::collections::{HashMap, HashSet};
@@ -68,6 +69,8 @@ pub struct Effects {
     flashes: Vec<Flash>,
     /// 飞着的碎块和弹坑上的烟柱
     pub rubble: Rubble,
+    /// 急水、落水和冒的汽
+    pub torrent: Torrent,
     /// 刚才哪里有沼气在烧、过去多久了：那里的爆响是呼的一下，不是炸药
     gas: Vec<(Vec3, f32)>,
     rng: Rng,
@@ -100,7 +103,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), torrent: Torrent::default(), gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -626,11 +629,9 @@ impl Effects {
                         self.spark(p, v, vec3(10.0, 4.5, 1.2), 1.1);
                     }
                 }
+                // 汽的样子在 torrent 里，按每秒冒多少来画；这里只管滋滋声
                 Fx::Steam { p, kg } => {
                     if self.rng.f() < 0.12 + kg * 30.0 {
-                        let v = vec3(0.0, 0.9, 0.0) + self.rng.v() * 0.3;
-                        let o = self.rng.v() * 0.2;
-                        self.smoke(p + o, 0.16, v, Vec3::splat(0.95), 0.22, 1.6);
                         self.froth(p, 0.35, eye);
                     }
                 }
@@ -747,6 +748,16 @@ impl Effects {
         let lib = sim.lib();
         (self.hum, self.fizz) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
         self.trundle(sim, eye);
+        for w in self.torrent.update(sim, &mut self.rng, dt, eye, fast || self.tier == 0) {
+            match w {
+                Wet::Fleck(p, v, s, a) => {
+                    let seed = self.rng.f();
+                    self.add(P { kind: 1.0, p, v, age: 0.0, life: 0.9, s0: s, s1: s * 2.0, c: Vec3::splat(0.92), a, grav: 0.0, drag: 0.1, seed, stretch: 0.0, solid: 0.0 });
+                }
+                Wet::Drop(p, v, s) => self.drop(p, v, vec3(0.80, 0.88, 0.92), s),
+                Wet::Mist(p, s, v, a, life) => self.smoke(p, s, v, Vec3::splat(0.95), a, life),
+            }
+        }
         self.gas.iter_mut().for_each(|g| g.1 += dt);
         self.gas.retain(|g| g.1 < 0.35);
         // 正在烧的沼气：记下在哪，照亮四周

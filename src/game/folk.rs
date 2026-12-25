@@ -1,9 +1,10 @@
 //! 村民闲着时手上在做什么（各人几点做什么写在内容的 `day` 里）：说话打手势、招手、打铁、捆东西、拔草、傍晚围着火坐下。
 //! 只改画出来的样子。人去哪、站多久、怕什么，都在 people.rs。
 use engine::base::math::*;
+use engine::world::sim::Fx;
 
 use super::{Game, Mode};
-use crate::hero::{Deed, Plight};
+use crate::hero::{Deed, Mien, Plight};
 use crate::people::{Mood, Npc};
 
 /// 一个人这一刻的样子
@@ -15,6 +16,24 @@ pub struct Manner {
     /// 抡锤子抡到几成，砸在哪
     pub swing: Option<(f32, Vec3)>,
 }
+/// 惊着人、让人高兴的事，过去多久了
+#[derive(Default)]
+pub(super) struct Stir {
+    /// 上一次爆炸：在哪、什么时候
+    bang: Option<(Vec3, f32)>,
+    /// 灯亮了，大家朝哪看、高兴到什么时候
+    joy: Option<(Vec2, f32)>,
+    /// 做完了几个任务；还没看过是 None
+    done: Option<usize>,
+    /// 大灯是这一回点亮的，还没当面高兴过的人见到玩家要高兴一下
+    news: bool,
+    /// 每个人自己高兴到什么时候；0 是还没高兴过
+    met: Vec<f32>,
+}
+/// 爆炸多远以内会抱头，抱多久
+const DUCK: (f32, f32) = (32.0, 1.9);
+/// 看见灯亮高兴多久
+const JOY: f32 = 9.0;
 /// 一锤多久
 pub(super) const BLOW: f32 = 1.15;
 
@@ -29,6 +48,87 @@ fn idle(n: &Npc) -> bool {
     !n.beast && n.mood == Mood::Calm && vec2(n.vel.x, n.vel.z).length() < 0.08 && super::player::plight(&n.body) == Plight::default()
 }
 impl Game {
+    /// 看看这一帧有没有惊动大家的事
+    pub(super) fn stir(&mut self) {
+        let (now, cine) = (self.time, self.cine().is_some());
+        let st = &mut self.scene.stir;
+        for f in &self.sim.fx {
+            if let Fx::Boom { p, .. } = f {
+                st.bang = Some((*p, now));
+            }
+        }
+        let done = &self.story.done;
+        // 读档时一下子多出好几个，那是早就点亮的
+        if st.done.is_some_and(|n| n + 1 == done.len()) {
+            let lamp = match done.last().map(String::as_str) {
+                Some("q6") => Some("beacon"),
+                Some("a3") => Some("great_lamp"),
+                _ => None,
+            };
+            if let Some(s) = lamp.and_then(|l| self.people.spot(l)) {
+                st.joy = Some((s.at, now + JOY));
+                if s.name == "great_lamp" {
+                    (st.news, st.met) = (true, vec![0.0; self.people.npcs.len()]);
+                }
+            }
+        } else if st.done != Some(done.len()) {
+            (st.joy, st.news) = (None, false);
+        }
+        st.done = Some(done.len());
+        // 放片子的时候先等着，片子完了再看见大家高兴
+        if let Some(j) = st.joy.as_mut().filter(|_| cine) {
+            j.1 = now + JOY;
+        }
+        if st.news && !cine {
+            for (n, t) in self.people.npcs.iter().zip(&mut st.met) {
+                if *t == 0.0 && idle(n) && flat(n.pos, self.me.pos) < 12.0 {
+                    *t = now + 4.5;
+                }
+            }
+        }
+    }
+    /// 吓得抱头：爆炸在哪边
+    fn duck(&self, k: usize) -> Option<Vec3> {
+        let (p, at) = self.scene.stir.bang?;
+        let d = p.distance(self.people.npcs[k].pos);
+        // 声音传过来才听见，每个人缓过来的快慢不一样
+        let t = self.time - at - d / 340.0;
+        (d < DUCK.0 && (0.0..DUCK.1 + (k as f32 * 0.618).fract() * 0.8).contains(&t)).then_some(p)
+    }
+    /// 正为灯亮高兴，灯在哪边
+    fn joy(&self, k: usize) -> Option<Vec2> {
+        let st = &self.scene.stir;
+        let all = st.joy.filter(|j| self.time < j.1).map(|j| j.0);
+        all.or_else(|| st.met.get(k).filter(|t| self.time < **t).and_then(|_| self.people.spot("great_lamp")).map(|s| s.at))
+    }
+    /// 第 k 个村民脸上什么神气，是不是正说着话，要不要缩着身子（跑着就是举着手）
+    pub fn mien(&self, k: usize, m: &Manner) -> (Mien, bool, bool) {
+        let n = &self.people.npcs[k];
+        let deed = m.deed.map(|d| d.0);
+        let talking = deed == Some(Deed::Talk);
+        if self.duck(k).is_some() && !matches!(n.mood, Mood::Swim | Mood::Douse) {
+            return (Mien::Fright, false, true);
+        }
+        match n.mood {
+            Mood::Flee => return (Mien::Fright, false, vec2(n.vel.x, n.vel.z).length() > 0.5),
+            Mood::Swim | Mood::Douse => return (Mien::Fright, false, false),
+            // 刚被东西砸到
+            _ if n.say.as_ref().is_some_and(|(s, left)| *left > 1.6 && matches!(s.as_str(), "哎哟！" | "看着点！" | "别乱扔东西！")) => return (Mien::Fright, false, false),
+            _ => {}
+        }
+        let lamp = || self.people.spot("great_lamp").filter(|_| self.story.done.iter().any(|d| d == "a3"));
+        let gazing = || lamp().zip(m.face).is_some_and(|(s, f)| (toward(n.pos, vec3(s.at.x, 0.0, s.at.y)) - f).abs() < 0.01);
+        let mien = match deed {
+            _ if self.joy(k).is_some() => Mien::Glad,
+            Some(Deed::Wave | Deed::Cheer) => Mien::Glad,
+            Some(Deed::Rest) if gazing() => Mien::Glad,
+            Some(Deed::Lash | Deed::Pick | Deed::Bag) => Mien::Work,
+            _ if m.swing.is_some() => Mien::Work,
+            _ if n.mood == Mood::Shelter => Mien::Worry,
+            _ => Mien::Calm,
+        };
+        (mien, talking, false)
+    }
     /// 第 k 个村民现在在做什么
     pub fn manner(&self, k: usize) -> Manner {
         let mut m = Manner::default();
@@ -40,6 +140,9 @@ impl Game {
         let t = self.time + k as f32 * 3.7;
         let beat = |len: f32| (t / len).fract();
         let me = self.me.pos;
+        if let Some(p) = self.duck(k) {
+            return Manner { face: Some(toward(n.pos, p)), ..m };
+        }
         if let Some(talk) = &self.story.talk {
             if talk.npc == k {
                 // 字还在往外冒的时候才打手势
@@ -52,6 +155,9 @@ impl Game {
             }
         }
         let far = flat(n.pos, me);
+        if let Some(at) = self.joy(k) {
+            return Manner { face: Some(toward(n.pos, vec3(at.x, 0.0, at.y))), deed: Some((Deed::Cheer, beat(1.0))), ..m };
+        }
         // 闲聊时看着对方，说到自己才打手势；自言自语的接着做手上的事
         let mate = self.people.chatting(k);
         if let Some(j) = mate.filter(|j| *j != k) {

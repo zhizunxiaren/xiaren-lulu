@@ -615,7 +615,7 @@ impl Player {
     }
 }
 /// 手里这件东西整个有多大：中心、朝向、半边长。箱子由几块板拼成，要按整只箱子算
-fn girth(sim: &Sim, part: usize) -> (Vec3, Quat, Vec3) {
+pub(super) fn girth(sim: &Sim, part: usize) -> (Vec3, Quat, Vec3) {
     let own = sim.seen(part);
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for i in sim.siblings(part) {

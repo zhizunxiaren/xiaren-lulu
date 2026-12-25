@@ -821,3 +821,148 @@ fn hands_show_in_first_person() {
         assert!(p[0].x * p[1].x < 0.0, "两只手在同一边：{p:?}");
     }
 }
+/// 头顶有多高
+fn crown(b: &[Extra]) -> f32 {
+    b.iter().map(|e| e.pos.y + e.size.y).fold(0.0, f32::max)
+}
+/// 离这一点最近的零件有多远
+fn touch(b: &[Extra], p: Vec3) -> f32 {
+    b.iter().map(|e| e.pos.distance(p)).fold(9.0, f32::min)
+}
+/// 从地上拿起一样东西，返回（弯得最低时头有多高，几秒后重新站直）
+fn pick(kg: f32) -> (f32, f32) {
+    let mut h = Hero::new();
+    let idle = act(Vec3::ZERO, Vec3::ZERO);
+    (0..60).for_each(|_| h.update(&idle, DT));
+    let tall = crown(&h.build(&idle, |_, _| 0.0, false));
+    let (mut low, mut up) = (tall, 0.0);
+    for k in 0..240 {
+        // 东西半秒从地上提到腰前面，轻重一样，差别只在身体上
+        let y = 0.2 + 0.8 * (k as f32 / 30.0).min(1.0);
+        let p = vec3(0.0, y, -0.55);
+        let a = Act { held: Some(p), grip: Some((p, Quat::IDENTITY, Vec3::splat(0.14))), load: kg, ..idle };
+        h.update(&a, DT);
+        let c = crown(&h.build(&a, |_, _| 0.0, false));
+        low = low.min(c);
+        if c < tall - 0.12 {
+            up = k as f32 * DT;
+        }
+    }
+    (low, up)
+}
+/// 重的弯得深、起得慢，轻的一下就直起来了
+#[test]
+fn heavy_things_bend_the_back() {
+    let (light, heavy) = (pick(1.0), pick(60.0));
+    println!("一公斤：头最低 {:.2}，{:.2} 秒站直；六十公斤：{:.2}，{:.2} 秒", light.0, light.1, heavy.0, heavy.1);
+    assert!(heavy.0 < light.0 - 0.05, "重东西没有弯得更深");
+    assert!(heavy.1 > light.1 + 0.1, "重东西没有起得更慢");
+    assert!(light.1 < 0.8, "轻东西也磨蹭");
+}
+/// 放手以后东西还在往地上送，两只手要跟着它下去，送到了再收回来
+#[test]
+fn hands_go_down_with_what_is_laid() {
+    let mut h = Hero::new();
+    let p = vec3(0.0, 1.0, -0.5);
+    let size = Vec3::splat(0.16);
+    let hold = Act { held: Some(p), grip: Some((p, Quat::IDENTITY, size)), load: 12.0, ..act(Vec3::ZERO, Vec3::ZERO) };
+    (0..90).for_each(|_| h.update(&hold, DT));
+    let free = act(Vec3::ZERO, Vec3::ZERO);
+    let mut far = 0.0f32;
+    for k in 0..24 {
+        let at = vec3(0.0, 1.0 - 0.8 * k as f32 / 24.0, -0.5);
+        h.heft.lay = Some((at, Quat::IDENTITY, size));
+        h.update(&free, DT);
+        if k > 8 {
+            far = far.max(touch(&h.build(&free, |_, _| 0.0, false), at));
+        }
+    }
+    h.heft.lay = None;
+    (0..60).for_each(|_| h.update(&free, DT));
+    let after = touch(&h.build(&free, |_, _| 0.0, false), vec3(0.0, 0.2, -0.5));
+    println!("送下去时手离东西中心最远 {far:.2} 米，松开后 {after:.2} 米");
+    assert!(far < 0.38, "手没有跟着东西下去");
+    assert!(after > 0.45, "送到了手还不收回来");
+}
+/// 按住不放连着抡，上一下没收完就起下一下，头和身子不能跳
+#[test]
+fn chained_swings_join() {
+    let mut h = Hero::new();
+    let (mut s, mut last, mut most, mut joint) = (0.0f32, None::<Vec3>, 0.0f32, 0.0f32);
+    for k in 0..240 {
+        let from = s;
+        s += 2.6 * DT;
+        if s >= 0.8 {
+            s = 0.0;
+        }
+        let a = Act { using: true, swing: s, tool: 1, ..act(Vec3::ZERO, Vec3::ZERO) };
+        h.update(&a, DT);
+        h.build(&a, |_, _| 0.0, false);
+        let c = h.mouth.0;
+        if let Some(l) = last.filter(|_| k > 60) {
+            let d = c.distance(l);
+            if s < from || s < 0.1 { joint = joint.max(d) } else { most = most.max(d) }
+        }
+        last = Some(c);
+    }
+    println!("接上那几帧头一帧动 {:.1} 厘米，抡的时候最多 {:.1} 厘米", joint * 100.0, most * 100.0);
+    assert!(joint < most.max(0.02) * 1.5, "连着抡时身子跳了一下");
+}
+/// 动物的蹄子踩在地上那一段不打滑：身子往前走多少，蹄子就往后退多少
+#[test]
+fn hooves_do_not_slide() {
+    let g = lab();
+    for k in &g.wild.kinds {
+        let s = lulu::hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
+        for v in [0.6, 1.4, 3.0, 7.0] {
+            let stride = s.steps(v).stride;
+            let make = |phase: f32| {
+                let mut out = vec![];
+                lulu::hero::beast(&s, Vec3::ZERO, 0.0, phase, v, 0.8, 0.0, false, &mut out);
+                out
+            };
+            let (mut worst, mut seen, mut aloft) = (0.0f32, 0, 0);
+            for i in 0..40 {
+                let p = i as f32 / 40.0;
+                let (a, b) = (make(p), make(p + 0.01));
+                let down = |e: &Extra| e.pos.y < 0.0355 * k.size;
+                let n = a.iter().zip(&b).filter(|(x, y)| down(x) && down(y)).map(|(x, y)| worst = worst.max((y.pos.z - x.pos.z - stride * 0.01).abs())).count();
+                seen += n;
+                aloft += (n == 0) as usize;
+            }
+            println!("{} 每秒 {v} 米：一圈走 {stride:.2} 米，踩地 {seen}，四脚离地 {aloft}/40，每百分之一圈最多滑 {:.1} 毫米", k.name, worst * 1000.0);
+            assert!(seen >= 20 && worst < 0.12 * stride * 0.01 + 0.002, "{} 的蹄子在打滑", k.name);
+        }
+    }
+}
+/// 每种神气的脸都画得不一样；吓着时抱头缩下去，高兴时两手举过头顶
+#[test]
+fn faces_and_bodies_show_the_mood() {
+    use lulu::hero::Mien;
+    let shape = |mien, fear, deed| {
+        let mut h = Hero::new();
+        let a = Act { deed, ..act(Vec3::ZERO, Vec3::ZERO) };
+        for _ in 0..90 {
+            (h.mood.mien, h.mood.fear) = (mien, fear);
+            h.update(&a, DT);
+        }
+        h.build(&a, |_, _| 0.0, false)
+    };
+    let all: Vec<_> = [Mien::Calm, Mien::Work, Mien::Glad, Mien::Fright, Mien::Worry].into_iter().map(|m| shape(m, 0.0, None)).collect();
+    for i in 0..all.len() {
+        for j in 0..i {
+            let same = all[i].len() == all[j].len() && all[i].iter().zip(&all[j]).all(|(a, b)| a.pos.distance(b.pos) < 0.003 && (a.size - b.size).length() < 0.003 && a.rot.dot(b.rot).abs() > 0.999);
+            assert!(!same, "第 {i} 种和第 {j} 种神气画得一样");
+        }
+    }
+    let palms = |b: &[Extra]| {
+        let y: Vec<f32> = b.iter().filter(|e| (e.size - PALM).length() < 1e-4).map(|e| e.pos.y).collect();
+        assert!(!y.is_empty(), "没找到手");
+        y.into_iter().fold(9.0, f32::min)
+    };
+    let (calm, duck, cheer) = (shape(Mien::Calm, 0.0, None), shape(Mien::Fright, 1.0, None), shape(Mien::Glad, 0.0, Some((Deed::Cheer, 0.5))));
+    println!("手的高度：平常 {:.2}，抱头 {:.2}，欢呼 {:.2}", palms(&calm), palms(&duck), palms(&cheer));
+    assert!(palms(&duck) > palms(&calm) + 0.4 && palms(&cheer) > 1.4);
+    let top = |b: &[Extra]| b.iter().map(|e| e.pos.y).filter(|y| *y < 1.9).fold(0.0, f32::max);
+    assert!(top(&duck) < top(&calm) - 0.05, "吓着了没有缩下去");
+}
