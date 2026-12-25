@@ -997,6 +997,7 @@ dependencies = [
  "cpal",
  "fontdue",
  "glam 0.33.12",
+ "log",
  "mimalloc",
  "png",
  "pollster",
