@@ -2521,8 +2521,8 @@ impl Bot {
             if self.dist(p.x, -p.z) > 6.0 {
                 self.go(p, 2.0)?;
             }
-            // 端坩埚腾不出手，被狼一撞就摔：附近有狼先举着火杖把它们吓跑
-            for _ in 0..if has("端出来") { 60 } else { 0 } {
+            // 端坩埚、端玻璃腾不出手，被狼一撞就摔：附近有狼先举着火杖把它们吓跑
+            for _ in 0..if has("端出来") || has("端起来") { 60 } else { 0 } {
                 let w = &self.g.wild;
                 if !w.beasts.iter().any(|b| w.kinds[b.kind].hunter && b.pos.distance(self.g.me.pos) < 35.0) {
                     break;

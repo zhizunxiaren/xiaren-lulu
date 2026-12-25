@@ -1,5 +1,6 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
 use super::skin::{self, Mark, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
+use super::film::PAGE;
 use super::{craft, film, keys, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
@@ -599,7 +600,7 @@ impl Game {
             (16.0, self.tally()),
             (16.0, "按 E 留在岛上。“放置”已经解锁，按 7 使用，Tab 选物体。".to_string()),
         ];
-        self.roll_text(u, h * 0.08, t, &rows);
+        self.roll_text(u, h * 0.08, t, 1.0, &rows);
     }
     /// 玩了多久，支线做了几件
     fn tally(&self) -> String {
@@ -607,10 +608,13 @@ impl Game {
         let (all, got) = sides.fold((0, 0), |n, q| (n.0 + 1, n.1 + (self.story.stage(q) == Stage::Done) as u32));
         format!("用时 {:.0} 分钟　支线 {got} / {all}", self.story.played / 60.0)
     }
-    /// 大灯点亮以后的片尾。t 是片尾放到第几秒，a 是显出几成
+    /// 大灯点亮以后的片尾：先收尾，再名单和统计。t 是片尾放到第几秒，a 是显出几成
     pub(super) fn coda(&self, u: &mut Ui, t: f32, a: f32) {
         let h = u.h();
         skin::fade(u, h * 0.70, 0.78 * a, true);
+        if t > PAGE {
+            return self.roll_text(u, h * 0.115, t - PAGE, 1.0, &self.credits());
+        }
         // 没去点的地方是黑的，就不说都亮了
         let all = self.hearths(999.0).len() == super::vigil::HEARTHS.len();
         let lamps = if all { "六处的灯火都亮了，隔着海看得见彼此。" } else { "烬山的大灯亮了，隔着海也看得见。" };
@@ -618,16 +622,30 @@ impl Game {
             (76.0, "灰湾岛".to_string()),
             (20.0, lamps.to_string()),
             (20.0, "故事到这里讲完了。岛还是你的岛，想去哪都行。".to_string()),
-            (16.0, self.tally()),
             (18.0, "谢谢你来玩".to_string()),
         ];
-        self.roll_text(u, h * 0.115, t, &rows);
+        self.roll_text(u, h * 0.115, t, ((PAGE - t) * 1.6).clamp(0.0, 1.0), &rows);
+    }
+    /// 片尾第二页：出场的人、这一局的统计、用到的开源作品
+    pub fn credits(&self) -> Vec<(f32, String)> {
+        let people: Vec<&str> = self.sim.pg.defs("npc").filter(|d| d.num("beast", 0.0) == 0.0).map(|d| d.title.as_str()).collect();
+        let (got, all) = self.tale_of_notes();
+        let ways: Vec<bool> = self.people.spots.iter().filter(|s| s.way).map(|s| self.known(&s.name)).collect();
+        let half = people.len().div_ceil(2);
+        vec![
+            (40.0, "出场".to_string()),
+            (18.0, people[..half].join("　")),
+            (18.0, people[half..].join("　")),
+            (18.0, self.tally()),
+            (18.0, format!("见过的反应 {got} / {all}　走到过的地方 {} / {}", ways.iter().filter(|k| **k).count(), ways.len())),
+            (15.0, "用 Lulu 引擎做成。用到的开源作品：wgpu、Rapier、winit、taffy、fontdue、cpal，字体 Noto Sans CJK".to_string()),
+        ]
     }
     /// 正中间一行行显出来，第一行是大字
-    fn roll_text(&self, u: &mut Ui, mut y: f32, t: f32, rows: &[(f32, String)]) {
+    fn roll_text(&self, u: &mut Ui, mut y: f32, t: f32, show: f32, rows: &[(f32, String)]) {
         let w = u.w();
         for (k, (px, s)) in rows.iter().enumerate() {
-            let a = ((t - k as f32 * 0.7) * 1.2).clamp(0.0, 1.0);
+            let a = ((t - k as f32 * 0.7) * 1.2).clamp(0.0, 1.0) * show;
             if k == 0 {
                 skin::crest(u, w / 2.0, y, *px, a, s);
             } else {

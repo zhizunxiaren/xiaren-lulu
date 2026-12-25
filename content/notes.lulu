@@ -1,32 +1,39 @@
-// 见闻本：玩家在世界里亲眼见到一种反应，就记下一条。没见过的只留一个空行。
+// 见闻本：玩家在世界里亲眼见到一种反应，就记下一条。没见过的只算个数；
+// 大灯点亮以后，没见过的也列出来，只写 clue 那一句，不说名字。
 // on 是世界里发生的事（反应的名字也算），几件用逗号隔开，见到一件就算；text 写清是怎么来的，照着能再做一遍。
 
 // 取材料和做工具
-note mow "干草" { on = "mow"; text = "密草丛里拔得出一把，用有刃的东西割也行。一点就着。"; }
-note twist "搓绳" { on = "twist"; text = "干草拿在手里，或对着一丛芦苇，就能搓成绳。用多少少多少。"; }
-note hammer "石锤" { on = "made_hammer"; text = "长木棍的头上绑一块又硬又重的，就是锤。头越硬，敲得动的东西越多。"; }
-note axe "石斧" { on = "made_axe"; text = "木棍上绑一块有刃的薄片。劈木头快，也割得动绳子和草。"; }
-note split "劈柴" { on = "split"; text = "顺着木纹往下劈，粗木头会裂成木棍和木柴。"; }
-note ore "矿石" { on = "mine_iron_ore,mine_copper,mine_limestone,mine_sulfur_ore,mine_niter"; text = "嵌在岩石上的矿要用够硬的头去敲。石头敲得下石灰石、硫磺、硝石和铜，铁矿要用铜或铁。"; }
+note mow "干草" { on = "mow"; text = "密草丛里拔得出一把，用有刃的东西割也行。一点就着。"; clue = "草长得密的地方，空手也拔得动。"; }
+note twist "搓绳" { on = "twist"; text = "干草拿在手里，或对着一丛芦苇，就能搓成绳。用多少少多少。"; clue = "细软的东西，拧在一起就结实了。"; }
+note hammer "石锤" { on = "made_hammer"; text = "长木棍的头上绑一块又硬又重的，就是锤。头越硬，敲得动的东西越多。"; clue = "一根长木棍，一块硬石头，还缺个绑的。"; }
+note axe "石斧" { on = "made_axe"; text = "木棍上绑一块有刃的薄片。劈木头快，也割得动绳子和草。"; clue = "换一块薄的、带刃的绑上去试试。"; }
+note split "劈柴" { on = "split"; text = "顺着木纹往下劈，粗木头会裂成木棍和木柴。"; clue = "粗木头竖着放，从纹路上往下劈。"; }
+note ore "矿石" { on = "mine_iron_ore,mine_copper,mine_limestone,mine_sulfur_ore,mine_niter"; text = "嵌在岩石上的矿要用够硬的头去敲。石头敲得下石灰石、硫磺、硝石和铜，铁矿要用铜或铁。"; clue = "岩石上有些地方颜色不一样，换个够硬的头敲敲看。"; }
 // 火和热
-note charcoal "木头烧成炭" { on = "burn_wood"; text = "木头着火，烧完剩一点木炭。湿的点不着。"; }
-note dried "湿木头先烤干" { on = "dried"; text = "淋湿的木头冒一阵水汽，干透了才着。"; }
-note cook "烤肉" { on = "cook"; text = "生肉放在火边慢慢熟，别搁进火里，会焦。"; }
-note smelt "木炭炼铁" { on = "smelt"; text = "铁锈和木炭混在一起，烧到一千度以上，流出铁来。铁矿石敲碎了就是铁锈粉。"; }
-note thermite "铝热熔铁" { on = "thermite"; text = "铁锈配上铝粉，一点着就停不下来，烧出白亮的铁水。"; }
-note calcine "烧石灰" { on = "calcine"; text = "石灰石烧透了变成生石灰。"; }
-note slake "用水点火" { on = "slake"; text = "生石灰碰到水猛烈发热，旁边的干草会着。"; }
+note charcoal "木头烧成炭" { on = "burn_wood"; text = "木头着火，烧完剩一点木炭。湿的点不着。"; clue = "木头烧完了，去灰里翻一翻。"; }
+note dried "湿木头先烤干" { on = "dried"; text = "淋湿的木头冒一阵水汽，干透了才着。"; clue = "把淋湿的木头放在火边等一等。"; }
+note cook "烤肉" { on = "cook"; text = "生肉放在火边慢慢熟，别搁进火里，会焦。"; clue = "火边除了烤手，还能放点吃的。"; }
+note smelt "木炭炼铁" { on = "smelt"; text = "铁锈和木炭混在一起，烧到一千度以上，流出铁来。铁矿石敲碎了就是铁锈粉。"; clue = "红色的粉和黑色的块混在一起，烧得越热越好。"; }
+note thermite "铝热熔铁" { on = "thermite"; text = "铁锈配上铝粉，一点着就停不下来，烧出白亮的铁水。"; clue = "铁锈还能配一种银白的金属粉，点着就停不下来。"; }
+note calcine "烧石灰" { on = "calcine"; text = "石灰石烧透了变成生石灰。"; clue = "把灰白的石头放进最旺的火里，烧久一点。"; }
+note slake "用水点火" { on = "slake"; text = "生石灰碰到水猛烈发热，旁边的干草会着。"; clue = "有一种白石头，怕的不是火，是水。"; }
 // 火药和毒气
-note powder "配火药" { on = "make_gunpowder"; text = "硝石多，木炭少，硫磺更少，混在一只锅里就成。"; }
-note boom "爆炸" { on = "boom"; text = "火药见火就炸，砸不响，湿了炸不了。站远些。"; }
-note sulfur "硫磺的烟" { on = "burn_sulfur,burn_sulfur_ore"; text = "硫磺烧起来火苗很小，烟却呛得人站不住。到上风头去。"; }
+note powder "配火药" { on = "make_gunpowder"; text = "硝石多，木炭少，硫磺更少，混在一只锅里就成。"; clue = "硝石、硫磺、木炭，各要多少得自己试。"; }
+note boom "爆炸" { on = "boom"; text = "火药见火就炸，砸不响，湿了炸不了。站远些。"; clue = "有些东西见了火不是烧，是响。离远一点。"; }
+note sulfur "硫磺的烟" { on = "burn_sulfur,burn_sulfur_ore"; text = "硫磺烧起来火苗很小，烟却呛得人站不住。到上风头去。"; clue = "黄色的石头也能点着，站在上风头看。"; }
 // 水、冰和酸
-note float "木头会漂" { on = "float"; text = "空桶和木箱能浮在水上，站得住人。"; }
-note freeze "水面结冰" { on = "freeze"; text = "水冻够厚就能走人，烤一烤又化开。"; }
-note acid "酸能蚀东西" { on = "acid_lime,acid_iron"; text = "酸液把石灰石和铁一点点吃掉，剩下盐。碰铁会冒氢气，见火就爆。"; }
-note sodium "钠不能碰水" { on = "sodium_water"; text = "钠一沾水就炸开，留下碱水。"; }
+note float "木头会漂" { on = "float"; text = "空桶和木箱能浮在水上，站得住人。"; clue = "把空桶推进水里看看。"; }
+note freeze "水面结冰" { on = "freeze"; text = "水冻够厚就能走人，烤一烤又化开。"; clue = "寒气对着水面喷久一点。"; }
+note acid "酸能蚀东西" { on = "acid_lime,acid_iron"; text = "酸液把石灰石和铁一点点吃掉，剩下盐。碰铁会冒氢气，见火就爆。"; clue = "有一种液体，滴在石头上会冒泡。"; }
+note sodium "钠不能碰水" { on = "sodium_water"; text = "钠一沾水就炸开，留下碱水。"; clue = "有一种软软的金属，千万别弄湿。"; }
 // 电、绳子和房子
-note circuit "接通电路" { on = "circuit"; text = "铜和铁能把电引过去，湿的地面也能。橡胶和干木头不导电。"; }
-note haul "绳子拖东西" { on = "haul"; text = "一头系住，退开几步往外走，隔着火和水也拽得动。"; }
-note snap "绳子怕火" { on = "burn_rope,cut_rope"; text = "绑着的东西，绳子一烧断就散。"; }
-note collapse "没了支撑就会塌" { on = "collapse"; text = "柱子烧断或砸断，上面的全都掉下来。先想好自己站哪。"; }
+note circuit "接通电路" { on = "circuit"; text = "铜和铁能把电引过去，湿的地面也能。橡胶和干木头不导电。"; clue = "电走铜，也走湿地。让它走一圈回来。"; }
+note haul "绳子拖东西" { on = "haul"; text = "一头系住，退开几步往外走，隔着火和水也拽得动。"; clue = "推不动的东西，换根绳子试试。"; }
+note snap "绳子怕火" { on = "burn_rope,cut_rope"; text = "绑着的东西，绳子一烧断就散。"; clue = "绳子绑得再紧，也怕一样东西。"; }
+note collapse "没了支撑就会塌" { on = "collapse"; text = "柱子烧断或砸断，上面的全都掉下来。先想好自己站哪。"; clue = "房子靠柱子撑着。先想好自己站哪。"; }
+// 烬山和雾沼
+note shell "熔岩结壳" { on = "lava_quench"; text = "水和寒气都能把熔岩浇出一层黑壳，够厚就走得过人。底下还是烫的，过一阵又会化开。"; clue = "烬山那片红的，也怕凉。"; }
+note marshgas "沼气见火就炸" { on = "burn_marsh_gas"; text = "烂泥里冒的黄气见火就爆。别凑近，从远处点，或者把泥盖住。"; clue = "雾沼的黄气里别点火。真想看，站远一点。"; }
+note reedoil "芦苇熬油" { on = "render_reed"; text = "芦苇切段加水，热到七十度，油就浮上来。生石灰遇水发的热也够用。"; clue = "雾婆的锅里，煮的不是饭。"; }
+note oilfire "油烧起来" { on = "burn_oil"; text = "油一沾火就着，火又高又旺，浇了油的木头也跟着烧。"; clue = "点一盏灯，要的不只是火。"; }
+note dissolve "化进水里" { on = "melt_salt,melt_niter"; text = "盐和硝石倒进水里会化掉，尝不出渣。把水熬干，它们又回来。"; clue = "有些白粉末，倒进水里就不见了。"; }

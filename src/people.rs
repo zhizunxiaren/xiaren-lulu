@@ -615,6 +615,11 @@ impl People {
             // 前面忽然着火或者路断了，重新找
             if w.ticks % 15 == k as u64 % 15 && !scared {
                 if !firm(w, pos, want) {
+                    // 蹚在水里反复退回来重找，和顶在陡岸上爬不上去一样：几回以后直接跨到下一步
+                    if deep > 0.3 && self.npcs[k].jam(1.0) {
+                        self.npcs[k].pos = vec3(t.x, t.y + FEET + 0.05, t.z);
+                        return;
+                    }
                     self.npcs[k].route.clear();
                     self.npcs[k].goal = None;
                     self.npcs[k].rest = 1.0;
