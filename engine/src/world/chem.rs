@@ -8,6 +8,7 @@ pub(crate) mod flow;
 mod fuse;
 mod kiln;
 mod haste;
+pub(crate) mod joule;
 mod lapse;
 mod melt;
 mod tools;
@@ -25,6 +26,9 @@ pub const SPEED: f32 = 8.0;
 /// 草火烤旁边东西的火力（kW/平方米），和火苗的温度
 pub(crate) const GRASS_FIRE: f32 = 60.0;
 pub(super) const GRASS_FLAME: f32 = 800.0;
+/// 多烫的东西挨着干草丛就着，草有多高（米）
+const GRASS_AT: f32 = 350.0;
+const GRASS_TALL: f32 = 0.12;
 /// 法杖的火对着冰和水烧时的火力（kW）。化一公斤冰、烧干一公斤水要多少热量是真实的，只是火很猛
 const FLAME: f32 = 16000.0;
 
@@ -390,6 +394,11 @@ impl Sim {
         true
     }
     fn conduct(&mut self, a: usize, b: usize, ct: f32) {
+        // 电流正烧着的导体，温度记的是中间那一段，两头贴着铜板凉一些，不拿它拉低中间
+        let metal = |i: usize| self.lib().get(self.parts[i].mat).conducts;
+        if (self.wires.contains(&a) || self.wires.contains(&b)) && metal(a) && metal(b) {
+            return;
+        }
         let d = self.parts[a].t - self.parts[b].t;
         if d.abs() < 1.0 {
             return;
@@ -458,6 +467,9 @@ impl Sim {
         self.heat_part(i, -q);
         if glass && self.parts[i].alive {
             self.anneal(i, ct / SPEED);
+        }
+        if self.parts[i].alive && self.parts[i].t > GRASS_AT && !self.parts[i].burning && self.ticks / 4 % 8 == i as u64 % 8 {
+            self.char_grass(i);
         }
         // 高温物体把散掉的热辐射给近旁的东西
         if self.parts[i].alive && self.parts[i].t > 180.0 && !self.parts[i].burning && q > 0.5 {
@@ -568,6 +580,22 @@ impl Sim {
         p.mass -= x;
         p.char = (p.char + x / p.mass0 * 2.5).min(1.0);
         p.t += x * rx.heat * 0.35 / c;
+    }
+    /// 滚烫的东西贴着草，从头到尾挨着的草都点着
+    fn char_grass(&mut self, i: usize) {
+        let p = &self.parts[i];
+        let he = crate::content::geom::half_extents(&p.geo, p.size * p.scale);
+        let ax = he.max_position();
+        let pose = self.pose(i);
+        let n = (he[ax] / 0.25).ceil().min(8.0) as i32;
+        for k in -n..=n {
+            let mut v = Vec3::ZERO;
+            v[ax] = he[ax] * k as f32 / n.max(1) as f32;
+            let q = pose.transform_point(v);
+            if let Some(c) = self.field.cell(q.x, q.z).filter(|c| q.y - he.min_element() - self.field.h[*c] < GRASS_TALL) {
+                self.field.ignite(c);
+            }
+        }
     }
     /// 火焰把热量分给周围：上方最多，侧面次之；没有邻居时大部分散到空气里
     fn spread(&mut self, i: usize, budget: f32) {

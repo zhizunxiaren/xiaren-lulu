@@ -41,6 +41,8 @@ pub struct Material {
     pub bounce: f32,
     pub brk: Break,
     pub conducts: bool,
+    /// 电阻率（微欧米）：越大，通电越烫
+    pub ohm: f32,
     pub melt: f32,
     pub melts: Option<MatId>,
     pub boil: f32,
@@ -121,6 +123,7 @@ impl Matter {
             bounce: 0.05,
             brk: Break::Crumble,
             conducts: false,
+            ohm: 0.5,
             melt: f32::INFINITY,
             melts: None,
             boil: f32::INFINITY,
@@ -178,6 +181,12 @@ impl Matter {
             "friction" => m.friction = num()?,
             "bounce" => m.bounce = num()?,
             "conducts" => m.conducts = num()? != 0.0,
+            "ohm" => {
+                m.ohm = num()?;
+                if m.ohm <= 0.0 {
+                    return Err("电阻率必须大于 0".into());
+                }
+            }
             "soft" => m.soft = num()? != 0.0,
             "melt" => m.melt = num()?,
             "boil" => m.boil = num()?,

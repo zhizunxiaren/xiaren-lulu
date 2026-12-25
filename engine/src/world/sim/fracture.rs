@@ -269,6 +269,8 @@ impl Sim {
             self.happened.insert("split".into());
         }
         let loaded = self.props(i);
+        // 通电烧断的：从中间断，两头缩回去
+        let fused = most == 0;
         let rng = &mut self.rng;
         if split {
             let (a, b) = ((ax + 1) % 3, (ax + 2) % 3);
@@ -288,6 +290,12 @@ impl Sim {
                 let mut v = rng.v() * he * 0.25;
                 v[ax] = c + s * (mid * 0.2);
                 v[(ax + 1) % 3] += s * slip;
+                seeds.push(v);
+            }
+        } else if fused {
+            for s in [-0.5, 0.5] {
+                let mut v = Vec3::ZERO;
+                v[ax] = he[ax] * s;
                 seeds.push(v);
             }
         } else {
@@ -316,11 +324,15 @@ impl Sim {
             (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
         let (local, old) = (p.local, p.bonds.clone());
         // 太小的碎屑不单独成块：木头和金属的分量算到别的块里，石头的成了灰
-        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && m.0 >= 0.00015).collect();
+        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (fused || m.0 >= 0.00015)).collect();
         let whole = if tough(&m) || m.melt < 50.0 { cells.iter().map(|c| c.0.0).sum() } else { vol };
         let mut made = vec![];
         for ((v, _, area), h, c) in cells {
             let k = v / whole;
+            let mut c = c;
+            if fused {
+                c[ax] += crate::world::chem::joule::GAPE * c[ax].signum();
+            }
             let part = Part {
                 alive: true,
                 ent,

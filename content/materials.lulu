@@ -46,12 +46,12 @@ material ice "冰" {
 }
 material iron "铁" {
   color = [0.42, 0.43, 0.46]; density = 7870; cp = 0.45; k = 3.0;
-  tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true;
+  tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1;
   melt = 1538; melts = molten_iron; latent = 247;
 }
 material copper "铜" {
   color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0;
-  tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; melt = 1085;
+  tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085;
 }
 
 // ── 粉末 ──

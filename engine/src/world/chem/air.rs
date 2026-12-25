@@ -188,6 +188,7 @@ impl Sim {
         let mut seen: std::collections::HashSet<usize> = src.iter().copied().collect();
         let mut cells = std::collections::HashSet::new();
         let mut q: Vec<usize> = src.to_vec();
+        let mut joints = vec![];
         let mut k = 0;
         while k < q.len() && q.len() < 600 {
             let i = q[k];
@@ -203,9 +204,20 @@ impl Sim {
             let e = Vec3::splat(0.05);
             let (lo, hi) = self.part_aabb(i);
             for j in self.near(lo - e, hi + e) {
-                if !seen.contains(&j) && self.conductive(j) && self.gap(i, j) < 0.045 {
-                    seen.insert(j);
-                    q.push(j);
+                // 供电的时候，每一对挨着的都要记下，算电流用
+                let met = seen.contains(&j);
+                if j == i || met && !(battery && i < j) || !self.conductive(j) {
+                    continue;
+                }
+                let (gap, at) = self.meet(i, j);
+                if gap < 0.045 {
+                    if battery && !joints.iter().any(|x: &super::joule::Joint| (x.a, x.b) == (j, i)) {
+                        joints.push(super::joule::Joint { a: i, b: j, at });
+                    }
+                    if !met {
+                        seen.insert(j);
+                        q.push(j);
+                    }
                 }
             }
             // 接触导电液体：整片相连的液面一起带电
@@ -235,6 +247,10 @@ impl Sim {
                     }
                 }
             }
+        }
+        if battery {
+            self.wires.clear();
+            self.joule(&q, &joints, secs.min(16.0 / 60.0));
         }
         self.note_live(q, cells.into_iter().collect(), secs, battery);
     }

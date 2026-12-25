@@ -1,4 +1,7 @@
 // 物性实验场。坐标：x 向东，y 向北，出生点在原点附近，水池在西北。
+asset iron_wire "铁丝" (l = 1.2) { translate([-l/2, -0.008, 0]) iron() cube([l, 0.016, 0.016]); }
+asset copper_wire "铜线" (l = 1.2) { translate([-l/2, -0.008, 0]) copper() cube([l, 0.016, 0.016]); }
+
 scene lab {
   // 炼药区
   at([4.5, 5]) cauldron();
@@ -31,6 +34,9 @@ scene lab {
   at([13, -2]) lamp_post();
   at([10, -6]) power_door();
   at([11.4, -3.6]) iron_bar();
+  at([9.0, -3.4]) iron_wire();
+  at([9.0, -3.8]) iron_wire();
+  at([9.0, -4.2]) copper_wire();
 
   // 其他
   at([-2.5, 8.8]) boulder();
@@ -58,6 +64,7 @@ experiment sodium "钠不能碰水" { hint = "把钠块扔进水池，离远一�
 experiment acid "酸能开门" { hint = "把酸液罐砸在石灰石或铁上。"; when = "acid_lime,acid_iron"; }
 experiment freeze "在水面上走路" { hint = "对着水池用寒气，冻出一条路。"; when = "freeze"; }
 experiment circuit "接通电路" { hint = "用铁条把电池和灯柱或铁门连起来。"; when = "circuit"; }
+experiment fuse "烧断铁丝" { hint = "把细铁丝横搭在电池两边的铜板上，人退开些。"; when = "fused"; }
 experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
 experiment haul "隔着老远拖过来" { hint = "对准木箱或空木桶按 G 系上绳子，退开几步，按住左键往外走。隔着火和水也能拖。"; when = "haul"; }
 experiment snap "烧断吊灯的绳子" { hint = "对着吊灯上面的绳子喷火，或用锤子砸断它。"; when = "burn_rope,cut_rope"; }

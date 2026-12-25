@@ -230,6 +230,8 @@ pub struct Sim {
     pub(crate) cleave: bool,
     /// 沾在东西上、正在蚀的酸，见 chem/flow.rs
     pub(crate) smears: Vec<crate::world::chem::flow::Smear>,
+    /// 正被大电流烧着的导体。每次供电重新算，不存档
+    pub(crate) wires: HashSet<usize>,
     pub(crate) pending: Vec<(Vec3, f32)>,
     /// 一片气烧过去，往外推一把，不会在地上炸出坑
     pub(crate) puffs: Vec<(Vec3, f32)>,
@@ -322,6 +324,7 @@ impl Sim {
             chop: None,
             cleave: false,
             smears: vec![],
+            wires: HashSet::new(),
             pending: vec![],
             puffs: vec![],
             cracks: 0,
