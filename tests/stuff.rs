@@ -12,8 +12,6 @@ material bakelite "电木" { color = [0.25, 0.12, 0.08]; density = 1350; tough =
 material rosin "松脂" { color = [0.80, 0.52, 0.18]; density = 1070; tough = 10; hard = 0.2; resin = 1; melt = 90; }
 material foam "泡沫塑料" { color = [0.95, 0.95, 0.95]; density = 30; tough = 30; hard = 0.02; resin = 1; melt = 110; }
 material alcohol "酒精" { color = [0.80, 0.85, 0.90]; density = 800; phase = liquid; spirit = 0.95; water = 0.05; }
-material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; phase = liquid; spirit = 1; boil = 90; }
-material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
 material egg "蛋液" { color = [0.95, 0.75, 0.25]; density = 1040; phase = liquid; water = 0.75; protein = 0.13; fat = 0.11; rock = 0.01; }
 material soap "肥皂" { color = [0.90, 0.88, 0.75]; density = 1000; tough = 60; hard = 0.05; fat = 0.75; salt = 0.10; water = 0.15; dissolves = true; }
 material flour "面粉" { color = [0.94, 0.91, 0.84]; density = 600; tough = 10; hard = 0; phase = powder; sugar = 0.75; protein = 0.12; fiber = 0.03; water = 0.10; }

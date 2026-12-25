@@ -54,7 +54,7 @@ impl Renderer {
             m if m.freeze < 400.0 || !m.freeze.is_finite() => 0.0,
             m if m.freezes.is_none_or(|k| lib.get(k).brk == Break::Crumble) => 2.0,
             _ => 1.0,
-        }, guise::paste(lib, *m).then(|| lib.get(*m)))).collect();
+        }, guise::paste(lib, *m).then(|| lib.get(*m)), guise::haze(lib, *m))).collect();
         let basin = self.sort_water(sim);
         // 一个区块：先高低冷热，每格两个，再是液体，每格一个
         let fill = |b: usize, out: &mut [Vec4], zone: &mut [u32]| {
@@ -64,13 +64,14 @@ impl Renderer {
                 zone[r * B..][..B].copy_from_slice(&f.zone[from..from + B]);
                 // 十几种液体，一行里多半一种都没有：先挑出有的
                 let mut pools = [(Vec3::ZERO, 0.0); B];
-                let mut heat = [0.0; B];
-                for ((col, m, paste), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
+                let (mut heat, mut haze) = ([0.0; B], [0.0; B]);
+                for ((col, m, paste, murky), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
                     let l = &l[from..from + B];
                     if l.iter().any(|d| *d != 0.0) {
                         for (k, d) in l.iter().enumerate().filter(|(_, d)| **d != 0.0) {
                             pools[k].0 += *col * *d;
                             pools[k].1 += *d;
+                            haze[k] += *murky * *d;
                             // 浆写成负的，和烧红的分开
                             heat[k] += paste.map_or(*m, |p| -guise::curd(p, f.t[from + k], sim.set_share(from + k))) * *d;
                         }
@@ -85,7 +86,8 @@ impl Renderer {
                     land[to * 2 + 1] = vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i]);
                     // 洒在地上的一摊记成一点点负数，着色器另外给它收边
                     let loose = if heat[k] == 0.0 && !basin[i] { -0.02 } else { 0.0 };
-                    pool[to] = if s > 0.0 { (c / s).extend(heat[k] / s + loose) } else { Vec4::ZERO };
+                    // 颜色不到 1，多浑写成两倍的整数加在红上，着色器先拆开再用
+                    pool[to] = if s > 0.0 { (c / s + Vec3::X * 2.0 * (haze[k] / s).ceil()).extend(heat[k] / s + loose) } else { Vec4::ZERO };
                 }
             }
         };

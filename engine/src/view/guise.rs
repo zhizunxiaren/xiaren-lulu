@@ -44,6 +44,13 @@ pub fn paste(lib: &Matter, m: MatId) -> bool {
     let m = lib.get(m);
     m.congeals() && m.freezes.is_some_and(|k| !unknown(lib.get(k)))
 }
+/// 倒成一池时有多浑，0 到 255，藏进颜色里一起传给着色器。只管样子由特性推出来、里头有水或酒精的：
+/// 1 是清的，只有自己的颜色；越大越像牛奶，浅浅一层就看不见底。0 是各有画法的水、油、酸和烧化的东西
+pub fn haze(lib: &Matter, id: MatId) -> f32 {
+    let m = lib.get(id);
+    let thin = m.made.water + m.made.spirit > 0.0;
+    if unknown(m) || m.congeals() || !thin { 0.0 } else { 1.0 + (murk(m) * 254.0).round() }
+}
 /// 一摊化开的浆在 t 度时怎么画，一个数带两件事：0 到 1 是有多不透，1 到 2 是表面凝得多哑。
 /// 离凝固还有十几度时开始挂不住光，share 是已经凝住了几成，凝透了就全哑
 pub fn curd(m: &Material, t: f32, share: f32) -> f32 {
@@ -235,6 +242,28 @@ mod tests {
         for m in [soup, clear] {
             let half = curd(l.get(m), 50.0, 0.5);
             assert!(at(m, 66.0) > at(m, 72.0) && half > at(m, 50.0) && curd(l.get(m), 50.0, 1.0) == 2.0, "先凉得发暗，边凝边哑，凝住是全哑的");
+        }
+    }
+    /// 倒成一池：油和蛋白混在水里的发浑，酒和汽油是清的；水、油、酸和化开的浆还照原来画
+    #[test]
+    fn pools_are_cloudy_or_clear() {
+        let mut l = Matter::default();
+        let mut add = |name: &str, props: &[(&str, f64)]| {
+            let id = l.add(name, name);
+            props.iter().for_each(|(k, v)| l.set(id, k, &Val::Num(*v)).unwrap());
+            l.set(id, "phase", &Val::Str("liquid".into())).unwrap();
+            haze(&l, id)
+        };
+        let milk = add("milk", &[("water", 0.87), ("fat", 0.04), ("protein", 0.03), ("sugar", 0.05)]);
+        let soy = add("soy", &[("water", 0.93), ("fat", 0.02), ("protein", 0.04)]);
+        let wine = add("wine", &[("water", 0.83), ("spirit", 0.12), ("sugar", 0.05)]);
+        assert!(milk > 30.0 && soy > 30.0 && milk <= 255.0, "牛奶 {milk}，豆浆 {soy}");
+        assert_eq!((wine, add("petrol", &[("spirit", 1.0)])), (1.0, 1.0));
+        assert_eq!((add("water", &[]), add("oil", &[("fat", 1.0)])), (0.0, 0.0));
+        // 和颜色挤在一个数里，拆得回来
+        for c in [0.0f32, 0.136, 0.997] {
+            let x = c + 2.0 * milk;
+            assert!((x * 0.5).floor() == milk && (x - 2.0 * milk - c).abs() < 1e-4);
         }
     }
     /// 塑料、橡胶、毛、角都只写特性，样子和声音各是各的

@@ -90,6 +90,9 @@ const TABLE: &[Row] = &[
     ("sugar_lump", [(Breaks, "一下就碎"), (Turns("sugar_lump~melt"), "化成焦黄的糖浆，凉了是琥珀色的硬糖；接着熬就焦成炭"), (Turns("sugar_lump~sol"), "化进水里，晾干了又析出来"), (Chills, "变冷"), (Same, "没事")]),
     ("plastic", [(Same, "很韧，砸不坏"), (Turns("plastic~melt"), "变软，化成一摊，凉了又凝住；再烤着火"), (Sheds, "不吸水"), (Chills, "变冷，冻透了发脆"), (Same, "不导电")]),
     ("rubber", [(Same, "软韧，砸不坏；冻透了一敲就碎"), (Burns, "点得着，火很旺"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
+    ("milk", [(Same, "没变化"), (Turns("steam"), "烧开；煮干了剩一层奶皮"), (Same, "混在一起"), (Turns("milk~ice"), "零下一度就结冰，厚了能站人"), (Conducts, "和水一样带电")]),
+    ("wine", [(Same, "没变化"), (Turns("steam"), "烧开，点不着"), (Same, "混在一起"), (Turns("wine~ice"), "零下十一度才结冰，厚了能站人"), (Conducts, "和水一样带电")]),
+    ("petrol", [(Same, "没变化"), (Burns, "一点就着，烧得很旺"), (Same, "着了火泼水浇不灭"), (Same, "变冷，不冻；薄薄一层自己会跑光"), (Burns, "着火")]),
 ];
 /// 拴着的绳子和张开的布，和成捆的不一样
 const SOFT: &[Row] = &[
@@ -148,7 +151,10 @@ fn stock(s: &Sim) -> Vec<f32> {
         for (k, l) in s.field.kinds.iter().zip(&s.field.liq) {
             v[k.0 as usize] += l[c] * area * s.lib().get(*k).density;
         }
-        v[s.lib().find("ice").unwrap().0 as usize] += s.field.ice[c] * area * 917.0;
+        // 面上结的是哪种液体的冰，就算哪种冰
+        if let Some(ice) = s.field.main_liquid(c).and_then(|m| s.lib().get(m).freezes) {
+            v[ice.0 as usize] += s.field.ice[c] * area * s.lib().get(ice).density;
+        }
     }
     s.clouds.iter().for_each(|c| v[c.mat.0 as usize] += c.kg);
     v

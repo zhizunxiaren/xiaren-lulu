@@ -469,12 +469,14 @@ fn yard(p: Vec2) -> Spot {
     let wob = (noise(p * 0.8) - 0.5) * 0.12;
     let d = e(vec2(-13.5, -3.0), vec2(7.0, 2.7)).min(e(vec2(-21.0, -3.0), vec2(6.5, 6.5))) + wob;
     let pit = 1.0 - smooth(0.62, 1.08, d);
-    let h = hills * (1.0 - pit) + bump * (1.0 - pit) - 1.9 * pit;
+    // 南边一个浅坑，好倒一池东西
+    let bowl = 1.0 - smooth(0.5, 1.0, vec2(p.x + 9.75, p.y - 13.25).length());
+    let h = hills * (1.0 - pit) + bump * (1.0 - pit) * (1.0 - bowl) - 1.9 * pit - 0.25 * bowl;
     let g = noise(p * 0.22 + 31.0) * 0.6 + noise(p * 0.9 + 3.0) * 0.4;
     let near = smooth(4.0, 9.0, vec2(p.x - 4.5, p.y + 5.0).length());
     Spot {
         h,
-        grass: (smooth(0.30, 0.52, g) * near * (1.0 - smooth(0.0, 0.12, pit))).clamp(0.0, 1.0),
+        grass: (smooth(0.30, 0.52, g) * near * (1.0 - smooth(0.0, 0.12, pit + bowl))).clamp(0.0, 1.0),
         water: if d < 1.3 { (-0.28 - h).max(0.0) } else { 0.0 },
         air: AMBIENT,
         bare: 1.0,

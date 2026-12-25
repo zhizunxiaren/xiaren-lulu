@@ -213,3 +213,6 @@ material wax "蜡" { color = [0.92, 0.88, 0.74]; density = 900; tough = 40; hard
 material bone "骨头" { color = [0.88, 0.84, 0.72]; density = 1800; tough = 90; hard = 0.45; lime = 0.6; protein = 0.3; water = 0.1; }
 material sugar_lump "糖块" { color = [0.95, 0.94, 0.90]; density = 1500; tough = 12; hard = 0.1; sugar = 1; }
 material plastic "塑料" { color = [0.85, 0.30, 0.25]; density = 950; tough = 600; hard = 0.15; resin = 1; melt = 130; }
+material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
+material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; phase = liquid; water = 0.83; spirit = 0.12; sugar = 0.05; }
+material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; phase = liquid; spirit = 1; boil = 90; }

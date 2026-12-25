@@ -613,8 +613,12 @@ impl Sim {
     /// 冻住的水面生成可以站立的碰撞体，相邻的格子并成长条
     pub(crate) fn sync_ice(&mut self) {
         let mut born = 0;
+        let mut other: std::collections::BTreeMap<crate::content::matter::MatId, u32> = Default::default();
         for i in self.field.live() {
             let (hold, g) = (self.field.holds(i), self.field.global(i));
+            if let Some(m) = self.field.main_liquid(i).filter(|_| hold && !self.field.molten(i)) {
+                *other.entry(m).or_default() += 1;
+            }
             if hold == self.stream.iced.contains(&g) {
                 continue;
             }
@@ -632,6 +636,11 @@ impl Sim {
         self.frost += born;
         if born > 0 && self.frost >= 6 {
             self.event("freeze");
+        }
+        // 别的液体也冻出了站得住人的一片：freeze_milk
+        for (m, _) in other.into_iter().filter(|x| born > 0 && x.1 >= 3) {
+            let name = format!("freeze_{}", self.lib().get(m).name);
+            self.event(&name);
         }
         self.freeze_over();
     }

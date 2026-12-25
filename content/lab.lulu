@@ -17,6 +17,18 @@ asset plastic_crate "塑料箱" () {
   plastic() for (x = [-0.25, 0.22]) translate([x, -0.17, 0.03]) cube([0.03, 0.34, 0.27]);
 }
 asset rubber_block "橡胶墩" () { rubber() cylinder(h = 0.2, r = 0.17); }
+asset milk_jar "牛奶罐" () {
+  glass() pot(h = 0.6, r = 0.24, wall = 0.02, staves = 10, lid = true);
+  inside() fill(milk, kg = 60);
+}
+asset wine_jar "葡萄酒罐" () {
+  glass() pot(h = 0.6, r = 0.24, wall = 0.02, staves = 10, lid = true);
+  inside() fill(wine, kg = 60);
+}
+asset petrol_jar "汽油罐" () {
+  glass() pot(h = 0.6, r = 0.24, wall = 0.02, staves = 10, lid = true);
+  inside() fill(petrol, kg = 45);
+}
 
 scene lab {
   // 炼药区
@@ -79,6 +91,11 @@ scene lab {
     at([-4.8, -8.4 - k * 1.1]) plastic_crate();
     at([-3.9, -8.4 - k * 1.1]) rubber_block();
   }
+  // 一罐罐的，旁边有个浅坑（东 -9.75 北 -13.25），砸在里头就是一池
+  for (x = [-12.9, -12.1]) at([x, -11.2]) milk_jar();
+  at([-10.9, -11.2]) wine_jar();
+  at([-10.1, -11.2]) wine_jar();
+  at([-8.1, -11.2]) petrol_jar();
 }
 
 experiment float "木头会漂" { hint = "把木箱或空木桶抓起来，扔进水池。"; when = "float"; }
@@ -90,6 +107,7 @@ experiment slake "用水点火" { hint = "把生石灰放到草垛旁，从另�
 experiment sodium "钠不能碰水" { hint = "把钠块扔进水池，离远一点。"; when = "burn_hydrogen"; }
 experiment acid "酸能开门" { hint = "把酸液罐砸在石灰石或铁上。"; when = "acid_lime,acid_iron"; }
 experiment freeze "在水面上走路" { hint = "对着水池用寒气，冻出一条路。"; when = "freeze"; }
+experiment milk "在牛奶上走路" { hint = "抱起牛奶罐，扔进旁边的浅坑里砸开，再对着那一池喷寒气，冻厚了走过去。换成葡萄酒，要冻得更久。"; when = "freeze_milk"; }
 experiment circuit "接通电路" { hint = "用铁条把电池和灯柱或铁门连起来。"; when = "circuit"; }
 experiment fuse "烧断铁丝" { hint = "把细铁丝横搭在电池两边的铜板上，人退开些。"; when = "fused"; }
 experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
