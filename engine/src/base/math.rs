@@ -1,5 +1,5 @@
 //! 数学类型统一来自 Rapier 所用的 glam，避免两套向量互转。
-pub use rapier3d::glamx::glam::{vec2, vec3, vec4, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+pub use rapier3d::glamx::glam::{dvec3, dvec4, vec2, vec3, vec4, DMat4, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 /// 固定种子的随机数：同样的输入得到同样的世界
 #[derive(Clone, Debug)]

@@ -172,7 +172,7 @@ pub(super) fn cloth(s: &Sheet, fine: usize, out: &mut Vec<Vtx>) {
 type Lists = [Vec<Inst>; SHAPES];
 impl Renderer {
     /// 挑出看得见、投影子的绳子和布，加进这一帧要画的东西里
-    pub(super) fn pick_soft(&mut self, sim: &Sim, f: &Frame, lists: &mut Lists, dark: &mut Lists, hulls: &mut Vec<(Range<u32>, Inst, bool, bool)>) {
+    pub(super) fn pick_soft(&mut self, sim: &Sim, f: &Frame, trail: &mut Trail, lists: &mut Lists, dark: &mut Lists, hulls: &mut Vec<(Range<u32>, Inst, bool, bool)>) {
         let (ropes, sheets) = (sim.strands(), sim.sheets());
         let ball = |p: &[Vec3]| {
             let mid = p.iter().sum::<Vec3>() / p.len().max(1) as f32;
@@ -185,7 +185,9 @@ impl Renderer {
                 continue;
             }
             let fine = if f.tier > 0 && mid.distance(f.eye) - r < 9.0 { 2 } else { 1 };
+            let mut all = vec![];
             rope(s, fine, &mut |i| {
+                all.push(i);
                 if show {
                     lists[CORD].push(i);
                 }
@@ -193,6 +195,9 @@ impl Renderer {
                     dark[CORD].push(i);
                 }
             });
+            if show {
+                trail.rope(s.id, &all);
+            }
         }
         let mut v: Vec<Vtx> = vec![];
         // 近的先画：布太多、缓冲装不下时，少的是最远的
@@ -212,6 +217,9 @@ impl Renderer {
             let t = s.t.iter().sum::<f32>() / s.t.len().max(1) as f32;
             let at = |n: usize| (HULL_VERTS + n) as u32;
             let i = Inst { pt: [mid.x, mid.y, mid.z, 2.2], q: Quat::IDENTITY.to_array(), sl: [1.0, 1.0, 1.0, CLOTH as f32], ct: [s.color[0], s.color[1], s.color[2], t.min(400.0)], st: [0.0, 0.0, 0.5, 0.0] };
+            if show {
+                trail.sheet(s.id, at(a)..at(v.len()), &i);
+            }
             hulls.push((at(a)..at(v.len()), i, false, show));
         }
         if !v.is_empty() {

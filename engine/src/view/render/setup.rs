@@ -19,6 +19,8 @@ pub(super) struct Target {
     pub ldr_bg: wgpu::BindGroup,
     pub tone_bg: wgpu::BindGroup,
     pub bloom_bg: Vec<wgpu::BindGroup>,
+    /// 多帧合成的画布，关掉时没有
+    pub still: Option<Still>,
 }
 pub(super) struct Pipes {
     pub shadow: wgpu::RenderPipeline,
@@ -45,6 +47,10 @@ pub(super) struct Pipes {
     pub up: wgpu::RenderPipeline,
     pub tone: wgpu::RenderPipeline,
     pub fxaa: wgpu::RenderPipeline,
+    /// 多帧合成：东西挪了多少、叠起来、提一点锐度
+    pub slide: wgpu::RenderPipeline,
+    pub blend: wgpu::RenderPipeline,
+    pub crisp: wgpu::RenderPipeline,
     pub ui: wgpu::RenderPipeline,
 }
 impl Renderer {
@@ -144,6 +150,7 @@ impl Renderer {
         let shadow_l = lay(&[e(0, ub), e(1, sb)]);
         let post_l = lay(&[e(0, ub)]);
         let depth_l = lay(&[e(0, dt)]);
+        let slide_l = lay(&[e(0, dt), e(1, ft)]);
         let tex_l = lay(&[e(0, ft), e(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), e(2, ft)]);
         let bind = |l: &wgpu::BindGroupLayout, r: Vec<wgpu::BindingResource>| {
             let en: Vec<_> =
@@ -207,6 +214,7 @@ impl Renderer {
         let l_soft = pl(&[Some(&main_l), Some(&depth_l)]);
         let l_shadow = pl(&[Some(&shadow_l)]);
         let l_post = pl(&[Some(&post_l), Some(&tex_l)]);
+        let l_blend = pl(&[Some(&post_l), Some(&tex_l), Some(&slide_l)]);
         let l_ao = pl(&[Some(&post_l), Some(&tex_l), Some(&depth_l)]);
         let va = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3];
         let ia = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
@@ -221,8 +229,22 @@ impl Renderer {
             attributes: &fa,
         })];
         let na = wgpu::vertex_attr_array![0 => Float32x4];
+        let ma = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4];
+        let moved = [
+            geo[0].clone(),
+            Some(wgpu::VertexBufferLayout { array_stride: 112, step_mode: wgpu::VertexStepMode::Instance, attributes: &ma }),
+        ];
         let nodes = [Some(wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Instance, attributes: &na })];
         let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        // 水和玻璃照常盖上去，画布的第四格留下没被盖住几成，合成时要用
+        let veil = wgpu::BlendState {
+            color: over.color,
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
         let mul = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::Zero,
@@ -245,20 +267,24 @@ impl Renderer {
             Write,
             Read,
             Sky,
+            Again,
         }
         let pipe = |m: &wgpu::ShaderModule,
                     l: &wgpu::PipelineLayout,
                     vs: &str,
-                    fs: Option<(&str, wgpu::TextureFormat, Option<wgpu::BlendState>)>,
+                    fs: Option<(&str, &[wgpu::TextureFormat], Option<wgpu::BlendState>)>,
                     bufs: &[Option<wgpu::VertexBufferLayout>],
                     z: Z,
                     cull: bool,
                     strip: bool| {
-            let targets = fs.map(|f| {
-                [Some(wgpu::ColorTargetState { format: f.1, blend: f.2, write_mask: wgpu::ColorWrites::ALL })]
-            });
+            let targets: Vec<_> = fs.iter()
+                .flat_map(|f| f.1.iter().map(|k| Some(wgpu::ColorTargetState { format: *k, blend: f.2, write_mask: wgpu::ColorWrites::ALL })))
+                .collect();
             let bias = if fs.is_none() {
                 wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 }
+            } else if z == Z::Again {
+                // 同一件东西再画一遍，深度可能差一点点
+                wgpu::DepthBiasState { constant: -8, slope_scale: -1.0, clamp: 0.0 }
             } else {
                 Default::default()
             };
@@ -283,7 +309,7 @@ impl Renderer {
                 depth_stencil: (z != Z::Off).then(|| wgpu::DepthStencilState {
                     format: DEPTH,
                     depth_write_enabled: Some(z == Z::Write),
-                    depth_compare: Some(if z == Z::Sky {
+                    depth_compare: Some(if z == Z::Sky || z == Z::Again {
                         wgpu::CompareFunction::LessEqual
                     } else {
                         wgpu::CompareFunction::Less
@@ -296,7 +322,7 @@ impl Renderer {
                     module: m,
                     entry_point: Some(f.0),
                     compilation_options: Default::default(),
-                    targets: targets.as_ref().unwrap(),
+                    targets: &targets,
                 }),
                 multiview_mask: None,
                 cache: cache.as_ref().map(|c| &c.live),
@@ -308,26 +334,29 @@ impl Renderer {
             wide: pipe(&scene, &l_shadow, "vs_wide", None, &geo, Z::Write, false, false),
             wide_land: pipe(&scene, &l_shadow, "vs_wide_land", None, &[], Z::Write, false, false),
             near_land: pipe(&scene, &l_shadow, "vs_near_land", None, &[], Z::Write, false, false),
-            shaft: pipe(&post, &l_ao, "vs", Some(("shaft", HDR, None)), &[], Z::Off, false, false),
-            shaft_add: pipe(&post, &l_post, "vs", Some(("shaft_add", HDR, Some(add))), &[], Z::Off, false, false),
-            part: pipe(&scene, &l_main, "vs_part", Some(("fs_part", HDR, None)), &geo, Z::Write, true, false),
-            ground: pipe(&scene, &l_main, "vs_ground", Some(("fs_ground", HDR, None)), &[], Z::Write, false, false),
-            far: pipe(&scene, &l_main, "vs_far", Some(("fs_far", HDR, None)), &nodes, Z::Write, false, false),
-            grass: pipe(&scene, &l_main, "vs_grass", Some(("fs_grass", HDR, None)), &[], Z::Write, false, false),
-            sky: pipe(&scene, &l_main, "vs_full", Some(("fs_sky", HDR, None)), &[], Z::Sky, false, false),
-            water: pipe(&scene, &l_soft, "vs_water", Some(("fs_water", HDR, Some(over))), &[], Z::Read, false, false),
-            glass: pipe(&scene, &l_main, "vs_part", Some(("fs_glass", HDR, Some(over))), &geo, Z::Read, true, false),
-            fx: pipe(&scene, &l_soft, "vs_fx", Some(("fs_fx", HDR, Some(over))), &quads, Z::Read, false, true),
-            haze: pipe(&scene, &l_soft, "vs_fx", Some(("fs_haze", HDR, Some(over))), &quads, Z::Off, false, true),
-            haze_up: pipe(&post, &l_ao, "vs", Some(("haze_up", HDR, Some(over))), &[], Z::Off, false, false),
-            ao: pipe(&post, &l_ao, "vs", Some(("ao", rg8, None)), &[], Z::Off, false, false),
-            ao_apply: pipe(&post, &l_post, "vs", Some(("ao_apply", HDR, Some(mul))), &[], Z::Off, false, false),
-            first: pipe(&post, &l_post, "vs", Some(("first", HDR, None)), &[], Z::Off, false, false),
-            down: pipe(&post, &l_post, "vs", Some(("down", HDR, None)), &[], Z::Off, false, false),
-            up: pipe(&post, &l_post, "vs", Some(("up", HDR, Some(add))), &[], Z::Off, false, false),
-            tone: pipe(&post, &l_post, "vs", Some(("tone", LDR, None)), &[], Z::Off, false, false),
-            fxaa: pipe(&post, &l_post, "vs", Some(("fxaa", fmt, None)), &[], Z::Off, false, false),
-            ui: pipe(&post, &l_post, "vs_ui", Some(("fs_ui", fmt, Some(over))), &quads, Z::Off, false, true),
+            shaft: pipe(&post, &l_ao, "vs", Some(("shaft", &[HDR], None)), &[], Z::Off, false, false),
+            shaft_add: pipe(&post, &l_post, "vs", Some(("shaft_add", &[HDR], Some(add))), &[], Z::Off, false, false),
+            part: pipe(&scene, &l_main, "vs_part", Some(("fs_part", &[HDR], None)), &geo, Z::Write, true, false),
+            ground: pipe(&scene, &l_main, "vs_ground", Some(("fs_ground", &[HDR], None)), &[], Z::Write, false, false),
+            far: pipe(&scene, &l_main, "vs_far", Some(("fs_far", &[HDR], None)), &nodes, Z::Write, false, false),
+            grass: pipe(&scene, &l_main, "vs_grass", Some(("fs_grass", &[HDR], None)), &[], Z::Write, false, false),
+            sky: pipe(&scene, &l_main, "vs_full", Some(("fs_sky", &[HDR], None)), &[], Z::Sky, false, false),
+            water: pipe(&scene, &l_soft, "vs_water", Some(("fs_water", &[HDR], Some(veil))), &[], Z::Read, false, false),
+            glass: pipe(&scene, &l_main, "vs_part", Some(("fs_glass", &[HDR], Some(veil))), &geo, Z::Read, true, false),
+            fx: pipe(&scene, &l_soft, "vs_fx", Some(("fs_fx", &[HDR], Some(over))), &quads, Z::Read, false, true),
+            haze: pipe(&scene, &l_soft, "vs_fx", Some(("fs_haze", &[HDR], Some(over))), &quads, Z::Off, false, true),
+            haze_up: pipe(&post, &l_ao, "vs", Some(("haze_up", &[HDR], Some(over))), &[], Z::Off, false, false),
+            ao: pipe(&post, &l_ao, "vs", Some(("ao", &[rg8], None)), &[], Z::Off, false, false),
+            ao_apply: pipe(&post, &l_post, "vs", Some(("ao_apply", &[HDR], Some(mul))), &[], Z::Off, false, false),
+            first: pipe(&post, &l_post, "vs", Some(("first", &[HDR], None)), &[], Z::Off, false, false),
+            down: pipe(&post, &l_post, "vs", Some(("down", &[HDR], None)), &[], Z::Off, false, false),
+            up: pipe(&post, &l_post, "vs", Some(("up", &[HDR], Some(add))), &[], Z::Off, false, false),
+            tone: pipe(&post, &l_post, "vs", Some(("tone", &[LDR], None)), &[], Z::Off, false, false),
+            fxaa: pipe(&post, &l_post, "vs", Some(("fxaa", &[fmt], None)), &[], Z::Off, false, false),
+            slide: pipe(&scene, &l_main, "vs_move", Some(("fs_move", &[SLIDE], None)), &moved, Z::Again, true, false),
+            blend: pipe(&post, &l_blend, "vs", Some(("blend", &[HDR, HDR], None)), &[], Z::Off, false, false),
+            crisp: pipe(&post, &l_post, "vs", Some(("crisp", &[fmt], None)), &[], Z::Off, false, false),
+            ui: pipe(&post, &l_post, "vs_ui", Some(("fs_ui", &[fmt], Some(over))), &quads, Z::Off, false, true),
         };
         let (mut mv, mut mi) = (vec![], vec![]);
         let [cube, tube, ball] = share(meshes(18, 5, 4), &mut mv, &mut mi);
@@ -355,6 +384,7 @@ impl Renderer {
             contents: bytemuck::cast_slice(&cells(2)),
             usage: U::INDEX,
         });
+        let moves = buf(steady::MAX_MOVES * 112, U::VERTEX);
         let r = Renderer {
             adapter: format!("{}（{:?}）", info.name, info.backend),
             adapter_h: ad,
@@ -418,6 +448,10 @@ impl Renderer {
             globals_ui,
             tex_l,
             depth_l,
+            slide_l,
+            steady: false,
+            trail: Trail::default(),
+            moves,
             dev,
             queue,
         };
@@ -439,7 +473,7 @@ impl Renderer {
         };
         std::thread::Builder::new().name("keep".into()).spawn(job).ok()
     }
-    fn bind_tex(&self, a: &wgpu::TextureView, b: &wgpu::TextureView) -> wgpu::BindGroup {
+    pub(super) fn bind_tex(&self, a: &wgpu::TextureView, b: &wgpu::TextureView) -> wgpu::BindGroup {
         self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.tex_l,
@@ -475,6 +509,7 @@ impl Renderer {
             haze_bg: self.bind_tex(&haze, &haze),
             ldr_bg: self.bind_tex(&ldr, &ldr),
             tone_bg: self.bind_tex(&hdr, &bloom[0]),
+            still: None,
             bloom_bg: bloom.iter().map(|b| self.bind_tex(b, b)).collect(),
             depth,
             hdr,

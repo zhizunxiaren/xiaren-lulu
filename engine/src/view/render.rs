@@ -3,7 +3,7 @@
 //!
 //! 这里是对外的类型和一帧的主线，每一步在各自的文件里：
 //! `setup` 建缓冲和管线，`sky` 天光和取景，`land` 地表，`parts` 部件，`soft` 绳子和布，`mesh` 网格，
-//! `passes` 各个画面通道，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
+//! `passes` 各个画面通道，`steady` 多帧合成，`ui` 界面和文字，`clock` 显卡计时，`panel` 耗时面板和日志，`shot` 截图。
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -33,6 +33,7 @@ mod setup;
 mod shot;
 mod sky;
 mod soft;
+mod steady;
 mod ui;
 
 use cache::Cache;
@@ -41,13 +42,16 @@ use land::Land;
 use mesh::{cells, meshes, share};
 pub use panel::Panel;
 use parts::Parts;
-use passes::Scene;
+use passes::{Onto, Rec, Scene};
 use setup::{tex, Pipes, Target};
-use sky::{frame, Frame, Globals};
+use sky::{frame, lens, Frame, Globals};
+use steady::{Mesh, Step, Still, Trail};
 pub use ui::{Text, Ui, UiInst};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// 动着的东西在画面上另外挪了多少
+const SLIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const ATLAS: u32 = 2048;
 const MAX_INST: usize = 20000;
@@ -146,6 +150,7 @@ pub struct Renderer {
     bg_ui: wgpu::BindGroup,
     tex_l: wgpu::BindGroupLayout,
     depth_l: wgpu::BindGroupLayout,
+    slide_l: wgpu::BindGroupLayout,
     smp: wgpu::Sampler,
     mesh: wgpu::Buffer,
     /// 基本形状的顶点次序；ranges 和 low 是里面的段落
@@ -179,6 +184,10 @@ pub struct Renderer {
     tray: wgpu::Texture,
     atlas_bg: wgpu::BindGroup,
     target: Option<Target>,
+    /// 多帧合成抗锯齿。关掉时每帧单独抹平锯齿
+    pub steady: bool,
+    trail: Trail,
+    moves: wgpu::Buffer,
     pub ui: Ui,
     pub extra: Vec<Extra>,
     /// 不属于模拟的绳子和布
@@ -231,6 +240,7 @@ impl Renderer {
         if self.target.as_ref().is_none_or(|t| t.w != w || t.h != h) {
             self.make_target(w, h);
         }
+        self.make_still();
         if let Some(c) = &mut self.clock {
             // 没人收的时候别越攒越多
             if self.took.len() > 4000 {
@@ -241,7 +251,9 @@ impl Renderer {
                 self.took.push((turn, l.iter().map(|s| s.1).sum()));
             }
         }
-        let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch), w, h);
+        let fresh = self.target.as_mut().and_then(|t| t.still.as_mut()).is_none_or(|s| std::mem::take(&mut s.fresh));
+        let step = self.trail.step(self.steady, fresh, view, sim.stream.uid, w, h);
+        let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch), &step, w, h);
         g.up.w = self.dim.clamp(0.0, 1.0);
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);

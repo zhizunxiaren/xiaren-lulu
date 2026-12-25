@@ -2,12 +2,16 @@ struct Globals {
   vp: mat4x4f, ivp: mat4x4f, svp: mat4x4f, cam: vec4f, sun: vec4f, sunc: vec4f, amb: vec4f, screen: vec4f,
   right: vec4f, up: vec4f, env: vec4f, wind: vec4f, org: vec4f, lp: array<vec4f, 16>, lc: array<vec4f, 16>,
   svp2: mat4x4f, mood: vec4f, zen: vec4f, hor: vec4f, grade: vec4f,
+  was: mat4x4f,    // 这一帧画布上的点（带抖动）→ 上一帧画布上的点，只算镜头的移动
+  old: mat4x4f,    // 上一帧的投影，不带抖动
+  still: vec4f,    // 这一帧抖了多少（画布的几成），z 是画面动得多快，w 是有没有上一帧可用
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
 @group(1) @binding(2) var tex2: texture_2d<f32>;
 @group(2) @binding(0) var depth_tex: texture_depth_2d;
+@group(2) @binding(1) var move_tex: texture_2d<f32>;
 struct FO { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> FO {
   var o: FO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
@@ -129,6 +133,74 @@ fn aces(x: vec3f) -> vec3f { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x
   let s1 = 0.5 * (textureSampleLevel(tex, smp, o.uv - dir / 6.0, 0.0) + textureSampleLevel(tex, smp, o.uv + dir / 6.0, 0.0));
   let s2 = s1 * 0.5 + 0.25 * (textureSampleLevel(tex, smp, o.uv - dir * 0.5, 0.0) + textureSampleLevel(tex, smp, o.uv + dir * 0.5, 0.0));
   return vec4f(select(s2.rgb, s1.rgb, s2.a < lo || s2.a > hi), 1.0);
+}
+
+// ───────── 多帧合成 ─────────
+// 每帧把镜头挪开不到一个像素，和前面十来帧叠在一起，一个像素就等于取了好多点。
+// 前面的画面按镜头和物体的移动找回原位；找回来的颜色要是在这一帧周围一圈里没有，就拉回来，所以不留影子
+fn press(c: vec3f) -> vec3f { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+fn lift(c: vec3f) -> vec3f { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
+fn split(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), (c.r - c.b) * 0.5, dot(c, vec3f(-0.25, 0.5, -0.25))); }
+fn join(c: vec3f) -> vec3f { return vec3f(c.x - c.z + c.y, c.x + c.z, c.x - c.z - c.y); }
+// 双三次取样，五次合成：一遍遍挪也不会越挪越糊
+fn recall(uv: vec2f, sz: vec2f) -> vec3f {
+  let p = uv * sz; let c = floor(p - 0.5) + 0.5; let f = p - c;
+  let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
+  let w = w1 + w2; let a = (c - 1.0) / sz; let b = (c + w2 / w) / sz; let d = (c + 2.0) / sz;
+  let s = textureSampleLevel(tex2, smp, b, 0.0).rgb * w.x * w.y
+    + textureSampleLevel(tex2, smp, vec2f(b.x, a.y), 0.0).rgb * w.x * w0.y + textureSampleLevel(tex2, smp, vec2f(b.x, d.y), 0.0).rgb * w.x * w3.y
+    + textureSampleLevel(tex2, smp, vec2f(a.x, b.y), 0.0).rgb * w0.x * w.y + textureSampleLevel(tex2, smp, vec2f(d.x, b.y), 0.0).rgb * w3.x * w.y;
+  return max(s / (w.x * w.y + w.x * (w0.y + w3.y) + w.y * (w0.x + w3.x)), vec3f(0.0));
+}
+struct SO { @location(0) keep: vec4f, @location(1) show: vec4f };
+@fragment fn blend(o: FO) -> SO {
+  let sz = vec2f(textureDimensions(tex)); let px = vec2i(o.clip.xy); let top = vec2i(sz) - 1;
+  let off = G.still.xy * sz;
+  var sum = vec3f(0.0); var wide = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0);
+  var lo = vec3f(9.0); var hi = vec3f(-9.0); var z = 2.0; var at = vec2i(0); var veil = 0.0;
+  for (var i = 0; i < 9; i++) {
+    let q = vec2i(i % 3, i / 3) - 1; let p = clamp(px + q, vec2i(0), top);
+    let t = textureLoad(tex, p, 0); let c = split(press(max(t.rgb, vec3f(0.0))));
+    // 这一帧的点偏开了一点，离像素中心越近越算数
+    let d = vec2f(q) - off; let w = exp(-2.3 * dot(d, d));
+    sum += c * w; wide += w; m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c); veil += 1.0 - t.a;
+    // 物体边上的像素跟着靠前的东西走
+    let e = textureLoad(depth_tex, p, 0); if (e < z) { z = e; at = q; }
+  }
+  let now = sum / wide;
+  let uv = (vec2f(px + at) + 0.5) / sz;
+  let slide = textureLoad(move_tex, clamp(px + at, vec2i(0), top), 0).xy;
+  // 这里现在是不是自己在动的东西
+  let own = smoothstep(0.1, 0.4, length(slide * sz));
+  let c = G.was * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
+  let go = c.xy / c.w * vec2f(0.5, -0.5) + 0.5 - (uv - G.still.xy) + slide;
+  let src = o.uv + go;
+  var out = now;
+  if (G.still.w > 0.5 && c.w > 0.0 && all(src > vec2f(0.0)) && all(src < vec2f(1.0))) {
+    let mid = m1 / 9.0; let dev = sqrt(max(m2 / 9.0 - mid * mid, vec3f(0.0)));
+    let past = split(recall(src, sz));
+    // 拉回这一圈的范围里：朝中间收，颜色不会偏
+    let half = max(min(dev * 1.25, max(hi - mid, mid - lo)), vec3f(1e-4));
+    let r = abs(past - mid) / half; let k = max(r.x, max(r.y, r.z));
+    let fit = select(past, mid + (past - mid) / k, k > 1.0);
+    // 上一帧这里是个动着的东西，现在它走开了：露出来的地方从头叠起
+    let gone = smoothstep(0.0, 0.3, textureSampleLevel(tex2, smp, src, 0.0).a) * (1.0 - own);
+    // 水面和玻璃自己在变，少留一点旧的
+    out = mix(fit, now, max(mix(0.08, 0.22, veil / 9.0), gone));
+  }
+  let c1 = max(join(out), vec3f(0.0));
+  return SO(vec4f(c1, own), vec4f(lift(c1), 1.0));
+}
+// 叠过的画面略软，把边上的明暗拉开一点；已经很分明的地方不动
+@fragment fn crisp(o: FO) -> @location(0) vec4f {
+  let e = 1.0 / vec2f(textureDimensions(tex));
+  let m = textureSampleLevel(tex, smp, o.uv, 0.0).rgb;
+  let a = textureSampleLevel(tex, smp, o.uv - vec2f(e.x, 0.0), 0.0).rgb; let b = textureSampleLevel(tex, smp, o.uv + vec2f(e.x, 0.0), 0.0).rgb;
+  let c = textureSampleLevel(tex, smp, o.uv - vec2f(0.0, e.y), 0.0).rgb; let d = textureSampleLevel(tex, smp, o.uv + vec2f(0.0, e.y), 0.0).rgb;
+  let lo = min(m, min(min(a, b), min(c, d))); let hi = max(m, max(max(a, b), max(c, d)));
+  let w = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3f(1e-3)), vec3f(0.0), vec3f(1.0))) * -0.15;
+  return vec4f(clamp((m + (a + b + c + d) * w) / (1.0 + 4.0 * w), vec3f(0.0), vec3f(1.0)), 1.0);
 }
 
 // ───────── 界面 ─────────

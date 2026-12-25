@@ -26,6 +26,7 @@ impl Renderer {
         let mut clear: [Vec<Inst>; SHAPES] = Default::default();
         let mut hulls: Vec<(Range<u32>, Inst, bool, bool)> = vec![];
         let lib = sim.lib();
+        let mut trail = std::mem::take(&mut self.trail);
         for i in 0..sim.parts.len() {
             let p = &sim.parts[i];
             if !p.alive {
@@ -80,12 +81,17 @@ impl Renderer {
             match &p.geo {
                 Shape::Hull(h) => {
                     let r = self.hull_range(&h.clone());
+                    if show && !glass {
+                        trail.part(i, p.seed, Mesh::Hull(r.clone()), &ins);
+                    }
                     hulls.push((r, ins, glass, show));
                 }
                 _ if glass => clear[kind].push(ins),
                 _ => {
                     if show {
-                        lists[f.shape(kind, pose.translation, r)].push(ins);
+                        let k = f.shape(kind, pose.translation, r);
+                        trail.part(i, p.seed, Mesh::Plain(k), &ins);
+                        lists[k].push(ins);
                     }
                     if cast {
                         dark[if kind == 2 { 3 } else { kind }].push(ins);
@@ -96,7 +102,7 @@ impl Renderer {
                 }
             }
         }
-        for e in &self.extra {
+        for (k, e) in self.extra.iter().enumerate() {
             let taper = [2.0, e.taper.min(1.45), 3.0][e.kind];
             let r = e.size.length() + 0.1;
             let (show, cast) = (f.shows(e.pos, r), f.casts(e.pos, r));
@@ -110,13 +116,20 @@ impl Renderer {
             if show && e.look == 4 {
                 clear[e.kind].push(ins);
             } else if show {
+                trail.extra(k, e.kind, &ins);
                 lists[e.kind].push(ins);
             }
             if cast {
                 dark[e.kind].push(ins);
             }
         }
-        self.pick_soft(sim, f, &mut lists, &mut dark, &mut hulls);
+        self.pick_soft(sim, f, &mut trail, &mut lists, &mut dark, &mut hulls);
+        trail.done();
+        if !trail.moves.is_empty() {
+            let l: Vec<_> = trail.moves.iter().map(|m| m.1).collect();
+            self.queue.write_buffer(&self.moves, 0, bytemuck::cast_slice(&l));
+        }
+        self.trail = trail;
         // 从近到远画，被挡住的就不用上色。按 2 米一档，同档保持原来的次序，紧贴的面不会随镜头闪
         for l in &mut lists {
             l.sort_by_cached_key(|i| (vec3(i.pt[0], i.pt[1], i.pt[2]).distance(f.eye) * 0.5) as u32);

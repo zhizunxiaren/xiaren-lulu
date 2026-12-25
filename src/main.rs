@@ -130,6 +130,7 @@ impl App {
             }
         }
         r.scale = if quality == 0 { self.auto.scale } else { QUALITY[quality] };
+        r.steady = self.game.settings.steady;
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
@@ -184,7 +185,7 @@ impl App {
         self.left = Instant::now();
         let shape = if win.fullscreen().is_some() { "全屏" } else { "窗口" };
         self.panel.frame(r, raw, &|| {
-            format!("{shape} {}×{} 内部 {:.0}%　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, view.hour, at.x, -at.z, fx.len())
+            format!("{shape} {}×{} 内部 {:.0}%　抗锯齿{}　时刻 {:.1}　位置 {:.0} {:.0}　粒子 {}", cfg.width, cfg.height, scale * 100.0, if self.game.settings.steady { "多帧" } else { "单帧" }, view.hour, at.x, -at.z, fx.len())
         });
         // 设置页和 F11 都只改设置，这里照着换
         if win.fullscreen().is_some() != self.game.settings.full {
