@@ -1369,6 +1369,24 @@ fn chapter_two_by_prompts() {
     run(&mut b, "第二章照着提示做", r);
     b.note(format!("第二章用时 {:.0} 秒", b.g.story.played));
 }
+/// 第四章只看提示：从白牙山过来，找到沙婶，打通山口
+#[test]
+fn chapter_four_by_prompts() {
+    let mut b = after_light("four", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5"]);
+    b.put(-20.0, 648.0);
+    let r = b.led("w3", 200);
+    run(&mut b, "第四章照着提示做", r);
+    b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
+}
+/// 第五章只看提示：从赤砂过来，找到雾婆，走上沼心岛
+#[test]
+fn chapter_five_by_prompts() {
+    let mut b = after_light("five", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3"]);
+    b.put(560.0, 142.0);
+    let r = b.led("w6", 300);
+    run(&mut b, "第五章照着提示做", r);
+    b.note(format!("第五章用时 {:.0} 秒", b.g.story.played));
+}
 /// 开头十分钟：捡干草引火，火边歇好伤，收一件外套穿上，绑一把石斧放倒大树过河，每样只靠提示学会
 #[test]
 fn opening_teaches() {

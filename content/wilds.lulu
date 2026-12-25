@@ -140,6 +140,10 @@ place birch_ring "木工场的火堆" { at = [110.6, 380.2]; r = 1.4; }
 place birch_grove "木工场边的草坡" { at = [100, 376]; r = 13; }
 place sand_bar "东北角的沙堤" { at = [62, 54]; r = 4; }
 place north_road "北岸的路" { at = [120, 180]; r = 5; }
+place sand_road "去赤砂的路" { at = [260, 452]; r = 5; }
+place sand_edge "沙漠边上" { at = [470, 330]; r = 5; }
+place marsh_road "去雾沼的路" { at = [-190, 400]; r = 5; }
+place marsh_edge "起雾的地方" { at = [-430, 330]; r = 5; }
 place reef_camp "礁屿上的火堆" { at = [-431, -421]; r = 2; }
 place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
 place rock_fall "塌方的石头" { at = [630.6, 288]; r = 3; }
@@ -227,16 +231,6 @@ quest w2 "守夜的火" { who = "huaniang"; side = 1; at = "birch_n";
   hint = "让桦溪村南北两个村口的火堆同时烧着。";
   when = "burning(birch_n) & burning(birch_s)";
   done = ["两边都亮了，今晚能睡个好觉。", "你要是夜里赶路，把火杖举在手上，狼会绕着你走。"]; finish = ""; }
-quest w3 "塌掉的山口" { who = "shashen"; side = 1; at = "pass_s";
-  say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];
-  stock = ["powder_keg 566 158", "powder_keg 568 158", "acid_jar 564 159"];
-  guide = ["!near(rock_fall, 6) => 去东北边塌方的山口：{rock_fall} | 沿着路往东北走，石头堵在两座山中间：{rock_fall}",
-    "!tool(hammer) => 按 2 拿出锤子，这种石头经不住一直砸{@rock_fall}",
-    "!near(rock_fall, 4) => 走到石头跟前：{rock_fall}",
-    "=> 对准石头按左键一直砸，砸出一条能走的缝{@rock_fall} | 砸碎一块就换旁边一块，一直砸到对面：{rock_fall}。驿站后面的火药更快"];
-  hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
-  when = "link(pass_s, pass_n)";
-  done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
 quest w4 "冰下的网" { who = "xueweng"; at = "ice_hole";
   say = ["坐，烤烤火。我下在湖里的网，一夜之间全冻在冰里了。", "就在西边冰湖靠岸的地方，插着一根旗。把那块冰化开，我就能收网。"];
   before = ["!north(560, 470) => 下一样去白牙山找雪翁。从桦溪村口往北，顺着山路上去：{snow_road}",
@@ -283,8 +277,26 @@ quest w5 "峰顶的烽火" { who = "xueweng"; after = "m1"; at = "summit";
   when = "burning(summit)";
   done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按住空格就会张开。"];
   finish = "give glide"; }
-quest w6 "沼心岛" { who = "wupo"; side = 1; at = "marsh_isle";
+quest w3 "塌掉的山口" { who = "shashen"; at = "pass_s";
+  say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];
+  before = ["!near(sand, 525) & !north(95, 60) => 下一样去赤砂找沙婶。先去村子东北角的沙堤，从那儿过到北岸：{sand_bar}",
+    "!near(sand, 525) => 下一样去赤砂找沙婶。先到桦溪的田埂，往东有一条路 | 到过的路碑，按 M 打开地图点一下就能过去。赤砂的路从桦溪的田埂往东走：{birch_edge}",
+    "!near(sand, 435) => 从田边顺着路往东走：{sand_road}",
+    "!near(sand, 215) => 接着顺路往东南走，草越来越少，地越来越黄：{sand_edge}"];
+  stock = ["powder_keg 566 158", "powder_keg 568 158", "acid_jar 564 159"];
+  guide = ["!near(rock_fall, 6) => 去东北边塌方的山口：{rock_fall} | 沿着路往东北走，石头堵在两座山中间：{rock_fall}",
+    "!tool(hammer) => 按 2 拿出锤子，这种石头经不住一直砸{@rock_fall}",
+    "!near(rock_fall, 4) => 走到石头跟前：{rock_fall}",
+    "=> 对准石头按左键一直砸，砸出一条能走的缝{@rock_fall} | 砸碎一块就换旁边一块，一直砸到对面：{rock_fall}。驿站后面的火药更快"];
+  hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
+  when = "link(pass_s, pass_n)";
+  done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
+quest w6 "沼心岛" { who = "wupo"; at = "marsh_isle";
   say = ["年轻人，你走路轻一点，别惊了水。", "沼心岛上有我老伴的碑。栈道去年烂掉了，我这把年纪游不过去。", "给我弄条能走的路吧，什么路都行。"];
+  before = ["!near(marsh, 600) & !north(95, 60) => 下一样去雾沼找雾婆。先去村子东北角的沙堤，从那儿过到北岸：{sand_bar}",
+    "!near(marsh, 600) => 下一样去雾沼找雾婆。先到桦溪村，往西有一条路 | 到过的路碑，按 M 打开地图点一下就能过去。雾沼的路从桦溪村往西走：{birch}",
+    "!near(marsh, 380) => 出了桦溪村，顺着路往西走：{marsh_road}",
+    "!near(marsh, 155) => 接着顺路往西走，地越来越湿：{marsh_edge}"];
   stock = ["plank -516 212", "plank -516 213", "plank -517 214"];
   guide = ["swim() => 掉进水里了，先游上岸：{marsh_bank}",
     "!near(marsh_isle, 26) => 去沼泽边，对面就是沼心岛：{marsh_bank}",
