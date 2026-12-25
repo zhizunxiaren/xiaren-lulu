@@ -35,6 +35,8 @@ pub enum Reel {
     Frame,
     /// 峰顶的烽火亮了，海上的船应声来取灯轴
     Axle,
+    /// 烬山的大灯亮了，各处的灯火一处处跟着亮
+    Great,
 }
 impl Reel {
     pub fn of(name: &str) -> Option<Reel> {
@@ -46,6 +48,7 @@ impl Reel {
             "ashore" => Reel::Ashore,
             "frame" => Reel::Frame,
             "axle" => Reel::Axle,
+            "great" => Reel::Great,
             _ => return None,
         })
     }
@@ -58,11 +61,12 @@ impl Reel {
             Reel::Ashore => super::harbor::END,
             Reel::Frame => 4.4,
             Reel::Axle => 5.0,
+            Reel::Great => super::vigil::END,
         }
     }
     /// 在哪发生
     fn spot(self) -> &'static str {
-        ["gap", "bars", "anvil", "hayfield", "berth", "birch_crate", "summit"][self as usize]
+        ["gap", "bars", "anvil", "hayfield", "berth", "birch_crate", "summit", "great_lamp"][self as usize]
     }
 }
 /// 正在放的一段
@@ -109,7 +113,7 @@ fn sting(quest: &str) -> Sting {
         "q3" => Sting::Gate,
         "q4" => Sting::Cast,
         "q5" => Sting::Quench,
-        "q6" => Sting::Light,
+        "q6" | "a3" => Sting::Light,
         "s1" => Sting::Flock,
         "s2" => Sting::Soup,
         "o1" => Sting::Ashore,
@@ -160,6 +164,9 @@ impl Game {
     }
     /// 这一段的场地中心，贴着地面或水面
     fn scene_at(&self, reel: Reel) -> Vec3 {
+        if reel == Reel::Great {
+            return self.altar();
+        }
         let at = self.people.spot(reel.spot()).map_or(vec2(self.me.pos.x, self.me.pos.z), |s| s.at);
         if reel == Reel::Cast {
             // 铁砧能搬走，按它现在的位置
@@ -220,6 +227,7 @@ impl Game {
                 "q4" => Reel::Cast,
                 "b2" if self.stack("birch_crate").is_some() => Reel::Frame,
                 "w5" => Reel::Axle,
+                "a3" => Reel::Great,
                 "o1" => {
                     self.moor();
                     Reel::Ashore
@@ -328,6 +336,10 @@ impl Game {
                 let e = p + vec3(a.sin(), 0.0, a.cos()) * (5.4 - 0.6 * k) + Vec3::Y * (1.5 + 0.5 * k);
                 shot(above(e, 0.9), p + Vec3::Y * (0.95 + 0.1 * k), 46.0)
             }
+            Reel::Great => {
+                let (eye, to, fov) = self.overlook(t);
+                shot(above(eye, 1.2), to, fov)
+            }
             // 先看火，再越过火望到北边的海上：开头看得见天边，远远一点灯火在闪，慢慢推近
             Reel::Axle => {
                 use super::freight::{SEAWARD, SEEN};
@@ -419,7 +431,7 @@ impl Game {
         let mut own = std::mem::take(&mut self.scene.lights);
         self.trim_lights(self.cam.at, &mut own);
         self.scene.lights = own;
-        for l in [self.ship_light(), l].into_iter().flatten() {
+        for l in [self.ship_light(), self.great_light(), l].into_iter().flatten() {
             self.scene.lights.insert(0, l);
             self.scene.lights.truncate(16);
         }

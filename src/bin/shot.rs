@@ -506,7 +506,7 @@ fn main() {
             }
             "roll" => {
                 g.roll(lulu::game::film::Reel::of(v[1]).unwrap());
-                g.audio.sting(sting(v[1]));
+                g.audio.sting(sting(if v[1] == "great" { "light" } else { v[1] }));
             }
             "sting" => g.audio.sting(sting(v[1])),
             "ending" => g.story.ending = Some(n(1)),
@@ -586,6 +586,25 @@ fn main() {
                 let mat = g.sim.lib().find(v[1]).unwrap();
                 let p = vec3(n(2), g.sim.ground(n(2), -n(3)).max(g.sim.field.level(n(2), -n(3)).map_or(-9.0, |l| l.0)) + n(4), -n(3));
                 g.sim.clouds.push(engine::world::sim::Cloud { p, v: Vec3::ZERO, r: n(6), mat, kg: n(5), t: n(7), age: 1.0 });
+            }
+            // 铺一片熔岩：lava 东 北 半径 深 度 [壳厚]
+            "lava" => {
+                let m = g.sim.lib().find("lava").expect("还没有熔岩这种材料");
+                let (at, r) = (vec2(n(1), -n(2)), n(3));
+                let f = &mut g.sim.field;
+                let k = f.kinds.iter().position(|k| *k == m).unwrap_or_else(|| {
+                    f.kinds.push(m);
+                    f.liq.push(vec![0.0; f.h.len()]);
+                    f.kinds.len() - 1
+                });
+                let low = (0..f.h.len()).filter(|i| f.pos(*i).distance(at) < r).map(|i| f.h[i]).fold(f32::MAX, f32::min);
+                for i in 0..f.h.len() {
+                    if f.pos(i).distance(at) < r && low + n(4) > f.h[i] {
+                        f.liq[k][i] = low + n(4) - f.h[i];
+                        (f.t[i], f.ice[i]) = (n(5), n(6));
+                    }
+                }
+                g.sim.field.awake.fill(9);
             }
             // 摆一块圆饼：disc 材料 东 北 半径 半厚 度 [绷了几成]
             "disc" => {

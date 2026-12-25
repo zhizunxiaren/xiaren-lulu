@@ -778,12 +778,39 @@ fn rings(p: vec2f, t: f32) -> vec2f {
   }
   return o;
 }
+// 熔岩：黑壳裂成一块块漂着，缝里透出红光。t 是表面温度，shell 是壳厚（米）：越热缝越宽，壳厚到能站人时只剩几条细红缝
+fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
+  let slow = G.cam.w * mix(0.030, 0.0, smoothstep(0.0, 0.05, shell));
+  let bend = vec2f(noise(p * 0.55 + vec3f(slow, 0.0, 0.0)), noise(p * 0.55 + vec3f(19.0, slow, 0.0))) * 2.2;
+  let q = p.xz * 0.62 + bend + vec2f(slow * 0.7, slow * 0.3);
+  let grit = noise(p * 9.0); let rough = fbm(p * 2.6 + vec3f(0.0, slow, 0.0));
+  let big = cracks(q); var small = vec3f(1.0);
+  // 远了看不清细缝，不算
+  if (far < 45.0) { small = cracks(q * 2.7 + 31.0); }
+  let hot = smoothstep(780.0, 1250.0, t) * (1.0 - smoothstep(0.0, 0.08, shell));
+  // 底下翻上来的地方没有壳，一片亮
+  let well = smoothstep(0.36, 0.22, noise(vec3f(p.xz * 0.33 + 5.0, slow * 1.5)) + 0.30 * (1.0 - hot));
+  let wide = mix(0.012, 0.085, hot) * (0.4 + 1.2 * rough) + 0.30 * well * hot;
+  let e = big.x + (grit - 0.5) * 0.05;
+  let seam = smoothstep(wide * 1.5, wide * 0.35, e);
+  let vein = smoothstep(0.05, 0.005, small.x + (grit - 0.5) * 0.03) * mix(0.10, 0.65, hot) * smoothstep(0.42, 0.62, rough + 0.25 * hot);
+  // 靠近缝的壳还烫，发暗红
+  let warm = smoothstep(wide * 1.5 + 0.22, wide, e) * mix(0.25, 1.0, hot);
+  let n = normalize(vec3f((noise(p * 5.0) - 0.5) * 0.9 - big.y * 0.5 * smoothstep(0.16, 0.05, e), 1.0, (noise(p * 5.0 + 9.0) - 0.5) * 0.9 - big.z * 0.5 * smoothstep(0.16, 0.05, e)));
+  var s: Surf; s.alb = mix(vec3f(0.005, 0.005, 0.005), vec3f(0.026, 0.023, 0.022), rough) * (0.4 + 1.2 * grit); s.rough = 0.97;
+  // 缝中间橙黄，往边上转深红；翻上来的地方最亮，但不发白，看得出流动的纹路
+  let heart = clamp(smoothstep(wide * 1.1, 0.0, e) * 0.75 + well * 0.35 + (rough - 0.5) * 0.9, 0.0, 1.0) * mix(0.25, 1.0, hot);
+  let core = mix(vec3f(0.95, 0.075, 0.008), vec3f(2.3, 0.80, 0.10), heart);
+  s.emit = core * max(seam, vein) + vec3f(0.30, 0.022, 0.003) * warm * (0.4 + 0.9 * grit);
+  return vec4f(fog(light(p, n, s), p), 1.0);
+}
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
   let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
-  let glow = o.c.w;
+  let glow = min(o.c.w, 1.0);
+  if (o.c.w > 1.4) { return lava(o.p, v, o.t, o.ice, far); }
   // 冰薄到几厘米就不是整片了：先从薄处化穿，再裂成一块块，最后散掉。冻的时候反过来，一片片连上
   var ice = smoothstep(0.001, 0.008, o.ice); var edge = 0.0;
   let thin = smoothstep(0.13, 0.03, o.ice);
