@@ -225,8 +225,9 @@ impl Field {
                 self.liq[l][i] = t.lava[k];
             }
         }
+        let cells: Vec<usize> = if patch.is_some() { self.cells(c).collect() } else { vec![] };
         for (k, v) in patch.into_iter().flatten() {
-            let i = self.cells(c).nth(*k as usize).unwrap();
+            let i = cells[*k as usize];
             for (a, x) in self.layers().into_iter().zip(v) {
                 a[i] = *x;
             }
@@ -241,6 +242,21 @@ impl Field {
         let mut v = vec![&mut self.h, &mut self.t, &mut self.ice, &mut self.grass, &mut self.damp, &mut self.fire, &mut self.soot];
         v.extend(self.liq.iter_mut());
         v
+    }
+    /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样。pools 是水和熔岩各在第几种
+    pub(crate) fn untouched(t: &Tile, k: usize, pools: [Option<usize>; 2], kinds: usize) -> Vec<f32> {
+        let mut v = vec![t.h[k], calm(t, k), if pools[0].is_some() { frozen(t.air[k], t.water[k]) } else { 0.0 }, t.grass[k], 0.0, 0.0, 0.0];
+        v.resize(7 + kinds, 0.0);
+        for (l, d) in pools.into_iter().zip([t.water[k], t.lava[k]]) {
+            if let Some(l) = l {
+                v[7 + l] = d;
+            }
+        }
+        v
+    }
+    /// 水和熔岩各是第几种液体
+    pub(crate) fn pools(&self) -> [Option<usize>; 2] {
+        [self.water, self.lava]
     }
     /// 区块里和原样不同的格子
     pub fn patch(&self, terrain: &Terrain, c: Tid) -> Patch {

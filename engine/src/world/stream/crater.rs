@@ -66,7 +66,7 @@ impl Sim {
                 continue;
             }
             let base = self.stream.terrain.tile(t);
-            let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).unwrap_or_default().into_iter().collect();
+            let mut all: BTreeMap<u16, Vec<f32>> = self.stream.patches.remove(&t).map(Arc::unwrap_or_clone).unwrap_or_default().into_iter().collect();
             for k in 0..T * T {
                 let q = vec2((t.0 * T as i32 + (k % T) as i32) as f32, (t.1 * T as i32 + (k / T) as i32) as f32) * CELL;
                 let flat = q.distance(vec2(at.x, at.z));
@@ -87,7 +87,7 @@ impl Sim {
                 }
             }
             if !all.is_empty() {
-                self.stream.patches.insert(t, all.into_iter().collect());
+                self.stream.patches.insert(t, Arc::new(all.into_iter().collect()));
                 self.stream.since.entry(t).or_insert(self.time);
                 self.stream.faded.push(t);
                 self.stream.mark(t);

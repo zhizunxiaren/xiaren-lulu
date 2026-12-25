@@ -134,6 +134,8 @@ pub struct Renderer {
     liquid: wgpu::Buffer,
     zone: wgpu::Buffer,
     vista: Vista,
+    /// 草被踩倒的痕迹
+    tread: wgpu::Buffer,
     /// 远处用的粗模型
     low: [Range<u32>; 3],
     shadow: wgpu::TextureView,
@@ -219,6 +221,10 @@ impl Renderer {
     /// 显卡支不支持计时
     pub fn timed(&self) -> bool {
         self.clock.is_some()
+    }
+    /// 草被踩倒的痕迹变了的几行
+    pub fn lay(&mut self, t: &mut crate::view::tread::Tread) {
+        t.send(|at, b| self.queue.write_buffer(&self.tread, at, b));
     }
     pub fn draw(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], out: &wgpu::TextureView, ow: u32, oh: u32) {
         let (w, h) = (((ow as f32 * self.scale) as u32).max(64), ((oh as f32 * self.scale) as u32).max(64));

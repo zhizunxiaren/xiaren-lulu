@@ -90,8 +90,8 @@ fn far_changes_stay() {
 fn old_save_opens() {
     match std::env::var("OLD_SAVE") {
         Ok(p) => reopen(&p, 100),
-        // 第二阶段的存档停在村里，第三阶段的停在野外，身边的东西少一些；0.8 的停在营火边
-        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200), ("tests/data/stage8.sav", 200), ("tests/data/stage9.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
+        // 第二阶段的存档停在村里，第三阶段的停在野外，身边的东西少一些；0.8 的停在营火边，0.12 的停在灯塔
+        Err(_) => [("tests/data/stage2.sav", 500), ("tests/data/stage3.sav", 200), ("tests/data/stage8.sav", 200), ("tests/data/stage9.sav", 200), ("tests/data/stage12.sav", 200)].iter().for_each(|(p, n)| reopen(p, *n)),
     }
 }
 fn reopen(path: &str, least: usize) {

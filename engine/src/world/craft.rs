@@ -140,7 +140,6 @@ impl Sim {
         v.sort_by(f32::total_cmp);
         let stick = v[1] < 0.05 && v[2] > 0.25;
         let (name, title) = if stick { ("stick", "木棍") } else { ("billet", "木柴") };
-        self.parts[i].ent = self.ents.len();
-        self.ents.push(Ent { name: name.into(), title: title.into(), ..Default::default() });
+        self.parts[i].ent = self.enlist(Ent { name: name.into(), title: title.into(), ..Default::default() });
     }
 }

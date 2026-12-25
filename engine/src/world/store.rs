@@ -16,8 +16,11 @@ use crate::world::lump::Lump;
 use crate::world::sim::*;
 use crate::world::soft::{Pin, Soft};
 use crate::world::stream::{Ghost, Nap};
-use crate::world::terrain::Tid;
+use crate::world::terrain::{Terrain, Tid};
 use crate::world::weather::Sky;
+
+/// 后面才写的一段
+type Later = Box<dyn FnOnce() -> Vec<u8> + Send>;
 
 pub struct Bin {
     pub write: bool,
@@ -27,15 +30,35 @@ pub struct Bin {
     pub bad: bool,
     /// 读的是 0.5 以前的存档：没有记房子塌到了哪一步
     pub unfallen: bool,
+    /// 读的是 0.12 以前的存档：变过的地表每格把所有数都写全了
+    pub wordy: bool,
+    /// 收着的东西和变过的地表先不写成字节，留到 `finish`：东西多了要好几十毫秒，可以拿到后台去做
+    lazy: bool,
+    /// 留到后面写的那一段，和它该插在哪
+    later: Option<(usize, Later)>,
     /// 文件里的每种液体，对应现在的第几种。后来添的液体，旧存档里没有
     pools: Vec<usize>,
 }
 impl Bin {
     pub fn writer() -> Bin {
-        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false, pools: vec![] }
+        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false, wordy: false, lazy: false, later: None, pools: vec![] }
+    }
+    /// 要用的东西当场抄下来，费时间的留到 `finish`，可以换一个线程做
+    pub fn draft() -> Bin {
+        Bin { lazy: true, ..Bin::writer() }
+    }
+    /// 把留下的那一段补上，返回全部内容
+    pub fn finish(self) -> Vec<u8> {
+        let mut d = self.d;
+        if let Some((at, f)) = self.later {
+            let tail = d.split_off(at);
+            d.extend(f());
+            d.extend(tail);
+        }
+        d
     }
     pub fn reader(d: Vec<u8>) -> Bin {
-        Bin { write: false, d, at: 0, bad: false, unfallen: false, pools: vec![] }
+        Bin { write: false, d, ..Bin::writer() }
     }
     pub fn raw(&mut self, b: &mut [u8]) {
         if self.write {
@@ -176,8 +199,7 @@ fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Na
         b.s(&mut name);
         b.s(&mut title);
         if !b.write {
-            ents.push(s.ents.len());
-            s.ents.push(Ent { name, title, ..Default::default() });
+            ents.push(s.enlist(Ent { name, title, ..Default::default() }));
         }
     }
     let made = shapes(b, s, ids, &ents, map);
@@ -511,7 +533,7 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
     }
     b.f(&mut s.field.soak);
     b.f(&mut s.field.rain);
-    let (gone, mut naps, mut patches) = if b.write { s.snapshot() } else { Default::default() };
+    let (gone, naps, patches) = if b.write { s.snapshot() } else { Default::default() };
     let mut gone: Vec<u64> = gone.into_iter().collect();
     gone.sort_unstable();
     let n = b.len(gone.len());
@@ -521,53 +543,127 @@ pub fn world(b: &mut Bin, s: &mut Sim, clock: bool) {
         b.raw(&mut x);
         *g = u64::from_le_bytes(x);
     }
-    let n = b.len(naps.len());
-    naps.resize_with(n, || ((0, 0), Nap::default()));
-    for (t, Nap { blob, ghosts, at, hot, fall }) in &mut naps {
-        tid(b, t);
-        if clock {
-            b.d(at);
-            b.b(hot);
-        }
-        if !b.unfallen {
-            b.u(fall);
-        }
-        let n = b.len(blob.len());
-        blob.resize(n, 0);
-        b.raw(blob);
-        let n = b.len(ghosts.len());
-        ghosts.resize(n, Ghost::default());
-        ghosts.iter_mut().for_each(|g| ghost(b, g));
-    }
-    let wide = 7 + s.field.liq.len();
     if b.pools.is_empty() {
         b.pools = (0..s.field.liq.len()).collect();
     }
-    let n = b.len(patches.len());
-    patches.resize_with(n, || ((0, 0), 0.0, vec![]));
-    for (t, at, p) in &mut patches {
-        tid(b, t);
-        if clock {
-            b.d(at);
-        }
-        let n = b.len(p.len());
-        p.resize_with(n, || (0, vec![0.0; wide]));
-        for (k, v) in p {
-            let mut c = k.to_le_bytes();
-            b.raw(&mut c);
-            *k = u16::from_le_bytes(c);
-            b.bad |= *k as usize >= T * T;
-            v[..7].iter_mut().for_each(|x| b.f(x));
-            for n in 0..b.pools.len() {
-                let l = b.pools[n];
-                b.f(&mut v[7 + l]);
-            }
-        }
+    let mut far = Far { naps, patches, terrain: s.terrain(), pools: s.field.pools(), kinds: s.field.liq.len(), clock };
+    if b.lazy {
+        let pools = b.pools.clone();
+        b.later = Some((b.d.len(), Box::new(move || {
+            let mut b = Bin { pools, ..Bin::writer() };
+            far.walk(&mut b);
+            b.d
+        })));
+        return;
     }
+    far.walk(b);
     if !b.write && !b.bad {
-        s.restore(gone.into_iter().collect::<Set<_>>(), naps, patches);
+        s.restore(gone.into_iter().collect::<Set<_>>(), far.naps, far.patches);
     }
 }
+/// 收着的东西和变过的地表。自己带着要用的一切，写的时候不用再看世界
+struct Far {
+    naps: Vec<(Tid, Nap)>,
+    patches: Vec<(Tid, f64, Arc<Patch>)>,
+    terrain: Arc<Terrain>,
+    /// 水和熔岩各是第几种液体
+    pools: [Option<usize>; 2],
+    kinds: usize,
+    clock: bool,
+}
+impl Far {
+    fn walk(&mut self, b: &mut Bin) {
+        let n = b.len(self.naps.len());
+        self.naps.resize_with(n, || ((0, 0), Nap::default()));
+        for (t, Nap { blob, ghosts, at, hot, fall }) in &mut self.naps {
+            tid(b, t);
+            if self.clock {
+                b.d(at);
+                b.b(hot);
+            }
+            if !b.unfallen {
+                b.u(fall);
+            }
+            let n = b.len(blob.len());
+            blob.resize(n, 0);
+            b.raw(blob);
+            let n = b.len(ghosts.len());
+            ghosts.resize(n, Ghost::default());
+            ghosts.iter_mut().for_each(|g| ghost(b, g));
+        }
+        let n = b.len(self.patches.len());
+        self.patches.resize_with(n, Default::default);
+        for (t, at, p) in &mut self.patches {
+            tid(b, t);
+            if self.clock {
+                b.d(at);
+            }
+            let n = b.len(p.len());
+            if b.write {
+                let base = self.terrain.tile(*t);
+                for (k, v) in p.iter() {
+                    pack_cell(b, *k, v, &Field::untouched(&base, *k as usize, self.pools, self.kinds));
+                }
+                continue;
+            }
+            let mut cells = Vec::with_capacity(n.min(T * T));
+            let base = (n > 0 && !b.wordy).then(|| self.terrain.tile(*t));
+            for _ in 0..n {
+                if b.bad {
+                    return;
+                }
+                cells.push(match &base {
+                    Some(base) => open_cell(b, |k| Field::untouched(base, k, self.pools, self.kinds)),
+                    None => wordy_cell(b, 7 + self.kinds),
+                });
+            }
+            *p = Arc::new(cells);
+        }
+    }
+}
+/// 一格地表：低 10 位是格号，往上每一位说后面有没有这一层。没写的那层和原样分毫不差
+fn pack_cell(b: &mut Bin, k: u16, v: &[f32], base: &[f32]) {
+    let slots: Vec<usize> = (0..7).chain(b.pools.iter().map(|l| 7 + l)).collect();
+    let mut head = k as u32;
+    for (n, i) in slots.iter().enumerate() {
+        head |= ((v[*i].to_bits() != base[*i].to_bits()) as u32) << (10 + n);
+    }
+    b.u(&mut head);
+    for (n, i) in slots.iter().enumerate() {
+        if head >> (10 + n) & 1 == 1 {
+            b.f(&mut { v[*i] });
+        }
+    }
+}
+fn open_cell(b: &mut Bin, base: impl Fn(usize) -> Vec<f32>) -> (u16, Vec<f32>) {
+    let mut head = 0;
+    b.u(&mut head);
+    let k = head as usize & (T * T - 1);
+    let mut v = base(k);
+    b.bad |= head >> 10 >> (7 + b.pools.len()) != 0;
+    for n in 0..7 + b.pools.len() {
+        if head >> (10 + n) & 1 == 1 {
+            let i = if n < 7 { n } else { 7 + b.pools[n - 7] };
+            b.f(&mut v[i]);
+        }
+    }
+    (k as u16, v)
+}
+fn wordy_cell(b: &mut Bin, wide: usize) -> (u16, Vec<f32>) {
+    let mut c = [0; 2];
+    b.raw(&mut c);
+    let k = u16::from_le_bytes(c);
+    b.bad |= k as usize >= T * T;
+    let mut v = vec![0.0; wide];
+    v[..7].iter_mut().for_each(|x| b.f(x));
+    for n in 0..b.pools.len() {
+        let l = b.pools[n];
+        b.f(&mut v[7 + l]);
+    }
+    (k, v)
+}
+// 格号占 10 位
+const _: () = assert!(T * T == 1024);
 /// 第二阶段的存档：只有一座岛，所有物体都写在里面，地表按 401×401 的整块编号
 pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
     sky(b, s);
@@ -577,8 +673,7 @@ pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
         let mut e = Ent::default();
         b.s(&mut e.name);
         b.s(&mut e.title);
-        ents.push(s.ents.len());
-        s.ents.push(e);
+        ents.push(s.enlist(e));
     }
     shapes(b, s, &[], &ents, map);
     let n = b.len(0);
@@ -607,7 +702,7 @@ pub fn old_world(b: &mut Bin, s: &mut Sim, map: &Names) {
     b.f(&mut s.field.soak);
     b.f(&mut s.field.rain);
     if !b.bad {
-        s.restore(Set::default(), vec![], patches.into_iter().map(|(t, p)| (t, 0.0, p)).collect());
+        s.restore(Set::default(), vec![], patches.into_iter().map(|(t, p)| (t, 0.0, Arc::new(p))).collect());
         s.claim(100.0);
     }
 }

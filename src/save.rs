@@ -12,7 +12,9 @@ use crate::people::People;
 use crate::story::Story;
 use crate::wild::Wild;
 
-const MAGIC: u32 = 0x4c55_4c37;
+const MAGIC: u32 = 0x4c55_4c38;
+/// 0.10 到 0.12 的格式：变过的地表每格把所有数都写全
+const WORDY: u32 = 0x4c55_4c37;
 /// 0.9 的格式：没有伤势和背包
 const BAGLESS: u32 = 0x4c55_4c36;
 /// 0.6 到 0.8 的格式：没有身体状况
@@ -26,7 +28,7 @@ const OLD: u32 = 0x4c55_4c32;
 
 /// 是不是以前的版本留下的、现在仍能读的存档
 pub fn is_old(d: &[u8]) -> bool {
-    [OLD, UNTIMED, UNFALLEN, BODILESS, BAGLESS].iter().any(|m| d.starts_with(&m.to_le_bytes()))
+    [OLD, UNTIMED, UNFALLEN, BODILESS, BAGLESS, WORDY].iter().any(|m| d.starts_with(&m.to_le_bytes()))
 }
 
 #[derive(Default)]
@@ -46,7 +48,7 @@ pub struct Player {
 }
 
 fn frame(b: &mut Bin, x: &mut Body, magic: u32) {
-    let n = if magic >= MAGIC { 5 } else if magic == BAGLESS { 4 } else { 0 };
+    let n = if magic >= WORDY { 5 } else if magic == BAGLESS { 4 } else { 0 };
     x.kept().into_iter().take(n).for_each(|v| b.f(v));
 }
 fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, magic: u32) {
@@ -64,6 +66,7 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
         // 存档之后材料表只能在后面添新的
         b.bad |= !map.same();
         b.unfallen = magic < BODILESS;
+        b.wordy = magic < MAGIC;
         store::world(b, s, magic != UNTIMED);
     }
     if !b.write && !b.bad {
@@ -131,7 +134,7 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
         b.u(t);
     }
     wd.lost = lost.into_iter().collect();
-    if magic < MAGIC {
+    if magic < WORDY {
         return;
     }
 
@@ -148,13 +151,24 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
 }
 
 pub fn pack(s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player) -> Vec<u8> {
-    let mut b = Bin::writer();
+    draft(s, pp, wd, st, pl).done()
+}
+/// 一份内容已经定下、还没写成字节的存档，可以拿到后台去收尾
+pub struct Draft(Bin);
+pub fn draft(s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player) -> Draft {
+    let mut b = Bin::draft();
     b.u(&mut { MAGIC });
     walk(&mut b, s, pp, wd, st, pl, MAGIC);
     b.u(&mut { MAGIC });
-    let h = digest(&table(&b.d), &b.d);
-    b.d.extend(h.to_le_bytes());
-    b.d
+    Draft(b)
+}
+impl Draft {
+    pub fn done(self) -> Vec<u8> {
+        let mut d = self.0.finish();
+        let h = digest(&table(&d), &d);
+        d.extend(h.to_le_bytes());
+        d
+    }
 }
 /// 文件开头的材料表
 fn table(d: &[u8]) -> Vec<String> {
@@ -179,7 +193,7 @@ pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, St
     let mut m = 0;
     b.u(&mut m);
     let magic = m;
-    if ![MAGIC, BAGLESS, BODILESS, UNFALLEN, UNTIMED, OLD].contains(&magic) {
+    if ![MAGIC, WORDY, BAGLESS, BODILESS, UNFALLEN, UNTIMED, OLD].contains(&magic) {
         return Err("存档是旧版本或已损坏".into());
     }
     let mut s = Sim::vacant(pg, "island");
@@ -213,13 +227,13 @@ pub fn write(path: &str, d: &[u8]) -> std::io::Result<()> {
 #[derive(Default)]
 pub struct Desk(Option<std::thread::JoinHandle<std::io::Result<()>>>);
 impl Desk {
-    /// 交出去就回来。上一份还没写完就先等它，两份不会写乱
-    pub fn send(&mut self, path: &str, d: Vec<u8>) -> std::io::Result<()> {
+    /// 交出去就回来，d 是怎么得到要写的内容，也在后台做。上一份还没写完就先等它，两份不会写乱
+    pub fn send(&mut self, path: &str, d: impl FnOnce() -> Vec<u8> + Send + 'static) -> std::io::Result<()> {
         self.finish()?;
         let path = path.to_string();
         self.0 = Some(std::thread::Builder::new().name("save".into()).spawn(move || {
             engine::base::os::later();
-            write(&path, &d)
+            write(&path, &d())
         })?);
         Ok(())
     }
@@ -245,11 +259,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lulu-desk-{}", std::process::id()));
         let path = dir.join("a.sav").to_string_lossy().to_string();
         let mut w = Desk::default();
-        (0..20u8).for_each(|k| w.send(&path, vec![k; 5000]).unwrap());
+        (0..20u8).for_each(|k| w.send(&path, move || vec![k; 5000]).unwrap());
         w.finish().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), vec![19; 5000]);
         // 拿文件当文件夹用，一定写不成
-        w.send(&format!("{path}/b.sav"), vec![1]).unwrap();
+        w.send(&format!("{path}/b.sav"), || vec![1]).unwrap();
         assert!(w.finish().is_err() && w.finish().is_ok());
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -89,6 +89,7 @@ impl Renderer {
         let (globals, globals_ui) = (buf(gs, U::UNIFORM), buf(gs, U::UNIFORM));
         let (field, liquid) = (buf(N * N * 32, U::STORAGE), buf(N * N * 16, U::STORAGE));
         let zone = buf(N * N * 4, U::STORAGE);
+        let tread = buf((crate::view::tread::N * crate::view::tread::N) as usize * 8, U::STORAGE);
         let vista = Vista::new(&dev, &queue);
         let sh = dev.create_texture(&tex(2048, 2048, DEPTH));
         let shadow = sh.create_view(&Default::default());
@@ -138,6 +139,7 @@ impl Renderer {
             e(5, sb),
             e(6, sb),
             e(7, dt),
+            e(8, sb),
         ]);
         let shadow_l = lay(&[e(0, ub), e(1, sb)]);
         let post_l = lay(&[e(0, ub)]);
@@ -159,6 +161,7 @@ impl Renderer {
                 zone.as_entire_binding(),
                 vista.far.as_entire_binding(),
                 wgpu::BindingResource::TextureView(&wide),
+                tread.as_entire_binding(),
             ],
         );
         let bg_shadow = bind(&shadow_l, vec![globals.as_entire_binding(), field.as_entire_binding()]);
@@ -361,6 +364,7 @@ impl Renderer {
             liquid,
             zone,
             vista,
+            tread,
             low,
             shadow,
             wide,

@@ -152,7 +152,7 @@ impl Sim {
     fn pour(&mut self) {
         let lib = self.pg.clone();
         let from = self.field.refit(&lib.lib);
-        for (_, v) in self.stream.patches.values_mut().flatten() {
+        for (_, v) in self.stream.patches.values_mut().flat_map(Arc::make_mut) {
             let old = v.split_off(7);
             v.extend(from.iter().map(|k| k.map_or(0.0, |k| old[k])));
         }
@@ -202,7 +202,7 @@ impl Sim {
         let pools = ["water", "lava"].map(|n| self.pg.lib.find(n).and_then(|w| self.field.slot(w)));
         self.stream.terrain = tb.clone();
         for (t, p) in &mut self.stream.patches {
-            rebase(p, &ta.tile(*t), &tb.tile(*t), pools);
+            rebase(Arc::make_mut(p), &ta.tile(*t), &tb.tile(*t), pools);
         }
         // 动过的东西随脚下的地一起升降；在水里的不动
         let own: Set<usize> = fresh.iter().map(|id| self.stream.src[id]).collect();

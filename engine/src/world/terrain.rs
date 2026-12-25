@@ -276,8 +276,8 @@ impl Terrain {
     }
     fn far_of(s: &Spot) -> [f32; 4] {
         let lv = if s.water > 0.0 { s.h + s.water } else { s.h - 0.5 };
-        // 远处的熔岩画成焦黑的地面
-        let char = if s.lava > 0.0 { 16.0 * 8.0 } else { 0.0 };
+        // 远处的熔岩焦痕记成 9，比烧透的 8 还多一档，着色器认得出来，画成发红的
+        let char = if s.lava > 0.0 { 16.0 * 9.0 } else { 0.0 };
         [s.h + s.lava, lv + s.lava, char + s.grass * 0.99 + (s.woods * (1.0 - s.bare) * 8.0).floor(), f32::from_bits(pack(s.zone))]
     }
     pub fn plants(&self, c: Tid) -> &[Plant] {
