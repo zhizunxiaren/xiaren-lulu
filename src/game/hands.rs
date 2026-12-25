@@ -14,6 +14,10 @@ use crate::hero::Deed;
 
 /// 比这轻的端得起来（公斤），再重只能拖。木箱约 115
 pub(super) const LIGHT: f32 = 130.0;
+/// 扶着易碎的东西往下送，一秒最多几米
+const SETTLE: f32 = 0.7;
+/// 端着锅倒一次要多久（秒），前七成翻过去，后面端正
+const POUR: f32 = 1.4;
 /// 端着东西时，东西表面和身体中轴之间留多少：身体半径加一点空
 const GAP: f32 = 0.42;
 
@@ -41,7 +45,19 @@ impl Game {
             self.sim.held = None;
         }
     }
+    /// 放下玻璃这类一摔就碎的，手扶着送到地上才松开，不是从腰那么高撒手
+    fn set_down(&mut self) {
+        let Some((i, t)) = self.me.ease else { return };
+        let gone = !self.sim.parts[i].alive || self.me.held.is_some();
+        self.me.ease = (!gone && t < 1.5).then_some((i, t + DT));
+        if !gone {
+            let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
+            let v = b.linvel();
+            b.set_linvel(vec3(v.x * 0.9, v.y.max(-SETTLE), v.z * 0.9), true);
+        }
+    }
     pub(super) fn carry(&mut self) {
+        self.set_down();
         self.fit_hand();
         let Some(h) = &self.me.held else { return };
         let i = h.part;
@@ -69,6 +85,10 @@ impl Game {
         } else if self.cam.third {
             // 稍低于准星，不挡视线
             to.y -= 0.22;
+        }
+        // 往外倒的时候举高一点，锅沿不压着倒出来的东西
+        if h.tip.is_some() {
+            low += 0.45;
         }
         // 低头时也不往地里按
         to.y = to.y.max(self.sim.field.ground(to.x, to.z) + low);
@@ -102,6 +122,7 @@ impl Game {
             return;
         }
         let poise = self.poise();
+        let steady = self.steady(i);
         // 端着东西的人看见前面有墙会收着点；长条那一头伸得远，顾不过来
         let room = if m < LIGHT && h.wield.is_none() && h.long.is_none() { self.brake(i, d) } else { None };
         let part = &self.sim.parts[i];
@@ -133,7 +154,7 @@ impl Game {
                     let c = if c.dot(up) < 0.0 { -c } else { c };
                     ((a.cross(f) + if a.dot(f) < -0.9 { Vec3::Y * 0.5 } else { Vec3::ZERO }) * 7.0 + f * c.cross(up).dot(f) * 7.0).clamp_length_max(6.0)
                 }
-                None => b.angvel() * 0.86,
+                None => steady.unwrap_or(b.angvel() * 0.86),
             };
             b.set_angvel(w, true);
         } else {
@@ -141,6 +162,19 @@ impl Game {
             let f = (d * 900.0 - b.linvel() * 160.0).clamp_length_max(700.0);
             b.apply_impulse_at_point(f * DT, at, true);
         }
+    }
+    /// 手里端着的敞口锅：装东西的那一件
+    pub(super) fn pan(&self, i: usize) -> Option<usize> {
+        self.sim.siblings(i).iter().copied().find(|j| self.sim.parts[*j].mix.as_ref().is_some_and(|x| x.open))
+    }
+    /// 端着敞口的锅，口一直朝上，免得走两步就洒了；倒的时候往前翻过去。返回该怎么转
+    fn steady(&self, i: usize) -> Option<Vec3> {
+        let h = self.me.held.as_ref().filter(|_| self.sim.body_mass(i) < LIGHT)?;
+        let up = self.sim.pose(self.pan(i)?).rotation * Vec3::Y;
+        let f = vec3(-self.me.yaw.sin(), 0.0, -self.me.yaw.cos());
+        let to = if h.tip.is_some_and(|t| t < POUR * 0.7) { (f - Vec3::Y * 0.5).normalize() } else { Vec3::Y };
+        let turn = if up.dot(to) < -0.95 { f.cross(Vec3::Y) } else { up.cross(to).normalize_or_zero() * up.angle_between(to) };
+        Some((turn * 8.0).clamp_length_max(5.0))
     }
     /// 往 d 的方向送，前面有东西挡着时朝哪边、最多走多快：留得出刹住的距离，贴上去时是轻轻放
     fn brake(&self, i: usize, d: Vec3) -> Option<(Vec3, f32)> {
@@ -188,8 +222,16 @@ impl Game {
                         h.dist = (h.dist + i.wheel * 0.3).clamp(h.near(), 4.0);
                     }
                 }
+                if let Some(h) = &mut self.me.held {
+                    h.tip = h.tip.map(|t| t + DT).filter(|t| *t < POUR);
+                }
                 if let Some(h) = &self.me.held {
-                    if i.rmb_down {
+                    if i.rmb_down && h.tip.is_none() && self.pan(h.part).is_some_and(|j| self.sim.parts[j].mix.as_ref().is_some_and(|x| x.mass() > 0.05)) {
+                        if let Some(h) = &mut self.me.held {
+                            h.tip = Some(0.0);
+                        }
+                    } else if h.tip.is_some() {
+                    } else if i.rmb_down {
                         let p = h.part;
                         let m = self.sim.body_mass(p);
                         let v = (13.0 * (14.0 / m.max(1.0)).sqrt()).clamp(2.5, 13.0);
@@ -204,6 +246,9 @@ impl Game {
                     } else if h.wield.is_some() {
                         self.wield(i.lmb_down);
                     } else if i.lmb_down {
+                        let p = h.part;
+                        let frail = |j: &usize| self.sim.lib().get(self.sim.parts[*j].mat).brk == engine::content::matter::Break::Shatter;
+                        self.me.ease = (self.sim.body_mass(p) < LIGHT && self.sim.siblings(p).iter().any(frail)).then_some((p, 0.0));
                         self.me.held = None;
                     }
                 } else if i.lmb_down {
@@ -302,7 +347,12 @@ impl Game {
     }
     /// 锤子的另一头：刨开地面、砸开冰；fill 时把背着的土填回去
     fn dig(&mut self, fill: bool) {
-        let Some(a) = self.aim(3.6) else { return };
+        let Some(mut a) = self.aim(3.6) else { return };
+        // 填土时对着躺在地上的东西，就填在它那儿，把它埋起来；冒气的泥也盖得住
+        let floor = self.sim.ground(a.at.x, a.at.z);
+        if fill && a.at.y - floor < 0.6 && a.part.is_some_and(|i| !self.sim.is_fixed(i) || self.sim.lib().get(self.sim.parts[i].mat).seeps.is_some()) {
+            a = Aim { part: None, at: a.at.with_y(floor), ..a };
+        }
         if a.part.is_some() {
             self.cue(Cue::Blocked);
             return self.say("这不是地面，刨不动");
@@ -399,7 +449,7 @@ impl Game {
             (l, t)
         });
         // 搬得动的端在手边，拖不动的保持原来的距离
-        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, wield: None, stuck: 0.0, age: 0.0 };
+        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, wield: None, stuck: 0.0, age: 0.0, tip: None };
         if held.long.is_none() && self.sim.body_mass(p) < LIGHT {
             let (mid, half) = self.extent(p);
             held.local = self.sim.pose(p).inverse_transform_point(mid);
@@ -478,7 +528,7 @@ impl Game {
         }
         let at = self.cam.origin(&self.me) + self.me.dir() * 0.9;
         let id = self.sim.spawn_loose(m, kg, at, Vec3::ZERO, t);
-        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), wield: None, stuck: 0.0, age: 0.0 });
+        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), wield: None, stuck: 0.0, age: 0.0, tip: None });
         self.sim.held = Some(self.sim.parts[id].body);
         self.me.tool = 0;
         self.say(format!("取出{} {:.1} kg", pg.lib.get(m).title, kg));

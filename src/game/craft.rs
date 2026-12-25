@@ -97,6 +97,13 @@ impl Game {
             }
         }
         let Some(Aim { part: Some(p), at, .. }) = self.aim(reach) else { return self.cue(Cue::Miss) };
+        // 砍芦苇：割倒切成段，堆在脚边
+        if h.edge > 0.3 && self.sim.ents[self.sim.parts[p].ent].name == "reed" {
+            if let Some(c) = self.sim.chop_reed(p) {
+                self.say(format!("割下一堆芦苇段，{:.1} 公斤", self.sim.body_mass(c)));
+                return self.cue(Cue::Snap);
+            }
+        }
         let mat = self.sim.parts[p].mat;
         let set = self.set_in(p);
         let hit = self.sim.strike(with, p, at, dir);

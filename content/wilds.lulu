@@ -27,6 +27,8 @@ land island {
     ["lake", 190, 420, 40, 9, 2.4], ["river", 11, -1.5, 330, 330, 260, 350, 170, 300, 60, 250, -20, 262, -90, 240],
     // ── 村子的平地 ──
     ["flat", 60, 388, 34, 6.4], ["flat", 130, 405, 23, 7.0], ["flat", 560, 150, 28, 5.6], ["flat", -500, 205, 22, 3.0], ["flat", -430, -420, 20, 3.2],
+    // 瘴气洼：一圈土坎挡住西边和北边来的风，口子朝东南
+    ["flat", -536, 182, 11, 2.9], ["ridge", 1.9, 1.6, -538.1, 177.5, -539.2, 178.2, -540.1, 179.1, -540.7, 180.3, -541.0, 181.6, -540.9, 182.9, -540.5, 184.1, -539.8, 185.2, -538.9, 186.1, -537.7, 186.7, -536.4, 187.0, -535.1, 186.9, -533.9, 186.5],
     // 峰顶的烽火台要放得平，不然最底下的木头埋在坡里，会自己崩碎
     ["flat", 40, 797, 4, 107.1],
     ["river", 7, 0.8, 116, 222, 108, 242, 98, 262, 90, 284],
@@ -41,11 +43,11 @@ land island {
     ["snow", 40, 830, 290], ["snow", -190, 790, 170], ["snow", 290, 780, 150], ["snow", -50, 670, 80],
     ["desert", 660, 120, 330], ["ash", 590, -570, 220], ["swamp", -620, 200, 260],
     // ── 树木疏密：小岛自己的树写在 island.lulu 里 ──
-    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", 632, 325, 18],
+    ["glade", 0, 0, 112], ["glade", 60, 388, 34], ["glade", 128, 405, 18], ["glade", -20, 655, 34], ["glade", 560, 150, 30], ["glade", -500, 205, 20], ["glade", -536, 182, 11], ["glade", -523, 182, 4], ["glade", 632, 325, 18],
     ["woods", -160, 470, 170, 1], ["woods", 230, 560, 120, 1], ["woods", -640, 200, 230, 0.9], ["woods", 40, 320, 60, 0.15], ["woods", -330, 440, 120, 0.8],
     // 两个月没下雨的田
     ["arid", 129.5, 404, 14, 1],
-    ["bare", 60, 388, 12], ["bare", 108, 380, 7], ["bare", 100, 380, 7], ["bare", 116.5, 380.5, 9], ["bare", 560, 150, 16], ["bare", -20, 655, 12]
+    ["bare", 60, 388, 12], ["bare", 108, 380, 7], ["bare", 100, 380, 7], ["bare", 116.5, 380.5, 9], ["bare", 560, 150, 16], ["bare", -536, 182, 5], ["bare", -20, 655, 12]
   ];
   // 资产、地貌、每百平方米几株、最低、最高、最陡、成片程度
   grow = [
@@ -140,6 +142,15 @@ place birch_ring "木工场的火堆" { at = [110.6, 380.2]; r = 1.4; }
 place birch_grove "木工场边的草坡" { at = [100, 376]; r = 13; }
 place sand_bar "东北角的沙堤" { at = [62, 54]; r = 4; }
 place north_road "北岸的路" { at = [120, 180]; r = 5; }
+place sand_road "去赤砂的路" { at = [260, 452]; r = 5; }
+place sand_edge "沙漠边上" { at = [470, 330]; r = 5; }
+place marsh_road "去雾沼的路" { at = [-190, 400]; r = 5; }
+place marsh_edge "起雾的地方" { at = [-430, 330]; r = 5; }
+place sand_kiln "驿站东边的旧窑" { at = [570, 141]; r = 5; }
+place sand_fire "窑膛" { at = [570, 141]; r = 0.95; }
+place sand_pit "窑前的沙坑" { at = [566.4, 141.0]; r = 1.4; }
+place sand_crate "赤砂驿的装箱处" { at = [548, 139]; r = 3; }
+place marsh_crate "雾沼的装箱处" { at = [-508, 196]; r = 3; }
 place reef_camp "礁屿上的火堆" { at = [-431, -421]; r = 2; }
 place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
 place rock_fall "塌方的石头" { at = [630.6, 288]; r = 3; }
@@ -150,6 +161,9 @@ place ridge_top "峰顶下的垭口" { at = [47, 782]; r = 4; }
 place summit "白牙峰顶" { at = [40, 797]; r = 4; way = 1; }
 place marsh "雾沼" { at = [-500, 202]; r = 6; way = 1; }
 place marsh_home "雾婆家" { at = [-494, 210]; r = 0.9; }
+place marsh_yard "雾婆家门前" { at = [-512, 192]; r = 30; }
+place marsh_pool "瘴气洼" { at = [-536, 182]; r = 4; }
+place marsh_mouth "瘴气洼的口子" { at = [-529, 176]; r = 3; }
 place marsh_isle "沼心岛" { at = [-545, 240]; r = 2.5; }
 place ash "烬山" { at = [530, -500]; r = 14; way = 1; }
 place reef "礁屿" { at = [-430, -420]; r = 10; way = 1; }
@@ -203,8 +217,12 @@ quest b2 "顺风的火" { who = "huabo"; after = "b1"; at = "birch_grove"; wait 
   say = ["天阴下来了，风往这边刮。桦娘偏又把几捆草料卸在了木料边上。", "干木料挨着干草，这种时候我最怕……你听，打雷了！"];
   begin = "sky cloudy; spawn hay 100 380; spawn hay 101.6 380.2; spawn hay 103.2 380; spawn hay 104.2 380.2; strike 90 372; strike 92 368; strike 99.7 380; say huabo 草坡着火了，别让它烧到木料！";
   stock = ["timber 107.6 376.4", "timber 108.6 375.6", "timber 109.6 376.2"];
-  guide = ["!near(birch_grove, 22) => 木工场西边的草坡着火了，快过去：{birch_grove}",
-    "!any(fire) & !any(smoke) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃。烧掉的，桦伯会从屋后再搬几根来{@birch_yard}",
+  guide = ["!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) & hold(timber) => 火灭了，把这根放回木料堆旁边，{drop}放下：{birch_yard}",
+    "!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) & any(stray) => 火灭了，还有好木料落在外头，对准它按左键抱起来，搬回木料堆旁边：{stray}",
+    "!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) & near(birch_yard, 34) => 火灭了，可好木料不够三根了。去村里找桦伯，他会从屋后再搬几根来：{birch}",
+    "!any(fire) & !any(smoke) & !stuff(birch_yard, wood, 3, 25, 2) => 新木料搬来了，回木工场看看：{birch_yard}",
+    "!near(birch_grove, 22) & any(fire) => 木工场西边的草坡着火了，快过去：{birch_grove}",
+    "!any(fire) & !any(smoke) => 火苗都灭了，在木料边上等一会儿，看看还会不会复燃{@birch_yard}",
     "hold(timber) => 把木料搬到东边，离烧着的草料五步以外，{drop}放下{@birch_ring} | 往东走几步再放，别搁进火塘里",
     "has(water) & !tool(water) & !tool(cold) => 按 4 拿出水{@fire}",
     "tool(cold) & any(smoke) & near(smoke, 4.5) => 明火压灭了，里头还闷着，停手又会着。按着别松手，接着喷到不冒烟，再换下一处{@smoke}",
@@ -227,16 +245,6 @@ quest w2 "守夜的火" { who = "huaniang"; side = 1; at = "birch_n";
   hint = "让桦溪村南北两个村口的火堆同时烧着。";
   when = "burning(birch_n) & burning(birch_s)";
   done = ["两边都亮了，今晚能睡个好觉。", "你要是夜里赶路，把火杖举在手上，狼会绕着你走。"]; finish = ""; }
-quest w3 "塌掉的山口" { who = "shashen"; side = 1; at = "pass_s";
-  say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];
-  stock = ["powder_keg 566 158", "powder_keg 568 158", "acid_jar 564 159"];
-  guide = ["!near(rock_fall, 6) => 去东北边塌方的山口：{rock_fall} | 沿着路往东北走，石头堵在两座山中间：{rock_fall}",
-    "!tool(hammer) => 按 2 拿出锤子，这种石头经不住一直砸{@rock_fall}",
-    "!near(rock_fall, 4) => 走到石头跟前：{rock_fall}",
-    "=> 对准石头按左键一直砸，砸出一条能走的缝{@rock_fall} | 砸碎一块就换旁边一块，一直砸到对面：{rock_fall}。驿站后面的火药更快"];
-  hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
-  when = "link(pass_s, pass_n)";
-  done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
 quest w4 "冰下的网" { who = "xueweng"; at = "ice_hole";
   say = ["坐，烤烤火。我下在湖里的网，一夜之间全冻在冰里了。", "就在西边冰湖靠岸的地方，插着一根旗。把那块冰化开，我就能收网。"];
   before = ["!north(560, 470) => 下一样去白牙山找雪翁。从桦溪村口往北，顺着山路上去：{snow_road}",
@@ -283,8 +291,75 @@ quest w5 "峰顶的烽火" { who = "xueweng"; after = "m1"; at = "summit";
   when = "burning(summit)";
   done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按住空格就会张开。"];
   finish = "give glide"; }
-quest w6 "沼心岛" { who = "wupo"; side = 1; at = "marsh_isle";
+quest w3 "塌掉的山口" { who = "shashen"; at = "pass_s";
+  say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];
+  before = ["!near(sand, 525) & !north(95, 60) => 下一样去赤砂找沙婶。先去村子东北角的沙堤，从那儿过到北岸：{sand_bar}",
+    "!near(sand, 525) => 下一样去赤砂找沙婶。先到桦溪的田埂，往东有一条路 | 到过的路碑，按 M 打开地图点一下就能过去。赤砂的路从桦溪的田埂往东走：{birch_edge}",
+    "!near(sand, 435) => 从田边顺着路往东走：{sand_road}",
+    "!near(sand, 215) => 接着顺路往东南走，草越来越少，地越来越黄：{sand_edge}"];
+  stock = ["powder_keg 566 158", "powder_keg 568 158", "acid_jar 564 159"];
+  guide = ["!near(rock_fall, 6) => 去东北边塌方的山口：{rock_fall} | 沿着路往东北走，石头堵在两座山中间：{rock_fall}",
+    "!tool(hammer) => 按 2 拿出锤子，这种石头经不住一直砸{@rock_fall}",
+    "!near(rock_fall, 4) => 走到石头跟前：{rock_fall}",
+    "=> 对准石头按左键一直砸，砸出一条能走的缝{@rock_fall} | 砸碎一块就换旁边一块，一直砸到对面：{rock_fall}。驿站后面的火药更快"];
+  hint = "打通东北边的山口，让人能走过去。堵路的是石灰岩，怕炸，怕酸，也经不住一直砸。";
+  when = "link(pass_s, pass_n)";
+  done = ["通了？我就说昨天那声响不是打雷！", "商队再来的时候，头一碗茶是你的。"]; finish = ""; }
+quest d1 "够热的炉子" { who = "shashen"; after = "w3"; at = "sand_kiln";
+  say = ["大灯的透镜？那得是一整块玻璃。玻璃就是沙子，沙子这儿有的是，难的是火。", "火杖的火烧不化沙。驿站东边有口旧窑，三面砖墙，口子朝着风，我爹那辈在里头烧过坩埚。", "炭、沙都给你堆在窑口了。铝粉和铁锈也有一点，那东西烫得吓人，点着就站远些。"];
+  stock = ["kiln 570 141 24 0 -29", "crucible 568 145", "sand_heap 566.2 143.6", "sand_heap 566.9 143.9", "sand_heap 566.4 144.4", "sand_heap 567.1 144.6", "sand_heap 565.7 143.9", "sand_heap 565.8 144.7",
+    "charcoal_pile 566 137.8", "charcoal_pile 566.6 137.4", "charcoal_pile 566 137", "charcoal_pile 566.7 136.7", "charcoal_pile 567.3 137", "charcoal_pile 567.3 137.7", "charcoal_pile 565.3 137.3", "charcoal_pile 565.9 136.3",
+    "rust_pile 571 145.6", "rust_pile 571.7 145.7", "aluminum_pile 572.6 145.6", "aluminum_pile 573.3 145.7"];
+  guide = ["hold(sand_heap) => 把沙子倒进坩埚：走近坩埚，对准锅口上方，{drop}放下{@crucible}",
+    "hold(charcoal_pile) => 把木炭塞进窑膛，坩埚底下：走到窑口，对准里面，{drop}放下{@sand_fire}",
+    "hold(crucible) & near(sand_kiln, 12) => 把坩埚架回窑里的铁条上：走到窑口，{drop}放下{@sand_fire}",
+    "!near(sand_kiln, 7) => 去驿站东边的旧窑：{sand_kiln}",
+    "!laid(crucible, sand_fire, 0.8) => 坩埚不在窑里，把它端回去，架在铁条上{@crucible}",
+    "!holds(sand_fire, any, 20) => 往坩埚里倒沙子，两捧就够。对准沙子按左键捧起来{@sand_heap}",
+    "burning(sand_fire) => 火着起来了，退开两步，等沙子化开（坩埚 {heat}，要过 1000 ℃）{@crucible} | 还在烧（坩埚 {heat}，要过 1000 ℃）。要是升不上去，就再往里添木炭{@crucible}",
+    "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞木炭，五堆才够热。对准木炭按左键抱起来{@coal}",
+    "!tool(fire) => 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}",
+    "=> 站在窑口，对准坩埚底下的木炭按住左键，点着为止{@sand_fire}"];
+  hint = "让旧窑里的坩埚盛着二十公斤化开的玻璃液。沙子要一千度才化：坩埚底下堆够木炭，或者用铝粉和铁锈。木炭不够可以去沙婶那儿再要，东西少了会补。";
+  when = "holds(sand_kiln, molten_glass, 20)";
+  done = ["化了！你看那颜色，跟太阳落山似的。"]; finish = ""; }
+quest d2 "不裂的透镜" { who = "shashen"; after = "d1"; at = "sand_crate";
+  say = ["听好，玻璃最怕急冷。一泼水、一吹冷风，咔嚓，全是碎片。", "要么就让它留在窑里，火自己灭了慢慢凉；要么倒进沙坑，盖上沙焐着。哪样都别守着，去别处忙一圈再回来。", "凉到能上手了，轻轻搬到院子西南边装箱。裂了也不怕，碎玻璃放回坩埚，再烧一回。"];
+  stock = ["kiln 570 141 24 0 -29", "crucible 568 145", "sand_heap 566.2 143.6", "sand_heap 566.9 143.9", "sand_heap 566.4 144.4", "sand_heap 567.1 144.6", "sand_heap 565.7 143.9", "sand_heap 565.8 144.7",
+    "charcoal_pile 566 137.8", "charcoal_pile 566.6 137.4", "charcoal_pile 566 137", "charcoal_pile 566.7 136.7", "charcoal_pile 567.3 137", "charcoal_pile 567.3 137.7", "charcoal_pile 565.3 137.3", "charcoal_pile 565.9 136.3",
+    "rust_pile 571 145.6", "rust_pile 571.7 145.7", "aluminum_pile 572.6 145.6", "aluminum_pile 573.3 145.7"];
+  guide = ["hold(lens) & near(sand_crate, 2.6) => 到了，{drop}轻轻放下，别扔{@sand_crate}",
+    "hold(lens) & warm(lens, 60) => 还烫（{cast}），先放下让它接着凉：{drop}放下{@sand_crate}",
+    "hold(lens) => 端稳了送到装箱处，别磕着：{sand_crate}",
+    "hold(shard) => 碎玻璃也能重新化：走近坩埚，对准锅口上方，{drop}放下{@crucible}",
+    "hold(crucible) & any(cast) & !warm(lens, 100) => 端到空地上，按右键把里头的玻璃倒出来{@sand_pit}",
+    "hold(crucible) & any(cast) & warm(lens, 1000) => 还是玻璃液。对准刨好的沙坑按右键倒进去，马上按住 Shift 点右键填土埋起来。没有坑就放回窑里{@sand_pit}",
+    "hold(crucible) & any(cast) => 里头还烫（{cast}），放回窑里，让它慢慢凉{@sand_fire}",
+    "hold(crucible) => 空锅了，放到一边，别压着玻璃：{drop}放下",
+    "any(lens) & sunk() & warm(lens, 250) => 埋在土里慢慢凉着呢（{cast}），先去别处忙一圈，二百五十度以下再刨开{@lens} | 按 M 打开地图可以去别处，按 J 换着看别的任务，雾沼的雾婆也有活{@lens}",
+    "any(lens) & sunk() & !tool(hammer) => 可以刨开了（{cast}）。按 2 拿出锤子{@lens}",
+    "any(lens) & sunk() => 对准埋着玻璃的地方按右键，把土刨开{@lens}",
+    "any(lens) & warm(lens, 90) => 玻璃是整的，还烫（{cast}），九十度以下才不怕水。让它自己凉一会儿{@lens}",
+    "any(lens) & warm(lens, 60) & !tool(water) => 不怕水了（{cast}）。按 4 拿出水{@lens}",
+    "any(lens) & warm(lens, 60) => 对准玻璃按住左键，浇到不烫手（{cast}，要 60 ℃ 以下）{@lens}",
+    "any(lens) => 凉透了，对准它按左键端起来，送到装箱处：{lens}",
+    "any(cast) & warm(lens, 100) => 让它留在窑里，火自己灭了慢慢凉（{cast}，一百度以下再动）。先去别处忙一圈：雾沼的雾婆也有活，从桦溪村往西走{@cast} | 还在慢慢凉（{cast}，一百度以下再动）。按 M 打开地图可以去别处，按 J 换着看别的任务{@cast}",
+    "any(cast) => 坩埚凉了（{cast}）。到窑口对准它按左键，端出来：{crucible} | 对准坩埚按左键端起来，端到空地上按右键倒出来{@cast}",
+    "!near(sand_kiln, 9) => 去旧窑那边，再烧一锅：{sand_kiln}",
+    "any(shard) & !holds(sand_kiln, any, 18) => 裂了也不要紧，把碎玻璃一块块放回坩埚，再烧一回{@shard}",
+    "!holds(sand_kiln, any, 18) => 再往坩埚里倒两捧沙{@sand_heap}",
+    "burning(sand_fire) => 火着起来了，退开两步，等里头化开（{heat}）{@crucible}",
+    "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞五堆木炭{@coal}",
+    "=> 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}"];
+  hint = "把一整块十五公斤以上的玻璃，凉到六十度以下，放在驿站院子西南边的装箱处。留在窑里慢慢凉，或者倒进沙坑盖上沙，都不会裂；敞着放、泼水、吹寒气会裂。";
+  when = "stuff(sand_crate, glass, 1, 15, 1, 60)";
+  done = ["透亮，一个泡都没有。我爹要是看见，得喝三碗。", "雾沼那边的气呛人，这副面罩你带上。去找雾婆，灯油的事只有她懂。"]; finish = "spawn mask 553 146; load sand_crate glass 1 15"; }
+quest w6 "沼心岛" { who = "wupo"; at = "marsh_isle";
   say = ["年轻人，你走路轻一点，别惊了水。", "沼心岛上有我老伴的碑。栈道去年烂掉了，我这把年纪游不过去。", "给我弄条能走的路吧，什么路都行。"];
+  before = ["!near(marsh, 600) & !north(95, 60) => 下一样去雾沼找雾婆。先去村子东北角的沙堤，从那儿过到北岸：{sand_bar}",
+    "!near(marsh, 600) => 下一样去雾沼找雾婆。先到桦溪村，往西有一条路 | 到过的路碑，按 M 打开地图点一下就能过去。雾沼的路从桦溪村往西走：{birch}",
+    "!near(marsh, 380) => 出了桦溪村，顺着路往西走：{marsh_road}",
+    "!near(marsh, 155) => 接着顺路往西走，地越来越湿：{marsh_edge}"];
   stock = ["plank -516 212", "plank -516 213", "plank -517 214"];
   guide = ["swim() => 掉进水里了，先游上岸：{marsh_bank}",
     "!near(marsh_isle, 26) => 去沼泽边，对面就是沼心岛：{marsh_bank}",
@@ -292,7 +367,50 @@ quest w6 "沼心岛" { who = "wupo"; side = 1; at = "marsh_isle";
     "=> 对准脚前的水面按住左键，冻硬了再往前走，一直冻到沼心岛：{marsh_isle} | 每次冻两步远，喷两三秒，走上去再往前冻。岸边也要连上：{marsh_isle}"];
   hint = "让人能从岸边走到沼心岛。可以冻住水面，可以搭木板，也可以用锤子右键挖土、按住 Shift 再右键把土填进水里。";
   when = "link(marsh, marsh_isle)";
-  done = ["谢谢你。我去跟他说会儿话。"]; finish = "move wupo marsh_isle"; }
+  done = ["谢谢你。等天晴了，我就去跟他说会儿话。"]; finish = ""; }
+
+quest f1 "不见火的灯油" { who = "wupo"; after = "w6"; also = ["d2"]; meet = "marsh"; at = "marsh_yard";
+  say = ["大灯要的油？芦苇就熬得出来。切成段，加水煮，油自己浮上来。", "难就难在，我那口熬油锅支在西南边的洼地口上，如今那儿全是瘴气，见了明火就炸。我年轻时候眉毛就是这么没的。", "有人跟我说过，生石灰遇水自己会烫起来，一点火星都没有。"];
+  stock = ["kettle -533 179.2 40", "reed_pile -523.4 180.6", "reed_pile -522.6 180.9", "reed_pile -523.6 181.5", "reed_pile -522.8 181.8", "reed_pile -523.2 182.5",
+    "lime_heap -524.6 183.4", "lime_heap -523.8 183.7", "charcoal_pile -522.2 183.4", "charcoal_pile -521.8 182.6"];
+  guide = ["tool(fire) & near(marsh_pool, 18) & laid(kettle, marsh_pool, 14) => 洼地里的气一点就炸，先别用火！按 2 换成锤子{@kettle}",
+    "hold(reed_pile) => 把芦苇段倒进锅里：走近熬油锅，对准锅口上方，{drop}放下{@kettle}",
+    "hold(lime_heap) & holds(marsh_yard, water, 10) => 把生石灰倒进锅里：对准锅口上方，{drop}放下{@kettle}",
+    "hold(lime_heap) => 锅里得先有水。先放下：{drop}",
+    "hold(kettle) => 空锅端得动。端到离洼地远远的、没有黄气的地方，{drop}放下，就能在底下用木炭熬 | 不想用火，就放在这儿：{drop}放下",
+    "!near(marsh_yard, 40) => 去雾婆家西南边的洼地口，熬油锅支在那儿：{kettle}",
+    "warm(kettle, 72) & holds(marsh_yard, cut_reed, 3) => 锅里滚起来了，等油浮上来（{heat}，有油 {oil}，要 20 公斤）{@kettle}",
+    "!holds(marsh_yard, cut_reed, 48) & !holds(marsh_yard, oil, 3) => 锅里要五十公斤芦苇段（现在 {reed}）。对准芦苇堆按左键抱起来{@reed_pile} | 四堆就够。不够的话，用石斧砍沼泽边的芦苇，也能割成段{@reed_pile}",
+    "!holds(marsh_yard, cut_reed, 8) => 芦苇熬完了，油还不够，再添两堆芦苇段{@reed_pile}",
+    "!near(kettle, 3.4) & !holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) => 芦苇够了，该加水。走到熬油锅跟前：{kettle}",
+    "!holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) & !tool(water) => 按 4 拿出水{@kettle}",
+    "!holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) => 对准锅口按住左键，往锅里加水（现在 {water}，要 40 公斤）{@kettle}",
+    "!holds(marsh_yard, water, 10) & !tool(water) => 水快干了，按 4 拿出水再加些{@kettle}",
+    "!holds(marsh_yard, water, 10) => 对准锅口按住左键，再加些水（现在 {water}）{@kettle}",
+    "!laid(kettle, marsh_pool, 14) & hold(charcoal_pile) => 把木炭塞到锅底下：对准锅脚中间，{drop}放下{@kettle}",
+    "!laid(kettle, marsh_pool, 14) & !near(kettle, 14) => 回到熬油锅跟前：{kettle}",
+    "!laid(kettle, marsh_pool, 14) => 这儿没有黄气，用得了火：锅底下塞一堆木炭，按 3 用火杖点着。一堆就够，别多{@charcoal_pile} | 倒一堆生石灰进锅里也行{@lime_heap}",
+    "=> 不用火。对准生石灰堆按左键抱起来，倒进锅里{@lime_heap}"];
+  hint = "用熬油锅里的芦苇段熬出二十公斤灯油：五十公斤芦苇段，加四十公斤水，热到七十度以上。洼地口上一见火就炸，生石灰遇水会发热，不冒火星；也可以把空锅端到没有黄气的地方，底下烧一堆木炭，别多，太旺会把油烧光。";
+  when = "holds(marsh_yard, oil, 20)";
+  done = ["好油，清亮，不冒黑烟。"]; finish = ""; }
+quest f2 "吹散瘴气" { who = "wupo"; after = "f1"; at = "marsh_pool"; hold = 40;
+  say = ["装油的船今晚就到，可船上点着灯。西南边那个洼地里全是瘴气，一星火就炸。", "那气是烂泥里冒出来的。一圈土坎挡着风，吹不散，越积越厚。", "天正好阴下来，风大。让风吹进去也好，把烂泥盖住也好，离它近的时候千万别点火。"];
+  begin = "sky cloudy";
+  meet = "marsh";
+  stock = ["marsh_mire -536 182"];
+  guide = ["tool(fire) & near(marsh_pool, 18) => 这儿的气一点就炸，先别用火！按 2 换成锤子{@marsh_pool}",
+    "airy(marsh_pool, 0.25) & !near(marsh_pool, 9) => 气淡了，等半分钟，看它还冒不冒{@marsh_pool}",
+    "airy(marsh_pool, 0.25) => 气淡了，退到外面等半分钟，看它还冒不冒{@marsh_mouth}",
+    "!near(marsh_pool, 12) => 去雾婆家西南边冒黄气的洼地，从东南边的口子进去：{marsh_mouth}",
+    "!tool(hammer) => 按 2 拿出锤子，刨土把烂泥盖住{@marsh_pool}",
+    "!soil(1) & near(mud, 3) => 先走到边上的空地去刨土：{marsh_mouth}",
+    "!soil(1) => 对准脚前的空地按右键，刨几下土背着 | 一直刨，背够三四下的土。挡风的土坎也能刨，刨平了风就吹得进来",
+    "!near(mud, 2.6) => 走到冒泡的烂泥跟前：{mud}",
+    "=> 对准还露着的烂泥，按住 Shift 点右键，把土填上去{@mud} | 按住 Shift 点右键是填土。一处盖住了就换旁边还露着的{@mud}"];
+  hint = "让西南边洼地里的瘴气淡下来，再也积不起来。可以刨平挡风的土坎让风吹进去，也可以用土、用水把冒气的烂泥盖住。一把火点了只能清静一会儿。";
+  when = "airy(marsh_pool, 0.25)";
+  done = ["闻着了吗？是草的味道，不是烂泥的味道。", "船能靠岸了。你师父最后一封信，就是从南边那座火山寄来的……去吧，孩子。"]; finish = "sky clear free"; }
 
 // ───────── 村落的摆设 ─────────
 scene island {
@@ -315,6 +433,11 @@ scene island {
   at([566, 158], rot = -6) shed(w = 6, tint = [0.62, 0.40, 0.26]);
   at([566, 158]) powder_keg(); at([568, 158]) powder_keg(); at([564, 159]) acid_jar();
   at([560, 150]) well(); at([568, 147], rot = 90) stall(); at([553, 147], rot = 60) bench(); at([570, 152]) crate(); at([571, 152.8], rot = 20) crate(s = 0.6);
+  // 旧窑：坩埚架在窑里，沙、炭和铝热用的两样粉都堆在口子外头
+  at([570, 141], rot = -29) kiln(); at([570, 141], z = 0.41) crucible();
+  at([566.2, 143.6]) sand_heap(); at([566.9, 143.9]) sand_heap(); at([566.4, 144.4]) sand_heap(); at([567.1, 144.6]) sand_heap(); at([565.7, 143.9]) sand_heap(); at([565.8, 144.7]) sand_heap();
+  at([566.0, 137.8]) charcoal_pile(); at([566.6, 137.4]) charcoal_pile(); at([566.0, 137.0]) charcoal_pile(); at([566.7, 136.7]) charcoal_pile(); at([567.3, 137.0]) charcoal_pile(); at([567.3, 137.7]) charcoal_pile(); at([565.3, 137.3]) charcoal_pile(); at([565.9, 136.3]) charcoal_pile();
+  at([571.0, 145.6]) rust_pile(); at([571.7, 145.7]) rust_pile(); at([572.6, 145.6]) aluminum_pile(); at([573.3, 145.7]) aluminum_pile();
   at([630.6, 290]) rock_fall();
   at([632, 332]) way_stone(); at([628, 334], rot = 30) tent(); at([636, 334], rot = -30) tent(); at([632, 328]) fire_ring();
   // ── 雪线营地 ──
@@ -326,6 +449,9 @@ scene island {
   at([-504, 198]) way_stone(); at([-494, 211], rot = 0) house(w = 4, tint = [0.40, 0.42, 0.34], roof = [0.24, 0.28, 0.22]);
   at([-503, 206]) fire_ring(); at([-516, 212], rot = 30) plank(); at([-516, 213], rot = 30) plank(); at([-517, 214], rot = 34) plank();
   at([-545, 242]) stele();
+  at([-536, 182]) marsh_mire(); at([-533, 179.2]) kettle();
+  at([-523.4, 180.6]) reed_pile(); at([-522.6, 180.9]) reed_pile(); at([-523.6, 181.5]) reed_pile(); at([-522.8, 181.8]) reed_pile(); at([-523.2, 182.5]) reed_pile();
+  at([-524.6, 183.4]) lime_heap(); at([-523.8, 183.7]) lime_heap(); at([-522.2, 183.4]) charcoal_pile(); at([-521.8, 182.6]) charcoal_pile();
   // ── 没有人住的地方 ──
   at([528, -496]) way_stone(); at([-430, -416]) way_stone(); at([-424, -424], rot = 40) boat(); at([-434, -424]) fire_ring();
   // 上白牙峰的山脊，一路插着小旗
@@ -359,6 +485,31 @@ asset log_fire "火堆" () {
   stone() for (a = [0:45:315]) rotate(a) anchor() translate([0.72, 0, 0.01]) sphere(0.10);
   wood() for (i = [0:4]) rotate(45 + i * 90) translate([-0.50, -0.065, 0.01 + i * 0.125]) cube([1.00, 0.13, 0.125]);
 }
+// 旧窑：三面砖墙，口子朝西迎着风，两根铁条架着坩埚，炭从口子推进去堆在底下
+asset marsh_mire "冒泡的泥塘" () {
+  marsh_mud() for (x = [-1.7, 0]) for (y = [-1.7, 0]) anchor() translate([x, y, -0.3]) cube([1.7, 1.7, 0.33]);
+}
+asset kiln "旧窑" (w = 1.15, h = 0.95) {
+  brick() {
+    for (y = [-w/2 - 0.2, w/2]) anchor() translate([-w/2, y, -0.2]) cube([w + 0.2, 0.2, h + 0.2]);
+    anchor() translate([w/2, -w/2, -0.2]) cube([0.2, w, h + 0.2]);
+  }
+  iron() for (y = [-0.17, 0.17]) anchor() translate([-w/2 + 0.1, y - 0.02, 0.36]) cube([w, 0.04, 0.04]);
+}
+asset crucible "坩埚" (kg = 0) {
+  fireclay() pot(h = 0.42, r = 0.33, wall = 0.025, staves = 10);
+  if (kg > 0) inside(open = true) fill(sand, kg = kg); else inside(open = true) fill();
+}
+asset lime_heap "一小堆生石灰" () { quicklime() cylinder(h = 0.24, r1 = 0.225, r2 = 0.056); }
+// 熬油锅：耐火泥的，三条腿架着，底下塞得进一堆木炭。空锅七十多公斤，端得动；装满就端不动了
+asset kettle "熬油锅" () {
+  fireclay() for (a = [30:120:270]) rotate(a) translate([0.35, -0.05, 0]) cube([0.10, 0.10, 0.44]);
+  translate([0, 0, 0.44]) {
+    fireclay() pot(h = 0.44, r = 0.46, wall = 0.016, staves = 12);
+    inside(open = true) fill();
+  }
+}
+asset sand_heap "一捧沙" () { sand() cylinder(h = 0.20, r1 = 0.165, r2 = 0.04); }
 asset timber "大木料" (wet = 5.5) { color([0.66, 0.54, 0.38]) soaked(wet) wood() translate([-1.0, -0.11, 0]) cube([2.0, 0.22, 0.22]); }
 asset way_stone "路碑" () {
   stone() anchor() translate([-0.42, -0.42, -0.2]) cube([0.84, 0.84, 0.45]);

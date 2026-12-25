@@ -92,6 +92,14 @@ fn grass_and_reeds_make_rope() {
     assert!((s.parts[r].mass - all).abs() < 0.01 && kg(&s, "leaf") == 0.0);
     s.run(1.0);
     eprintln!("割一次 {got:.2} 公斤，一丛芦苇 {all:.2} 公斤绳子");
+    // 用刀斧割，得到一堆芦苇段，能下锅
+    let n = s.parts.len();
+    s.spawn_asset("reed", vec3(8.0, 0.0, 0.0), 0.0).unwrap();
+    let all2 = kg(&s, "leaf");
+    let c = s.chop_reed(n).unwrap();
+    assert!((s.parts[c].mass - all2).abs() < 0.01 && kg(&s, "leaf") == 0.0 && s.ents[s.parts[c].ent].name == "reed_pile");
+    s.run(1.0);
+    assert!(s.parts[c].alive && s.chop_reed(c).is_none());
     // 用掉一段
     assert!(s.spend(r, all / 2.0) && (s.parts[r].mass - all / 2.0).abs() < 1e-3 && !s.spend(r, all));
     // 树叶和木头不行

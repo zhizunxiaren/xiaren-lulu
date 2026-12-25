@@ -42,6 +42,7 @@ const TABLE: &[Row] = &[
     ("rope", [(Same, "成捆的很韧，砸不断"), (Burns, "着火"), (Soaks, "吸水"), (Chills, "变冷"), (Burns, "着火")]),
     ("stone", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("brick", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
+    ("fireclay", [(Breaks, "砸得重才裂成几块"), (Heats, "烧红，不化，也不裂"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("limestone", [(Breaks, "碎成几块"), (Turns("quicklime"), "烧透了变成生石灰"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("glass", [(Breaks, "一下就碎"), (Turns("molten_glass"), "先发红，再化成玻璃液"), (Sheds, "没变化；烧烫了再泼会炸裂"), (Chills, "变冷；烧烫了再冻会炸裂"), (Breaks, "击碎")]),
     ("ice", [(Breaks, "一下就碎"), (Turns("water"), "化成水"), (Melts, "化得更快"), (Chills, "冻得更硬，不化"), (Same, "化掉一点")]),

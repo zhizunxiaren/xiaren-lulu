@@ -93,7 +93,7 @@ fn restock(w: &mut Sim, list: &[String]) {
         let (name, x, y, far, core) = match v[..] {
             [name, x, y] => (name, x, y, 24.0, 0.0),
             [name, x, y, far] => (name, x, y, far.parse().unwrap_or(24.0), 0.0),
-            [name, x, y, far, core] => (name, x, y, far.parse().unwrap_or(24.0), core.parse().unwrap_or(0.0)),
+            [name, x, y, far, core] | [name, x, y, far, core, _] => (name, x, y, far.parse().unwrap_or(24.0), core.parse().unwrap_or(0.0)),
             _ => continue,
         };
         let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else { continue };
@@ -128,7 +128,9 @@ fn restock(w: &mut Sim, list: &[String]) {
             };
             let Some(d) = std::iter::once(Vec2::ZERO).chain(ring).find(free) else { continue };
             let p = vec3(x + d.x, w.ground(x + d.x, -y + d.y) + 0.1, -y + d.y);
-            let _ = w.spawn_asset(name, p, 0.4);
+            // 第六个数：朝向，和场景里 at 的 rot 一样是度
+            let turn = v.get(5).and_then(|r| r.parse::<f32>().ok()).map_or(0.4, f32::to_radians);
+            let _ = w.spawn_asset(name, p, turn);
         }
     }
 }
@@ -207,12 +209,29 @@ fn one(w: &mut Sim, people: &mut People, cond: &str) -> bool {
         }
         "stuff" => {
             let (mat, wet) = (a.get(1).and_then(|m| w.lib().find(m)), if a.len() > 4 { num(4) } else { 1.0 });
+            // 第六个数：最多多烫
+            let cool = if a.len() > 5 { num(5) } else { f32::INFINITY };
             let good = |i: &usize| {
                 let p = &w.parts[*i];
-                Some(p.mat) == mat && p.mass >= num(3) && p.wet <= wet * p.mass && p.char < 0.5 && !p.burning && !w.is_fixed(*i) && Some(p.body) != w.held && flat(w.pos(*i)) < s.r
+                Some(p.mat) == mat && p.mix.is_none() && p.t <= cool && p.mass >= num(3) && p.wet <= wet * p.mass && p.char < 0.5 && !p.burning && !w.is_fixed(*i) && Some(p.body) != w.held && flat(w.pos(*i)) < s.r
             };
             ids().filter(good).count() >= num(2) as usize
         }
+        // 这里的锅或桶里盛着这么多公斤某样东西，材料写 any 就是不管什么
+        "holds" => {
+            let mat = a.get(1).and_then(|m| w.lib().find(m));
+            let any = a.get(1) == Some(&"any");
+            let of = |i: usize| w.parts[i].mix.as_ref().map_or(0.0, |x| x.items.iter().filter(|q| any || Some(q.0) == mat).map(|q| q.1).sum::<f32>());
+            ids().any(|i| flat(w.pos(i)) < s.r && of(i) >= num(2))
+        }
+        // 这里散放着的某样东西一共有这么多公斤，手里的不算
+        "heap" => {
+            let mat = a.get(1).and_then(|m| w.lib().find(m));
+            let ok = |i: &usize| Some(w.parts[*i].mat) == mat && w.parts[*i].mix.is_none() && Some(w.parts[*i].body) != w.held && flat(w.pos(*i)) < s.r;
+            ids().filter(ok).map(|i| w.parts[i].mass).sum::<f32>() >= num(2)
+        }
+        // 这一片的沼气淡了：平均多浓不超过这么多
+        "airy" => w.fumes(vec3(s.at.x, 0.0, s.at.y), s.r) <= num(1),
         "flock" => {
             let mut n = people.npcs.iter().filter(|n| n.beast).peekable();
             n.peek().is_some() && n.all(|n| flat(n.pos) < s.r + 0.4)
@@ -391,7 +410,8 @@ impl Story {
                 }
                 "sky" => {
                     if let Some(s) = v.get(1).and_then(|s| Sky::parse(s)) {
-                        sim.set_sky(s, true);
+                        // 后面加 free 就只起个头，过几分钟照常变天
+                        sim.set_sky(s, v.get(2) != Some(&"free"));
                     }
                 }
                 "hour" if sim.hour > 4.0 && sim.hour < n(1) => sim.hour = n(1),
@@ -497,6 +517,11 @@ impl Story {
             self.settle(&pg, people);
         }
         for q in pg.defs("quest") {
+            // 写了 meet 的，等着接的时候人就在那儿；老存档里他可能还在水那边
+            let (who, meet) = (q.str("who"), q.str("meet"));
+            if !meet.is_empty() && self.stage(q) == Stage::Open && people.npc(who).is_some_and(|n| n.work != meet) {
+                self.run(sim, people, &format!("bring {who} {meet}"));
+            }
             let Some(t) = self.active.get_mut(&q.name) else { continue };
             *t += dt;
             if *t < q.num("wait", 0.0) {
@@ -508,7 +533,7 @@ impl Story {
             let ok = holds(sim, people, q.str("when"));
             let h = self.hold.entry(q.name.clone()).or_insert(0.0);
             *h = if ok { *h + dt } else { 0.0 };
-            let need = if q.str("when").starts_with("lit") { 4.0 } else { 1.2 };
+            let need = q.num("hold", if q.str("when").starts_with("lit") { 4.0 } else { 1.2 });
             if *h < need {
                 continue;
             }
