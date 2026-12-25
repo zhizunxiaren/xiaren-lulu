@@ -177,6 +177,7 @@ impl Game {
         let manners: Vec<Manner> = (0..self.people.npcs.len()).map(|k| if self.people.npcs[k].pos.distance(eye) < 50.0 { self.manner(k) } else { Manner::default() }).collect();
         self.scene.faces.resize(self.people.npcs.len(), f32::NAN);
         let pg = self.sim.pg.clone();
+        self.stand(&mut lamp);
         self.fleet(dt, &mut lamp);
         self.load_up(dt, &mut lamp);
         let f = &self.sim.field;
@@ -673,7 +674,9 @@ impl Game {
             return View { eye, dir: (vec3(0.0, 4.0, 0.0) - eye).normalize(), fov: 48.0, hour: 16.7, time: self.time };
         }
         if let Some(c) = self.cine() {
-            return View { eye: c.eye, dir: c.dir, fov: c.fov, hour: self.sim.hour, time: self.time };
+            // 大灯在哪个时辰点亮都一样：看的时候天已经黑了
+            let hour = if self.reel() == Some(super::film::Reel::Great) { 20.4 } else { self.sim.hour };
+            return View { eye: c.eye, dir: c.dir, fov: c.fov, hour, time: self.time };
         }
         if let Some((eye, dir)) = self.cam.shot {
             return View { eye, dir, fov: self.cam.fov, hour: self.sim.hour, time: self.time };
@@ -706,10 +709,15 @@ impl Game {
         self.powder(v.eye, &mut fx);
         self.drift(v.eye, &mut fx);
         self.miasma(v.eye, &mut fx);
+        self.cinders(v.eye, &mut fx);
+        self.plume(v.eye, &mut fx);
         r.air = self.clime(v.eye);
+        r.scorch = self.scorch(v.eye);
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);
         self.beams(&mut fx);
+        self.answer(v.eye, &mut fx);
+        self.glint(v.eye, &mut fx);
         self.halos(&mut fx);
         if self.me.tool == 6 && self.hud && !self.menu {
             if let Some(a) = self.aim(9.0) {
