@@ -144,6 +144,9 @@ place sand_road "去赤砂的路" { at = [260, 452]; r = 5; }
 place sand_edge "沙漠边上" { at = [470, 330]; r = 5; }
 place marsh_road "去雾沼的路" { at = [-190, 400]; r = 5; }
 place marsh_edge "起雾的地方" { at = [-430, 330]; r = 5; }
+place sand_kiln "驿站东边的旧窑" { at = [572, 141]; r = 4; }
+place sand_crate "赤砂驿的装箱处" { at = [548, 139]; r = 3; }
+place marsh_crate "雾沼的装箱处" { at = [-508, 196]; r = 3; }
 place reef_camp "礁屿上的火堆" { at = [-431, -421]; r = 2; }
 place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
 place rock_fall "塌方的石头" { at = [630.6, 288]; r = 3; }
