@@ -803,6 +803,12 @@ impl Bot {
         }
         Ok(())
     }
+    /// 这里的火堆还烧着没有
+    fn lit(&self, x: f32, y: f32) -> bool {
+        let at = vec3(x, 0.0, -y);
+        let s = &self.g.sim;
+        (0..s.parts.len()).any(|i| s.parts[i].alive && s.parts[i].burning && s.pos(i).with_y(0.0).distance(at) < 0.6)
+    }
     fn q6_wire(&mut self) -> R {
         self.talk("laodeng")?;
         for x in [12.8, 10.2] {
@@ -1216,15 +1222,22 @@ fn b1_by_the_fire() {
         let away = [(107.5, 381.6), (109.2, 386.2), (111.6, 386.2)];
         for ((i, (x, y)), (ax, ay)) in logs.iter().zip(set).zip(away) {
             // 从没有木料的那一边点，火堆烤人，隔几步点，点着就退开
-            go(b, x - 2.4, y - 2.4);
-            b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
-            b.tool(0);
-            go(b, x + 4.0, y + 4.0);
-            for _ in 0..400 {
+            // 走开一看火没着起来，就和人一样回去再点一次
+            for _ in 0..3 {
+                go(b, x - 2.4, y - 2.4);
+                b.spray(2, vec3(x, b.g.sim.ground(x, -y) + 0.25, -y), 4.0);
+                b.tool(0);
+                go(b, x + 4.0, y + 4.0);
+                for _ in 0..400 {
+                    if b.moist(*i) < 0.035 || !b.lit(x, y) {
+                        break;
+                    }
+                    b.wait(0.2);
+                }
                 if b.moist(*i) < 0.035 {
                     break;
                 }
-                b.wait(0.2);
+                b.note("火灭了，回去再点");
             }
             if b.moist(*i) >= 0.035 {
                 return Err(format!("没烘干，含水 {:.2}", b.moist(*i)));
