@@ -38,10 +38,12 @@ pub struct Bin {
     later: Option<(usize, Later)>,
     /// 文件里的每种液体，对应现在的第几种。后来添的液体，旧存档里没有
     pools: Vec<usize>,
+    /// 收着的东西要不要换材料编号
+    turn: Option<Box<Relabel>>,
 }
 impl Bin {
     pub fn writer() -> Bin {
-        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false, wordy: false, lazy: false, later: None, pools: vec![] }
+        Bin { write: true, d: vec![], at: 0, bad: false, unfallen: false, wordy: false, lazy: false, later: None, pools: vec![], turn: None }
     }
     /// 要用的东西当场抄下来，费时间的留到 `finish`，可以换一个线程做
     pub fn draft() -> Bin {
@@ -155,6 +157,41 @@ impl Names {
     /// 编号和现在的材料表一致（可以在后面添新材料）
     pub fn same(&self) -> bool {
         self.0.iter().enumerate().all(|(i, m)| m.0 as usize == i)
+    }
+}
+/// 存档之后材料表里插进了新的，收着的东西里写的还是旧编号：借一块空场地打开，按名字换成现在的编号再收好
+pub struct Relabel {
+    map: Names,
+    bench: Sim,
+}
+impl Bin {
+    /// 从这里往后读到的收着的东西，都按 map 换编号
+    pub fn relabel(&mut self, map: Names, pg: &Arc<Program>) {
+        if !self.write && !map.same() {
+            self.turn = Some(Box::new(Relabel { map, bench: Sim::empty(pg.clone()) }));
+        }
+    }
+    pub(super) fn turn_mat(&mut self, m: &mut MatId) {
+        if let Some(r) = &self.turn {
+            match r.map.0.get(m.0 as usize) {
+                Some(new) => *m = *new,
+                None => self.bad = true,
+            }
+        }
+    }
+    pub(super) fn turn_blob(&mut self, blob: &mut Vec<u8>) {
+        let Some(Relabel { map, bench: s }) = self.turn.as_deref_mut() else { return };
+        let mut b = Bin::reader(std::mem::take(blob));
+        let ids = group(&mut b, s, &[], None, map);
+        if b.bad {
+            self.bad = true;
+            return;
+        }
+        let loose = (ids.is_empty() && !s.softs.is_empty()).then_some(0);
+        *blob = freeze(s, &ids, loose);
+        let hs: Vec<RigidBodyHandle> = ids.iter().map(|i| s.parts[*i].body).collect();
+        s.vanish(&hs);
+        s.softs.clear();
     }
 }
 fn mat(b: &mut Bin, m: &mut MatId, map: &Names) {
@@ -587,6 +624,7 @@ impl Far {
             let n = b.len(blob.len());
             blob.resize(n, 0);
             b.raw(blob);
+            b.turn_blob(blob);
             let n = b.len(ghosts.len());
             ghosts.resize(n, Ghost::default());
             ghosts.iter_mut().for_each(|g| ghost(b, g));

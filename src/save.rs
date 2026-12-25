@@ -63,8 +63,8 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
     if old {
         store::old_world(b, s, &map);
     } else {
-        // 存档之后材料表只能在后面添新的
-        b.bad |= !map.same();
+        // 存档之后材料表添过、插过，都按名字对回来
+        b.relabel(map, &pg);
         b.unfallen = magic < BODILESS;
         b.wordy = magic < MAGIC;
         store::world(b, s, magic != UNTIMED);

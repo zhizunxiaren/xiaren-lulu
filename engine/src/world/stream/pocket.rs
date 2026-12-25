@@ -23,12 +23,13 @@ pub struct Pocketed {
     pub(super) blob: Vec<u8>,
 }
 impl Pocketed {
-    /// 存档读写。材料编号由调用的一方保证和存的时候一样（材料表只在末尾添）
+    /// 存档读写。材料表后来变过的，编号由 b 按名字换过来
     pub fn keep(&mut self, b: &mut Bin) {
         b.s(&mut self.title);
         let mut m = self.mat.0 as u32;
         b.u(&mut m);
         self.mat = MatId(m as u16);
+        b.turn_mat(&mut self.mat);
         b.f(&mut self.kg);
         b.f(&mut self.t);
         b.v3(&mut self.half);
@@ -37,6 +38,7 @@ impl Pocketed {
         let n = b.len(self.blob.len());
         self.blob.resize(n, 0);
         b.raw(&mut self.blob);
+        b.turn_blob(&mut self.blob);
         let n = b.len(self.ghosts.len());
         self.ghosts.resize(n, Ghost::default());
         self.ghosts.iter_mut().for_each(|g| store::ghost(b, g));

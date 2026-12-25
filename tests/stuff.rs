@@ -292,3 +292,52 @@ fn no_material_is_known_by_name() {
     }
     assert!(bad.is_empty(), "按名字认材料，改成看它的特性：{bad:#?}");
 }
+/// 存完档，材料表最前面插进了七种新的：背包里的、收在远处的，都还是原来那样东西
+#[test]
+fn saves_open_after_new_things_are_added() {
+    use lulu::{people::People, save, story::Story, wild::Wild};
+    let build = |new: bool| {
+        let mut f = lulu::content::builtin();
+        if new {
+            f.insert(0, ("a.lulu".into(), NEW.into()));
+        }
+        Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])))
+    };
+    let (home, away) = (vec3(9.0, 0.0, -28.0), vec3(9.0, 0.0, 300.0));
+    let mut s = Sim::vacant(build(false), "island");
+    s.arrive(home);
+    s.sky.hold = true;
+    let mut pl = save::Player { pos: away, ..Default::default() };
+    for (k, n) in ["meat", "iron", "straw", "wood"].iter().enumerate() {
+        let m = s.lib().find(n).unwrap();
+        for far in [false, true] {
+            let at = vec3(6.0 + k as f32, s.ground(9.0, -28.0) + 0.5, if far { -28.0 } else { -26.0 });
+            let kg = s.lib().get(m).density * 0.008;
+            let i = s.spawn_piece(m, engine::content::geom::Shape::Box, Vec3::splat(0.1), Pose::from_translation(at), kg, Vec3::ZERO, 18.0);
+            if !far {
+                pl.bag.items.push(s.pocket(i).unwrap());
+            }
+        }
+    }
+    s.run(1.0);
+    let count = |s: &Sim| ["meat", "iron", "straw", "wood"].map(|n| kg(s, n));
+    let was = count(&s);
+    s.arrive(away);
+    let (mut pp, mut wd, mut st) = (People::new(&mut s), Wild::new(&s), Story::new(false));
+    let d = save::pack(&mut s, &mut pp, &mut wd, &mut st, &mut pl);
+    // 再存一遍、再读一遍，编号不能越换越乱
+    let (mut s, mut pp, mut wd, mut st, mut pl) = save::unpack(build(true), d).unwrap();
+    let d = save::pack(&mut s, &mut pp, &mut wd, &mut st, &mut pl);
+    let (mut s, _, _, _, pl) = save::unpack(build(true), d).unwrap();
+    s.arrive(home);
+    s.run(0.2);
+    let now = count(&s);
+    for k in 0..4 {
+        assert!((was[k] - now[k]).abs() < 0.01 * was[k], "收在远处的变了：{was:?} → {now:?}");
+    }
+    for (p, n) in pl.bag.items.into_iter().zip(["meat", "iron", "straw", "wood"]) {
+        assert_eq!(s.lib().get(p.mat).name, n);
+        let ids = s.unpocket(p, home + Vec3::Y * 8.0);
+        assert_eq!(s.lib().get(s.parts[ids[0]].mat).name, n, "背包里的 {n} 变了");
+    }
+}
