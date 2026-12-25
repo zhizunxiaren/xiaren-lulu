@@ -527,6 +527,7 @@ quest a3 "点亮大灯" { who = "captain"; after = "a2"; at = "great_lamp"; meet
   say = ["三十年了。该你来点。", "用你从灰湾带来的火，把盆里的油点着。火杖也行，拿根木棍往熔岩里一戳，引着了再戳进油盆也行。"];
   stock = ["lamp_bowl 490 -456"];
   guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
+    "!any(lamp_bowl) => 油盆没了。船长会再摆一盆，走远一点等一等：{ash}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & !tool(cold) => 路化开了。按 5 拿出寒气，重新喷出一条{@great_lamp}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & near(great_lamp, 14.5) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp}",
     "!near(great_lamp, 9) & !link(ash_dock, great_lamp) => 路化开了，别踩上去。走到熔岩边上，重新喷：{great_lamp}",

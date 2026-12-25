@@ -344,6 +344,7 @@ fn main() {
                     jump: k("jump"),
                     lmb: k("lmb"),
                     lmb_down: k("lmb"),
+                    rmb: k("rmb"),
                     rmb_down: k("rmb"),
                     ..idle.clone()
                 };

@@ -74,7 +74,7 @@ impl Game {
             tip = format!("左键放下　{}　F 收进背包　滚轮推远收近", if full { "右键倒出来" } else { "右键扔出" });
         }
         if let Some(h) = self.me.held.as_ref().and_then(|h| h.wield) {
-            tip = format!("左键挥动　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));
+            tip = format!("左键挥动，按住连着挥　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));
         }
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);

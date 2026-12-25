@@ -3864,3 +3864,38 @@ fn a2_mishaps() {
         b.led("a3", 500)
     });
 }
+/// 0.14 在烬山存的档：后来石台大了一圈、熔岩窄了。站在壳上、石台边、东西搬到一半，读进来都不陷、不烧，接着做得完
+fn old_ash(n: &str, q: &str) {
+    let mut b = Bot::new(&format!("ash14_{n}"));
+    std::fs::copy(format!("tests/data/ash14_{n}.sav"), &b.g.save_path).unwrap();
+    b.g.resume();
+    let (was, hurt) = (b.g.me.pos, b.g.me.state.hurt);
+    for _ in 0..12 {
+        b.wait(0.25);
+        let p = b.g.me.pos;
+        let f = &b.g.sim.field;
+        let sunk = f.ground(p.x, p.z) - (p.y - 0.87);
+        assert!(sunk < 0.15, "{n} 陷进地里 {sunk:.2} 米，在 {p:.1}");
+    }
+    b.note(format!("{n}：原来在 {was:.2}，现在 {:.2}，伤 {hurt:.2} 到 {:.2}，进行中 {:?}，{}", b.g.me.pos, b.g.me.state.hurt, b.g.story.active.keys(), b.laid_out()));
+    b.pic();
+    assert!(b.g.me.pos.distance(was) < 2.0 && b.g.me.state.hurt < hurt + 0.1, "{n} 一读进来就出事：{:.2}，伤 {:.2}", b.g.me.pos, b.g.me.state.hurt);
+    let r = b.led(q, 700);
+    run(&mut b, &format!("ash14_{n}"), r);
+}
+#[test]
+fn old_ash_crust() {
+    old_ash("crust", "a1");
+}
+#[test]
+fn old_ash_rim() {
+    old_ash("rim", "a1");
+}
+#[test]
+fn old_ash_haul() {
+    old_ash("haul", "a2");
+}
+#[test]
+fn old_ash_bowl() {
+    old_ash("bowl", "a3");
+}
