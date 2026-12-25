@@ -110,17 +110,26 @@ fn restock(w: &mut Sim, list: &[String]) {
         // 裹在外面的冰本来就是要化掉的，不算在内
         let ice = w.lib().find("ice");
         let good = |i: usize, p: &Part| p.alive && Some(p.mat) != ice && w.ents[p.ent].name == name && p.level == 0 && p.char < 0.5 && p.hp > 0.0 && here(i);
-        let left = w.parts.iter().enumerate().filter(|(i, p)| good(*i, p) && !sea(*i) && !buried(w, *i)).count();
+        // 陷在熔岩里的也捞不上来
+        let pit = |i: usize| w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.molten(c) && !w.field.holds(c) && w.pos(i).y < w.field.h[c] + w.field.depth(c) + 0.5);
+        let sunk: Vec<usize> = (0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && !w.is_fixed(*i) && Some(w.parts[*i].body) != w.held && here(*i) && pit(*i)).collect();
+        let left = w.parts.iter().enumerate().filter(|(i, p)| good(*i, p) && !sunk.contains(i) && !sea(*i) && !buried(w, *i)).count();
         let one = b.parts.iter().filter(|p| Some(p.mat) != ice).count();
         let made = one * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
         // 写了第五个数的，没有这么重的一整块就不能用了：灯轴断了，光剩两只轮子
         let split = core > 0.0 && w.parts.iter().any(|p| p.alive && w.ents[p.ent].name == name) && !w.parts.iter().enumerate().any(|(i, p)| good(i, p) && p.mass >= core);
         // 少了大半件就补一件
         if left * 2 + one < made * 2 || split {
+            // 陷在熔岩里的就当沉下去了
+            let mut old = sunk;
             // 断了的那根连同碎冰先收走，免得堆在原地卡住新的
             if split {
-                let old: Vec<usize> = (0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && here(*i) && Some(w.parts[*i].body) != w.held).collect();
-                old.into_iter().for_each(|i| w.remove(i));
+                old.extend((0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && here(*i) && Some(w.parts[*i].body) != w.held));
+            }
+            for i in old {
+                if w.parts[i].alive {
+                    w.remove(i);
+                }
             }
             // 原来的地方被压住了，就摆在旁边
             let ring = (0..8).map(|k| Vec2::from_angle(k as f32 * 0.785) * 2.2);

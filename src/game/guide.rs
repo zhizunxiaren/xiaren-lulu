@@ -187,7 +187,7 @@ impl Game {
                 let (s, mine) = (&self.sim, self.me.held.as_ref().map(|h| self.sim.parts[h.part].body));
                 (0..s.parts.len()).any(|i| {
                     let (p, at) = (&s.parts[i], s.pos(i));
-                    p.alive && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2)
+                    p.alive && p.level == 0 && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2)
                 })
             }),
             // 过了河就算在北岸，回到南岸才改口；站在河中间时不变
@@ -427,7 +427,10 @@ impl Game {
         let mut all: HashMap<usize, (usize, Vec3)> = HashMap::new();
         // 坛子和桶碎了就不算还在
         let whole = |i: &usize| !["acid_jar", "powder_keg"].contains(&name) || s.siblings(*i).iter().any(|j| s.parts[*j].mix.is_some());
-        for i in (0..s.parts.len()).filter(whole).filter(|i| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name) {
+        let mine = |i: &usize| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name;
+        // 有完好的就不去找碎片
+        let sound = (0..s.parts.len()).filter(whole).any(|i| mine(&i) && s.parts[i].level == 0);
+        for i in (0..s.parts.len()).filter(whole).filter(|i| mine(i) && (!sound || s.parts[*i].level == 0)) {
             let e = all.entry(s.parts[i].ent).or_insert((0, s.pos(i)));
             e.0 += 1;
         }

@@ -441,7 +441,8 @@ quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; m
     "!link(ash_dock, great_lamp) & !near(great_lamp, 14.5) => 走到熔岩边上：{great_lamp}",
     "!link(ash_dock, great_lamp) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp} | 喷宽一点，喷厚一点，能多用几分钟：{great_lamp}",
     "!laid(lamp_frame, great_lamp, 4.6) => 先搬灯架，对准它按左键抱起来：{lamp_frame}",
-    "!laid(lamp_lens, great_lamp, 4.6) => 搬透镜，对准它按左键抱起来，轻拿轻放：{lamp_lens}",
+    "!stuff(great_lamp, glass, 1, 15) & any(lens) => 搬透镜，对准它按左键抱起来，轻拿轻放：{lens}",
+    "!stuff(great_lamp, glass, 1, 15) => 透镜碎了，这块不能用了。船长会再卸一块下来，过去等一等：{ash}",
     "!laid(oil_keg, great_lamp, 4.6) => 搬油桶，对准它按左键抱起来，别磕着：{oil_keg}",
     "!any(axle) => 灯轴断了，这根不能用了。走远一点，船长会再卸一根下来{@ash_dock}",
     "warm(axle, 80) & !tool(water) => 灯轴烤得烫手（{glow}）。按 4 拿出水{@axle}",
@@ -454,7 +455,7 @@ quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; m
   finish = "clear great_lamp lamp_frame; clear great_lamp axle; clear great_lamp lamp_lens; clear great_lamp oil_keg; spawn lamp_bowl 490 -456"; }
 quest a3 "点亮大灯" { who = "captain"; after = "a2"; at = "great_lamp"; meet = "ash_dock";
   say = ["三十年了。该你来点。", "用你从灰湾带来的火，把盆里的油点着。火杖也行，拿根木棍往熔岩里一戳，引着了再戳进油盆也行。"];
-  stock = ["lamp_bowl 490 -456", "stick 509 -474.6"];
+  stock = ["lamp_bowl 490 -456"];
   guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & !tool(cold) => 路化开了。按 5 拿出寒气，重新喷出一条{@great_lamp}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & near(great_lamp, 14.5) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp}",

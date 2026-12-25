@@ -1807,6 +1807,10 @@ fn lost_things(q: &str) {
                 let v = f.around(vec2(x, -y), 90.0).into_iter().filter(|c| f.depth(*c) > 2.6);
                 v.min_by(|a, c| f.pos(*a).distance(vec2(x, -y)).total_cmp(&f.pos(*c).distance(vec2(x, -y)))).map(|c| vec3(f.pos(c).x, f.h[c] + 0.4, f.pos(c).y))
             };
+            // 近处没有深水，就没处可沉
+            if how == "沉海" && deep.is_none() {
+                continue;
+            }
             for i in had.clone() {
                 let p = b.g.sim.pos(i);
                 // 只动原来摆着的那几件
@@ -1868,7 +1872,7 @@ macro_rules! lost {
         }
     )* };
 }
-lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" lost_b1 "b1" lost_b2 "b2" lost_m1 "m1" }
+lost! { lost_q1 "q1" lost_q2 "q2" lost_q3 "q3" lost_q4 "q4" lost_q6 "q6" lost_b1 "b1" lost_b2 "b2" lost_m1 "m1" lost_d1 "d1" lost_f1 "f1" lost_a2 "a2" lost_a3 "a3" }
 impl Bot {
     /// 按 J 直到看着这个任务
     fn pick(&mut self, title: &str) {
@@ -3213,6 +3217,13 @@ fn chapters_in_a_row() {
         b.led("b2", 900)
     });
     run(&mut b, "接着玩第二章", r);
+    // 后面四章也不停手，一直到大灯点亮
+    for (q, steps) in [("w5", 900), ("d2", 1200), ("f2", 900), ("a3", 700)] {
+        let r = b.led(q, steps);
+        run(&mut b, &format!("接着玩到 {q}"), r);
+        b.note(format!("做到 {q}：{:.0} 秒，人伤 {:.2}，做完的 {:?}", b.g.story.played, b.g.me.state.hurt, b.g.story.done));
+        b.wait(16.0);
+    }
 }
 
 // ───────── 第五章：雾沼 ─────────
@@ -3661,4 +3672,28 @@ fn chapter_six_by_prompts() {
     let r = b.led("a3", 500);
     run(&mut b, "第六章照着提示做", r);
     b.note(format!("第六章用时 {:.0} 秒", b.g.story.played));
+}
+/// 搬到一半：透镜和灯架掉进熔岩，人昏倒在灰湾醒来，存了档再读，照着提示仍然点得亮大灯
+#[test]
+fn a2_mishaps() {
+    at_ash("a2_mishap", &["a1"], |b| {
+        b.wait(1.0);
+        for n in ["lamp_lens", "lamp_frame", "axle"] {
+            let (x, y) = b.along(9.4, 6.0);
+            let p = b.ground(x, y) + Vec3::Y * 0.2;
+            let i = b.named(n)[0];
+            let h = b.g.sim.parts[i].body;
+            b.g.sim.phys.bodies[h].set_translation(p, true);
+        }
+        b.wait(6.0);
+        b.note(b.laid_out());
+        b.g.me.state.hurt = 1.0;
+        b.wait(6.0);
+        b.note(format!("醒在 {:.0}", b.g.me.pos));
+        b.g.save_now();
+        b.g.to_title_unsaved();
+        b.g.resume();
+        b.wait(1.0);
+        b.led("a3", 500)
+    });
 }
