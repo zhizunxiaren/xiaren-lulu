@@ -1,6 +1,6 @@
 //! 界面：准星、工具栏、任务、对话、菜单。只读取游戏状态，点击菜单时才改动它。
-use super::skin::{self, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
-use super::{craft, film, Game, Goal, Input, Mode, TOOLS};
+use super::skin::{self, Mark, DARK, DIM, GOLD, HOT, INK, PLATE, SKY, SMALL};
+use super::{craft, film, keys, Game, Goal, Input, Mode, TOOLS};
 use engine::base::math::*;
 use engine::view::render::Ui;
 use crate::story::Stage;
@@ -12,11 +12,18 @@ const WRONG: &str = "content 里的文件有错，先不用它，世界照旧。
 impl Game {
     pub fn ui(&mut self, u: &mut Ui, input: &Input) {
         u.q.clear();
+        self.wording(u);
+        // 字号调大一档就是整个界面一起放大，排版还是原来的
+        let base = u.scale;
+        u.scale = base * self.settings.grow(u.h());
         self.screen(u, input);
         self.gm_mark(u);
+        // GM 控制台本来就占满一屏，不跟着放大
+        u.scale = base;
         if self.mode != Mode::Title {
             self.gm_page(u, input);
         }
+        u.words = None;
     }
     fn screen(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
@@ -71,7 +78,8 @@ impl Game {
             let c = if on { DARK } else { INK };
             let tw = u.width(t.0, 19.0);
             u.label(x + bw / 2.0 - tw / 2.0 + 5.0, y0 + 13.0, 19.0, c, t.0);
-            u.label(x + 9.0, y0 + 4.0, 13.0, if on { c } else { DIM }, &format!("{}", i + 1));
+            let key = self.settings.keys.tool(i);
+            keys::plain(u, |u| u.label(x + 9.0, y0 + 4.0, 13.0, if on { c } else { DIM }, &key));
         }
         let mut tip = TOOLS[self.me.tool].1.to_string();
         if self.me.tool == 1 && self.me.soil > 0.05 {
@@ -207,7 +215,13 @@ impl Game {
         for (k, e) in pg.defs("experiment").enumerate() {
             let y = py + 38.0 + k as f32 * 25.0;
             let ok = self.done.contains(&e.name);
-            u.rect(px + 14.0, y + 4.0, 12.0, 12.0, 6.0, if ok { [0.45, 0.80, 0.42, 1.0] } else { [1.0, 1.0, 1.0, 0.22] });
+            if !ok {
+                u.rect(px + 14.0, y + 4.0, 12.0, 12.0, 6.0, [1.0, 1.0, 1.0, 0.22]);
+            }
+            if ok {
+                // 做完的打个勾
+                u.label(px + 13.0, y, 15.0, [0.62, 0.92, 0.56, 1.0], "✓");
+            }
             u.label(px + 34.0, y, 15.0, if ok { DIM } else { INK }, &e.title);
         }
         // 没做完的第一个实验给出做法
@@ -271,7 +285,8 @@ impl Game {
         for (i, n) in names.iter().enumerate() {
             let y = y + i as f32 * 58.0;
             let hot = m.x >= x && m.x < x + 300.0 && m.y >= y && m.y < y + 48.0;
-            u.rect(x, y, 300.0, 48.0, 9.0, if hot { HOT } else { [0.115, 0.125, 0.145, 0.90] });
+            u.rect(x, y, 300.0, 48.0, 9.0, if hot { HOT } else { [0.070, 0.070, 0.095, 0.80] });
+            u.rect(x, y + 11.0, 3.0, 26.0, 1.5, if hot { DARK } else { [0.98, 0.76, 0.36, 0.75] });
             u.label(x + 22.0, y + 13.0, 20.0, if hot { DARK } else { INK }, n);
             if hot && input.lmb_down {
                 pick = Some(i);
@@ -287,11 +302,11 @@ impl Game {
         if self.picking {
             return self.chapters(u, input);
         }
-        u.rect(0.0, 0.0, w, h, 0.0, [0.02, 0.03, 0.05, 0.10]);
+        skin::fade(u, w * 0.62, 0.62, false);
         let x = w * 0.09;
-        u.label(x + 2.0, h * 0.17 + 3.0, 76.0, [0.0, 0.0, 0.0, 0.5], "灰湾岛");
-        u.label(x, h * 0.17, 76.0, [0.99, 0.95, 0.86, 1.0], "灰湾岛");
-        u.label(x + 4.0, h * 0.17 + 98.0, 19.0, [0.94, 0.92, 0.86, 1.0], "火会蔓延，水会结冰，酸能蚀铁。办法由你来想。");
+        let name = u.width("灰湾岛", 92.0);
+        skin::crest(u, x + name / 2.0, h * 0.17 - 42.0, 92.0, 1.0, "灰湾岛");
+        u.label(x + 2.0, h * 0.17 + 100.0, 19.0, [0.97, 0.93, 0.86, 1.0], "火会蔓延，水会结冰，酸能蚀铁。办法由你来想。");
         let mut list: Vec<(&str, String)> = vec![];
         if self.has_save() {
             list.push(("go", "继续自己的进度".into()));
@@ -343,6 +358,7 @@ impl Game {
             u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);
         }
         u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.stats);
+        u.label(x, h - 34.0, 14.0, [0.93, 0.90, 0.86, 0.75], concat!("版本 ", env!("CARGO_PKG_VERSION")));
     }
     /// 选章节：从哪一章开头玩都行，另存一份
     fn chapters(&mut self, u: &mut Ui, input: &Input) {
@@ -422,12 +438,14 @@ impl Game {
     }
     /// 头顶的气泡、感叹号，和任务地点的指引
     fn signs(&self, u: &mut Ui) {
+        let marks = self.marks(u);
         for n in &self.people.npcs {
             let far = n.pos.distance(self.me.pos);
             if far > 45.0 {
                 continue;
             }
             let Some(p) = self.project(u, n.pos + Vec3::Y * (1.05 * n.size)) else { continue };
+            let p = clear(p, &marks);
             if let (Some((s, _)), true) = (&n.say, far < 25.0) {
                 let tw = u.width(s, 16.0);
                 u.rect(p.x - tw / 2.0 - 12.0, p.y - 34.0, tw + 24.0, 28.0, 8.0, [0.97, 0.95, 0.90, 0.94]);
@@ -441,21 +459,34 @@ impl Game {
                 u.label(p.x - tw / 2.0, p.y - 24.0, 15.0, [0.98, 0.96, 0.90, 0.95], &n.title);
             }
         }
+        for m in &marks {
+            m.draw(u);
+        }
         if self.cam.shot.is_some() {
             return;
         }
         for l in &self.me.left {
-            let d = l.at.distance(self.me.pos);
-            if d > 1.8 {
-                self.point(u, l.at, [0.86, 0.72, 0.62, 1.0], &format!("背包 {d:.0} 米"));
-            } else {
+            if l.at.distance(self.me.pos) <= 1.8 {
                 self.shadow_text(u, u.h() * 0.62, 17.0, GOLD, "E　捡回背包");
             }
         }
+    }
+    /// 屏幕上该有的记号：掉在外面的背包、眼前的事和手上别的事
+    fn marks(&self, u: &Ui) -> Vec<Sign> {
+        let mut v = vec![];
+        if self.cam.shot.is_some() {
+            return v;
+        }
+        for l in &self.me.left {
+            let d = l.at.distance(self.me.pos);
+            if d > 1.8 {
+                v.push(self.point(u, l.at, Mark::Pack, [0.86, 0.72, 0.62, 1.0], format!("背包 {d:.0} 米")));
+            }
+        }
         // 眼前的事指着“下一步”说的那个地方，别的事指着任务地点
-        let now = self.story.focus(&self.sim).map(|q| (q.0, GOLD, self.guide_at()));
-        let rest = self.story.others(&self.sim).into_iter().map(|q| (q.0, SKY, None));
-        for (q, c, at) in now.into_iter().chain(rest) {
+        let now = self.story.focus(&self.sim).map(|q| (q.0, Mark::Now, GOLD, self.guide_at()));
+        let rest = self.story.others(&self.sim).into_iter().enumerate().map(|(k, q)| (q.0, Mark::Side(k + 1), SKY, None));
+        for (q, m, c, at) in now.into_iter().chain(rest) {
             let at_guide = at.is_some();
             let Some(at) = at.or_else(|| self.story.target(&self.sim, &self.people, q)) else { continue };
             let d = vec2(at.x - self.me.pos.x, at.z - self.me.pos.z).length();
@@ -469,11 +500,12 @@ impl Game {
             }
             // 走到跟前就只留圆点，不挡着要对准的东西
             let s = if d < 5.0 && seen { String::new() } else { format!("{d:.0} 米") };
-            self.point(u, at, c, &s);
+            v.push(self.point(u, at, m, c, s));
         }
+        v
     }
-    /// 屏幕上指着世界里一处的圆点，下面写着 s。在身后时贴着屏幕边缘
-    fn point(&self, u: &mut Ui, at: Vec3, c: [f32; 4], s: &str) {
+    /// 屏幕上指着世界里一处的记号，下面写着 text。在身后时贴着屏幕边缘
+    fn point(&self, u: &Ui, at: Vec3, mark: Mark, c: [f32; 4], text: String) -> Sign {
         let (w, h) = (u.w(), u.h());
         let f = self.me.dir();
         let behind = (at - self.me.pos).dot(vec3(f.x, 0.0, f.z)) < 0.0;
@@ -483,15 +515,7 @@ impl Game {
             let s = (at - self.me.pos).dot(self.me.right());
             p = vec2(if s > 0.0 { w } else { 0.0 }, h * 0.64);
         }
-        p = p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0));
-        for (s, c) in [(16.0, [0.05, 0.05, 0.05, 0.55]), (11.0, c)] {
-            u.rect(p.x - s / 2.0, p.y - s / 2.0, s, s, s / 2.0, c);
-        }
-        if !s.is_empty() {
-            let tw = u.width(s, SMALL);
-            u.rect(p.x - tw / 2.0 - 7.0, p.y + 11.0, tw + 14.0, 23.0, 6.0, PLATE);
-            u.label(p.x - tw / 2.0, p.y + 13.0, SMALL, c, s);
-        }
+        Sign { p: p.clamp(vec2(40.0, 70.0), vec2(w - 60.0, h - 170.0)), mark, c, text }
     }
     /// 左上角的任务
     fn journal(&self, u: &mut Ui) {
@@ -505,11 +529,15 @@ impl Game {
             None if self.story.done.iter().any(|d| d == "a3") => "大灯亮了，北岸各处又看得见彼此。岛还是你的岛，想去哪儿就去哪儿。".into(),
             None => "灯塔亮了。东北角的沙堤通往北岸，那边还有桦林、雪山、沙漠和沼泽。".into(),
         };
-        let title = main.map_or("尾声".to_string(), |m| m.0.title.clone());
+        let title = main.as_ref().map_or("尾声".to_string(), |m| m.0.title.clone());
         let lines = wrap(u, &text, 16.0, 262.0);
         let hh = 48.0 + lines.len() as f32 * 23.0;
         u.rect(18.0, y, 290.0, hh, 10.0, PLATE);
-        u.label(32.0, y + 11.0, 18.0, GOLD, &title);
+        // 标题前的记号和画面上、地图上的是同一个形状
+        if main.is_some() {
+            skin::mark(u, vec2(39.0, y + 23.0), 6.5, Mark::Now, GOLD);
+        }
+        u.label(if main.is_some() { 55.0 } else { 32.0 }, y + 11.0, 18.0, GOLD, &title);
         for (k, l) in lines.iter().enumerate() {
             u.label(32.0, y + 39.0 + k as f32 * 23.0, 16.0, INK, l);
         }
@@ -528,7 +556,8 @@ impl Game {
             }
             let hh = 40.0 + lines.len() as f32 * 21.0;
             u.rect(18.0, y, 290.0, hh, 10.0, PLATE);
-            u.label(32.0, y + 9.0, 16.0, SKY, &q.title);
+            skin::mark(u, vec2(39.5, y + 19.5), 8.0, Mark::Side(k + 1), SKY);
+            u.label(55.0, y + 9.0, 16.0, SKY, &q.title);
             for (k, l) in lines.iter().enumerate() {
                 u.label(32.0, y + 33.0 + k as f32 * 21.0, SMALL, DIM, l);
             }
@@ -559,25 +588,53 @@ impl Game {
         }
     }
     fn finale(&self, u: &mut Ui) {
-        let (w, h) = (u.w(), u.h());
+        let h = u.h();
         let t = self.story.ending.unwrap_or(0.0) - film::CARD;
         let a = (t * 0.8).min(1.0);
-        u.rect(0.0, 0.0, w, h, 0.0, [0.01, 0.02, 0.04, 0.38 * a]);
-        let sides = self.sim.pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0);
-        let (all, got) = sides.fold((0, 0), |n, q| (n.0 + 1, n.1 + (self.story.stage(q) == Stage::Done) as u32));
+        skin::fade(u, h * 0.72, 0.80 * a, true);
         let rows = [
-            (46.0, "灯塔又亮了".to_string()),
+            (60.0, "灯塔又亮了".to_string()),
             (19.0, "那条船绕过礁石，慢慢驶进了灰湾。".to_string()),
             (19.0, "船头站着的人，正朝着光挥手。".to_string()),
-            (16.0, format!("用时 {:.0} 分钟　支线 {got} / {all}", self.story.played / 60.0)),
+            (16.0, self.tally()),
             (16.0, "按 E 留在岛上。“放置”已经解锁，按 7 使用，Tab 选物体。".to_string()),
         ];
-        let mut y = h * 0.09;
+        self.roll_text(u, h * 0.08, t, &rows);
+    }
+    /// 玩了多久，支线做了几件
+    fn tally(&self) -> String {
+        let sides = self.sim.pg.defs("quest").filter(|q| q.num("side", 0.0) > 0.0);
+        let (all, got) = sides.fold((0, 0), |n, q| (n.0 + 1, n.1 + (self.story.stage(q) == Stage::Done) as u32));
+        format!("用时 {:.0} 分钟　支线 {got} / {all}", self.story.played / 60.0)
+    }
+    /// 大灯点亮以后的片尾。t 是片尾放到第几秒，a 是显出几成
+    pub(super) fn coda(&self, u: &mut Ui, t: f32, a: f32) {
+        let h = u.h();
+        skin::fade(u, h * 0.70, 0.78 * a, true);
+        // 没去点的地方是黑的，就不说都亮了
+        let all = self.hearths(999.0).len() == super::vigil::HEARTHS.len();
+        let lamps = if all { "六处的灯火都亮了，隔着海看得见彼此。" } else { "烬山的大灯亮了，隔着海也看得见。" };
+        let rows = [
+            (76.0, "灰湾岛".to_string()),
+            (20.0, lamps.to_string()),
+            (20.0, "故事到这里讲完了。岛还是你的岛，想去哪都行。".to_string()),
+            (16.0, self.tally()),
+            (18.0, "谢谢你来玩".to_string()),
+        ];
+        self.roll_text(u, h * 0.115, t, &rows);
+    }
+    /// 正中间一行行显出来，第一行是大字
+    fn roll_text(&self, u: &mut Ui, mut y: f32, t: f32, rows: &[(f32, String)]) {
+        let w = u.w();
         for (k, (px, s)) in rows.iter().enumerate() {
             let a = ((t - k as f32 * 0.7) * 1.2).clamp(0.0, 1.0);
-            let tw = u.width(s, *px);
-            let c = if k == 0 { [0.99, 0.85, 0.55, a] } else { [0.96, 0.95, 0.92, a] };
-            u.label(w / 2.0 - tw / 2.0, y, *px, c, s);
+            if k == 0 {
+                skin::crest(u, w / 2.0, y, *px, a, s);
+            } else {
+                let tw = u.width(s, *px);
+                u.label(w / 2.0 - tw / 2.0 + 1.5, y + 1.5, *px, [0.0, 0.0, 0.0, 0.5 * a], s);
+                u.label(w / 2.0 - tw / 2.0, y, *px, [0.97, 0.95, 0.91, a], s);
+            }
             y += px * 1.9 + if k == 0 || k == 2 { 22.0 } else { 0.0 };
         }
     }
@@ -638,15 +695,16 @@ impl Game {
         }
     }
     fn help_box(&self, u: &mut Ui) {
+        let (tools, which) = self.settings.keys.tools();
         let rows = [
             ("W A S D", "走动，Shift 跑，空格跳，面朝陡壁按住空格往上爬"),
             ("鼠标", "转镜头，左键使用工具"),
             ("方向键", "不用鼠标也能转镜头"),
             ("-  =", "调鼠标灵敏度，设置里也能调"),
-            ("1 到 7", "换工具，法杖的能力会随剧情苏醒"),
+            (tools, &which),
             ("E", "和人说话，拿起东西，从锅里取一份，对着水喝几口"),
             ("F", "把手里的，或对准的东西收进背包。对着密草拔一把干草"),
-            ("B", "打开背包，左键拿到手里，右键放到脚边"),
+            ("B", "打开背包，里面用鼠标点"),
             ("N", "打开见闻本，看见过的反应都记在里面"),
             ("G", "拿着一件、对准另一件，绑成一件。拿着干草或对着芦苇，搓成绳"),
             ("空手按 G", "系绳子，再到另一处按一下系上。按住左键拽着走，对着绳子按 G 解开"),
@@ -665,33 +723,91 @@ impl Game {
             ("~", "GM 控制台：跳过任务、传送、拿东西、改时间天气，用过就不写存档"),
             ("Esc", "暂停，也能回主菜单"),
         ];
-        let (bw, bh) = (740.0, rows.len() as f32 * 27.0 + 112.0);
-        let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
+        // 界面放大以后屏幕装不下这么多行，行距收紧一点
+        let step = ((u.h() - 134.0) / rows.len() as f32).min(27.0);
+        let (bw, bh) = (740.0, rows.len() as f32 * step + 112.0);
+        let (x, y) = (u.w() / 2.0 - bw / 2.0, (u.h() / 2.0 - bh / 2.0 - 10.0).max(8.0));
         skin::shade(u);
         skin::page(u, x, y, bw, bh, "操作");
         for (k, (a, b)) in rows.iter().enumerate() {
-            let yy = y + 62.0 + k as f32 * 27.0;
+            let yy = y + 62.0 + k as f32 * step;
             u.label(x + 24.0, yy, 16.0, [0.98, 0.85, 0.6, 1.0], a);
-            u.label(x + 150.0, yy, 16.0, INK, b);
+            // 工具那一行写的就是玩家自己的键
+            if std::ptr::eq(*b, which.as_str()) {
+                keys::plain(u, |u| u.label(x + 150.0, yy, 16.0, INK, b));
+            } else {
+                u.label(x + 150.0, yy, 16.0, INK, b);
+            }
         }
-        u.label(x + 24.0, y + bh - 36.0, 16.0, DIM, "按 F1 关闭");
+        u.label(x + 24.0, y + bh - 36.0, 16.0, DIM, "按 F1 关闭。不顺手的键，在 Esc 菜单的设置里换");
     }
 }
 pub(crate) fn wrap(u: &mut Ui, s: &str, px: f32, max: f32) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut w = 0.0;
-    for c in s.chars() {
-        let cw = u.width(c.encode_utf8(&mut [0; 4]), px);
-        // 行首不留标点
-        if w + cw > max && !"，。、：；）".contains(c) {
+    for c in super::keys::chunks(s) {
+        let cw = u.width(c, px);
+        // 行首不留标点，键名不拆成两行
+        if w + cw > max && w > 0.0 && !"，。、：；）".contains(c) {
             out.push(String::new());
             w = 0.0;
-            if c == '　' {
+            if c == "　" {
                 continue;
             }
         }
-        out.last_mut().unwrap().push(c);
+        out.last_mut().unwrap().push_str(c);
         w += cw;
     }
     out
+}
+
+/// 屏幕上的一个记号，和它底下的一行小字
+struct Sign {
+    p: Vec2,
+    mark: Mark,
+    c: [f32; 4],
+    text: String,
+}
+impl Sign {
+    fn draw(&self, u: &mut Ui) {
+        let p = self.p;
+        skin::mark(u, p, if self.mark == Mark::Pack { 6.5 } else { 8.0 }, self.mark, self.c);
+        if !self.text.is_empty() {
+            let tw = u.width(&self.text, SMALL);
+            u.rect(p.x - tw / 2.0 - 7.0, p.y + 13.0, tw + 14.0, 23.0, 6.0, PLATE);
+            u.label(p.x - tw / 2.0, p.y + 15.0, SMALL, self.c, &self.text);
+        }
+    }
+}
+/// 头顶的字（占 p 上面三十来个点）碰上记号，就挪到记号上头去
+fn clear(mut p: Vec2, marks: &[Sign]) -> Vec2 {
+    let mut order: Vec<&Sign> = marks.iter().filter(|m| (m.p.x - p.x).abs() < 62.0).collect();
+    order.sort_by(|a, b| b.p.y.total_cmp(&a.p.y));
+    for m in order {
+        let foot = m.p.y + if m.text.is_empty() { 12.0 } else { 38.0 };
+        if p.y > m.p.y - 12.0 && p.y - 36.0 < foot {
+            p.y = m.p.y - 14.0;
+        }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 名字、气泡和任务记号不叠在一起；离得远的不动
+    #[test]
+    fn names_step_over_marks() {
+        let sign = |x, y| Sign { p: vec2(x, y), mark: Mark::Now, c: GOLD, text: "6 米".into() };
+        let one = [sign(400.0, 300.0)];
+        for y in [295.0, 310.0, 330.0, 370.0] {
+            let p = clear(vec2(405.0, y), &one);
+            assert!(p.y <= 288.0 || p.y - 36.0 >= 338.0, "{y} 还叠着：{p}");
+        }
+        assert_eq!(clear(vec2(405.0, 380.0), &one), vec2(405.0, 380.0));
+        assert_eq!(clear(vec2(500.0, 310.0), &one), vec2(500.0, 310.0));
+        // 两个记号摞着，要越过上面那个
+        let two = [sign(400.0, 250.0), sign(400.0, 300.0)];
+        assert!(clear(vec2(400.0, 320.0), &two).y <= 238.0);
+    }
 }

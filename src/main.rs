@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use lulu::game::{settings, Game, Input, Mode, QUIET, TOOLS};
+use lulu::game::{settings, Game, Input, Mode, QUIET};
 use engine::base::math::*;
 use engine::base::meter::time;
 use engine::base::detail::{Detail, Load};
@@ -16,7 +16,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId};
 
 mod glass;
 use glass::Glass;
@@ -61,9 +61,8 @@ struct App {
     askew: u32,
     game: Game,
     input: Input,
-    keys: std::collections::HashSet<KeyCode>,
-    lmb: bool,
-    rmb: bool,
+    /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
+    keys: std::collections::HashSet<String>,
     grabbed: bool,
     focused: bool,
     mouse: engine::host::look::Mouse,
@@ -81,6 +80,10 @@ struct App {
     auto: Detail,
     age: f32,
     panel: Panel,
+}
+/// 窗口角上和任务栏里的图标
+fn icon(n: usize) -> Option<Icon> {
+    Icon::from_rgba(lulu::game::badge::badge(n), n as u32, n as u32).ok()
 }
 impl App {
     /// 记下从上一步到现在花了多久
@@ -102,7 +105,6 @@ impl App {
         self.look_around();
         self.mouse.reset();
         self.keys.clear();
-        (self.lmb, self.rmb) = (false, false);
     }
     /// 窗口在哪个显示器上、它多大、多快。拔插显示器、改分辨率以后，全屏的窗口跟着变
     fn look_around(&mut self) {
@@ -193,7 +195,7 @@ impl App {
             self.load = None;
             // 等的时候乱按的键不算数
             self.input = Input { mouse: self.input.mouse, ..Default::default() };
-            self.lmb = false;
+            self.keys.clear();
             if !self.falls.is_empty() {
                 self.game.say("显卡刚才停了一下，已经重新打开，可以接着玩");
             }
@@ -228,16 +230,14 @@ impl App {
         // 睡眠醒来隔了几小时，那段时间不算
         let dt = dt.min(0.5);
         self.age += dt;
-        let k = |c: KeyCode| self.keys.contains(&c);
-        let ax = |a, b| (k(a) as i32 - k(b) as i32) as f32;
         let mut i = std::mem::take(&mut self.input);
-        i.fwd = ax(KeyCode::KeyW, KeyCode::KeyS);
-        i.side = ax(KeyCode::KeyD, KeyCode::KeyA);
-        i.jump = k(KeyCode::Space);
-        i.run = k(KeyCode::ShiftLeft);
-        (i.lmb, i.rmb) = (self.lmb, self.rmb);
-        // 方向键也能转镜头，不靠鼠标
-        i.look += vec2(ax(KeyCode::ArrowRight, KeyCode::ArrowLeft) * 2.2, ax(KeyCode::ArrowDown, KeyCode::ArrowUp) * 1.3) * dt.min(0.1);
+        let keys = &self.game.settings.keys;
+        keys.hold(&mut i, &self.keys);
+        if self.game.free() {
+            // 点页面用的总是鼠标左键，换了键也一样
+            i.lmb = self.keys.contains("MouseLeft");
+        }
+        i.look += keys.turn(&self.keys) * vec2(2.2, 1.3) * dt.min(0.1);
         if self.grabbed {
             i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.game.settings.sense;
         }
@@ -350,7 +350,10 @@ impl ApplicationHandler for App {
         let a = Window::default_attributes()
             .with_title("灰湾岛")
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
+            .with_window_icon(icon(32))
             .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
+        #[cfg(windows)]
+        let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
         self.step("建窗口");
         let (g, b) = match Glass::open(&win, el, self.skip) {
@@ -387,17 +390,19 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => self.input.mouse = vec2(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button, .. } => {
-                let down = state == ElementState::Pressed;
-                match button {
-                    MouseButton::Left => {
-                        self.lmb = down;
-                        self.input.lmb_down |= down;
+                let name = format!("Mouse{button:?}");
+                if state == ElementState::Released {
+                    self.keys.remove(&name);
+                } else if self.game.asking_key() {
+                    self.input.key = Some(name);
+                } else {
+                    if self.game.free() {
+                        self.input.lmb_down |= button == MouseButton::Left;
+                        self.input.rmb_down |= button == MouseButton::Right;
+                    } else {
+                        self.game.settings.keys.press(&mut self.input, &name);
                     }
-                    MouseButton::Right => {
-                        self.rmb = down;
-                        self.input.rmb_down |= down;
-                    }
-                    _ => {}
+                    self.keys.insert(name);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -408,8 +413,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(c) = event.physical_key else { return };
+                let name = format!("{c:?}");
                 if event.state == ElementState::Released {
-                    self.keys.remove(&c);
+                    self.keys.remove(&name);
+                    return;
+                }
+                if self.game.asking_key() {
+                    self.input.key = Some(name).filter(|_| !event.repeat);
                     return;
                 }
                 // 按住退格能连着删
@@ -427,37 +437,13 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                self.keys.insert(c);
+                self.keys.insert(name.clone());
                 if c == KeyCode::Minus || c == KeyCode::Equal {
                     return self.game.tune_mouse(if c == KeyCode::Equal { 0.1 } else { -0.1 });
                 }
                 let i = &mut self.input;
-                let digits = [
-                    KeyCode::Digit1,
-                    KeyCode::Digit2,
-                    KeyCode::Digit3,
-                    KeyCode::Digit4,
-                    KeyCode::Digit5,
-                    KeyCode::Digit6,
-                    KeyCode::Digit7,
-                ];
-                if let Some(n) = digits.iter().take(TOOLS.len()).position(|d| *d == c) {
-                    i.tool = Some(n);
-                }
+                self.game.settings.keys.press(i, &name);
                 match c {
-                    KeyCode::KeyE => i.take = true,
-                    KeyCode::KeyF => i.stow = true,
-                    KeyCode::KeyB => i.bag = true,
-                    KeyCode::KeyN => i.notes = true,
-                    KeyCode::KeyG => i.tie = true,
-                    KeyCode::KeyR => i.reset = true,
-                    KeyCode::KeyT => i.later = true,
-                    KeyCode::KeyQ => i.slow = true,
-                    KeyCode::KeyV => i.camera = true,
-                    KeyCode::KeyM => i.map = true,
-                    KeyCode::KeyJ => i.next = true,
-                    KeyCode::KeyH => i.hide = true,
-                    KeyCode::Tab => i.tab = true,
                     KeyCode::F1 => i.help = true,
                     KeyCode::F2 => i.brief = true,
                     KeyCode::F5 => i.reload = true,
@@ -581,8 +567,6 @@ fn main() {
         game,
         input: Input::default(),
         keys: Default::default(),
-        lmb: false,
-        rmb: false,
         grabbed: false,
         focused: true,
         mouse: Default::default(),

@@ -52,7 +52,7 @@ use passes::{Onto, Rec, Scene};
 use setup::{tex, Pipes, Target};
 use sky::{frame, lens, Frame, Globals};
 use steady::{Mesh, Step, Still, Trail};
-pub use ui::{Text, Ui, UiInst};
+pub use ui::{Text, Ui, UiInst, Words};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

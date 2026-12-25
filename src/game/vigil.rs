@@ -17,7 +17,7 @@ pub(super) const END: f32 = 12.5;
 const START: f32 = 190.0;
 const SWEEP: f32 = 11.0;
 /// 哪里的灯（前一个地名没有就用后一个）、做过哪个任务才亮、灯离地多高、什么颜色
-const HEARTHS: [(&str, &str, f32, Vec3); 5] = [
+pub(super) const HEARTHS: [(&str, &str, f32, Vec3); 5] = [
     ("beacon", "q6", 6.0, vec3(4.0, 3.1, 1.7)),
     ("birch_ring", "b2", 2.0, vec3(4.0, 1.9, 0.6)),
     ("summit", "w5", 2.0, vec3(4.0, 1.7, 0.5)),
@@ -72,6 +72,8 @@ impl Game {
         let k = smooth(2.2, 5.2, t);
         let eye = p - to * (6.4 + 6.0 * k) + right * (1.8 - 1.4 * k) + Vec3::Y * (1.9 + 5.3 * k);
         let look = (p + Vec3::Y * 1.75).lerp(eye + to * 100.0 - Vec3::Y * 9.0, k);
+        // 片尾出字的时候慢慢抬头，灯火留在字下面
+        let look = look + Vec3::Y * 17.0 * smooth(END, END + 2.6, t);
         (eye, look, 46.0 + 4.0 * k)
     }
     /// 大灯照亮灯台四周

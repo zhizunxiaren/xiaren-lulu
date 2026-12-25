@@ -21,13 +21,15 @@ cargo test --release --test look a_field_of_marsh_gas_burns_cheaply >"$out/look-
 cargo test --release --test lava a_big_lake_is_cheap >"$out/lava-timed" 2>&1 || bad=1
 cargo test --release --test flow >"$out/flow" 2>&1 || bad=1
 cargo test --release -p lulu-engine --lib stone_hammer_points_up_right >"$out/icon-timed" 2>&1 || bad=1
+# 村民每一步要算多久
+cargo test --release --test pace >"$out/pace" 2>&1 || bad=1
 # 其余的不计时，一起跑
 pids=()
 cargo test --release -p lulu-engine --lib -- --skip stone_hammer_points_up_right >"$out/engine" 2>&1 & pids+=($!)
 # tests 里的每个文件都跑，新加的不用在这里登记
 for f in tests/*.rs; do
   t=$(basename "$f" .rs)
-  case $t in world | stress | flow) continue ;; esac
+  case $t in world | stress | flow | pace) continue ;; esac
   cargo test --release --test $t -- --skip coming_back_is_smooth --skip running_far_is_smooth --skip big_changes_are_quick --skip in_and_out_is_quick --skip a_big_burst_is_quick --skip a_field_of_marsh_gas_burns_cheaply --skip a_big_lake_is_cheap >"$out/$t" 2>&1 & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || bad=1; done

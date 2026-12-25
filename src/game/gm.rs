@@ -271,7 +271,7 @@ impl Game {
         self.sim.held = None;
         // 开场的镜头、演到一半的那段都不放了
         self.cam.open(false);
-        self.film.on = None;
+        self.film.stop();
         if self.me.hero.ail.down() {
             self.me.hero = Hero::new();
             self.me.life.down = 0.0;

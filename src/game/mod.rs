@@ -21,6 +21,7 @@
 //! - freight.rs 各章交的货：装车、摆在装箱处、船来应一声
 //! - harbor.rs 船长的船：绕过岛来，靠上栈桥
 //! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
+pub mod badge;
 mod brief;
 pub mod camera;
 mod craft;
@@ -38,6 +39,7 @@ mod guide;
 mod hands;
 mod hud;
 mod journal;
+pub mod keys;
 pub mod life;
 mod load;
 mod map;
@@ -130,6 +132,8 @@ pub struct Input {
     pub gm: bool,
     /// 控制台开着时敲的字；回车、退格、Tab 也在里面
     pub typed: String,
+    /// 换键页等着的时候按下的那个键，名字见 keys.rs
+    pub key: Option<String>,
     /// 菜单打开时的鼠标位置（像素）
     pub mouse: Vec2,
 }
@@ -191,6 +195,7 @@ pub struct Game {
     // ── 界面 ──
     pub settings: settings::Settings,
     page: settings::Page,
+    keypage: keys::Page,
     pub paused: bool,
     /// 玩家选了退出
     pub quit: bool,
@@ -293,6 +298,7 @@ impl Game {
             scene: Scene::default(),
             settings: Default::default(),
             page: Default::default(),
+            keypage: Default::default(),
             paused: false,
             quit: false,
             menu: false,
@@ -481,9 +487,11 @@ impl Game {
         let score = |k: usize| {
             let v = self.people.npcs[k].pos - self.me.pos;
             let l = vec2(v.x, v.z).length();
-            // 两个人凑在一起聊天时，找的是正对着的那个，不是离得近的那个
+            // 两个人凑在一起聊天时，找的是准星对着的那个，不是离得近的那个。镜头在肩侧，离得近时准星和人的朝向差得多
+            let c = self.people.npcs[k].pos - self.cam.at;
+            let off = vec2(c.x, c.z).perp_dot(flat).abs();
             let ahead = vec2(v.x, v.z).dot(flat);
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * (l - ahead))
+            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * off)
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
@@ -525,7 +533,11 @@ impl Game {
         self.ask_brief(i);
         self.toasts.retain(|t| t.age < 6.0);
         if i.esc && self.page.open {
-            self.page.open = false;
+            if self.keypage.open {
+                self.keypage = Default::default();
+            } else {
+                self.page.open = false;
+            }
             return;
         }
         if self.mode == Mode::Title {
@@ -540,7 +552,7 @@ impl Game {
         if i.esc {
             if self.gm.open {
                 self.gm.open = false;
-            } else if self.film.on.take().is_some() {
+            } else if self.film.stop() {
                 self.veil = self.veil.max(0.3);
             } else if self.map {
                 self.map = false;
