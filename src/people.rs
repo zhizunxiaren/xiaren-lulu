@@ -501,6 +501,10 @@ impl People {
             }
             let to = s.at + vec2(a.cos(), a.sin()) * d;
             self.npcs[k].rest = w.rng.r(5.0, 14.0);
+            // 坐下歇着的人不会一会儿就起来换地方
+            if self.doing(w.hour, k).is_some_and(|t| t.deed == "rest") {
+                self.npcs[k].rest *= 6.0;
+            }
             if w.field.cell(to.x, to.y).is_some_and(|c| w.stand(c).is_some()) {
                 self.go(w, k, to, 0.4);
             }
