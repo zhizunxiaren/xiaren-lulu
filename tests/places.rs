@@ -142,7 +142,8 @@ fn look(g: &mut Game, at: Vec3) {
 /// 对着它抡锤，直到中间没东西挡着，再收进背包
 fn dig_out(g: &mut Game, i: usize) {
     g.me.tool = 1;
-    for _ in 0..40 {
+    // 碎冰怎么滑全看运气，换十二个站位要挖十一到五十二下
+    for _ in 0..60 {
         let p = g.sim.pos(i);
         look(g, p);
         let to = (p - g.me.eye()).normalize();

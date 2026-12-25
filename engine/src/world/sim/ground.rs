@@ -15,6 +15,8 @@ const BUMP: f32 = 0.004;
 const SHORT: f32 = 0.2;
 /// 陷进地里超过这么深才算放不下（米）；再浅的放下去自己会顶出来
 const SUNK: f32 = 0.15;
+/// 半条对角线比这长的整箱整垛（米）照碰撞库的办法细算：件数少，不费时；只托着几个角，推起来容易偏
+const WHOLE: f32 = 0.5;
 
 /// 碰着的一个点：哪块三角形、它的朝向、地上的点、东西上的点（各自的坐标）、陷多深、是哪个角
 struct Hit {
@@ -197,6 +199,9 @@ impl QueryDispatcher for Rubble {
 }
 impl<M: Default + Clone, C: Default + Copy> PersistentQueryDispatcher<M, C> for Rubble {
     fn contact_manifolds(&self, pos12: &Pose, g1: &dyn Shape, g2: &dyn Shape, reach: f32, all: &mut Vec<ContactManifold<M, C>>, _: &mut Option<ContactManifoldsWorkspace>) -> Result<(), Unsupported> {
+        if [g1, g2].iter().any(|g| g.as_cuboid().is_some_and(|b| b.half_extents.length() > WHOLE)) {
+            return Err(Unsupported);
+        }
         let (hits, flip, turn) = if let (Some(f), Some(h)) = (g1.as_heightfield(), Solid::of(g2)) {
             (touch(f, &h, pos12, reach), false, *pos12)
         } else if let (Some(h), Some(f)) = (Solid::of(g1), g2.as_heightfield()) {
