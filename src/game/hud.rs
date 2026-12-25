@@ -582,9 +582,12 @@ impl Game {
     pub(super) fn coda(&self, u: &mut Ui, t: f32, a: f32) {
         let h = u.h();
         skin::fade(u, h * 0.70, 0.78 * a, true);
+        // 没去点的地方是黑的，就不说都亮了
+        let all = self.hearths(999.0).len() == super::vigil::HEARTHS.len();
+        let lamps = if all { "六处的灯火都亮了，隔着海看得见彼此。" } else { "烬山的大灯亮了，隔着海也看得见。" };
         let rows = [
             (76.0, "灰湾岛".to_string()),
-            (20.0, "六处的灯火都亮了，隔着海看得见彼此。".to_string()),
+            (20.0, lamps.to_string()),
             (20.0, "故事到这里讲完了。岛还是你的岛，想去哪都行。".to_string()),
             (16.0, self.tally()),
             (18.0, "谢谢你来玩".to_string()),

@@ -17,7 +17,7 @@ pub(super) const END: f32 = 12.5;
 const START: f32 = 190.0;
 const SWEEP: f32 = 11.0;
 /// 哪里的灯（前一个地名没有就用后一个）、做过哪个任务才亮、灯离地多高、什么颜色
-const HEARTHS: [(&str, &str, f32, Vec3); 5] = [
+pub(super) const HEARTHS: [(&str, &str, f32, Vec3); 5] = [
     ("beacon", "q6", 6.0, vec3(4.0, 3.1, 1.7)),
     ("birch_ring", "b2", 2.0, vec3(4.0, 1.9, 0.6)),
     ("summit", "w5", 2.0, vec3(4.0, 1.7, 0.5)),
