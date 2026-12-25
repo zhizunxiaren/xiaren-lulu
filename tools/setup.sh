@@ -11,5 +11,5 @@ apt-get install -y --no-install-recommends mesa-vulkan-drivers fonts-noto-cjk li
 # 只有打包 Windows 版才需要：sh tools/setup.sh win
 if [ "$1" = win ]; then
   rustup target add x86_64-pc-windows-gnu
-  apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+  apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nsis
 fi

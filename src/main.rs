@@ -507,7 +507,7 @@ const LOG: &str = "lulu-error.log";
 /// 这一次运行里出过的错
 static NOTES: Mutex<String> = Mutex::new(String::new());
 
-/// 出错时把原因写到程序旁边，并弹窗告诉玩家
+/// 出错时把原因写成文件，并弹窗告诉玩家
 fn report(msg: &str) {
     let _ = std::fs::write(LOG, msg);
     #[cfg(windows)]
@@ -517,7 +517,7 @@ fn report(msg: &str) {
             fn MessageBoxW(h: *mut std::ffi::c_void, t: *const u16, c: *const u16, u: u32) -> i32;
         }
         let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let (t, c) = (w(&format!("{msg}\n\n详情已写入 lulu-error.log")), w("Lulu 遇到问题"));
+        let (t, c) = (w(&format!("{msg}\n\n详情已写入 {}", lulu::home::full(LOG))), w("Lulu 遇到问题"));
         unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
     }
     #[cfg(not(windows))]
@@ -526,12 +526,7 @@ fn report(msg: &str) {
 
 fn main() {
     let mark = Instant::now();
-    // 双击启动时工作目录不一定是程序所在目录
-    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
-        if d.join("content").is_dir() {
-            let _ = std::env::set_current_dir(d);
-        }
-    }
+    let moved = lulu::home::settle();
     std::panic::set_hook(Box::new(|i| {
         // 试着读新内容时出的错不影响正在玩的世界
         if std::thread::current().name().is_some_and(|n| QUIET.contains(&n)) {
@@ -549,7 +544,7 @@ fn main() {
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
     let mut game = Game::new(true);
-    game.watch(lulu::content::DIR.as_ref());
+    game.watch(lulu::content::dir());
     let mut app = App {
         boot: Some(vec![]),
         mark,
@@ -583,6 +578,9 @@ fn main() {
     };
     app.step("读内容和建岛");
     app.game.load_settings("save/settings.txt");
+    if let Some(s) = moved {
+        app.game.say(s);
+    }
     let ran = catch_unwind(AssertUnwindSafe(|| el.run_app(&mut app)));
     let notes = NOTES.lock().map(|n| n.clone()).unwrap_or_default();
     let why = match (ran, app.over.take()) {
