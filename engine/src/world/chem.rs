@@ -2,6 +2,7 @@
 //! 原则：质量和热量守恒；化学过程的时间整体加快 `SPEED` 倍，这是唯一的“游戏化”倍率。
 mod air;
 mod anneal;
+mod seep;
 mod cast;
 pub(crate) mod flow;
 mod kiln;
@@ -278,6 +279,9 @@ impl Sim {
             }
             self.parts[i].power = (self.parts[i].power - dt).max(0.0);
             self.dry_off(i, dt);
+            if self.pg.lib.get(self.parts[i].mat).seeps.is_some() {
+                self.seep(i, dt);
+            }
             if self.parts[i].mix.is_some() {
                 self.vessel(i, dt, ct);
             } else {

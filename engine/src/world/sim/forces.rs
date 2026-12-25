@@ -327,9 +327,16 @@ impl Sim {
         for (p, e) in std::mem::take(&mut self.pending) {
             self.explode(p, e);
         }
+        for (p, e) in std::mem::take(&mut self.puffs) {
+            self.push_out(p, e, false);
+        }
     }
     /// e 为真实放热（kJ）；作用半径按立方根压缩到适合游戏的尺度
     pub fn explode(&mut self, at: Vec3, e: f32) {
+        self.push_out(at, e, true)
+    }
+    /// digs：会不会在地上炸出坑
+    fn push_out(&mut self, at: Vec3, e: f32, digs: bool) {
         let k = (e / 1000.0).max(0.02).cbrt();
         let r = 2.2 * k;
         self.fx.push(Fx::Boom { p: at, r });
@@ -367,7 +374,7 @@ impl Sim {
         }
         // 贴着地面炸会留下坑
         let depth = r - (at.y - self.field.ground(at.x, at.z)).max(0.0) * 1.5;
-        if depth > 0.8 {
+        if digs && depth > 0.8 {
             self.reshape(at, depth * 0.55, -depth * 0.16);
         }
         for i in self.field.around(vec2(at.x, at.z), r) {

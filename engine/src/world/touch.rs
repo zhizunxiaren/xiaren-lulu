@@ -327,6 +327,11 @@ impl Sim {
         // 每立方米多少公斤就呛得受不了
         let kinds = [("so2", 0.002), ("smoke", 0.02), ("co2", 0.1)].map(|(n, full)| (lib.find(n), full));
         for c in &self.clouds {
+            // 人在一团着了的气里
+            if c.t > 500.0 && c.p.distance(feet.with_y(c.p.y.clamp(feet.y, head.y))) < c.r && self.slow_gas(c.mat).is_some() {
+                t.heat += c.t * 0.02;
+                t.flame = true;
+            }
             let Some((_, full)) = kinds.iter().find(|k| k.0 == Some(c.mat)) else { continue };
             let d = head.distance(c.p);
             if d < c.r {

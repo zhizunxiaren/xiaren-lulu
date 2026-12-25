@@ -84,20 +84,25 @@ impl Sim {
         let lib = &pg.lib;
         let mut k = 0;
         while k < self.clouds.len() {
+            let slow = self.slow_gas(self.clouds[k].mat);
+            // 会烧的气贴着地，土坎挡得住风；没风的地方散得慢
+            let low = self.clouds[k].p - Vec3::Y * self.clouds[k].r * 0.5;
+            let wind = if slow.is_some() { self.breeze(low) } else { self.field.wind };
             let c = &mut self.clouds[k];
-            c.age += dt;
+            c.age += if slow.is_some() && c.age >= 0.0 { dt * (0.25 + wind.length() * 0.6).min(3.0) } else { dt };
             let m = lib.get(c.mat);
             // 实际体积随温度膨胀，扩散时半径继续变大
             let v = c.kg / m.density * (c.t + 273.0) / 291.0;
             let rest = (v * 0.24).cbrt().clamp(0.3, 4.0);
-            c.r += ((rest + c.age * 0.12) - c.r) * dt * 1.5;
+            c.r += ((rest + c.age.max(0.0) * 0.12) - c.r) * dt * 1.5;
             c.t += (AMBIENT - c.t) * dt * 0.4;
             let lift = (1.2 - m.density * 291.0 / (c.t + 273.0)) * 2.2;
             c.v.y += lift.clamp(-1.5, 3.0) * dt;
             c.v *= 1.0 - dt * 0.8;
-            let w = self.field.wind * 0.6;
+            let w = wind * 0.6;
             c.p += (c.v + vec3(w.x, 0.0, w.y)) * dt;
             let g = self.field.ground(c.p.x, c.p.z);
+            let g = if slow.is_some() { self.field.level(c.p.x, c.p.z).map_or(g, |l| l.0) } else { g };
             if c.p.y < g + c.r * 0.5 {
                 c.p.y = g + c.r * 0.5;
                 c.v.y = c.v.y.max(0.0);
@@ -107,7 +112,7 @@ impl Sim {
             if let Some(&ri) = lib.solo.get(&mat) {
                 let rx = &lib.reactions[ri];
                 // 可燃气体遇到明火或高温物体
-                if rx.blast && kg > 0.004 && age > 0.4 {
+                if rx.blast && kg > 0.004 && (age > 0.4 || slow.is_some()) {
                     let cell = self.field.cell(p.x, p.z);
                     let lit = t > rx.at
                         || cell.is_some_and(|c| self.field.fire[c] > 0.0 && p.y - r < self.field.h[c] + 1.0)
@@ -115,7 +120,9 @@ impl Sim {
                             .near(p - Vec3::splat(r), p + Vec3::splat(r))
                             .into_iter()
                             .any(|i| self.parts[i].burning || self.parts[i].t > rx.at);
-                    if lit {
+                    if slow.is_some() {
+                        dead |= self.flare(k, ri, lit, dt);
+                    } else if lit {
                         self.react_event(ri, p);
                         self.pending.push((p, kg * rx.heat));
                         dead = true;

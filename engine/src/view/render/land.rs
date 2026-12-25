@@ -28,7 +28,12 @@ impl Renderer {
     pub(super) fn upload_land(&mut self, sim: &Sim, eye: Vec3) {
         let f = &sim.field;
         let lib = sim.lib();
-        let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), lib.get(*m).name.starts_with("molten_"))).collect();
+        let cols: Vec<_> = f.kinds.iter().map(|m| (vec3_of(lib.get(*m).color).powf(1.9), match lib.get(*m).name.as_str() {
+            // 1 是一般的熔化的东西，2 是熔岩：面上结着黑壳
+            "lava" => 2.0,
+            n if n.starts_with("molten_") => 1.0,
+            _ => 0.0,
+        })).collect();
         let cell = |i: usize| {
             let (mut c, mut s, mut hot) = (Vec3::ZERO, 0.0, 0.0);
             for ((col, m), l) in cols.iter().zip(&f.liq) {
@@ -36,7 +41,7 @@ impl Renderer {
                 if d != 0.0 {
                     c += *col * d;
                     s += d;
-                    hot += if *m { d } else { 0.0 };
+                    hot += *m * d;
                 }
             }
             let a = [vec4(f.h[i], s, f.t[i], f.ice[i]), vec4(f.grass[i], f.soot[i], f.damp[i] - f.thirst(i) * (1.0 - f.damp[i] * 3.0).max(0.0), f.fire[i])];
