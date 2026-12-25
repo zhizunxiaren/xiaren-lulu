@@ -27,7 +27,7 @@
 //!   lump 能拿去交差的散铁  glow 其中烫手的
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料
-//!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃
+//!   lens 一整块十五公斤以上的玻璃  cast 盛着玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭
 //!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
@@ -295,6 +295,12 @@ impl Game {
             }
             "axle" => self.axle().map(|i| s.pos(i)),
             "lens" => self.lens().map(|i| s.pos(i)),
+            // 已经塞进窑膛的不算
+            "coal" => {
+                let fire = self.people.spot("sand_fire")?;
+                let ok = |i: &usize| s.parts[*i].alive && s.ents[s.parts[*i].ent].name == "charcoal_pile" && vec2(s.pos(*i).x, s.pos(*i).z).distance(fire.at) > fire.r + 0.4;
+                (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
+            }
             "cast" => self.cast().map(|i| s.pos(i)),
             "shard" => self.glass(|kg| (0.8..WHOLE).contains(&kg)).map(|i| s.pos(i)),
             "rime" => {

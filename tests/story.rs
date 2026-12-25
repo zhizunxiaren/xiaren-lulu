@@ -1387,7 +1387,7 @@ fn chapter_two_by_prompts() {
 fn chapter_four_by_prompts() {
     let mut b = after_light("four", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5"]);
     b.put(-20.0, 648.0);
-    let r = b.led("d2", 400);
+    let r = b.led("d2", 600);
     run(&mut b, "第四章照着提示做", r);
     b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
 }
@@ -2064,6 +2064,12 @@ impl Bot {
             self.wait(60.0);
             return Ok(());
         }
+        if has("空锅了") {
+            self.stand(564.0, 145.0);
+            self.click();
+            self.wait(0.5);
+            return Ok(());
+        }
         let Some(p) = at else {
             self.wait(1.0);
             return Ok(());
@@ -2192,12 +2198,6 @@ impl Bot {
             self.face(me.with_y(self.g.me.pos.y - 0.9) + vec3(-6.0, 0.0, 0.0));
             self.tick(&Input { rmb_down: true, ..Default::default() });
             self.wait(2.0);
-            return Ok(());
-        }
-        if has("空锅了") {
-            self.stand(564.0, 145.0);
-            self.click();
-            self.wait(0.5);
             return Ok(());
         }
         if has("对准玻璃按住左键") {
@@ -3105,4 +3105,15 @@ fn d2_sand_pit() {
         b.rinse()?;
         b.ship()
     });
+}
+/// 前几章在同一局里接着打：上一章留下的东西、时辰和风，都不该让下一章走不通
+#[test]
+fn chapters_in_a_row() {
+    let mut b = Bot::new("row");
+    let r = b.led("q6", 900).and_then(|_| {
+        b.wait(45.0);
+        b.tick(&Input { take: true, ..Default::default() });
+        b.led("b2", 900)
+    });
+    run(&mut b, "接着玩第二章", r);
 }

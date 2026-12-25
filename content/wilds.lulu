@@ -308,7 +308,7 @@ quest d1 "够热的炉子" { who = "shashen"; after = "w3"; at = "sand_kiln";
     "!laid(crucible, sand_fire, 0.8) => 坩埚不在窑里，把它端回去，架在铁条上{@crucible}",
     "!holds(sand_fire, any, 20) => 往坩埚里倒沙子，两捧就够。对准沙子按左键捧起来{@sand_heap}",
     "burning(sand_fire) => 火着起来了，退开两步，等沙子化开（坩埚 {heat}，要过 1000 ℃）{@crucible} | 还在烧（坩埚 {heat}，要过 1000 ℃）。要是升不上去，就再往里添木炭{@crucible}",
-    "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞木炭，五堆才够热。对准木炭按左键抱起来{@charcoal_pile}",
+    "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞木炭，五堆才够热。对准木炭按左键抱起来{@coal}",
     "!tool(fire) => 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}",
     "=> 站在窑口，对准坩埚底下的木炭按住左键，点着为止{@sand_fire}"];
   hint = "让旧窑里的坩埚盛着二十公斤化开的玻璃液。沙子要一千度才化：坩埚底下堆够木炭，或者用铝粉和铁锈。木炭不够可以去沙婶那儿再要，东西少了会补。";
@@ -340,7 +340,7 @@ quest d2 "不裂的透镜" { who = "shashen"; after = "d1"; at = "sand_crate";
     "any(shard) & !holds(sand_kiln, any, 18) => 裂了也不要紧，把碎玻璃一块块放回坩埚，再烧一回{@shard}",
     "!holds(sand_kiln, any, 18) => 再往坩埚里倒两捧沙{@sand_heap}",
     "burning(sand_fire) => 火着起来了，退开两步，等里头化开（{heat}）{@crucible}",
-    "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞五堆木炭{@charcoal_pile}",
+    "!heap(sand_fire, charcoal, 36) => 往坩埚底下塞五堆木炭{@coal}",
     "=> 按 3 拿出火杖，点着坩埚底下的木炭{@sand_fire}"];
   hint = "把一整块十五公斤以上的玻璃，凉到六十度以下，放在驿站院子西南边的装箱处。留在窑里慢慢凉，或者倒进沙坑盖上沙，都不会裂；敞着放、泼水、吹寒气会裂。";
   when = "stuff(sand_crate, glass, 1, 15, 1, 60)";
