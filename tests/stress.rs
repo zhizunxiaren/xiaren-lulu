@@ -335,3 +335,21 @@ fn camp_in_the_wind() {
     assert!(left <= 10, "帐篷布没烧光");
     assert!(calm < 8.0 && fire < 8.0, "太慢：{calm:.1}、{fire:.1} 毫秒");
 }
+/// 湖岸炸开一个口，走开五分钟再回来：欠下的水慢慢补着流，不能每一步都卡
+#[test]
+fn lake_drains_while_away() {
+    let mut s = world("island", vec3(130.0, 0.0, -405.0));
+    s.run(1.0);
+    for k in 0..6 {
+        s.reshape(vec3(146.0 + k as f32 * 2.0, 0.0, -409.0), 3.0, -2.5);
+    }
+    s.run(5.0);
+    s.arrive(vec3(0.0, 0.0, 0.0));
+    s.run(1.0);
+    s.journey(vec3(130.0, 0.0, -405.0), 300.0);
+    s.run(1.0);
+    let mut log = Log::default();
+    log.run(&mut s, 15.0);
+    let slow = log.report("湖水补流");
+    assert!(slow < 14.0, "补流水时 99% 的步要 {slow:.1} 毫秒");
+}

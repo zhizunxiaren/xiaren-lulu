@@ -614,24 +614,19 @@ fn main() {
                     }
                 }
             }
-            // 铺一片熔岩：lava 东 北 半径 深 度 [壳厚]
+            // 铺一片熔岩：lava 东 北 半径 深 度。多厚的壳由温度定，950 度以下开始结
             "lava" => {
-                let m = g.sim.lib().find("lava").expect("还没有熔岩这种材料");
+                let k = g.sim.lib().find("lava").and_then(|m| g.sim.field.slot(m)).unwrap();
                 let (at, r) = (vec2(n(1), -n(2)), n(3));
                 let f = &mut g.sim.field;
-                let k = f.kinds.iter().position(|k| *k == m).unwrap_or_else(|| {
-                    f.kinds.push(m);
-                    f.liq.push(vec![0.0; f.h.len()]);
-                    f.kinds.len() - 1
-                });
                 let low = (0..f.h.len()).filter(|i| f.pos(*i).distance(at) < r).map(|i| f.h[i]).fold(f32::MAX, f32::min);
                 for i in 0..f.h.len() {
                     if f.pos(i).distance(at) < r && low + n(4) > f.h[i] {
                         f.liq[k][i] = low + n(4) - f.h[i];
-                        (f.t[i], f.ice[i]) = (n(5), n(6));
+                        f.t[i] = n(5);
                     }
                 }
-                g.sim.field.awake.fill(9);
+                f.awake.fill(9);
             }
             // 点着最靠近这里的一团沼气：spark 东 北
             "spark" => {
@@ -774,6 +769,8 @@ fn main() {
                 let mut p = to[0];
                 g.sim.arrive(vec3(p.x, 0.0, p.y));
                 let far: f32 = to.windows(2).map(|w| w[0].distance(w[1])).sum();
+                // 量的是帧，不是人受不受得了
+                g.me.harm = 0.0;
                 let mut next = 1;
                 pace(&mut g, &mut r, (w, h), (far / n(1) * 144.0) as usize, &mut |g, _| {
                     let q = to[next.min(to.len() - 1)];
