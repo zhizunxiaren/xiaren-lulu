@@ -485,6 +485,8 @@ impl Game {
         }
         let d = self.me.dir();
         let flat = vec2(d.x, d.z).normalize_or(Vec2::Y);
+        // 有任务等着说的那个，远近不算数：两个人排成一条线，准星分不出是谁，要找的多半是他
+        let who = self.story.focus(&self.sim).filter(|f| f.1 == crate::story::Stage::Open).map(|f| f.0.str("who"));
         let score = |k: usize| {
             let v = self.people.npcs[k].pos - self.me.pos;
             let l = vec2(v.x, v.z).length();
@@ -492,7 +494,7 @@ impl Game {
             let c = self.people.npcs[k].pos - self.cam.at;
             let off = vec2(c.x, c.z).perp_dot(flat).abs();
             let ahead = vec2(v.x, v.z).dot(flat);
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(l + 3.0 * off)
+            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(3.0 * off + if who == Some(self.people.npcs[k].name.as_str()) { 0.0 } else { l })
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
