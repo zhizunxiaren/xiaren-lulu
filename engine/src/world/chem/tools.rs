@@ -54,6 +54,7 @@ impl Sim {
                         }
                     }
                     if steam.1 > 0.0 {
+                        self.signs.vent(at, steam.1);
                         self.fx.push(Fx::Steam { p: vec3(steam.0.x, at.y, steam.0.y), kg: steam.1 });
                     }
                 } else if self.field.t[c] < 1300.0 {
@@ -108,6 +109,7 @@ impl Sim {
                 let q = ((self.parts[i].t - 40.0) * c * 0.5).min(3200.0 * dt);
                 self.heat_part(i, -q);
                 let at = self.pos(i);
+                self.signs.vent(at, q / 2600.0);
                 self.fx.push(Fx::Steam { p: at, kg: q / 2600.0 });
             }
             if self.lib().pair.contains_key(&(self.parts[i].mat, w)) {
@@ -123,6 +125,7 @@ impl Sim {
         if kg > 0.0 {
             // 浇在熔岩上，嘶的一声全成了汽
             if self.field.cell(at.x, at.z).is_some_and(|c| self.field.molten(c) && self.field.t[c] > 120.0) {
+                self.signs.vent(at, kg);
                 self.fx.push(Fx::Steam { p: at, kg });
                 self.event("lava_quench");
             }

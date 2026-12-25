@@ -1,5 +1,6 @@
 //! 受力：撞击、浮力和爆炸。
 use super::*;
+use crate::world::signs::{Rub, Strike};
 
 /// 一个人多重（公斤）
 pub(crate) const BODY: f32 = 70.0;
@@ -15,6 +16,7 @@ pub(crate) fn blast_reach(e: f32) -> f32 {
 impl Sim {
     pub(super) fn impacts(&mut self) {
         let mut hits = vec![];
+        let (mut strikes, mut rubs): (Vec<Strike>, Vec<Rub>) = (vec![], vec![]);
         let mut bumps = vec![];
         let mut knocks: Vec<(RigidBodyHandle, Vec3, f32, Vec3)> = vec![];
         for c in self.phys.contact_pairs() {
@@ -41,6 +43,36 @@ impl Sim {
             let w = inv(a) + inv(b);
             if w <= 0.0 || still(a) && still(b) {
                 continue;
+            }
+            if let Some((n, at)) = spot {
+                let mats = [a, b].map(|i| i.map(|i| self.parts[i].mat));
+                let (hit, on) = ((toward(a) - toward(b)).abs(), |i: Option<usize>| {
+                    let b = i.and_then(|i| self.phys.bodies.get(self.parts[i].body))?;
+                    Some((b.linvel(), b.linvel() + b.angvel().cross(at - b.center_of_mass())))
+                });
+                if hit > 0.3 {
+                    let one = Strike { at, parts: [a, b], mats, speed: hit, kg: 1.0 / w, e: hit * hit * 0.5 / w };
+                    // 地面是一块块拼的，同时碰着几块也只算一下
+                    match strikes.iter_mut().find(|s| s.parts == one.parts) {
+                        Some(s) if s.e < one.e => *s = one,
+                        Some(_) => {}
+                        None => strikes.push(one),
+                    }
+                } else {
+                    let (p, q) = (on(a).unwrap_or_default(), on(b).unwrap_or_default());
+                    let flat = |v: Vec3| (v - n * v.dot(n)).length();
+                    let (slide, roll) = (flat(p.1 - q.1), flat(p.0 - q.0));
+                    if slide.max(roll) > 0.08 {
+                        let (id, load) = (Rub::pair(a, b), j / DT);
+                        match rubs.iter_mut().find(|r| r.id == id) {
+                            Some(r) => {
+                                r.load += load;
+                                r.at += (at - r.at) * (load / r.load);
+                            }
+                            None => rubs.push(Rub { id, at, parts: [a, b], mats, slide, roll, load }),
+                        }
+                    }
+                }
             }
             // 冲量折算成撞击能量；静置的重力冲量对应的能量极小
             let e = j * j * w * 0.5;
@@ -78,6 +110,8 @@ impl Sim {
             hits.push((a, b, e, blow, at, spot.map_or(Vec3::Y, |s| s.0)));
         }
         self.bumps.extend(bumps);
+        strikes.into_iter().for_each(|s| self.signs.strike(s));
+        self.signs.rubs = rubs;
         for (_, at, e, push) in knocks {
             self.knock(at, e, push);
         }
