@@ -517,8 +517,8 @@ impl People {
     fn graze(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
         let d = pos - w.focus;
-        let straw = w.lib().find("straw");
-        let bait = w.held.and_then(|h| w.parts.iter().position(|p| p.alive && p.body == h && Some(p.mat) == straw));
+        // 手里拿着羊爱吃的就跟过来：草料，或者糖
+        let bait = w.held.and_then(|h| w.parts.iter().position(|p| p.alive && p.body == h && w.lib().get(p.mat).fodder()));
         let l = vec2(d.x, d.z).length();
         let here = vec2(pos.x, pos.z);
         self.npcs[k].shy -= 0.4;

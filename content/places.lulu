@@ -126,7 +126,34 @@ asset nest_ring "鸟窝" () {
   color([0.58, 0.40, 0.28]) stone() anchor() { translate([-0.95, -0.95, -8]) cube([1.9, 1.9, 8]); rotate(38) translate([-1.0, -1.0, -8]) cube([2.0, 2.0, 5.2]); rotate(14) translate([-1.15, -1.15, -8]) cube([2.3, 2.3, 3.0]); }
   color([0.46, 0.38, 0.24]) straw() anchor() for (a = [0:40:320]) rotate(a) translate([0.62, -0.26, 0]) cube([0.22, 0.52, 0.24]); }
 
+// ───────── 九：雪山路 蜡封的铁箱（吃的）─────────
+// 铁箱砸不开，封口的是蜡：烤一烤就化，敲掉也行。里头是吃的，烤久了一起化掉
+place sealed "蜡封的铁箱" { at = [-12, 574]; r = 4; lure = "路边搁着一只铁箱，盖子四边用蜡封得严严实实"; }
+asset sealed_box "蜡封的铁箱" (w = 0.7, d = 0.5, h = 0.34) {
+  iron() anchor() translate([-w/2, -d/2, -0.06]) cube([w, d, 0.08]);
+  for (y = [-d/2, d/2 - 0.02]) iron() anchor() translate([-w/2, y, 0.02]) cube([w, 0.02, h]);
+  for (x = [-w/2, w/2 - 0.02]) iron() anchor() translate([x, -d/2 + 0.02, 0.02]) cube([0.02, d - 0.04, h]);
+  for (y = [-d/2 - 0.01, d/2 - 0.05]) wax() translate([-w/2 - 0.01, y, h + 0.02]) cube([w + 0.02, 0.06, 0.04]);
+  for (x = [-w/2 - 0.01, w/2 - 0.05]) wax() translate([x, -d/2 + 0.05, h + 0.02]) cube([0.06, d - 0.1, 0.04]);
+  iron() translate([-w/2, -d/2, h + 0.06]) cube([w, d, 0.01]);
+}
+
+// ───────── 村里用得上的 ─────────
+// 都只写了是什么做的：奶酪能吃，烤了会化；糖羊也爱吃，泡了水会化
+asset cheese_wheel "羊奶酪" () { cheese() cylinder(h = 0.09, r = 0.13); }
+asset chocolate_brick "巧克力" () { translate([-0.10, -0.07, 0]) chocolate() cube([0.20, 0.14, 0.05]); }
+asset sugar_brick "大块糖" () { translate([-0.08, -0.06, 0]) sugar_lump() cube([0.16, 0.12, 0.10]); }
+asset cheese_rack "晾奶酪的架子" () {
+  wood() anchor() for (x = [-0.6, 0.54]) for (y = [-0.2, 0.14]) translate([x, y, -0.1]) cube([0.06, 0.06, 0.75]);
+  wood() anchor() translate([-0.65, -0.25, 0.65]) cube([1.3, 0.5, 0.05]);
+}
+
 scene island {
+  // 九
+  at([-12, 574]) sealed_box();
+  at([-12.18, 574], z = 0.03) cheese_wheel(); at([-11.88, 574.1], z = 0.03) chocolate_brick(); at([-11.88, 573.88], z = 0.03, rot = 8) chocolate_brick(); at([-12.0, 574], z = 0.13, rot = 20) iron_blade();
+  // 小满晾的奶酪，喂羊的糖
+  at([42.6, -4.6], rot = 90) cheese_rack(); at([42.6, -4.95], z = 0.71) cheese_wheel(); at([42.6, -4.6], z = 0.71) cheese_wheel(); at([42.6, -4.2], z = 0.71) sugar_brick();
   // 一
   at([30, -62]) wreck_hold();
   at([28.9, -61.4]) powder_keg(); at([29.7, -61.3]) powder_keg();

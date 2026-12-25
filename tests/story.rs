@@ -711,13 +711,20 @@ impl Bot {
         Ok(())
     }
     fn s1_hay(&mut self) -> R {
+        self.s1_bait("hay", "straw", 42.0, -14.0)
+    }
+    /// 不抱干草，拿架子上那块糖
+    fn s1_sugar(&mut self) -> R {
+        self.s1_bait("sugar_brick", "sugar_lump", 42.6, -4.2)
+    }
+    fn s1_bait(&mut self, what: &str, mat: &str, x: f32, y: f32) -> R {
         self.talk("xiaoman")?;
-        let i = self.part("hay", "straw", 42.0, -14.0).unwrap();
+        let i = self.part(what, mat, x, y).unwrap();
         self.grab(i)?;
         self.walk(47.0, 34.0, 1.5)?;
         self.pic();
         for _ in 0..4 {
-            // 抱着干草慢慢走，羊跟上来
+            // 拿着吃的慢慢走，羊跟上来
             for (x, y) in [(47.0, 38.0), (50.0, 26.0), (48.0, 14.0), (47.0, 3.0), (48.0, -9.0), (54.0, -9.5), (54.0, -4.0)] {
                 self.walk(x, y, 0.8)?;
                 self.wait(3.0);
@@ -2683,7 +2690,7 @@ solve! {
     q3_acid "q3" q3_powder "q3" q3_hammer "q3"
     q4_scrap "q4" q5_water "q5" q5_cold "q5"
     q6_wire "q6" q6_fire "q6" q6_ram "q6"
-    s1_hay "q4" s2_fire "q4" s2_lime "q4"
+    s1_hay "q4" s1_sugar "q4" s2_fire "q4" s2_lime "q4"
 }
 #[test]
 fn q4_thermite() {

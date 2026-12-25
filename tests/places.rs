@@ -39,6 +39,7 @@ fn nothing_falls_apart_by_itself() {
         ("kiln", vec!["kiln_house", "rubber_boots"]),
         ("crater", vec!["meteor"]),
         ("nest", vec!["nest_ring", "mask"]),
+        ("sealed", vec!["sealed_box", "cheese_wheel", "chocolate_brick"]),
     ] {
         let mut g = at(name, 12.0, 0.0);
         println!("{name} 气温 {:.0}", g.sim.air(g.me.pos));

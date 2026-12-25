@@ -37,3 +37,6 @@ note marshgas "沼气见火就炸" { on = "burn_marsh_gas"; text = "烂泥里冒
 note reedoil "芦苇熬油" { on = "render_reed"; text = "芦苇切段加水，热到七十度，油就浮上来。生石灰遇水发的热也够用。"; clue = "雾婆的锅里，煮的不是饭。"; }
 note oilfire "油烧起来" { on = "burn_oil"; text = "油一沾火就着，火又高又旺，浇了油的木头也跟着烧。"; clue = "点一盏灯，要的不只是火。"; }
 note dissolve "化进水里" { on = "melt_salt,melt_niter"; text = "盐和硝石倒进水里会化掉，尝不出渣。把水熬干，它们又回来。"; clue = "有些白粉末，倒进水里就不见了。"; }
+// 蜡、奶酪和橡胶
+note melts "化开又凝住" { on = "set"; text = "蜡、奶酪、巧克力一烤就化成一摊，凉了又凝住。用蜡封口的，烤一烤就开。"; clue = "封口的东西，不一定要砸开。"; }
+note brittle "冻透了就脆" { on = "snap_cold"; text = "橡胶、油脂平常砸不坏，拿寒气冻透，一敲就碎。"; clue = "软的东西砸不坏，先让它变硬。"; }

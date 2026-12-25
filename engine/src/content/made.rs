@@ -204,6 +204,12 @@ impl Material {
     }
 }
 impl Material {
+    /// 吃草的牲口爱不爱吃：松散的草料，或者几乎全是糖的
+    pub fn fodder(&self) -> bool {
+        let m = &self.made;
+        let hay = m.fiber > 0.8 && self.density < 200.0 && self.phase != Phase::Gas;
+        hay || m.sugar > 0.8
+    }
     /// 还是生的，要弄熟了吃：水多、蛋白也多，像肉、鱼、蛋
     pub fn raw(&self) -> bool {
         self.made.water >= 0.6 && self.made.protein >= 0.1
