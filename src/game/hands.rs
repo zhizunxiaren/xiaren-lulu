@@ -111,7 +111,7 @@ impl Game {
         let d = to - at;
         // 被门框、树枝挂住了：手边有空位就直接拿过来
         let stuck = if d.length() > if m < LIGHT { 1.2 } else { 0.7 } { h.stuck + DT } else { 0.0 };
-        if stuck > 0.35 && m < LIGHT && self.fits(i, d) {
+        if stuck > 0.35 && m < LIGHT && self.clear(to) && self.fits(i, d) {
             let b = &mut self.sim.phys.bodies[self.sim.parts[i].body];
             let p = b.translation() + d;
             b.set_translation(p, true);
@@ -209,6 +209,12 @@ impl Game {
             (toward.abs() > 0.05).then(|| (n * toward.signum(), hit.time_of_impact * toward.abs()))
         });
         hits.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, x)| (n, GENTLE + (2.0 * BRAKE * x).sqrt()))
+    }
+    /// 从眼睛到那儿有没有墙隔着：隔着墙的空位拿不过去
+    fn clear(&self, to: Vec3) -> bool {
+        let eye = self.me.eye();
+        let d = to - eye;
+        d.length() < 0.1 || self.sim.ray_past(self.sim.held, eye, d.normalize(), d.length()).is_none()
     }
     /// 整个物体平移 d 之后会不会撞到别的东西
     fn fits(&self, i: usize, d: Vec3) -> bool {

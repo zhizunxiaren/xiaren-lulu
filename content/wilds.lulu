@@ -152,7 +152,7 @@ place marsh_edge "起雾的地方" { at = [-430, 330]; r = 5; }
 place sand_kiln "驿站东边的旧窑" { at = [570, 141]; r = 5; }
 place sand_fire "窑膛" { at = [570, 141]; r = 0.95; }
 place sand_pit "窑前的沙坑" { at = [566.4, 141.0]; r = 1.4; }
-place sand_crate "赤砂驿的装箱处" { at = [548, 139]; r = 3; }
+place sand_crate "赤砂驿的装箱处" { at = [552, 135]; r = 3; }
 place marsh_crate "雾沼的装箱处" { at = [-508, 196]; r = 3; }
 place reef_camp "礁屿上的火堆" { at = [-431, -421]; r = 2; }
 place marsh_bank "沼泽边" { at = [-527, 224]; r = 3; }
@@ -527,6 +527,8 @@ quest a3 "点亮大灯" { who = "captain"; after = "a2"; at = "great_lamp"; meet
   say = ["三十年了。该你来点。", "用你从灰湾带来的火，把盆里的油点着。火杖也行，拿根木棍往熔岩里一戳，引着了再戳进油盆也行。"];
   stock = ["lamp_bowl 490 -456"];
   guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
+    "!any(lamp_bowl) & near(great_lamp, 11) & !link(ash_dock, great_lamp) & !tool(cold) => 油盆没了，得回去等一盆新的，可路化开了。按 5 拿出寒气{@ash_dock}",
+    "!any(lamp_bowl) & near(great_lamp, 11) & !link(ash_dock, great_lamp) => 站在石台边上，朝卸货处喷出一条黑壳走回去：{ash_dock}",
     "!any(lamp_bowl) => 油盆没了。船长会再摆一盆，走远一点等一等：{ash}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & !tool(cold) => 路化开了。按 5 拿出寒气，重新喷出一条{@great_lamp}",
     "!near(great_lamp, 6) & !link(ash_dock, great_lamp) & near(great_lamp, 14.5) => 对准脚前的熔岩按住左键，喷出一条黑壳，一直连到石台：{great_lamp}",
