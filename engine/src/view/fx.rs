@@ -829,7 +829,8 @@ impl Effects {
             loud += near;
             (sq, away) = (sq + near * near, away + near * d);
             from += (c - eye) * near;
-            fires.push((c + Vec3::Y * 0.4, k * 1.5, vec3(1.7, 0.72, 0.22)));
+            let fire = guise::blaze(lib, p.mat);
+            fires.push((c + Vec3::Y * 0.4, k * 1.5 * fire.tall, vec3(1.7, 0.72, 0.22)));
             let far = if d > 25.0 { 0.35 } else { 1.0 };
             let mut n = 10.0 * k * dt * far;
             let pose = sim.seen(i);
@@ -841,14 +842,15 @@ impl Effects {
                     l = vec3(l.x * 0.7, x.h * (x.level(lib) - 0.5), l.z * 0.7);
                 }
                 let mut w = pose.transform_point(l);
-                let s = self.rng.r(0.16, 0.30) * (0.55 + k * 0.6);
+                let s = self.rng.r(0.16, 0.30) * (0.55 + k * 0.6) * fire.tall;
                 // 火焰贴着上表面
                 w.y = w.y.max(c.y) + 0.04 + s * 1.2;
                 self.flame(w, s, Vec3::ZERO);
             }
-            if self.rng.f() < 1.4 * k * dt * far {
+            if self.rng.f() < 1.4 * k * dt * far * fire.smut {
                 let j = self.rng.v() * 0.2;
-                let g = self.rng.r(0.08, 0.2);
+                // 烟浓的也黑
+                let g = self.rng.r(0.08, 0.2) / fire.smut.max(1.0);
                 self.smoke(c + Vec3::Y * (0.8 + h.y) + j, 0.22 * (0.6 + k), vec3(0.15, 1.5, 0.05), Vec3::splat(g), 0.34, 3.6);
             }
             if self.rng.f() < 2.0 * k * dt {

@@ -72,7 +72,7 @@ impl Renderer {
                             pools[k].0 += *col * *d;
                             pools[k].1 += *d;
                             // 浆写成负的，和烧红的分开
-                            heat[k] += paste.map_or(*m, |p| -guise::curd(p, f.t[from + k])) * *d;
+                            heat[k] += paste.map_or(*m, |p| -guise::curd(p, f.t[from + k], sim.set_share(from + k))) * *d;
                         }
                     }
                 }

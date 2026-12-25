@@ -522,7 +522,8 @@ fn surface(o: VO, foot: f32) -> Skin {
       c = matte(c) * (0.82 + 0.40 * a);
       // 丝纹顺着最长的方向走
       let long = select(select(vec3f(70.0, 70.0, 5.0), vec3f(70.0, 5.0, 70.0), o.sz.y > max(o.sz.x, o.sz.z)), vec3f(5.0, 70.0, 70.0), o.sz.x > max(o.sz.y, o.sz.z));
-      let thread = noise(l * long + b * 1.5); c *= mix(1.0, 0.66 + 0.62 * thread, fib * mid);
+      // 正对着丝的断头只看得到一点点，太花了像石头
+      let butt = dot(abs(o.ln), step(long, vec3f(10.0))); let thread = noise(l * long + b * 1.5); c *= mix(1.0, 0.66 + 0.62 * thread, fib * mid * (1.0 - 0.75 * butt));
       // 颗粒和小坑
       let q = h31(floor(l * 95.0)); let pit = smoothstep(0.66, 0.80, noise(l * 24.0));
       c *= mix(1.0, (0.76 + 0.42 * q) * (1.0 - 0.38 * pit), grit * near) * mix(1.0, 0.84 + 0.3 * b, grit * mid);
@@ -1069,6 +1070,8 @@ struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) 
     }
     if (n > 0.0) { y = min(sum / n, a.x + 0.02) ; o.c = c / n; } else { y = a.x - 0.05; o.near = 0.0; }
     if (n > 0.0 && sum / n < a.x) { y = sum / n; }
+    // 稠的摊在地上，边由着色器收，不能被旁边高一点点的地面切掉；旁边是坎就还是切
+    if (o.c.w < -0.05 && y < a.x + 0.006 && y > a.x - 0.08) { y = a.x + 0.006; }
   }
   let xz = place_at(x, z); o.p = vec3f(xz.x, y, xz.y);
   o.clip = G.vp * vec4f(o.p, 1.0); return o;
@@ -1126,13 +1129,13 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32, lip: vec4f) -> vec4f {
   var s: Surf; s.metal = 0.0; s.emit = vec3f(0.0); s.trans = 0.35 * (1.0 - body);
   let a = fbm(o.p * 3.1);
   // 半透的凝住就发白，和它冷着的时候一样
-  s.alb = matte(o.c.xyz) * (0.80 + 0.40 * a) * mix(0.80, 0.92, body) * (1.0 - 0.10 * dull);
+  s.alb = matte(o.c.xyz) * (0.80 + 0.40 * a) * mix(mix(0.80, 0.92, body), 1.02, dull);
   s.rough = mix(0.16, 0.80, dull);
   let rim = smoothstep(0.0, 0.004, thick);
   let cover = mix(1.0 - exp(-thick * 13.0), 1.0 - exp(-thick * 420.0), smoothstep(0.5, 1.0, body));
   // 稠的边上圆鼓鼓地翻下来：越靠边越往外倾，最外面一线暗一点
-  let edge = 1.0 - smoothstep(0.0, 0.30, lip.x); let swell = edge * edge * mix(0.6, 1.9, body);
-  n += vec3f(lip.y, 0.0, lip.z) * swell; s.alb *= 1.0 - 0.28 * body * smoothstep(0.10, 0.0, lip.x);
+  let edge = 1.0 - smoothstep(0.0, 0.30, lip.x); let swell = edge * edge * mix(0.6, 1.9, body) * (1.0 - 0.6 * dull);
+  n += vec3f(lip.y, 0.0, lip.z) * swell; s.alb *= 1.0 - 0.28 * body * (1.0 - 0.7 * dull) * smoothstep(0.10, 0.0, lip.x);
   let nn = normalize(vec3f(n.x, 1.0, n.z)); let f = 0.03 + 0.97 * pow(1.0 - max(dot(nn, v), 0.0), 5.0);
   let c = light(o.p, nn, s); let al = clamp(max(cover, mix(0.02, 0.9, body) * rim), f * rim, 0.985);
   let keep = al * lip.w; return vec4f(fog(c, o.p) * keep, keep);
@@ -1140,22 +1143,34 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32, lip: vec4f) -> vec4f {
 // 洒在地上的一摊到这里还有没有，边往哪边。格子半米一个，照格子画出来是带折角的方块：
 // 拿周围九格湿不湿揉成一片起伏平滑的场，再加一点钉在地上的起伏，取一条等高线当边。
 // 返回：离边多远（0 是边上），往外的方向，盖住几成
-fn brim(p: vec3f, soft: f32, away: f32) -> vec4f {
+// set 是凝了几成：越凝越往固体片的轮廓靠（和 cast.rs 里 sheet 的 edge 同一个式子，改的话两边一起改），换成固体那一下才看不出跳
+fn cake(p: vec2f) -> f32 {
+  let g = (p - G.org.xy) / CELL; let i = vec2i(floor(g)); let f = g - vec2f(i); var w = 0.0; var all = 0.0;
+  for (var k = 0; k < 16; k++) {
+    let a = vec2i(k % 4 - 1, k / 4 - 1); let d = f - vec2f(a); let e = exp(-1.7 * dot(d, d)); all += e;
+    let c = clamp(i + a, vec2i(0), vec2i(N - 1)); w += e * smoothstep(0.0002, 0.0012, field[at(c.x, c.y) * 2].y);
+  }
+  return w / all - 0.43 + 0.03 * (sin(p.x * 17.3 + p.y * 5.1) + sin(p.y * 14.9 - p.x * 7.7) + sin(p.x * 31.0 + p.y * 27.0));
+}
+fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
   // 先把格子本身扭一扭，方方的四格才不会还是个圆角方块
   let bend = (vec2f(noise(vec3f(p.x * 1.1, 13.0, p.z * 1.1)), noise(vec3f(p.x * 1.1, 29.0, p.z * 1.1))) - 0.5) * 1.1;
   let g = (p.xz - G.org.xy) / CELL + bend; let i = vec2i(floor(g + 0.5)); let f = g - vec2f(i);
   let wx = soft3(f.x); let wz = soft3(f.y);
   let dx = vec3f(f.x - 0.5, -2.0 * f.x, f.x + 0.5); let dz = vec3f(f.y - 0.5, -2.0 * f.y, f.y + 0.5);
+  // 稠的薄薄一层也看得见，稀的薄了就没了
+  let full = select(0.007, 0.002, k < -0.05); let firm = clamp(-k - 1.0, 0.0, 1.0);
   var w = 0.0; var d = vec2f(0.0);
   for (var k = 0; k < 9; k++) {
     let x = k % 3; let z = k / 3;
     let j = at(clamp(i.x + x - 1, 0, N - 1), clamp(i.y + z - 1, 0, N - 1));
     // 浅下去的格子一点点退出，边是慢慢缩的，不会一格一格地跳
-    let q = smoothstep(0.0005, 0.007, field[j * 2].y);
+    let q = smoothstep(0.0005, full, field[j * 2].y);
     w += q * wx[x] * wz[z]; d += q * vec2f(dx[x] * wz[z], wx[x] * dz[z]);
   }
   let r = (noise(vec3f(p.x * 1.7, 3.0, p.z * 1.7)) - 0.5) * 0.34 + (noise(vec3f(p.x * 5.3, 8.0, p.z * 5.3)) - 0.5) * 0.12;
-  let e = w - 0.42 + r;
+  var e = w - 0.42 + r;
+  if (firm > 0.0) { e = mix(e, cake(p.xz), firm); }
   return vec4f(e, -d.x, -d.y, smoothstep(0.0, max(soft, length(d) * away * 0.003), e));
 }
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
@@ -1163,14 +1178,14 @@ fn brim(p: vec3f, soft: f32, away: f32) -> vec4f {
   let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
   let thick = max(zs - zw, 0.0) * 0.8;
-  if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002)) { discard; }
+  if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002 && o.c.w > -0.05)) { discard; }
   let glow = clamp(o.c.w, 0.0, 1.0);
   // 海和池子的岸线由地形收，洒出来的一摊自己收边
   // 最外一圈的数是往没有那边渐变的，除回来才是液体自己的
   let kind = o.c.w / max(o.near, 0.5);
   let loose = select(smoothstep(0.0, 0.015, -kind), smoothstep(0.3, 0.8, kind) * smoothstep(1.5, 1.2, kind), kind > 0.0); var lip = vec4f(1.0, 0.0, 0.0, 1.0);
   if (loose > 0.0) {
-    let thin = select(0.16, 0.03, o.c.w < -0.05); lip = brim(o.p, thin, far); lip.w = mix(1.0, lip.w, loose);
+    let thin = select(0.16, 0.03, o.c.w < -0.05); lip = brim(o.p, thin, far, kind); lip.w = mix(1.0, lip.w, loose);
     if (lip.w <= 0.0) { discard; }
   }
   if (o.c.w < -0.05) { return curd(o, v, thick, far, lip); }
