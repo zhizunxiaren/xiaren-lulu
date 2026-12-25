@@ -183,12 +183,11 @@ fn digest(names: &[String], d: &[u8]) -> u64 {
     let names = names.iter().flat_map(|m| m.bytes().chain([0]));
     names.chain(d.iter().copied()).fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
-pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, Story, Player), String> {
-    let n = d.len().saturating_sub(8);
-    let end = d.split_off(n);
-    if end != digest(&table(&d), &d).to_le_bytes() {
+pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<Loaded, String> {
+    if !whole(&d) {
         return Err("存档已损坏".into());
     }
+    d.truncate(d.len() - 8);
     let mut b = Bin::reader(d);
     let mut m = 0;
     b.u(&mut m);
@@ -213,14 +212,85 @@ pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<(Sim, People, Wild, St
     s.rebuild();
     Ok((s, pp, wd, st, pl))
 }
-/// 先写临时文件再改名，写到一半断电也不会毁掉旧存档
+/// 校验码对得上，没有坏
+fn whole(d: &[u8]) -> bool {
+    let (a, end) = d.split_at(d.len().saturating_sub(8));
+    end == digest(&table(a), a).to_le_bytes()
+}
+/// 上一份存档放在哪
+fn before(path: &str) -> String {
+    format!("{path}.bak")
+}
+/// 先写临时文件再改名，写到一半断电也不会毁掉旧存档。原来那份留作“上一份”
 pub fn write(path: &str, d: &[u8]) -> std::io::Result<()> {
     if let Some(p) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(p)?;
     }
+    if let Err(e) = put(path, d, true) {
+        // 写了一半的留着只会占地方
+        let _ = std::fs::remove_file(format!("{path}.tmp"));
+        return Err(e);
+    }
+    Ok(())
+}
+fn put(path: &str, d: &[u8], keep: bool) -> std::io::Result<()> {
     let tmp = format!("{path}.tmp");
-    std::fs::write(&tmp, d)?;
-    std::fs::rename(&tmp, path)
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, d)?;
+        // 真的落到硬盘上再改名，不然断电以后文件在、内容是空的
+        f.sync_all()?;
+    }
+    // 坏了的不留，免得把好的那份顶掉。留不成也不耽误存新的
+    if let Some(old) = keep.then(|| std::fs::read(path).ok()).flatten().filter(|o| whole(o)) {
+        let _ = put(&before(path), &old, false);
+    }
+    // 杀毒软件正在查的时候改不了名，过一会儿就好
+    let mut left = 5;
+    loop {
+        match std::fs::rename(&tmp, path) {
+            Err(_) if left > 0 => left -= 1,
+            r => return r,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+}
+/// 存不了的原因，说成玩家看得懂、知道怎么办的话
+pub fn plain(e: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::StorageFull | K::QuotaExceeded => "硬盘满了，腾出一点空间就会接着存".into(),
+        K::PermissionDenied | K::ReadOnlyFilesystem => "游戏文件夹里不让写东西，把游戏挪到桌面这样的地方，或者去掉文件夹的“只读”".into(),
+        _ => e.to_string(),
+    }
+}
+type Loaded = (Sim, People, Wild, Story, Player);
+/// 读一份存档；坏了就用上一份，并说明白
+pub fn read(pg: Arc<Program>, path: &str) -> Result<(Loaded, Option<String>), String> {
+    let why = match std::fs::read(path) {
+        Err(e) => plain(&e),
+        Ok(d) if d.is_empty() || !whole(&d) => "存档已损坏".into(),
+        Ok(d) => {
+            // 旧存档读进来以后会存成新格式，先留一份原样的
+            if is_old(&d) {
+                let _ = std::fs::copy(path, format!("{path}.old"));
+            }
+            // 没有坏却读不出来，多半是更新的版本写的，原样留着
+            return Ok((unpack(pg, d)?, None));
+        }
+    };
+    let last = before(path);
+    let Some(got) = std::fs::read(&last).ok().and_then(|d| unpack(pg, d).ok()) else { return Err(why) };
+    let ago = std::fs::metadata(&last).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    // 坏的那份挪开，换成好的
+    let _ = std::fs::rename(path, format!("{path}.bad"));
+    let _ = std::fs::copy(&last, path);
+    let ago = ago.map_or(String::new(), |t| match t.as_secs() / 60 {
+        m @ 0..60 => format!("，是 {} 分钟前的", m.max(1)),
+        m @ 60..2880 => format!("，是 {} 小时前的", m / 60),
+        m => format!("，是 {} 天前的", m / 1440),
+    });
+    Ok((got, Some(format!("最近的存档坏了，已经换成上一份{ago}"))))
 }
 
 /// 在后台写存档的人。硬盘忙、杀毒软件要先查一遍的时候，画面不跟着停
@@ -236,6 +306,10 @@ impl Desk {
             write(&path, &d())
         })?);
         Ok(())
+    }
+    /// 手上还有一份没交代
+    pub fn busy(&self) -> bool {
+        self.0.is_some()
     }
     /// 写完了没有；没写成时说明原因，只说一次
     pub fn check(&mut self) -> std::io::Result<()> {
@@ -262,6 +336,8 @@ mod tests {
         (0..20u8).for_each(|k| w.send(&path, move || vec![k; 5000]).unwrap());
         w.finish().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), vec![19; 5000]);
+        // 前一份留着；坏了的不会顶掉它
+        assert!(!std::path::Path::new(&before(&path)).exists(), "校验不过的也留了");
         // 拿文件当文件夹用，一定写不成
         w.send(&format!("{path}/b.sav"), || vec![1]).unwrap();
         assert!(w.finish().is_err() && w.finish().is_ok());

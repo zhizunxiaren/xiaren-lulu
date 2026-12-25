@@ -11,6 +11,7 @@ use super::*;
 /// 开机最先备好的东西，画界面只靠它们。里面都是引用，抄一份不费事
 #[derive(Clone)]
 pub(super) struct Hands {
+    pub alarm: Alarm,
     pub dev: wgpu::Device,
     pub queue: wgpu::Queue,
     pub ad: wgpu::Adapter,
@@ -91,16 +92,31 @@ impl Boot {
     pub fn adapter(&self) -> &wgpu::Adapter {
         &self.hands.ad
     }
+    /// 还没开完，显卡就出事了
+    pub fn fault(&self) -> Option<&Fault> {
+        self.hands.alarm.get()
+    }
     pub fn format(&self) -> wgpu::TextureFormat {
         self.hands.fmt
     }
-    /// 都好了就交出来，只交一次
+    /// 都好了就交出来，只交一次。半路上显卡出了事就不交，`fault` 说得出原因
     pub fn ready(&mut self) -> Option<Renderer> {
-        self.job.as_ref()?.is_finished().then(|| self.wait())
+        if !self.job.as_ref()?.is_finished() {
+            return None;
+        }
+        let r = self.job.take()?.join();
+        // 显卡掉了以后，后面的步骤跟着出错，不是程序的毛病
+        if self.fault().is_some() {
+            return None;
+        }
+        Some(self.dress(r.unwrap_or_else(|e| resume_unwind(e))))
     }
     /// 一直等到好
     pub fn wait(&mut self) -> Renderer {
-        let mut r = self.job.take().expect("已经交出去了").join().unwrap_or_else(|e| resume_unwind(e));
+        let r = self.job.take().expect("已经交出去了").join().unwrap_or_else(|e| resume_unwind(e));
+        self.dress(r)
+    }
+    fn dress(&mut self, mut r: Renderer) -> Renderer {
         r.ui = std::mem::replace(&mut self.ui, Ui::empty());
         r.ui.q.clear();
         r
@@ -120,7 +136,7 @@ impl Boot {
             };
             mid(cy - 92.0, 54.0, [0.98, 0.76, 0.36, 1.0], "灰湾岛");
             mid(cy + 46.0, 17.0, [0.86, 0.87, 0.86, 1.0], "正在为这块显卡准备画面");
-            if !self.kept {
+            if !self.kept && self.hands.dev.features().contains(wgpu::Features::PIPELINE_CACHE) {
                 mid(cy + 74.0, 14.0, [0.60, 0.63, 0.65, 1.0], "只有第一次启动和更新以后要等这几秒");
             }
             let k = self.done.load(Ordering::Relaxed) as f32 / setup::PIPES as f32;

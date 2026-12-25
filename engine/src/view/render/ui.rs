@@ -142,12 +142,15 @@ impl Icons {
     }
 }
 /// 界面绘制列表
+/// 画字之前改写它，例如把键名换成玩家自己的
+pub type Words = std::sync::Arc<dyn Fn(&str) -> String + Send + Sync>;
 pub struct Ui {
     pub q: Vec<UiInst>,
     pub text: Text,
     pub icons: Icons,
     pub size: Vec2,
     pub scale: f32,
+    pub words: Option<Words>,
 }
 impl Ui {
     /// 绘制期间临时占位，避免重复载入字体
@@ -158,6 +161,7 @@ impl Ui {
             icons: Icons::default(),
             size: Vec2::ONE,
             scale: 1.0,
+            words: None,
         }
     }
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: [f32; 4]) {
@@ -172,6 +176,8 @@ impl Ui {
         self.q.push(UiInst { r: [x * s, y * s, w * s, w * s], uv: [u, v, u + k, v + k], c: [1.0; 4], k: [0.0, 2.0, 0.0, 0.0] });
     }
     pub fn label(&mut self, x: f32, y: f32, px: f32, c: [f32; 4], s: &str) -> f32 {
+        let new = self.words.as_ref().map(|w| w(s));
+        let s = new.as_deref().unwrap_or(s);
         let k = self.scale;
         let size = (px * k).round();
         let mut cx = (x * k).round();
@@ -188,6 +194,8 @@ impl Ui {
         cx / k - x
     }
     pub fn width(&mut self, s: &str, px: f32) -> f32 {
+        let new = self.words.as_ref().map(|w| w(s));
+        let s = new.as_deref().unwrap_or(s);
         let k = self.scale;
         self.text.width(s, px * k) / k
     }

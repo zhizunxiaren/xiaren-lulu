@@ -92,12 +92,20 @@ pub(super) struct Play {
 impl Film {
     /// 这一段放到第几秒；没在放就是 None
     pub fn time(&self, reel: Reel) -> Option<f32> {
-        self.on.as_ref().filter(|p| p.reel == reel).map(|p| p.t)
+        // 片尾出字的时候，画面还停在大灯那一段的最后，光照样转
+        let coda = self.coda.filter(|_| reel == Reel::Great).map(|(t, _)| reel.time() + t);
+        self.on.as_ref().filter(|p| p.reel == reel).map(|p| p.t).or(coda)
+    }
+    /// 镜头和片尾都收掉。返回刚才是不是在放
+    pub fn stop(&mut self) -> bool {
+        self.on.take().is_some() | self.coda.take().is_some()
     }
 }
 #[derive(Default)]
 pub(super) struct Film {
     pub on: Option<Play>,
+    /// 大灯亮了以后的片尾放到第几秒，从哪一侧看
+    pub coda: Option<(f32, f32)>,
     /// 上一帧做完了几件事、雷劈过没有。None 是刚进来，先不和过去比
     seen: Option<(usize, bool)>,
     /// 上一帧按着方向键或左键
@@ -134,6 +142,8 @@ fn sting(quest: &str) -> Sting {
 }
 /// 铁生站在离铁砧多远
 const REACH: f32 = 1.08;
+/// 片尾的字放几秒
+const CODA: f32 = 13.0;
 /// 抡三锤，每一锤落下的时刻
 const BLOWS: [f32; 3] = [0.55, 1.25, 1.95];
 
@@ -197,20 +207,34 @@ impl Game {
         let holding = i.fwd != 0.0 || i.side != 0.0 || i.lmb;
         let press = holding && !self.film.busy || i.lmb_down || i.rmb_down || i.take || i.jump || i.stow || i.tool.is_some();
         self.film.busy = holding;
-        let mine = self.film.on.is_some();
+        let mine = self.filming();
+        if let Some((t, _)) = &mut self.film.coda {
+            *t += dt;
+            let t = *t;
+            if press && t > GRACE || holding && t > 2.5 || t > CODA || !self.fit() {
+                self.film.coda = None;
+                self.veil = self.veil.max(0.5);
+            }
+        }
         if let Some(p) = &mut self.film.on {
             let was = p.t;
             p.t += dt;
             p.held &= holding;
             p.turned += i.look.length();
-            let (reel, t) = (p.reel, p.t);
+            let (reel, t, side) = (p.reel, p.t, p.side);
             let cut = press && t > GRACE || p.held && t > HELD || p.turned > TURNED;
             if cut || t > reel.time() || self.me.state.hurt > p.hurt + 0.02 || !self.fit() {
                 self.film.on = None;
                 if reel == Reel::Ashore {
                     self.moored();
                 }
-                self.veil = self.veil.max(if cut { 0.3 } else { 0.7 });
+                if reel == Reel::Great && self.fit() {
+                    // 画面不断，直接接片尾
+                    self.film.coda = Some((0.0, side));
+                    self.veil = self.veil.max(if cut { 0.3 } else { 0.0 });
+                } else {
+                    self.veil = self.veil.max(if cut { 0.3 } else { 0.7 });
+                }
             } else if reel == Reel::Cast {
                 self.forge(was, t);
             } else {
@@ -275,12 +299,19 @@ impl Game {
     }
     /// 正在放一段场面，这时不听玩家的
     pub fn filming(&self) -> bool {
-        self.film.on.is_some()
+        self.film.on.is_some() || self.film.coda.is_some()
+    }
+    /// 片尾放到第几秒
+    pub fn coda_at(&self) -> Option<f32> {
+        self.film.coda.map(|c| c.0)
     }
     /// 现在画面该从哪看；None 是平时的镜头
     pub(crate) fn cine(&self) -> Option<Shot> {
         if let Some(p) = &self.film.on {
             return Some(self.frame(p.reel, p.t, p.side));
+        }
+        if let Some((t, side)) = self.film.coda {
+            return Some(self.frame(Reel::Great, Reel::Great.time() + t, side));
         }
         let t = self.story.ending.filter(|t| *t < 900.0)?;
         let f = &self.sim.field;
@@ -306,7 +337,7 @@ impl Game {
         let a = 0.62 - (t - SEA).min(60.0) * 0.004;
         let mut eye = vec3(5.0 + a.sin() * 27.0, g + 6.5, -71.0 + a.cos() * 27.0);
         eye.y = eye.y.max(f.ground(eye.x, eye.z) + 2.5);
-        Some(shot(eye, vec3(5.0, g + 6.5, -71.0).lerp(vec3(ship.x + 14.0, 2.0, ship.z), 0.22), 52.0))
+        Some(shot(eye, vec3(5.0, g + 6.5, -71.0).lerp(vec3(ship.x + 14.0, 2.0, ship.z), 0.22) + Vec3::Y * 5.5, 52.0))
     }
     fn frame(&self, reel: Reel, t: f32, side: f32) -> Shot {
         let k = smooth(0.0, reel.time(), t);
@@ -398,7 +429,8 @@ impl Game {
                 _ => -9.0,
             };
             let cut = 1.0 - ((p.t - change).abs() / 0.22).min(1.0);
-            return open.max(cut).max(smooth(-0.25, 0.0, p.t - p.reel.time()));
+            let shut = if p.reel == Reel::Great { 0.0 } else { smooth(-0.25, 0.0, p.t - p.reel.time()) };
+            return open.max(cut).max(shut);
         }
         let near = |t: f32, at: f32| 1.0 - ((t - at).abs() / 0.22).min(1.0);
         match self.story.ending {
@@ -409,7 +441,12 @@ impl Game {
     /// 上下两条黑边，和怎么跳过
     pub(super) fn frame_bars(&self, u: &mut Ui) {
         let (w, h) = (u.w(), u.h());
+        let coda = self.film.coda.map(|c| c.0);
+        if let Some(t) = coda {
+            self.coda(u, t, smooth(0.2, 1.3, t) * (1.0 - smooth(CODA - 1.0, CODA, t)));
+        }
         let (k, t) = match (&self.film.on, self.story.ending) {
+            _ if coda.is_some() => (1.0, coda.unwrap_or(0.0)),
             (Some(p), _) => (smooth(0.0, 0.3, p.t), p.t),
             (_, Some(t)) if t < CARD => (smooth(0.0, 0.5, t) * (1.0 - smooth(CARD - 0.6, CARD, t)), t),
             _ => return,
@@ -418,7 +455,7 @@ impl Game {
         for y in [0.0, h - b] {
             u.rect(0.0, y, w, b, 0.0, [0.0, 0.0, 0.0, 1.0]);
         }
-        let s = "按任意键跳过";
+        let s = if coda.is_some() { "按任意键继续" } else { "按任意键跳过" };
         let a = smooth(0.5, 0.9, t) * 0.75;
         let tw = u.width(s, 18.0);
         u.label(w - tw - 28.0, h - h * 0.085 * 0.5 - 11.0, 18.0, [0.90, 0.89, 0.85, a], s);
@@ -454,7 +491,7 @@ impl Game {
             let hot = 1.0 - 0.75 * smooth(2.2, 3.8, p.t);
             let hit = BLOWS.iter().map(|b| if p.t > *b { (-(p.t - b) * 9.0).exp() } else { 0.0 }).sum::<f32>();
             l = Some(Light { p: self.scene_at(Reel::Cast) + Vec3::Y * 0.35, r: 5.0, c: vec3(1.7, 0.72, 0.22) * (0.9 * hot + 2.2 * hit) });
-        } else if let Some((at, _)) = self.story.ending.and(self.lantern()) {
+        } else if let Some((at, _)) = (self.story.ending.is_some() || self.mode == Mode::Title).then(|| self.lantern()).flatten() {
             l = Some(Light { p: at, r: 26.0, c: vec3(1.7, 1.35, 0.75) * 5.0 });
         }
         let mut own = std::mem::take(&mut self.scene.lights);

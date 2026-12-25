@@ -47,6 +47,8 @@ pub(super) struct World {
     pub story: Story,
     /// 存档里玩家在哪
     pub me: Option<save::Player>,
+    /// 读的时候出过什么事，要告诉玩家
+    pub note: Option<String>,
 }
 /// 正在后台建的世界。换主意时整个扔掉，旧的结果没有地方可送，不会晚到
 pub(super) struct Coming {
@@ -102,13 +104,8 @@ pub(super) fn dress(sim: &mut Sim, bag: &mut Bag, gear: &[String], at: Vec3) {
 }
 fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
     if matches!(goal, Goal::Resume | Goal::Again) {
-        let d = std::fs::read(path).map_err(|e| e.to_string())?;
-        // 旧存档读进来以后会存成新格式，先留一份原样的
-        if save::is_old(&d) {
-            let _ = std::fs::copy(path, format!("{path}.old"));
-        }
-        let (sim, people, wild, story, me) = save::unpack(pg, d)?;
-        return Ok(World { sim, people, wild, story, me: Some(me) });
+        let ((sim, people, wild, story, me), note) = save::read(pg, path)?;
+        return Ok(World { sim, people, wild, story, me: Some(me), note });
     }
     let mut sim = Sim::world(pg.clone(), if goal == Goal::Lab { "lab" } else { "island" });
     let mut people = people_of(&mut sim);
@@ -131,7 +128,7 @@ fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
         }
     }
     warm(&mut sim);
-    Ok(World { sim, people, wild, story, me })
+    Ok(World { sim, people, wild, story, me, note: None })
 }
 
 impl Game {
@@ -197,6 +194,7 @@ impl Game {
             wild: std::mem::replace(&mut self.wild, w.wild),
             story: std::mem::replace(&mut self.story, w.story),
             me: None,
+            note: None,
         };
         // 旧世界零件很多，拆它也要时间，让后台去拆
         let _ = std::thread::Builder::new().name("scrap".into()).spawn(move || {
@@ -235,7 +233,7 @@ impl Game {
             self.aim_camera();
             match goal {
                 Goal::Chapter(k) => self.say(format!("{}。前面几章算做完了", self.chapter_name(k))),
-                _ => self.say("已读取存档"),
+                _ => self.say(w.note.unwrap_or("已读取存档".into())),
             }
         }
     }
