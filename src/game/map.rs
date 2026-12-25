@@ -4,7 +4,7 @@ use engine::view::render::Ui;
 use engine::world::terrain::{FAR_N, FAR_STEP};
 
 use super::cues::Cue;
-use super::skin::{self, DIM, GOLD, INK, PLATE, SKY, SMALL};
+use super::skin::{self, Mark, DIM, GOLD, INK, PLATE, SKY, SMALL};
 use super::{Game, Input, Mode};
 use crate::people::Spot;
 use crate::story::Stage;
@@ -120,6 +120,15 @@ impl Game {
         }
         let at = |p: Vec2| vec2(x0 + (p.x + half) / (2.0 * half) * side, y0 + (p.y + half) / (2.0 * half) * side);
         u.label(x0 + 74.0, 37.0, SMALL, DIM, "点亮着的路碑可以直接过去　按 M 或 Esc 关闭");
+        // 图例：每种记号是什么
+        let mut x = x0 + side - 8.0;
+        for (m, c, s) in [(Mark::Side(1), SKY, "别的事"), (Mark::Now, [1.0, 0.50, 0.24, 1.0], "眼前的事"), (Mark::Way, GOLD, "路碑")] {
+            x -= u.width(s, SMALL);
+            u.label(x, 37.0, SMALL, DIM, s);
+            x -= 15.0;
+            skin::mark(u, vec2(x, 47.0), 6.5, m, c);
+            x -= 22.0;
+        }
         let m = input.mouse / u.scale;
         let mut go = None;
         let spots: Vec<_> = self.people.spots.iter().filter(|s| s.way && self.known(&s.name)).collect();
@@ -129,8 +138,7 @@ impl Game {
             let p = at(s.at);
             let hot = m.distance(p) < 15.0;
             let r = if hot { 10.0 } else { 7.0 };
-            u.rect(p.x - r - 2.0, p.y - r - 2.0, r * 2.0 + 4.0, r * 2.0 + 4.0, r + 2.0, [0.05, 0.05, 0.05, 0.8]);
-            u.rect(p.x - r, p.y - r, r * 2.0, r * 2.0, r, if hot { [1.0, 1.0, 1.0, 1.0] } else { GOLD });
+            skin::mark(u, p, r, Mark::Way, if hot { [1.0, 1.0, 1.0, 1.0] } else { GOLD });
             let half = vec2(u.width(&s.title, 16.0) / 2.0 + 7.0, 12.0);
             // 四边都挤满了，指到才显示
             let c = skin::beside(p, half, 11.0, &taken).or(hot.then_some(p + vec2(0.0, 23.0)));
@@ -145,6 +153,7 @@ impl Game {
         }
         // 正在做的事
         let pg = self.sim.pg.clone();
+        let others: Vec<String> = self.story.others(&self.sim).iter().map(|q| q.0.name.clone()).collect();
         for q in pg.defs("quest") {
             let now = self.story.focus(&self.sim).is_some_and(|m| m.0.name == q.name);
             if !now && self.story.stage(q) != Stage::Active {
@@ -152,8 +161,13 @@ impl Game {
             }
             let Some(t) = self.story.target(&self.sim, &self.people, q) else { continue };
             let p = at(vec2(t.x, t.z));
-            u.rect(p.x - 7.0, p.y - 7.0, 14.0, 14.0, 3.0, [0.05, 0.05, 0.05, 0.9]);
-            u.rect(p.x - 5.0, p.y - 5.0, 10.0, 10.0, 2.0, if !now { SKY } else { [1.0, 0.50, 0.24, 1.0] });
+            if now {
+                skin::mark(u, p, 8.0, Mark::Now, [1.0, 0.50, 0.24, 1.0]);
+            } else {
+                // 和任务栏里写的是同一个号
+                let n = others.iter().position(|n| *n == q.name).map_or(0, |k| k + 1);
+                skin::mark(u, p, 8.0, Mark::Side(n), SKY);
+            }
         }
         // 自己：一点加朝向
         let p = at(vec2(self.me.pos.x, self.me.pos.z));

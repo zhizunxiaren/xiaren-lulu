@@ -212,6 +212,10 @@ impl Renderer {
                 }),
             ],
         );
+        // 最弱的显卡连缝里的暗影也省掉
+        if self.tier.is_none() && self.scale < 0.45 {
+            return;
+        }
         self.full(r, "遮蔽", &t.ao, true, &self.p.ao, &self.hands.atlas_bg, Some(&t.depth_bg));
         self.full(r, "遮蔽", &t.hdr, false, &self.p.ao_apply, &t.ao_bg, None);
     }

@@ -19,6 +19,9 @@ pub(super) struct Fete {
 /// 远处来往的船：绕岛的半径、快慢、从哪开始
 const SHIPS: [(f32, f32, f32); 3] = [(205.0, 0.010, 0.4), (238.0, -0.0075, 2.6), (225.0, 0.0088, 4.5)];
 
+/// 主菜单背后是什么时辰：太阳刚贴着海面
+pub(super) const TITLE_HOUR: f32 = 17.62;
+
 impl Game {
     /// 灯点亮了、结局也看完了
     fn merry(&self) -> bool {
@@ -26,7 +29,7 @@ impl Game {
     }
     /// 天黑到几成，灯就亮几成
     pub(super) fn dusk(&self) -> f32 {
-        let h = self.sim.hour;
+        let h = if self.mode == Mode::Title { TITLE_HOUR } else { self.sim.hour };
         let gloom = smooth(0.5, 1.0, self.sim.sky.cloud) * 0.6;
         (1.0 - smooth(5.6, 6.8, h) * (1.0 - smooth(17.0, 18.6, h))).max(gloom)
     }

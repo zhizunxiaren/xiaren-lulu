@@ -343,7 +343,7 @@ fn settings_page_changes_and_remembers() {
     assert!(g.paused);
     // 暂停菜单第二个按钮进设置
     poke(&mut g, &mut u, 700.0, 216.0 + 76.0 + 58.0 + 20.0, true);
-    let (x, y) = (480.0, 95.0);
+    let (x, y) = (480.0, 72.0);
     // 音乐拖到最左，音效点在中间
     poke(&mut g, &mut u, x + 160.0, y + 94.0, true);
     poke(&mut g, &mut u, x + 170.0 + 170.0, y + 144.0, true);
@@ -358,9 +358,12 @@ fn settings_page_changes_and_remembers() {
     poke(&mut g, &mut u, x + 170.0 + 100.0, y + 548.0, true);
     // 抗锯齿换成单帧
     poke(&mut g, &mut u, x + 170.0 + 100.0, y + 594.0, true);
+    // 界面字号调大：整页跟着放大，点别处的坐标就变了，所以放在最后
+    poke(&mut g, &mut u, x + 170.0 + 100.0, y + 640.0, true);
+    assert_eq!(u.scale, 1.0);
     g.settings.zoom = 6.0;
     g.keep_settings();
-    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard, zoom: 6.0, follow: false, invert: true, toggle_run: true, full: false, steady: false, keys: Default::default() };
+    let want = Settings { music: 0.0, sound: 0.5, sense: 1.7, quality: 3, ease: Ease::Hard, zoom: 6.0, follow: false, invert: true, toggle_run: true, full: false, steady: false, keys: Default::default(), large: true };
     assert_eq!(g.settings, want);
     // Esc 先回暂停菜单，再按才回到游戏
     tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
@@ -378,6 +381,43 @@ fn settings_page_changes_and_remembers() {
     g.load_settings(&path);
     assert_eq!(g.settings, Settings { music: 1.0, quality: 3, ease: Ease::Easy, ..Default::default() });
     let _ = std::fs::remove_dir_all(&dir);
+}
+/// 字号调大以后，各页都还在屏幕里，字确实大了；窗口很矮时不硬放大
+#[test]
+fn large_interface_stays_on_screen() {
+    let press = |g: &mut Game, i: Input| tick(g, &i, 0.017);
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0), vec2(1024.0, 768.0)] {
+        let mut tall = vec![];
+        for large in [false, true] {
+            let mut g = island("large");
+            g.settings.large = large;
+            for q in ["q1", "q2", "q3"] {
+                g.story.done.push(q.into());
+            }
+            for q in ["q4", "s1", "s2"] {
+                g.story.active.insert(q.into(), 0.0);
+            }
+            let mut u = Ui { text: Text::new(), size, scale: size.y / 900.0, ..Ui::empty() };
+            let mut look = |g: &mut Game, what: &str| {
+                g.ui(&mut u, &Input::default());
+                assert_eq!(u.scale, size.y / 900.0);
+                let out = u.q.iter().find(|r| r.r[0] < -3.0 || r.r[1] < -3.0 || r.r[0] + r.r[2] > size.x + 3.0 || r.r[1] + r.r[3] > size.y + 3.0);
+                assert!(out.is_none(), "{what} 出了屏幕 {size}：{:?}", out.map(|r| r.r));
+                // 最大的字（页面标题）有多高
+                u.q.iter().filter(|r| r.k[1] == 1.0).map(|r| r.r[3]).fold(0.0, f32::max)
+            };
+            look(&mut g, "平时");
+            for (what, i) in [("地图", Input { map: true, ..Default::default() }), ("背包", Input { bag: true, ..Default::default() }), ("操作", Input { help: true, ..Default::default() })] {
+                press(&mut g, i.clone());
+                look(&mut g, what);
+                press(&mut g, i);
+            }
+            press(&mut g, Input { esc: true, ..Default::default() });
+            // 暂停页的字最固定，拿它比高矮
+            tall.push(look(&mut g, "暂停"));
+        }
+        assert!(tall[1] > tall[0] * 1.05, "{size} 没有变大 {tall:?}");
+    }
 }
 /// 难度只改狼找不找人、爬山多累
 #[test]

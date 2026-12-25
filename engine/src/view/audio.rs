@@ -3,6 +3,8 @@
 //! - `around` 每帧说一次耳朵周围有什么，风、浪、雨、鸟虫自己跟上；
 //! - `music` 换音乐，`done` 放完成曲，`volume` 调音量；
 //! - `tape` 不用声卡，把同样的声音录成一段数字，给测试和导出用。
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -72,7 +74,8 @@ struct Shared {
 }
 pub struct Audio {
     shared: Arc<Mutex<Shared>>,
-    _stream: Option<cpal::Stream>,
+    /// 守着声卡的线程，扔掉这个它就收工
+    _guard: Option<Sender<()>>,
 }
 struct Playing {
     v: Voice,
@@ -279,13 +282,42 @@ impl Tape {
     }
 }
 
-fn open(shared: Arc<Mutex<Shared>>) -> Option<cpal::Stream> {
-    let dev = cpal::default_host().default_output_device()?;
+/// 守着声卡：设备拔掉了、系统换了默认的一个，或者一开始就没有，都隔一会儿重新打开。
+/// 声音常从显示器里出，拔插显示器、睡眠唤醒以后也要接得上
+fn guard(shared: Arc<Mutex<Shared>>) -> Option<Sender<()>> {
+    let (tx, rx) = channel::<()>();
+    let job = move || {
+        let pick = || cpal::default_host().default_output_device();
+        let id = |d: Option<cpal::Device>| d.and_then(|d| d.id().ok());
+        loop {
+            // 没有声卡时攒下的声音不补放
+            if let Ok(mut s) = shared.lock() {
+                (s.new, s.puffs, s.knocks, s.crunches, s.rumbles) = Default::default();
+            }
+            let bad = Arc::new(AtomicBool::new(false));
+            let on = id(pick());
+            let s = pick().and_then(|d| open(d, shared.clone(), bad.clone()));
+            // 没有声卡的电脑不必老去问
+            let wait = std::time::Duration::from_secs(if s.is_some() { 2 } else { 10 });
+            loop {
+                if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(wait) {
+                    return;
+                }
+                if s.is_none() || bad.load(Ordering::Relaxed) || id(pick()) != on {
+                    break;
+                }
+            }
+        }
+    };
+    std::thread::Builder::new().name("sound".into()).spawn(job).ok().map(|_| tx)
+}
+fn open(dev: cpal::Device, shared: Arc<Mutex<Shared>>, bad: Arc<AtomicBool>) -> Option<cpal::Stream> {
     let cfg = dev.default_output_config().ok()?;
     fn run<T: cpal::SizedSample + cpal::FromSample<f32>>(
         dev: &cpal::Device,
         cfg: cpal::StreamConfig,
         shared: Arc<Mutex<Shared>>,
+        bad: Arc<AtomicBool>,
     ) -> Option<cpal::Stream> {
         let ch = cfg.channels as usize;
         let mut s = Synth::new(shared, cfg.sample_rate as f32);
@@ -300,7 +332,13 @@ fn open(shared: Arc<Mutex<Shared>>) -> Option<cpal::Stream> {
                         }
                     }
                 },
-                |_| {},
+                move |e| {
+                    use cpal::ErrorKind as K;
+                    // 这几种还在出声
+                    if !matches!(e.kind(), K::Xrun | K::RealtimeDenied | K::DeviceChanged) {
+                        bad.store(true, Ordering::Relaxed);
+                    }
+                },
                 None,
             )
             .ok()?;
@@ -309,10 +347,10 @@ fn open(shared: Arc<Mutex<Shared>>) -> Option<cpal::Stream> {
     }
     let c = cfg.config();
     match cfg.sample_format() {
-        cpal::SampleFormat::F32 => run::<f32>(&dev, c, shared),
-        cpal::SampleFormat::I16 => run::<i16>(&dev, c, shared),
-        cpal::SampleFormat::U16 => run::<u16>(&dev, c, shared),
-        cpal::SampleFormat::I32 => run::<i32>(&dev, c, shared),
+        cpal::SampleFormat::F32 => run::<f32>(&dev, c, shared, bad),
+        cpal::SampleFormat::I16 => run::<i16>(&dev, c, shared, bad),
+        cpal::SampleFormat::U16 => run::<u16>(&dev, c, shared, bad),
+        cpal::SampleFormat::I32 => run::<i32>(&dev, c, shared, bad),
         _ => None,
     }
 }
@@ -321,8 +359,8 @@ impl Audio {
     /// 没有声卡时返回一个不出声的实例
     pub fn new(enable: bool) -> Audio {
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let s = if enable { open(shared.clone()) } else { None };
-        Audio { shared, _stream: s }
+        let g = if enable { guard(shared.clone()) } else { None };
+        Audio { shared, _guard: g }
     }
     pub fn play(&self, v: Voice) {
         if let Ok(mut s) = self.shared.lock() {

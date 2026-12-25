@@ -24,6 +24,7 @@ use crate::world::soft::{Sheet, Strand};
 mod boot;
 mod cache;
 mod clock;
+mod fault;
 mod land;
 pub(in crate::view) use land::cut;
 mod mesh;
@@ -41,6 +42,8 @@ pub use boot::Boot;
 use boot::Hands;
 use cache::Cache;
 use clock::Clock;
+pub use fault::Fault;
+use fault::Alarm;
 use land::Land;
 use mesh::{cells, meshes, share};
 pub use panel::Panel;
@@ -142,6 +145,8 @@ pub struct Renderer {
     vista: Vista,
     /// 草被踩倒的痕迹
     tread: wgpu::Buffer,
+    /// 痕迹整张传过一次了
+    laid: bool,
     /// 远处用的粗模型
     low: [Range<u32>; 3],
     shadow: wgpu::TextureView,
@@ -217,6 +222,16 @@ pub struct Renderer {
     pub dry: bool,
 }
 
+/// 显卡是哪一类
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Power {
+    /// 没有显卡，是处理器在画
+    None,
+    /// 和处理器做在一起的
+    Weak,
+    Strong,
+}
+
 impl Renderer {
     /// 画质档。内部分辨率降下来时，费时的效果也跟着关：
     /// 2 全开；1 关掉光柱、接触阴影、软阴影和细节起伏；0 再关掉大范围阴影和云的明暗
@@ -230,6 +245,9 @@ impl Renderer {
     }
     /// 草被踩倒的痕迹变了的几行
     pub fn lay(&mut self, t: &mut crate::view::tread::Tread) {
+        if !std::mem::replace(&mut self.laid, true) {
+            t.renew();
+        }
         t.send(|at, b| self.queue.write_buffer(&self.tread, at, b));
     }
     pub fn draw(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], out: &wgpu::TextureView, ow: u32, oh: u32) {

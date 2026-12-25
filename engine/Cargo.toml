@@ -10,6 +10,7 @@ rayon = "1"
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.33", features = ["bytemuck"] }
 pollster = "1"
+log = "0.4"
 fontdue = "0.9"
 cpal = "0.18"
 png = "0.18"
