@@ -24,7 +24,7 @@
 //! `dolly 秒 东 北 离地高 看向东 北 离地高 东 北 离地高 看向东 北 离地高 键…` 机位从前一处慢慢移到后一处；`free` 还给玩家
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
-use lulu::hero;
+use lulu::hero::{self, Deed};
 use engine::base::math::*;
 use engine::base::meter::{self, Meter};
 use engine::view::audio::{Sting, Tape, Tune, Volume};
@@ -453,7 +453,7 @@ fn main() {
             }
             // 各种神气一排拍下来：mien 图 角度 距离
             "mien" => {
-                use hero::{Deed, Mien};
+                use hero::Mien;
                 let g = &mut g;
                 let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
                 let feet = g.me.pos - Vec3::Y * 0.87;
@@ -470,6 +470,46 @@ fn main() {
                         h.update(&act, 1.0 / 60.0);
                     }
                     g.me.body = h.build(&act, |_, _| feet.y, false);
+                    f.frame(g, &mut r);
+                }
+                f.save();
+            }
+            // 一条动作片段从头到尾：clip 图 角度 距离 名字 几格 共几秒 [person|walk|sheep|第几种野兽]
+            "clip" => {
+                let g = &mut g;
+                let mut f = Film { path: v[1].into(), every: 1, angle: n(2), dist: n(3), tick: 0, tiles: vec![] };
+                let (feet, yaw, name) = (g.me.pos - Vec3::Y * 0.87, g.me.yaw, v[4]);
+                let who = v.get(7).copied().unwrap_or("person");
+                let vel = if who == "walk" { Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -1.6) } else { Vec3::ZERO };
+                let mut h = hero::Hero::new();
+                h.yaw = yaw;
+                let deed = [("wave", Deed::Wave), ("cheer", Deed::Cheer), ("talk", Deed::Talk), ("sit", Deed::Rest)].into_iter().find(|d| d.0 == name).map(|d| (d.1, 0.5));
+                let (tiles, total) = (n(5) as usize, (n(6) * 60.0) as usize);
+                let mut at = feet;
+                for k in -60..=total as i32 {
+                    at += vel / 60.0;
+                    let on = k >= 0 && k < total as i32 - 40;
+                    if k == 0 && deed.is_none() {
+                        h.clips.play(name);
+                    }
+                    let act = hero::Act { deed: deed.filter(|_| on), ..hero::Act::plain(at, vel, yaw) };
+                    if who == "person" || who == "walk" { h.update(&act, 1.0 / 60.0) } else { h.pace(Vec3::ZERO, 1.0 / 60.0) }
+                    let show = k >= 0 && (k as usize * (tiles - 1)).is_multiple_of(total) || k > 0 && k as usize * (tiles - 1) / total != (k as usize - 1) * (tiles - 1) / total;
+                    if !show {
+                        continue;
+                    }
+                    g.me.pos = at + Vec3::Y * 0.87;
+                    g.me.body = match who {
+                        "person" | "walk" => h.build(&act, |_, _| feet.y, false),
+                        "sheep" => h.sheep(at, yaw, true),
+                        i => {
+                            let k = &g.wild.kinds[i.parse::<usize>().unwrap()];
+                            let s = hero::Shape { coat: k.coat, pale: k.pale, size: k.size, legs: k.legs, neck: k.neck, horn: k.horn, hump: k.hump, curl: k.curl, fierce: k.hunter, ear: k.ear, tail: k.tail };
+                            let mut out = vec![];
+                            hero::animal::posed(&s, at, yaw, 0.0, 0.0, 1.0, 0.0, false, &h.clips.pose(false), &mut out);
+                            out
+                        }
+                    };
                     f.frame(g, &mut r);
                 }
                 f.save();

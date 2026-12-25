@@ -10,6 +10,8 @@ pub const SCHEMA: Schema = Schema {
             "animal",
             &["size", "coat", "pale", "legs", "neck", "horn", "hump", "curl", "ear", "tail", "walk", "run", "shy", "hunter", "zone", "herd", "chance", "tough", "kg"],
         ),
+        // 动作片段，写法见 moves.lulu 开头
+        ("clip", &["len", "cycle", "fade", "hips", "chest", "head", "tail", "face", "right", "left"]),
         // 凑到一起时聊的闲话：after 和 until 是做完哪个任务以后开始说、不再说；每句写成“谁 话”
         ("chat", &["who", "after", "until", "lines"]),
         ("experiment", &["hint", "when"]),
@@ -54,6 +56,7 @@ pub fn builtin() -> Vec<(String, String)> {
         ("wilds.lulu", include_str!("../content/wilds.lulu")),
         ("places.lulu", include_str!("../content/places.lulu")),
         ("notes.lulu", include_str!("../content/notes.lulu")),
+        ("moves.lulu", include_str!("../content/moves.lulu")),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .to_vec()

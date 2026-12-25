@@ -1,8 +1,10 @@
 //! 画面：从一局游戏的状态算出要画的身体、雨、光柱和镜头位置。不改变玩法。
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use engine::base::math::*;
 use engine::base::pace::Glide;
+use engine::content::lang::Program;
 use engine::view::audio::{Ambient, Crunch, Knock, Puff, Src, Stuff};
 use engine::view::fx::Effects;
 use engine::view::tread::Tread;
@@ -46,6 +48,10 @@ pub(super) struct Scene {
     pub(super) stir: super::folk::Stir,
     /// 动物走到哪了、步子迈到一圈的几成
     steps: HashMap<usize, (Vec3, f32)>,
+    /// 动物正在放的动作片段，和上一帧的心情
+    stirs: HashMap<usize, (hero::clip::Playing, bool)>,
+    /// 动作是从哪份内容里学的
+    moves: Option<Arc<Program>>,
 }
 /// 朝几个方向听
 const WAYS: usize = 12;
@@ -204,7 +210,12 @@ impl Game {
         let right = self.me.right();
         let (tick, blend, folk) = (self.sim.ticks, self.sim.blend, self.people.npcs.len());
         let glide = &mut self.scene.glide;
+        if self.scene.moves.as_ref().is_none_or(|m| !Arc::ptr_eq(m, &pg)) {
+            hero::clip::learn(&pg).unwrap_or_else(|e| e.iter().for_each(|e| eprintln!("{e}")));
+            self.scene.moves = Some(pg.clone());
+        }
         let steps = &mut self.scene.steps;
+        let stirs = &mut self.scene.stirs;
         let mut seen = |k: usize, p: Vec3, yaw: f32| glide.entry(k).or_insert(Glide::new(p, yaw)).see(tick, blend, p, yaw);
         self.scene.crowd.extend(lamp);
         for l in self.me.left.iter().filter(|l| l.at.distance(eye) < 80.0) {
@@ -237,7 +248,15 @@ impl Game {
             *last = pos;
             let phase = *phase;
             let from = self.scene.crowd.len();
-            hero::beast(&shape, pos, yaw, phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &mut self.scene.crowd);
+            // 吃着草猛地发现了什么，惊一下
+            let wary = matches!(b.mood, wild::Mood::Alert | wild::Mood::Flee);
+            let (clips, was) = stirs.entry(b.id).or_insert((Default::default(), wary));
+            if wary && !*was {
+                clips.play("startle");
+            }
+            *was = wary;
+            clips.update(dt);
+            hero::animal::posed(&shape, pos, yaw, phase, v, head, tilt.clamp(-0.7, 0.7), far > 60.0, &clips.pose(false), &mut self.scene.crowd);
             let p = super::player::plight(&b.body);
             if far < 40.0 && p != Plight::default() {
                 let soot = hero::ail::coat(&mut self.scene.crowd, from, &p, self.time);
@@ -255,6 +274,7 @@ impl Game {
             let still = vec2(n.vel.x, n.vel.z).length() < 0.08 || smith.is_some();
             let vel = if still { Vec3::ZERO } else { vec3(n.vel.x, 0.0, n.vel.z) };
             if n.beast {
+                h.mood.mien = if n.shy > 0.0 { hero::Mien::Fright } else { hero::Mien::Calm };
                 h.pace(vel, dt);
                 let from = self.scene.crowd.len();
                 self.scene.crowd.extend(h.sheep(feet, yaw, n.shy > 0.0));
