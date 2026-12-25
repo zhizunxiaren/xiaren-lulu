@@ -16,6 +16,8 @@ struct Globals {
   zen: vec4f,      // 天顶颜色, 光柱
   hor: vec4f,      // 地平线颜色, 饱和度
   grade: vec4f,    // 调色, 曝光
+  loft: vec4f,     // 天上：云朵, 高空细云, 压得低的一层, 天边的红光
+  fall: vec4f,     // 草木发黄的地方：中心, 黄到多远, 多远以外不黄
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var<storage, read> field: array<vec4f>; // 每格两项：高度 深度 温度 冰 | 草 焦 湿 火
@@ -67,11 +69,12 @@ fn skyd(d: vec3f, disc: f32) -> vec3f {
   c += G.sunc.xyz * (pow(s, 1600.0) * 22.0 * disc + pow(s, 90.0) * 0.30 + pow(s, 12.0) * 0.16 + pow(s, 4.0) * 0.20 * low);
   if (disc > 0.5 && d.y > 0.01) {
     let st = h31(floor(d * 210.0));
-    c += vec3f(step(0.9972, st)) * (0.3 + 0.7 * fract(st * 7919.0)) * night * smoothstep(0.02, 0.3, d.y) * (0.75 + 0.25 * sin(G.cam.w * 2.0 + st * 90000.0));
+    c += vec3f(step(0.9972, st)) * (0.3 + 0.7 * fract(st * 7919.0)) * night * (1.0 - G.loft.z) * smoothstep(0.02, 0.3, d.y) * (0.75 + 0.25 * sin(G.cam.w * 2.0 + st * 90000.0));
     // 蓬松的云：朝太阳那边再取一次厚度，薄的一侧亮，厚的一侧暗
     let p = d.xz / (d.y + 0.16) * 1.15 + G.wind.xy * G.cam.w * 0.0015;
     let k = fbm(vec3f(p, 3.0 + G.cam.w * 0.003)) + (noise(vec3f(p * 15.0, 1.0)) - 0.5) * 0.05 * smoothstep(0.05, 0.3, d.y);
-    let cl = smoothstep(0.51, 0.63, k) * smoothstep(0.01, 0.16, d.y);
+    let thin = (1.0 - G.loft.x) * 0.16;
+    let cl = smoothstep(0.51 + thin, 0.63 + thin, k) * smoothstep(0.0, 0.2, G.loft.x) * smoothstep(0.01, 0.16, d.y);
     if (cl > 0.0) {
       var shade = 0.75;
       if (G.mood.w > 0.5) { shade = clamp(0.5 + (k - fbm(vec3f(p + normalize(G.sun.xz) * 0.16, 3.0 + G.cam.w * 0.003))) * 3.2, 0.0, 1.0); }
@@ -80,6 +83,23 @@ fn skyd(d: vec3f, disc: f32) -> vec3f {
       let day = mix(dark, lit, shade * (1.0 - 0.35 * smoothstep(0.62, 0.85, k)));
       c = mix(c, mix(day, G.amb.xyz * (0.30 + 0.45 * shade), night), cl * 0.92);
     }
+  }
+  // 高空的细云：被风拉成一缕一缕
+  if (disc > 0.5 && G.loft.y > 0.02 && d.y > 0.02) {
+    let q = d.xz / (d.y + 0.22); let along = vec2f(q.x * 0.82 + q.y * 0.57, q.y * 0.82 - q.x * 0.57);
+    let bend = noise(vec3f(along * 0.9, 11.0));
+    let w = fbm(vec3f(along.x * 0.55 + bend * 0.5, along.y * 4.2 + bend * 1.6, 5.0 + G.cam.w * 0.002));
+    let k = smoothstep(0.46, 0.74, w) * smoothstep(0.02, 0.22, d.y) * G.loft.y;
+    c = mix(c, mix(G.sunc.xyz * 0.80 + G.amb.xyz * 0.45, G.amb.xyz * 0.6, night), k * 0.62);
+  }
+  // 压得低的一层：沼泽的雾顶、火山的烟，厚的地方暗；火山底下透着红
+  if (G.loft.z > 0.02) {
+    var k = 0.5;
+    if (disc > 0.5) { let q = d.xz / (up + 0.24); k = fbm(vec3f(q * 0.95 + G.wind.xy * G.cam.w * 0.002, 13.0 + G.cam.w * 0.004)); }
+    let deep = smoothstep(0.30, 0.68, k); let high = smoothstep(0.02, 0.30, up);
+    var roof = mix(G.hor.xyz, G.zen.xyz, 0.35 + 0.65 * high) * mix(1.22, 0.70, deep * high);
+    roof += G.hor.xyz * G.loft.w * (1.0 - night * 0.55) * (0.30 * exp(-up * 7.0) + 0.42 * (1.0 - deep) * exp(-up * 2.6) * high);
+    c = mix(c, roof, G.loft.z * 0.94);
   }
   // 阴天：一整层云，厚薄不匀
   let ov = G.env.x;
@@ -567,6 +587,8 @@ fn cracks(p: vec2f) -> vec3f {
   } }
   return vec3f(e, dir);
 }
+// 这一点的草木黄了几成
+fn golden(p: vec2f) -> f32 { return 1.0 - smoothstep(G.fall.z, max(G.fall.w, G.fall.z + 0.01), distance(p, G.fall.xy) + step(G.fall.w, 0.0) * 1e6); }
 // 地面的样子，近处和远景共用。s：草 焦 湿 火；f：细节的疏密，远处细节放大免得闪
 fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f, 3> {
   let q = p * f;
@@ -582,6 +604,8 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let lawn = smoothstep(14.0, 55.0, distance(p, G.cam.xyz));
   let tuft = smoothstep(0.34, 0.70, mix(b, g, 0.45 * smoothstep(0.3, 0.6, f)));
   grass = mix(grass, mix(vec3f(0.058, 0.100, 0.026), mix(vec3f(0.160, 0.215, 0.060), vec3f(0.235, 0.235, 0.085), a), tuft), lawn * 0.75);
+  let gold = golden(p.xz);
+  if (gold > 0.0) { grass = mix(grass, grass * mix(vec3f(1.22, 0.98, 0.52), vec3f(1.80, 1.12, 0.52), smoothstep(0.35, 0.65, a)), gold); }
   grass = mix(grass, grass * vec3f(0.60, 0.58, 0.62), z.w);
   let steep = smoothstep(0.80, 0.62, n0.y + (a - 0.5) * 0.15);
   var rock = vec3f(0.30, 0.27, 0.23);
@@ -606,7 +630,7 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   var c = mix(dirt, vec3f(0.115, 0.095, 0.06) * (0.7 + 0.6 * a), z.w);
   // 沙漠：风吹出的细纹
   let rip = 0.5 + 0.5 * sin((p.x * 0.8 + p.z * 0.5 + noise(p * 0.35) * 5.0) * 4.0);
-  let dune = mix(vec3f(0.44, 0.27, 0.125), vec3f(0.56, 0.38, 0.19), a) * (0.86 + 0.10 * g + 0.10 * rip * f);
+  let dune = mix(vec3f(0.44, 0.215, 0.095), vec3f(0.56, 0.31, 0.145), a) * (0.86 + 0.10 * g + 0.10 * rip * f);
   c = mix(c, dune, z.y);
   // 火山灰地：黑里透一点红
   c = mix(c, mix(vec3f(0.045, 0.042, 0.042), vec3f(0.13, 0.105, 0.095), a) * (0.8 + 0.4 * g), z.z);
@@ -778,7 +802,8 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
 @fragment fn fs_grass(o: GO) -> @location(0) vec4f {
   var s: Surf;
   let c = mix(vec3f(0.050, 0.092, 0.022), mix(vec3f(0.165, 0.245, 0.062), vec3f(0.36, 0.34, 0.13), o.r.x * o.r.x), o.k);
-  s.alb = mix(c * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
+  let gold = mix(vec3f(1.0), mix(vec3f(1.25, 0.98, 0.50), vec3f(1.75, 1.10, 0.52), o.r.x), golden(o.p.xz));
+  s.alb = mix(c * gold * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
   return vec4f(fog(light(o.p, vec3f(0.0, 1.0, 0.0), s), o.p), 1.0);
 }
 

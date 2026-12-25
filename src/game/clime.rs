@@ -49,6 +49,11 @@ impl Game {
         let near = self.people.spot("birch").map_or(0.0, |s| 1.0 - smooth(BIRCH.0, BIRCH.1, s.at.distance(here)));
         [near * (1.0 - snow.max(sand).max(ash).max(marsh)), snow, sand, marsh]
     }
+    /// 桦溪的草是黄的：中心在哪，黄到多远、多远以外不黄
+    pub(super) fn golden(&self) -> Vec4 {
+        let at = self.people.spot("birch").filter(|_| self.mode == Mode::Island);
+        at.map_or(Vec4::ZERO, |s| vec4(s.at.x, s.at.y, BIRCH.0, BIRCH.1))
+    }
     /// 每帧看一眼走到哪种地方了
     pub(super) fn settle(&mut self) {
         let [birch, snow, sand, marsh] = self.clime(self.me.pos);
