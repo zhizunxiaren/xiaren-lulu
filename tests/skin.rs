@@ -12,8 +12,7 @@ material twin "另一种水" {
   freeze = 0; freezes = twin_ice; latent = 334; boil = 100; boils = steam; latent_boil = 2257;
 }
 material twin_ice "另一种冰" { density = 917; cp = 2.1; k = 0.6; tough = 6; hard = 0.25; break = shatter; melt = 0; melts = twin; latent = 334; }
-material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
-material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; phase = liquid; water = 0.83; spirit = 0.12; sugar = 0.05; }
+material juice "果汁" { color = [0.95, 0.55, 0.10]; density = 1050; phase = liquid; water = 0.88; sugar = 0.12; }
 "#;
 /// 雪线营地旁边，零下九度；实验场，十八度
 const CAMP: Vec3 = vec3(-15.0, 0.0, -646.0);
@@ -81,7 +80,7 @@ fn water_has_no_special_case() {
 }
 #[test]
 fn each_freezes_at_its_own_point() {
-    for (n, at) in [("milk", -0.9), ("wine", -11.1)] {
+    for (n, at) in [("milk", -0.9), ("wine", -11.1), ("juice", -0.72)] {
         let mut s = pond(LAWN, n, 0.4, 10.0);
         let c = cell(&s, LAWN);
         let point = s.lib().get(s.lib().find(n).unwrap()).freeze;
@@ -143,4 +142,35 @@ fn saved_as_it_was() {
     let c = cell(&s, CAMP);
     eprintln!("{was:?} -> {:?}", (s.field.ice[c], s.field.depth(c)));
     assert!(was.0 > 0.005 && (s.field.ice[c] - was.0).abs() < 1e-3 && (s.field.depth(c) - was.1).abs() < 1e-3);
+}
+/// 实验场照着提示做：把罐子扔进浅坑砸开，对着那一池喷寒气，走得过去。汽油冻不上，一点就着
+#[test]
+fn jars_in_the_lab() {
+    let bowl = vec3(-9.75, 0.0, 13.25);
+    for (jar, what, cold) in [("milk_jar", "milk", 6.0), ("wine_jar", "wine", 12.0), ("petrol_jar", "petrol", 12.0)] {
+        let mut s = Sim::world(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()), "lab");
+        s.sky.hold = true;
+        s.run(1.0);
+        let i = (0..s.parts.len()).find(|i| s.ents[s.parts[*i].ent].name == jar && s.parts[*i].mix.is_some()).unwrap();
+        let kg = s.body_mass(i);
+        assert!((40.0..125.0).contains(&kg), "{jar} {kg} 公斤，比酸液罐还重");
+        let b = s.parts[i].body;
+        let over = bowl.with_y(s.ground(bowl.x, bowl.z) + 1.5);
+        s.phys.bodies[b].set_translation(over, true);
+        s.phys.bodies[b].set_linvel(vec3(0.0, -7.0, 0.0), true);
+        s.run(3.0);
+        let k = s.field.slot(s.lib().find(what).unwrap()).unwrap();
+        let near = s.field.around(vec2(bowl.x, bowl.z), 1.6);
+        let pool: f32 = near.iter().map(|c| s.field.liq[k][*c]).sum::<f32>() * 0.25;
+        assert!(pool > 0.03, "{jar} 砸开以后坑里只有 {:.0} 升", pool * 1000.0);
+        spray(&mut s, bowl, cold);
+        let firm = near.iter().filter(|c| s.field.holds(**c)).count();
+        eprintln!("{jar} {kg:.0} 公斤，坑里 {:.0} 升，喷 {cold} 秒，{firm} 格站得住人", pool * 1000.0);
+        assert_eq!(s.happened.contains(&format!("freeze_{what}")), what != "petrol");
+        assert_eq!(firm > 0, what != "petrol");
+        if what == "petrol" {
+            burn(&mut s, bowl, 8.0);
+            assert!(s.happened.iter().any(|e| e.starts_with("burn_petrol")), "点不着：{:?}", s.happened);
+        }
+    }
 }
