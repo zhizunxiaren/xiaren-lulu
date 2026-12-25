@@ -645,6 +645,11 @@ fn main() {
             "hurt" => g.me.state.hurt = n(1),
             "who" => println!("准星 {:?}", g.target()),
             "mouse" => last.mouse = vec2(n(1), n(2)),
+            // 在界面上点一下：poke 横 竖（像素）
+            "poke" => {
+                (r.ui.size, r.ui.scale) = (vec2(w as f32, h as f32), h as f32 / 900.0);
+                g.ui(&mut r.ui, &Input { mouse: vec2(n(1), n(2)), lmb: true, lmb_down: true, ..idle.clone() });
+            }
             "hud" => g.hud = n(1) > 0.0,
             "size" => (w, h) = (n(1) as u32, n(2) as u32),
             "spawn" => {
