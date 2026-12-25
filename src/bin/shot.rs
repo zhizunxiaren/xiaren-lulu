@@ -20,7 +20,8 @@
 //! `roll bridge|gate|cast|bolt|ashore|frame|axle` 放一段场面，`sting 名字` 只响那一句
 //! `goods 东 北` 摆出木棍、木柴、干草捆、绳卷
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
-//! `pan 秒 东 北 高 键…` 像人一样慢慢把准星转过去，同时按着键，拍片段用
+//! `pan 秒 东 北 离地高 键…` 像人一样慢慢把准星转过去，同时按着键，拍片段用
+//! `dolly 秒 东 北 离地高 看向东 北 离地高 东 北 离地高 看向东 北 离地高 键…` 机位从前一处慢慢移到后一处；`free` 还给玩家
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero;
@@ -277,6 +278,7 @@ fn main() {
     let mut film: Option<Film> = None;
     let mut reel: Option<(String, usize, Vec<String>)> = None;
     let mut wide = (640u32, 360u32);
+    let still = std::cell::Cell::new(None::<(Vec3, Vec3)>);
     let mut rec: Option<(String, Tape, Vec<[f32; 2]>)> = None;
     let mut tune = None;
     for c in script.split(';') {
@@ -292,6 +294,9 @@ fn main() {
                     g.audio.music(t);
                 }
                 let ms = t.elapsed().as_secs_f32() * 1000.0;
+                if still.get().is_some() {
+                    g.cam.shot = still.get();
+                }
                 sum += ms;
                 max = max.max(ms);
                 if let Some(f) = &mut film {
@@ -357,8 +362,9 @@ fn main() {
                 let k = |s: &str| v[5..].contains(&s);
                 let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
                 let from = (g.me.yaw, g.me.pitch);
+                let to = vec3(n(2), g.sim.ground(n(2), -n(3)).max(0.0) + n(4), -n(3));
                 for f in 0..frames {
-                    let d = vec3(n(2), n(4), -n(3)) - if g.cam.third { g.cam.at } else { g.me.eye() };
+                    let d = to - if g.cam.third { g.cam.at } else { g.me.eye() };
                     let turn = (-d.x).atan2(-d.z) - from.0;
                     let t = smooth(0.0, 1.0, (f + 1) as f32 / frames as f32);
                     g.me.yaw = from.0 + turn.sin().atan2(turn.cos()) * t;
@@ -375,6 +381,24 @@ fn main() {
                         ..idle.clone()
                     };
                     go(&mut g, &i, 1.0 / 59.0);
+                }
+            }
+            "free" => {
+                still.set(None);
+                g.cam.shot = None;
+            }
+            "dolly" => {
+                let at = |k: usize| vec3(n(k), g.sim.ground(n(k), -n(k + 1)).max(0.0) + n(k + 2), -n(k + 1));
+                let (a, b, c, d) = (at(2), at(5), at(8), at(11));
+                let k = |s: &str| v[14..].contains(&s);
+                let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
+                let i = Input { fwd: ax("w", "s"), side: ax("d", "a"), run: k("run"), lmb: k("lmb"), rmb: k("rmb"), ..idle.clone() };
+                let frames = (n(1) * 60.0).max(1.0) as usize;
+                for f in 0..frames {
+                    let t = smooth(-0.15, 1.15, f as f32 / frames as f32);
+                    let (eye, to) = (a.lerp(c, t), b.lerp(d, t));
+                    still.set(Some((eye, (to - eye).normalize())));
+                    go(&mut g, &Input { lmb_down: i.lmb && f == 0, ..i.clone() }, 1.0 / 59.0);
                 }
             }
             "film" => {

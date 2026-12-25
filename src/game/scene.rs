@@ -888,7 +888,8 @@ impl Game {
     }
     /// 把当前画面连同界面存成图片（检查用）
     pub fn snap(&mut self, r: &mut Renderer, w: u32, h: u32, path: &str, input: &Input) {
-        self.stats = "检查截图".into();
+        // 主菜单会拿去拍宣传画面，不写这行字
+        self.stats = if self.mode == Mode::Title { String::new() } else { "检查截图".into() };
         r.ui.size = vec2(w as f32, h as f32);
         r.ui.scale = h as f32 / 900.0;
         let (view, l, fx) = self.render(r);
