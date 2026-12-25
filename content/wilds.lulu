@@ -251,7 +251,7 @@ quest w1 "干渴的田" { who = "huabo"; at = "birch_field";
   // 先说挖沟；拿着水的就教他浇
   guide = ["tool(water) & !near(birch_field, 9) => 去田里：{birch_field}",
     "tool(water) & !near(parched, 5) => 走到还干着的地方：{parched}",
-    "tool(water) => 对准干裂的地按住左键，一片一片浇（湿了 {wet}，要 40%）{@parched} | 湿了就换旁边一片（湿了 {wet}，要 40%）：{parched}",
+    "tool(water) => 对准干裂的地按住左键，一片一片浇（湿了 {wet}，要 40%）{@parched} | 这一片湿了就换旁边干的，接着按住左键浇（湿了 {wet}，要 40%）{@parched}",
     "wet(birch_field, 0.12) => 水过来了，等田喝饱（湿了 {wet}，要 40%）{@birch_field} | 水走得慢，就把沟再刨深一点，越靠近田越深（湿了 {wet}，要 40%）{@birch_dam}",
     "!near(birch_dam, 12) => 去田东边的土坎，挖条沟把湖水引过来：{birch_dam}",
     "!tool(hammer) => 按 2 拿出锤子，另一头能刨地{@birch_dam}",
@@ -446,7 +446,7 @@ quest f1 "不见火的灯油" { who = "wupo"; after = "w6"; also = ["o2"]; meet 
     "hold(kettle) => 空锅端得动。端到离洼地远远的、没有黄气的地方，{drop}放下，就能在底下用木炭熬 | 不想用火，就放在这儿：{drop}放下",
     "!near(marsh_yard, 40) => 去雾婆家西南边的洼地口，熬油锅支在那儿：{kettle}",
     "warm(kettle, 72) & holds(marsh_yard, cut_reed, 3) => 锅里滚起来了，等油浮上来（{heat}，有油 {oil}，要 20 公斤）{@kettle}",
-    "!holds(marsh_yard, cut_reed, 48) & !holds(marsh_yard, oil, 3) => 锅里要五十公斤芦苇段（现在 {reed}）。对准芦苇堆按左键抱起来{@reeds} | 两大捆就够。不够的话，用石斧砍沼泽边的芦苇，也能割成段{@reeds}",
+    "!holds(marsh_yard, cut_reed, 48) & !holds(marsh_yard, oil, 3) => 锅里要五十公斤芦苇段（现在 {reed}）。对准芦苇堆按左键抱起来{@reeds} | 对准成捆的芦苇按左键抱起来，两大捆就够。不够的话，用石斧砍沼泽边的芦苇，也能割成段{@reeds}",
     "!holds(marsh_yard, cut_reed, 8) => 芦苇熬完了，油还不够，再添一捆芦苇段{@reeds}",
     "!near(kettle, 3.4) & !holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) => 芦苇够了，该加水。走到熬油锅跟前：{kettle}",
     "!holds(marsh_yard, water, 40) & !holds(marsh_yard, oil, 3) & !tool(water) => 按 4 拿出水{@kettle}",

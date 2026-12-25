@@ -286,3 +286,50 @@ fn wander_opening() {
     }
     assert!(bad.is_empty(), "{} 个里 {} 个走不通\n{}", seeds.len(), bad.len(), bad.join("\n\n"));
 }
+/// 从一章的开头接着玩，每个任务做之前都先乱来几分钟
+fn chapter(name: &str, quests: &[&str]) {
+    let (seeds, minutes, _) = setup(("1-1", 2.0, ""));
+    let only = std::env::var("Q").unwrap_or_default();
+    let mut bad = vec![];
+    for s in &seeds {
+        let mut b = Bot::new(&format!("{name}_{s}"));
+        let from = quests.iter().position(|q| *q == only).unwrap_or(0);
+        assert!(b.g.gm_run(&format!("quest {}", quests[from])), "{}", b.g.gm_said());
+        b.wait(1.0);
+        for (k, q) in quests.iter().enumerate().skip(from) {
+            match mess(&mut b, *s * 31 + k as u64, minutes, q, 1000) {
+                Ok(t) => println!("{name} 种子 {s} 做完 {q}，{:.0} 秒，{t:?}", b.g.story.played),
+                Err(e) => {
+                    b.pic();
+                    bad.push(format!("{q} 种子 {s}：{e}"));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
+}
+#[test]
+fn wander_c1() {
+    chapter("wander_c1", &["q1", "q2", "q3", "q4", "q5", "q6"]);
+}
+#[test]
+fn wander_c2() {
+    chapter("wander_c2", &["w1", "b1", "b2"]);
+}
+#[test]
+fn wander_c3() {
+    chapter("wander_c3", &["w4", "m1", "w5"]);
+}
+#[test]
+fn wander_c4() {
+    chapter("wander_c4", &["w3", "d1", "d2"]);
+}
+#[test]
+fn wander_c5() {
+    chapter("wander_c5", &["w6", "f1", "f2"]);
+}
+#[test]
+fn wander_c6() {
+    chapter("wander_c6", &["a1", "a2", "a3"]);
+}
