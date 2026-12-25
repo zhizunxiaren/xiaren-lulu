@@ -11,6 +11,13 @@ const WRONG: &str = "content 里的文件有错，先不用它，世界照旧。
 impl Game {
     pub fn ui(&mut self, u: &mut Ui, input: &Input) {
         u.q.clear();
+        self.screen(u, input);
+        self.gm_mark(u);
+        if self.mode != Mode::Title {
+            self.gm_page(u, input);
+        }
+    }
+    fn screen(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
         let ink = [0.96, 0.95, 0.92, 1.0];
         let dim = [0.78, 0.78, 0.75, 1.0];
@@ -274,6 +281,7 @@ impl Game {
         }
         list.push(("new", if self.new_ask > 0.0 { "会覆盖旧存档，再点确认".into() } else { "新游戏".into() }));
         list.push(("pick", "选章节".into()));
+        list.push(("test", "功能测试".into()));
         list.push(("lab", "物性实验场".into()));
         list.push(("set", "设置".into()));
         list.push(("quit", "退出".into()));
@@ -281,6 +289,7 @@ impl Game {
         let going = match self.going() {
             Some(Goal::New) => "new",
             Some(Goal::Lab) => "lab",
+            Some(Goal::Test) => "test",
             Some(Goal::Resume) => "go",
             _ => "",
         };
@@ -299,6 +308,7 @@ impl Game {
                     self.picking = true;
                 }
                 "lab" => self.begin(Goal::Lab),
+                "test" => self.begin(Goal::Test),
                 "set" => {
                     self.stay();
                     self.page.open = true;
@@ -378,7 +388,7 @@ impl Game {
             _ => {}
         }
         if island {
-            u.label(x, h * 0.24 + 376.0, 15.0, [0.85, 0.84, 0.80, 1.0], "进度已自动保存");
+            u.label(x, h * 0.24 + 376.0, 15.0, [0.85, 0.84, 0.80, 1.0], if self.gm.used { "用过 GM 指令，这一局不存档" } else { "进度已自动保存" });
         }
     }
     /// 世界坐标在屏幕上的位置；背后的点给出 None
@@ -639,6 +649,7 @@ impl Game {
             ("F5", "重新载入 content 文件夹（实验场）"),
             ("F2", "把周围的情况写成一份文字，发给 AI 看"),
             ("F3  F4  F11", "换画质，看每段耗时，全屏"),
+            ("~", "GM 控制台：跳过任务、传送、拿东西、改时间天气，用过就不写存档"),
             ("Esc", "暂停，也能回主菜单"),
         ];
         let (bw, bh) = (740.0, rows.len() as f32 * 27.0 + 114.0);

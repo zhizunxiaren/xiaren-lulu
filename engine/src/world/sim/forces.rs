@@ -344,6 +344,10 @@ impl Sim {
         }
         self.rebuild();
     }
+    /// 下一步里炸：两步之间叫它的话要用这个，人才挨得到冲击
+    pub fn explode_next(&mut self, at: Vec3, e: f32) {
+        self.pending.push((at, e));
+    }
     /// e 为真实放热（kJ）；作用半径按立方根压缩到适合游戏的尺度
     pub fn explode(&mut self, at: Vec3, e: f32) {
         self.push_out(at, e, true, false)

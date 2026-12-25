@@ -9,6 +9,7 @@ use engine::view::audio::Sting;
 use engine::world::sim::Sim;
 
 use super::{map, Game, Mode};
+use crate::bag::Bag;
 use crate::people::People;
 use crate::save;
 use crate::story::Story;
@@ -24,6 +25,8 @@ pub enum Goal {
     Chapter(usize),
     /// 接着玩上次选的章节
     Again,
+    /// 测试功能：站在沙滩上，能力全给，不写存档
+    Test,
     Title,
 }
 impl Goal {
@@ -76,21 +79,26 @@ fn opening(sim: &mut Sim, people: &mut People, story: &mut Story, k: usize) -> O
     let feet = |sim: &Sim| vec3(at.x, sim.ground(at.x, -at.y) + 0.95, -at.y);
     sim.arrive(feet(sim));
     let mut me = save::Player { pos: feet(sim), pitch: super::camera::REST, ..Default::default() };
-    // 东西先摆到眼前，再收进包里穿上
-    for g in c.lines("gear") {
-        let had = sim.parts.len();
-        if sim.spawn_asset(&g, me.pos + Vec3::Y * 2.0, 0.0).is_ok() {
-            if let Some(p) = (had..sim.parts.len()).find(|i| sim.parts[*i].alive).and_then(|i| sim.pocket(i).ok()) {
-                me.bag.items.push(p);
-                me.bag.wear(me.bag.items.len() - 1, &pg);
-            }
-        }
-    }
+    let at = me.pos;
+    dress(sim, &mut me.bag, &c.lines("gear"), at);
     if let Some(n) = people.npc(first.str("who")) {
         let d = n.pos - me.pos;
         me.yaw = (-d.x).atan2(-d.z);
     }
     Some(me)
+}
+/// 穿戴上几样东西，已经穿着的不再给。东西先摆到眼前，再收进包里穿上
+pub(super) fn dress(sim: &mut Sim, bag: &mut Bag, gear: &[String], at: Vec3) {
+    let pg = sim.pg.clone();
+    for g in gear {
+        let had = sim.parts.len();
+        if sim.spawn_asset(g, at + Vec3::Y * 2.0, 0.0).is_ok() {
+            if let Some(p) = (had..sim.parts.len()).find(|i| sim.parts[*i].alive).and_then(|i| sim.pocket(i).ok()) {
+                bag.items.push(p);
+                bag.wear(bag.items.len() - 1, &pg);
+            }
+        }
+    }
 }
 fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
     if matches!(goal, Goal::Resume | Goal::Again) {
@@ -105,11 +113,15 @@ fn build(goal: Goal, pg: Arc<Program>, path: &str) -> Result<World, String> {
     let mut sim = Sim::world(pg.clone(), if goal == Goal::Lab { "lab" } else { "island" });
     let mut people = people_of(&mut sim);
     let wild = Wild::new(&sim);
-    let mut story = Story::new(goal == Goal::Lab);
+    let mut story = Story::new(matches!(goal, Goal::Lab | Goal::Test));
     let mut me = None;
     if let Goal::Chapter(k @ 1..) = goal {
         sim.hour = 8.5;
         me = Some(opening(&mut sim, &mut people, &mut story, k).ok_or("没有这一章")?);
+    }
+    if goal == Goal::Test {
+        sim.hour = 8.5;
+        sim.arrive(door(&sim));
     }
     if goal.wakes() {
         sim.hour = 8.5;
@@ -198,6 +210,9 @@ impl Game {
             _ => Mode::Island,
         };
         self.picking = false;
+        if goal == Goal::Test {
+            self.gm_begin();
+        }
         if goal != Goal::Title {
             self.apart = goal.apart();
         }

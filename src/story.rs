@@ -411,17 +411,48 @@ impl Story {
     pub fn skip(&mut self, sim: &mut Sim, people: &mut People, to: &str) {
         let pg = sim.pg.clone();
         for q in pg.defs("quest").take_while(|q| q.name != to).filter(|q| q.num("side", 0.0) == 0.0) {
-            for c in q.str("begin").split(';').chain(q.str("finish").split(';')) {
-                match c.split_whitespace().next() {
-                    Some("give" | "move" | "bring") => self.run(sim, people, c),
-                    // 灯塔早就点着了，不再放一遍那场戏
-                    Some("end") => self.ending = Some(1000.0),
-                    _ => {}
-                }
-            }
+            self.pass(sim, people, q.str("begin"));
+            self.pass(sim, people, q.str("finish"));
             self.done.push(q.name.clone());
         }
         self.cheer.clear();
+    }
+    /// 跳过的任务只照办这几样：学到的本事、搬过去的人
+    fn pass(&mut self, sim: &mut Sim, people: &mut People, script: &str) {
+        for c in script.split(';') {
+            match c.split_whitespace().next() {
+                Some("give" | "move" | "bring") => self.run(sim, people, c),
+                // 灯塔早就点着了，不再放一遍那场戏
+                Some("end") => self.ending = Some(1000.0),
+                _ => {}
+            }
+        }
+    }
+    /// 玩到一半跳到某个任务，直接开始做它。前面的主线都算做完，后面的都算没做
+    pub fn jump(&mut self, sim: &mut Sim, people: &mut People, to: &str) {
+        let pg = sim.pg.clone();
+        let Some(q) = pg.def("quest", to) else { return };
+        self.done.clear();
+        self.active.clear();
+        self.hold.clear();
+        self.thanks.clear();
+        (self.talk, self.ending, self.sail) = (None, None, None);
+        self.skip(sim, people, to);
+        self.active.insert(to.into(), 0.0);
+        mark(sim, TRACK, Some(to));
+        self.run(sim, people, q.str("begin"));
+        // 要用的东西马上补齐
+        self.supply = 1000.0;
+    }
+    /// 不管做没做到，算这个任务做完
+    pub fn finish(&mut self, sim: &mut Sim, people: &mut People, name: &str) {
+        let pg = sim.pg.clone();
+        let Some(q) = pg.def("quest", name).filter(|q| !self.done.contains(&q.name)) else { return };
+        self.talk = None;
+        if !self.active.contains_key(name) {
+            self.pass(sim, people, q.str("begin"));
+        }
+        self.complete(sim, people, q);
     }
     /// 执行剧情指令，分号隔开
     pub fn run(&mut self, sim: &mut Sim, people: &mut People, script: &str) {
@@ -581,23 +612,28 @@ impl Story {
             if *h < need {
                 continue;
             }
-            self.active.remove(&q.name);
-            self.done.push(q.name.clone());
-            self.thanks.push(q.name.clone());
-            self.cheer.push(format!("任务完成：{}", q.title));
-            self.run(sim, people, q.str("finish"));
-            // 看着的任务做完了：支线有下文就接着指下文，没有就回到主线
-            if sim.happened.contains(&format!("{TRACK}{}", q.name)) || sim.happened.contains(&format!("{PIN}{}", q.name)) {
-                let next = pg.defs("quest").find(|n| n.num("side", 0.0) > 0.0 && q.num("side", 0.0) > 0.0 && n.str("after") == q.name);
-                mark(sim, TRACK, next.map(|n| n.name.as_str()));
-            }
-            let who = q.str("who");
-            let near = people.npc(who).is_some_and(|n| n.pos.distance(sim.focus) < 14.0);
-            if let (Some(l), true) = (q.lines("done").first(), near) {
-                let l = l.clone();
-                if let Some(n) = people.npcs.iter_mut().find(|n| n.name == who) {
-                    n.say = Some((l, 4.0));
-                }
+            self.complete(sim, people, q);
+        }
+    }
+    /// 做完了：记下来，照办结尾的事，说句话
+    fn complete(&mut self, sim: &mut Sim, people: &mut People, q: &Def) {
+        let pg = sim.pg.clone();
+        self.active.remove(&q.name);
+        self.done.push(q.name.clone());
+        self.thanks.push(q.name.clone());
+        self.cheer.push(format!("任务完成：{}", q.title));
+        self.run(sim, people, q.str("finish"));
+        // 看着的任务做完了：支线有下文就接着指下文，没有就回到主线
+        if sim.happened.contains(&format!("{TRACK}{}", q.name)) || sim.happened.contains(&format!("{PIN}{}", q.name)) {
+            let next = pg.defs("quest").find(|n| n.num("side", 0.0) > 0.0 && q.num("side", 0.0) > 0.0 && n.str("after") == q.name);
+            mark(sim, TRACK, next.map(|n| n.name.as_str()));
+        }
+        let who = q.str("who");
+        let near = people.npc(who).is_some_and(|n| n.pos.distance(sim.focus) < 14.0);
+        if let (Some(l), true) = (q.lines("done").first(), near) {
+            let l = l.clone();
+            if let Some(n) = people.npcs.iter_mut().find(|n| n.name == who) {
+                n.say = Some((l, 4.0));
             }
         }
     }

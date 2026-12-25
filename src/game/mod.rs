@@ -33,6 +33,7 @@ mod clime;
 mod vigil;
 pub mod film;
 mod folk;
+pub mod gm;
 mod guide;
 mod hands;
 mod hud;
@@ -122,6 +123,10 @@ pub struct Input {
     pub camera: bool,
     /// 暂停菜单
     pub esc: bool,
+    /// 打开、关上 GM 控制台
+    pub gm: bool,
+    /// 控制台开着时敲的字；回车、退格、Tab 也在里面
+    pub typed: String,
     /// 菜单打开时的鼠标位置（像素）
     pub mouse: Vec2,
 }
@@ -208,6 +213,8 @@ pub struct Game {
     pub(crate) new_ask: f32,
     /// 主菜单里打开了选章节那一页
     pub picking: bool,
+    /// GM 控制台
+    pub gm: gm::Gm,
     reset_ask: f32,
 }
 
@@ -261,6 +268,7 @@ impl Game {
             save_path: "save/island.sav".into(),
             apart: false,
             picking: false,
+            gm: Default::default(),
             desk: Default::default(),
             coming: None,
             news: Default::default(),
@@ -313,6 +321,7 @@ impl Game {
         self.nerves = Default::default();
         self.film = Default::default();
         self.fete = Default::default();
+        self.gm = Default::default();
         self.apply_settings();
         self.cam.open(false);
         self.scene = Scene::new(&self.people);
@@ -386,7 +395,8 @@ impl Game {
     }
     /// 玩到一半自动存的：内容这时定下，整理成字节、写文件放在后台
     fn save_soon(&mut self) {
-        if self.mode != Mode::Island {
+        // 用过 GM 指令的这一局不写，免得盖掉正经玩的进度
+        if self.mode != Mode::Island || self.gm.used {
             return;
         }
         self.since = 0.0;
@@ -406,7 +416,7 @@ impl Game {
     }
     /// 需要鼠标指针的界面打开着
     pub fn free(&self) -> bool {
-        self.mode == Mode::Title || self.menu || self.packing || self.map || self.paused
+        self.mode == Mode::Title || self.menu || self.packing || self.map || self.paused || self.gm.open
     }
     /// 剧情模式里眼前能说话的人
     pub fn facing(&self) -> Option<usize> {
@@ -469,8 +479,11 @@ impl Game {
             self.audio.music(self.tune());
             return self.backdrop(dt);
         }
+        self.gm_keys(i);
         if i.esc {
-            if self.film.on.take().is_some() {
+            if self.gm.open {
+                self.gm.open = false;
+            } else if self.film.on.take().is_some() {
                 self.veil = self.veil.max(0.3);
             } else if self.map {
                 self.map = false;
@@ -579,7 +592,7 @@ impl Game {
             self.me.pitch += (-0.14 - self.me.pitch) * k;
         }
         self.direct();
-        let i = if self.menu || self.packing || self.map || self.fainted() || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
+        let i = if self.gm.open || self.menu || self.packing || self.map || self.fainted() || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
         let held = Input { run: self.running(i), look: i.look * vec2(1.0, if self.settings.invert { -1.0 } else { 1.0 }), ..i.clone() };
         let i = &held;
         self.zoom(i);
@@ -642,6 +655,7 @@ impl Game {
             self.sim.hold(now);
             self.sim.wielded = self.me.held.as_ref().is_some_and(|h| h.wield.is_some());
             self.step_world();
+            self.gm_guard();
             self.check_held();
         }
         self.between(fdt);
@@ -763,7 +777,9 @@ impl Game {
         let shove = std::mem::take(&mut self.fx.push);
         self.feel(shove.length(), dt);
         self.audio.music(self.tune());
-        self.me.walk(&mut self.sim, &self.people, i, shove, dt);
+        if !self.gm_fly(i, dt) {
+            self.me.walk(&mut self.sim, &self.people, i, shove, dt);
+        }
         if self.me.beaten(dt) {
             self.say("太沉了，推不动");
         }

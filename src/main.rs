@@ -289,8 +289,20 @@ impl ApplicationHandler for App {
                     self.keys.remove(&c);
                     return;
                 }
-                if event.repeat {
+                // 按住退格能连着删
+                if event.repeat && !(self.game.gm.open && c == KeyCode::Backspace) {
                     return;
+                }
+                // 控制台开着：字都敲进输入框，不去走路、换工具
+                if c == KeyCode::Backquote {
+                    self.input.gm = true;
+                    return;
+                }
+                if self.game.gm.open {
+                    if let Some(t) = letter(c) {
+                        self.input.typed.push(t);
+                        return;
+                    }
                 }
                 self.keys.insert(c);
                 if c == KeyCode::Minus || c == KeyCode::Equal {
@@ -354,6 +366,23 @@ impl ApplicationHandler for App {
         // 走到这里说明排队的输入都处理完了，这时再算再画，按键不会积压
         self.frame(el);
     }
+}
+
+/// 这个键在控制台里是什么字。按键位认，不受输入法影响
+fn letter(c: KeyCode) -> Option<char> {
+    Some(match c {
+        KeyCode::Space => ' ',
+        KeyCode::Enter | KeyCode::NumpadEnter => '\n',
+        KeyCode::Backspace => '\u{8}',
+        KeyCode::Tab => '\t',
+        KeyCode::Minus | KeyCode::NumpadSubtract => '-',
+        KeyCode::Period | KeyCode::NumpadDecimal => '.',
+        _ => {
+            let n = format!("{c:?}");
+            let t = n.strip_prefix("Key").or_else(|| n.strip_prefix("Digit")).or_else(|| n.strip_prefix("Numpad"))?;
+            t.chars().next().filter(|_| t.len() == 1)?.to_ascii_lowercase()
+        }
+    })
 }
 
 /// 出错时把原因写到程序旁边，并弹窗告诉玩家

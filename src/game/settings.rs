@@ -151,7 +151,7 @@ impl Game {
         self.audio.volume(Volume { all: 1.0, music: self.settings.music, sound: self.settings.sound });
         let e = self.settings.ease;
         self.me.tire = e.tire();
-        self.me.harm = e.harm();
+        self.me.harm = if self.gm.god { 0.0 } else { e.harm() };
         (self.cam.zoom, self.cam.auto) = (self.settings.zoom, self.settings.follow);
         (self.wild.reach, self.wild.dread) = e.wolves();
     }

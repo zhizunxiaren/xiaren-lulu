@@ -806,6 +806,16 @@ fn main() {
                     if g.mode != Mode::Title && v.contains(&"run") { run.clone() } else { idle.clone() }
                 });
             }
+            // GM 指令，加号当空格：gm quest+d1；gm open 只打开面板，后面的数是第几页
+            "gm" if v[1] == "open" => {
+                go(&mut g, &Input { gm: true, ..idle.clone() }, 0.02);
+                let click = Input { mouse: vec2(24.0 + 24.0 + 122.0 * n(2) + 50.0, 40.0 + 80.0) * h as f32 / 900.0, lmb_down: true, ..idle.clone() };
+                g.ui(&mut r.ui, &click);
+            }
+            "gm" => {
+                g.gm_run(&v[1].replace('+', " "));
+                println!("{}", g.gm_said());
+            }
             // 只放爆炸的画面，不炸坏东西
             "boom" => {
                 let p = vec3(n(1), g.sim.ground(n(1), -n(2)) + 0.4, -n(2));
