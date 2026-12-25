@@ -44,3 +44,26 @@ fn a_carried_crate_does_not_break_a_boulder() {
         assert!(g.sim.parts[rock].alive);
     }
 }
+/// 抱着的大木料放进火堆的石头中间，挤着了也不会断；摔的、撞的照旧算
+#[test]
+fn putting_down_a_beam() {
+    for up in [-0.3f32, -0.2, -0.1, 0.1] {
+        let pg = std::sync::Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0])));
+        let mut s = Sim::vacant(pg, "island");
+        let p = vec3(300.0, 0.0, 400.0);
+        s.arrive(p);
+        s.sky.hold = true;
+        s.spawn_asset("log_fire", p.with_y(s.ground(p.x, p.z)), 0.0).unwrap();
+        let far = p + Vec3::X * 6.0;
+        let e = s.spawn_asset("timber", far.with_y(s.ground(far.x, far.z) + 0.02), 0.0).unwrap();
+        s.run(1.5);
+        let i = s.parts.iter().position(|q| q.alive && q.ent == e).unwrap();
+        let b = s.parts[i].body;
+        let y = s.ground(p.x, p.z) + 0.2 + up;
+        s.hold(Some(b));
+        s.phys.bodies[b].set_translation(p.with_y(y), true);
+        s.hold(None);
+        s.run(3.0);
+        assert!(s.parts[i].alive && s.parts[i].hp > 3000.0, "离地 {up} 放下就断了：{:?}", s.parts[i].hp);
+    }
+}

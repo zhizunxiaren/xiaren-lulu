@@ -123,13 +123,24 @@ impl Sim {
             let empty = Mix { items: vec![], ..x.clone() };
             self.parts[i].mix = Some(empty);
         }
+        // 凝成块的顺着锅口滑到地上，不卡在锅里，也不摔下来
+        let mouth = self.pose(i).rotation * Vec3::Y * (x.h * 0.5 + 0.15);
         for (m, mut k) in std::mem::take(&mut x.items) {
+            let p = if open && glassy(self.lib().get(m)) {
+                let q = p + mouth;
+                let half = (k / self.lib().get(m).density).cbrt() * 0.4;
+                q.with_y(q.y.min(self.ground(q.x, q.z) + half + 0.01))
+            } else {
+                p
+            };
             if self.lib().get(m).phase == Phase::Liquid {
                 k -= self.splash(m, k * 0.7, p, t);
             }
             let r = self.rng.v() * vec3(0.3, 0.0, 0.3);
             // 粉末分成几堆，火药遇火才好连锁
             let n = if self.lib().get(m).phase == Phase::Powder && k > 8.0 { 3 } else { 1 };
+            // 锅里裂了的玻璃，倒出来是碎的
+            let n = if self.broken(i) && glassy(self.lib().get(m)) { n.max((k / 3.0).ceil() as usize) } else { n };
             for j in 0..n {
                 let o = vec3((j as f32 * 2.1).cos(), 0.1 * j as f32, (j as f32 * 2.1).sin()) * (0.18 * (n - 1) as f32);
                 self.emit(m, k / n as f32, p + r + o, t);

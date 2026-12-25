@@ -37,7 +37,7 @@ material limestone "石灰石" {
 material glass "玻璃" {
   color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4;
   tough = 1.2; hard = 0.55; friction = 0.4; break = shatter; look = glassy;
-  melt = 1100; melts = molten_glass; latent = 120;
+  melt = 1000; melts = molten_glass; latent = 120;
 }
 material ice "冰" {
   color = [0.70, 0.87, 0.96]; density = 917; cp = 2.1; k = 0.6;
@@ -144,4 +144,8 @@ material niter "硝石矿" {
 }
 material rubber "橡胶" {
   color = [0.15, 0.16, 0.18]; density = 1100; cp = 1.9; k = 0.08; tough = 700; hard = 0.05; friction = 0.95; bounce = 0.4;
+}
+material sand "沙子" {
+  color = [0.80, 0.60, 0.38]; density = 1600; cp = 0.83; k = 0.3; absorb = 0.2; tough = 12; hard = 0; friction = 0.8; phase = powder; look = grain;
+  melt = 1000; melts = molten_glass; latent = 200;
 }

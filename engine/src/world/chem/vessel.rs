@@ -11,11 +11,13 @@ impl Sim {
             let x = self.parts[i].mix.as_ref().unwrap();
             (x.open, x.r, x.h)
         };
-        if open && (pose.rotation * Vec3::Y).y < 0.45 && self.parts[i].mix.as_ref().unwrap().mass() > 0.0 {
+        let tipped = open && (pose.rotation * Vec3::Y).y < 0.45;
+        if tipped && self.parts[i].mix.as_ref().unwrap().mass() > 0.0 {
             self.spill(i);
             return;
         }
-        if open {
+        // 倒着的锅不接东西，刚倒出来的不会又回去
+        if open && !tipped {
             for j in self.near(pose.translation - vec3(r, h * 0.6, r), pose.translation + vec3(r, h, r)) {
                 let q = &self.parts[j];
                 let l = pose.inverse_transform_point(self.pos(j));
@@ -30,7 +32,13 @@ impl Sim {
                 }
                 let (m, kg, t, cj) = (q.mat, q.mass, q.t, q.mass * lib.get(q.mat).cp);
                 let ci = self.capacity(i);
-                self.parts[i].mix.as_mut().unwrap().add(m, kg);
+                let x = self.parts[i].mix.as_mut().unwrap();
+                // 扔进来几块碎玻璃，化开以前还是碎的
+                let more = x.items.iter().any(|q| q.0 == m && q.1 > 0.0);
+                x.add(m, kg);
+                if more && glassy(lib.get(m)) {
+                    self.strain.insert(i, (t, BROKEN));
+                }
                 self.parts[i].t = (self.parts[i].t * ci + t * cj) / (ci + cj);
                 let at = self.pos(j);
                 let color = lib.get(m).color;
@@ -150,7 +158,12 @@ impl Sim {
             self.parts[i].burning = false;
         }
         let gas = x.gas;
+        // 锅里凝住的玻璃也有凉得太急这回事
+        let glass = x.items.iter().filter(|q| glassy(lib.get(q.0))).map(|q| q.1 / lib.get(q.0).density).sum::<f32>();
         self.parts[i].mix = Some(x);
+        if glass > 0.0 {
+            self.anneal_in(i, glass / (std::f32::consts::PI * r * r), dt);
+        }
         // 铁水会烧穿容器底
         if t > 1600.0 && self.rng.f() < dt * 1.5 && !self.parts[i].bonds.is_empty() {
             let j = self.parts[i].bonds.iter().map(|b| b.0).min_by(|a, b| {
