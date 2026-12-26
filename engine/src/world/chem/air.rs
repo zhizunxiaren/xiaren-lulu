@@ -18,6 +18,7 @@ impl Sim {
         if cells.is_empty() {
             return;
         }
+        self.pools_react(&cells, ct);
         let pg = self.pg.clone();
         let lib = &pg.lib;
         // 窗口里有的、烧得着的液体

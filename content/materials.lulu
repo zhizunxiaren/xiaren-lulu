@@ -5,6 +5,11 @@
 // chokes：气，每立方米多少公斤就呛得受不了；stifles = true 的气能闷灭火；corrodes = true 的液体蚀皮肉
 // tough 是打碎每公斤所需的能量（J），hard 是硬度 0..1（木头 0.3，铁 1），k 是接触导热 kW/(m²·K)
 
+// 化学性格（可选，见 engine/src/content/nature.rs）：active 金属有多活泼（伏），share 一份多少克，grip 抓住一份氧放多少热；
+// ore_of 是哪种金属的氧化物，bound 氧占几成；sour、alkali 每公斤多少份酸、多少份碱，strong 有多强，fizz 遇酸冒多少二氧化碳；
+// gives 自己带多少氧，salt_of 是哪种金属的盐、held 含多少这种金属，solve 化进水里放多少热；
+// burns_to 单质烧成什么，flame 火焰多烫
+
 // ── 固体 ──
 material wood "木头" {
   color = [0.56, 0.37, 0.21]; density = 600; cp = 1.7; k = 0.12;
@@ -62,11 +67,13 @@ material iron "铁" {
   tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1;
   melt = 1538; melts = molten_iron; latent = 247;
   metal = 1;
+  active = 0.44; share = 28; grip = 137;
 }
 material copper "铜" {
   color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0; absorb = 0;
   tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085;
   metal = 1;
+  active = -0.34; share = 32; grip = 79;
 }
 
 // ── 粉末 ──
@@ -76,33 +83,43 @@ material charcoal "木炭" {
 }
 material sulfur "硫磺" {
   color = [0.90, 0.78, 0.16]; density = 1900; cp = 0.71; tough = 12; hard = 0; phase = powder; look = grain;
+  burns_to = so2; share = 8; grip = 74.4; ignite = 230; burn = 0.012; flame = 700;
 }
 material saltpeter "硝石" {
   color = [0.92, 0.90, 0.86]; density = 1900; cp = 0.95; absorb = 0.15; tough = 12; hard = 0; phase = powder; look = grain;
+  gives = 0.40; solve = -333;
 }
 material gunpowder "火药" {
   color = [0.20, 0.19, 0.19]; density = 1000; cp = 1.0; absorb = 0.3; tough = 12; hard = 0; phase = powder; look = grain;
+  carbon = 0.15; gives = 0.244; k = 0.2;
 }
 material rust "铁锈" {
   color = [0.55, 0.23, 0.12]; density = 2600; cp = 0.65; absorb = 0.1; tough = 12; hard = 0; phase = powder; look = grain;
+  ore_of = iron; bound = 0.30;
 }
 material aluminum "铝粉" {
   color = [0.76, 0.78, 0.80]; density = 1200; cp = 0.90; tough = 12; hard = 0; phase = powder; look = grain; conducts = true;
+  active = 1.66; share = 9; grip = 278;
 }
 material quicklime "生石灰" {
   color = [0.93, 0.92, 0.88]; density = 1500; cp = 0.76; tough = 12; hard = 0; phase = powder; look = grain;
+  alkali = 35.7;
 }
 material slaked_lime "熟石灰" {
   color = [0.88, 0.88, 0.85]; density = 1300; cp = 1.18; absorb = 0.2; tough = 12; hard = 0; phase = powder; look = grain;
+  alkali = 27;
 }
 material sodium "钠" {
   color = [0.78, 0.78, 0.74]; density = 968; cp = 1.23; k = 2.0; tough = 60; hard = 0.05; break = ductile; look = metal; conducts = true;
+  active = 2.71; share = 23; grip = 207;
+  burns_to = salt; ignite = 250; burn = 0.012; flame = 880;
 }
 material ash "灰烬" {
   color = [0.55, 0.53, 0.50]; density = 600; cp = 0.8; absorb = 0.3; tough = 4; hard = 0; phase = powder; look = grain;
 }
 material alumina "炉渣" {
   color = [0.34, 0.32, 0.31]; density = 2200; cp = 0.88; tough = 20; hard = 0.5; look = stone_look;
+  ore_of = aluminum; bound = 0.47;
 }
 material salt "盐渣" {
   color = [0.70, 0.74, 0.66]; density = 1500; cp = 0.9; absorb = 0.15; tough = 8; hard = 0; phase = powder; look = grain;
@@ -121,6 +138,7 @@ material acid "酸液" {
   color = [0.55, 0.80, 0.16]; density = 1100; cp = 3.2; k = 0.6; phase = liquid; conducts = true;
   boil = 110; boils = steam; latent_boil = 2257;
   corrodes = true;
+  sour = 27.4;
 }
 material molten_iron "铁水" {
   color = [1.0, 0.45, 0.12]; density = 7000; cp = 0.82; k = 3.0; phase = liquid; conducts = true;
@@ -129,6 +147,7 @@ material molten_iron "铁水" {
 material lye "碱液" {
   color = [0.70, 0.74, 0.72]; density = 1300; cp = 3.0; k = 0.6; phase = liquid; conducts = true;
   boil = 110; boils = steam; latent_boil = 2257;
+  alkali = 25;
 }
 
 // ── 气体 ──
@@ -136,7 +155,7 @@ material air      "空气"     { density = 1.2;   cp = 1.0;  phase = gas; }
 material steam    "水蒸气"   { density = 0.6;   cp = 2.0;  phase = gas; color = [0.95, 0.96, 0.97]; }
 material co2      "二氧化碳" { density = 1.98;  cp = 0.84; phase = gas; color = [0.60, 0.62, 0.66]; chokes = 0.1; stifles = true; }
 material so2      "二氧化硫" { density = 2.6;   cp = 0.64; phase = gas; color = [0.80, 0.80, 0.50]; chokes = 0.002; }
-material hydrogen "氢气"     { density = 0.084; cp = 14.3; phase = gas; color = [0.80, 0.90, 1.00]; }
+material hydrogen "氢气"     { density = 0.084; cp = 14.3; phase = gas; color = [0.80, 0.90, 1.00]; burns_to = steam; share = 1; grip = 120; ignite = 500; }
 material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color = [0.45, 0.44, 0.43]; chokes = 0.02; }
 
 // ── 吃的 ──
@@ -155,6 +174,7 @@ material iron_ore "铁矿石" {
 material sulfur_ore "硫磺矿" {
   color = [0.80, 0.70, 0.22]; density = 2000; cp = 0.71; k = 0.3;
   tough = 15; hard = 0.35; friction = 0.8; break = crumble; look = stone_look; crush = sulfur;
+  burns_to = so2; share = 8; grip = 74.4; ignite = 230; burn = 0.006; flame = 700;
 }
 material niter "硝石矿" {
   color = [0.84, 0.82, 0.77]; density = 2100; cp = 0.95; k = 0.4;
@@ -216,3 +236,4 @@ material plastic "塑料" { color = [0.85, 0.30, 0.25]; density = 950; k = 0.2; 
 material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; k = 0.2; absorb = 0; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
 material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; k = 0.2; absorb = 0; phase = liquid; water = 0.83; spirit = 0.12; sugar = 0.05; }
 material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; k = 0.2; absorb = 0; phase = liquid; spirit = 1; boil = 90; }
+material soap "肥皂" { color = [0.90, 0.87, 0.74]; density = 1000; tough = 60; hard = 0.05; friction = 0.2; fat = 0.75; salt = 0.10; water = 0.15; dissolves = true; }

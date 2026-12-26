@@ -64,6 +64,8 @@ pub struct Material {
     pub latent_boil: f32,
     /// 由什么做成，见 made.rs。没写的是全零
     pub made: Made,
+    /// 化学性格：酸碱、活泼不活泼，见 nature.rs
+    pub nature: super::nature::Nature,
     /// 几度开始变软
     pub soften: f32,
     /// 液体有多稠：0 像水，1 几乎不流。没写的按成分算
@@ -116,6 +118,8 @@ pub struct Matter {
     pub solo: HashMap<MatId, usize>,
     /// 两种材料接触的反应
     pub pair: HashMap<(MatId, MatId), usize>,
+    /// 三样以上凑齐了才有的反应（配火药）
+    pub(super) many: Vec<usize>,
     /// 每种材料自己写明了哪几项
     pub(super) given: HashMap<MatId, Vec<String>>,
 }
@@ -179,6 +183,7 @@ impl Matter {
             latent: 300.0,
             latent_boil: 2257.0,
             made: Made::default(),
+            nature: Default::default(),
             soften: f32::INFINITY,
             snap: f32::NEG_INFINITY,
             thick: 0.0,
@@ -200,7 +205,7 @@ impl Matter {
             Val::Str(s) => self.names.get(&**s).copied().ok_or(format!("没有材料 `{s}`")),
             _ => Err(format!("`{key}` 要写材料名")),
         };
-        let target = matches!(key, "melts" | "boils" | "freezes" | "crush" | "seeps" | "base" | "leaves").then(|| refer(v)).transpose()?;
+        let target = matches!(key, "melts" | "boils" | "freezes" | "crush" | "seeps" | "base" | "leaves" | "ore_of" | "salt_of" | "burns_to").then(|| refer(v)).transpose()?;
         let m = &mut self.mats[id.0 as usize];
         let num = || v.num().map(|x| x as f32).ok_or(format!("`{key}` 要写数字"));
         let word = || match v {
@@ -307,7 +312,7 @@ impl Matter {
                     .position(|x| *x == w)
                     .ok_or(format!("look 不能是 `{w}`"))? as u32;
             }
-            _ => return Err(format!("材料没有属性 `{key}`")),
+            _ => m.nature.set(key, v, target).unwrap_or_else(|| Err(format!("材料没有属性 `{key}`")))?,
         }
         self.given.entry(id).or_default().push(key.into());
         Ok(())
@@ -379,7 +384,7 @@ impl Matter {
                 self.pair.insert((a, b), id);
                 self.pair.insert((b, a), id);
             }
-            _ => {}
+            _ => self.many.push(id),
         }
         self.reactions.push(r);
     }

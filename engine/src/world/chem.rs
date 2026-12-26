@@ -11,6 +11,7 @@ mod haste;
 pub(crate) mod joule;
 mod lapse;
 mod melt;
+mod pools;
 mod tools;
 mod vessel;
 

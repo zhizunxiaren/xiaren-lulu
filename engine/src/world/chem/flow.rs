@@ -3,6 +3,8 @@ use super::*;
 
 /// 泼上去的酸要多少秒才蚀完
 const CLING: f32 = 7.0;
+/// 比这还慢的（生锈）泼一下看不出来，也不冒泡
+const SLOW: f32 = 1e-3;
 /// 沾在部件上、还没反应完的液体
 pub(crate) struct Smear {
     pub(super) part: usize,
@@ -177,7 +179,7 @@ impl Sim {
             .near(at - e, at + e)
             .into_iter()
             .filter_map(|j| Some((j, *pg.lib.pair.get(&(self.parts[j].mat, m))?)))
-            .filter(|(j, r)| self.parts[*j].mix.is_none() && self.parts[*j].t.max(t) >= pg.lib.reactions[*r].at)
+            .filter(|(j, r)| self.parts[*j].mix.is_none() && pg.lib.reactions[*r].rate >= SLOW && self.parts[*j].t.max(t) >= pg.lib.reactions[*r].at)
             .collect();
         // 离破口越近，沾到的越多
         let share: Vec<f32> = hit
@@ -351,7 +353,11 @@ impl Sim {
                         self.emit(*o, x * w, at, t);
                     }
                 }
-                self.react_event(r, at);
+                if rx.rate >= SLOW {
+                    self.react_event(r, at);
+                } else {
+                    self.happened.insert(rx.name.clone());
+                }
                 self.shrunk(i);
             }
         }

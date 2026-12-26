@@ -2,41 +2,24 @@
 // at 起始温度 ℃；heat 每公斤反应物放热 kJ（吸热为负）；
 // rate：表面反应是 kg/(m²·s)，容器内混合是每秒反应的比例；air 指消耗的氧气
 
-// 平常的燃烧、烤干、化在酸里和水里，都从材料的成分推出来，不写在这里，见 engine/src/content/made.rs。
-// 这里只放推不出来的：专门的化学。写在这里的比推出来的优先
+// 平常的燃烧、烤干、化在水里，都从材料的成分推出来，见 engine/src/content/made.rs；
+// 酸、碱、金属、抢氧（铝热、炼铁）、供氧（火药）、溶解、置换、生锈、成皂从材料的化学性格推出来，见 engine/src/content/laws.rs。都不写在这里。
+// 这里只放推不出来的，每条上面写明为什么留着；只许减，不许加（tests/laws.rs 盯着条数）。写在这里的比推出来的优先
 
-// ── 燃烧 ──
-reaction burn_sulfur "硫磺燃烧"   { sulfur*1 + air*1 -> so2*2;                    at = 230; heat = 9300;  rate = 0.012; flame = 700; }
-reaction burn_hydrogen "氢气爆燃" { hydrogen*1 + air*8 -> steam*9;                at = 500; heat = 120000; blast = true; }
-
-// ── 火药 ──
+// 留着：任务和实验要的是一份叫“火药”的东西。混匀了一点就炸，那是规律推的
 reaction make_gunpowder "配成火药" { saltpeter*0.75 + charcoal*0.15 + sulfur*0.10 -> gunpowder*1; rate = 0.6; }
-reaction explode_gunpowder "火药爆炸" { gunpowder*1 -> smoke*0.56 + ash*0.44; at = 300; heat = 3000; blast = true; }
 
-// ── 冶金 ──
-reaction thermite "铝热反应" { rust*0.747 + aluminum*0.253 -> iron*0.523 + alumina*0.477; at = 900; heat = 3950; rate = 0.5; flame = 2400; }
-reaction smelt "木炭炼铁"    { rust*0.899 + charcoal*0.101 -> iron*0.629 + co2*0.371; at = 1000; heat = -1310; rate = 0.3; }
-
-// ── 石灰 ──
+// 留着：烧出来、泡出来的是另外两种有名字的东西，从成分推不出是哪一种
 reaction calcine "石灰石煅烧" { limestone*1 -> quicklime*0.56 + co2*0.44; at = 850; heat = -1780; rate = 0.08; }
+// 留着：同上
 reaction slake "生石灰遇水"   { quicklime*0.757 + water*0.243 -> slaked_lime*1; heat = 860; rate = 0.5; flame = 600; }
 
-// ── 酸与活泼金属 ──
-reaction acid_iron "酸蚀铁"     { iron*0.434 + acid*0.566 -> salt*0.9845 + hydrogen*0.0155; heat = 680; rate = 0.18; flame = 90; }
-reaction sodium_water "钠遇水"  { sodium*0.561 + water*0.439 -> lye*0.9756 + hydrogen*0.0244; heat = 4490; rate = 1.2; flame = 900; }
-
-// ── 做饭 ──
+// 留着：烤肉是一样有名字、能吃的东西；没有名字的一般烤干走规律
 reaction cook "烤熟" { meat*1 -> roast*0.85 + steam*0.15; at = 72; heat = -300; rate = 0.25; }
+// 留着：烤肉接着烤是焦成炭，不先变成硬块
 reaction burn_roast "烤焦了" { roast*1 + air*0.9 -> charcoal*0.25 + co2*1.10 + steam*0.55; at = 330; heat = 12000; rate = 0.006; flame = 800; }
 
-// ── 后来添的 ──
-reaction burn_sodium "钠燃烧" { sodium*1 + air*0.35 -> salt*1.35; at = 250; heat = 9000; rate = 0.012; flame = 880; }
-reaction burn_sulfur_ore "硫磺矿燃烧" { sulfur_ore*1 + air*1 -> so2*2; at = 230; heat = 9300; rate = 0.006; flame = 700; }
-// 有 rate 的气不是一下炸光，是一团接一团烧过去
+// 留着：沼气掺着多少别的气是游戏定的，热量按关卡调过。有 rate 的气不是一下炸光，是一团接一团烧过去
 reaction burn_marsh_gas "沼气爆燃" { marsh_gas*1 + air*4 -> co2*2.6 + steam*2.4; at = 450; heat = 12000; rate = 1; blast = true; }
-// 加水熬。七十度就出油，不用明火：生石灰遇水的热也够
+// 留着：芦苇出油是游戏设定，芦苇的成分里没有油。加水熬，七十度就出油，不用明火：生石灰遇水的热也够
 reaction render_reed "熬出芦苇油" { cut_reed*0.7 + water*0.3 -> oil*0.42 + reed_mash*0.58; at = 70; heat = -80; rate = 0.05; }
-
-// ── 溶化：水干了、烧开了又析出来，见 materials.lulu 里的 leaves ──
-reaction melt_salt "盐化进水里"   { salt*0.26 + water*0.74 -> brine*1; at = 0; rate = 0.1; }
-reaction melt_niter "硝石化进水里" { saltpeter*0.24 + water*0.76 -> niter_water*1; at = 0; heat = -80; rate = 0.1; }

@@ -105,6 +105,13 @@ impl Made {
     fn solids(&self) -> f32 {
         (1.0 - self.water - self.spirit).max(0.0)
     }
+    /// 一公斤全烧掉要多少氧气，放多少热
+    pub(super) fn air(&self) -> f32 {
+        self.mean(|t| t.air)
+    }
+    pub(super) fn heat(&self) -> f32 {
+        self.mean(|t| t.heat)
+    }
     /// 水全跑掉以后
     fn dried(&self) -> Made {
         // 只写了多少水和酒精、没说别的是什么，剩下的当是矿物
@@ -335,9 +342,14 @@ impl Matter {
             }
         }
         if bad.is_empty() {
+            self.kindle();
+            self.dissolve();
+            self.laws();
+            self.explode();
             for id in (0..self.mats.len() as u16).map(MatId).filter(|i| self.get(*i).made.known()).collect::<Vec<_>>() {
                 self.behave(id);
             }
+            self.oxidize();
         }
         bad
     }
@@ -490,6 +502,7 @@ impl Matter {
                 leave: SOLVED,
                 conducts: base.made.salt > 0.1,
                 made: Made { water: 1.0 - SOLVED, ..Made::of(base.made.list().map(|x| x * SOLVED)) },
+                nature: base.nature.thinned(SOLVED),
                 ..w
             };
         }
@@ -585,7 +598,7 @@ impl Matter {
         let m = self.get(id).clone();
         let find = |n: &str| self.find(n);
         let (Some(steam), Some(co2), Some(coal), Some(ash)) = (find("steam"), find("co2"), find("charcoal"), find("ash")) else { return };
-        let (water, acid, salt, pulp, sand) = (find("water"), find("acid"), find("salt"), find("pulp"), find("sand"));
+        let water = find("water");
         // 凝住的蛋接着烤，和蛋液熬干了是同一种东西
         let root = m.name.split('~').next().unwrap_or(&m.name);
         let (made, dry) = (m.made, self.find(&(root.to_owned() + DRY)).filter(|d| *d != id && !m.made.candy() && m.phase != Phase::Liquid && !m.name.ends_with(ICE)));
@@ -628,39 +641,6 @@ impl Matter {
                     None => self.react(burning(id, &m, [steam, co2, coal, ash])),
                 },
                 _ => {}
-            }
-        }
-        let Some(acid) = acid.filter(|a| *a != id && !self.pair.contains_key(&(id, *a)) && !m.name.ends_with(GAS)) else { return };
-        if let (Some(salt), Some(water), Some(rest)) = (salt, water, if made.fuel() > made.rock { pulp } else { sand }) {
-            // 石灰质冒泡化掉；蛋白慢慢泡烂；油脂、木头、石头不怕
-            let left = 1.0 - made.lime;
-            if made.lime >= 0.05 {
-                let (x, a) = (0.578 / made.lime, 0.422);
-                self.react(Reaction {
-                    name: "acid_lime".into(),
-                    title: format!("酸蚀{}", m.title),
-                    input: norm(vec![(id, x), (acid, a)], x + a),
-                    out: norm(vec![(salt, 0.642), (water, 0.104), (co2, 0.254), (rest, x * left)], x + a),
-                    air: 0.0,
-                    at: -273.0,
-                    heat: 60.0 * made.lime,
-                    rate: 0.35 * made.lime.max(0.3),
-                    flame: 900.0,
-                    blast: false,
-                });
-            } else if made.protein >= 0.1 && made.fat < 0.7 {
-                self.react(Reaction {
-                    name: format!("{}~acid", m.name),
-                    title: format!("酸泡烂了{}", m.title),
-                    input: vec![(id, 0.7), (acid, 0.3)],
-                    out: vec![(rest, 1.0)],
-                    air: 0.0,
-                    at: -273.0,
-                    heat: 40.0,
-                    rate: 0.12 * made.protein,
-                    flame: 900.0,
-                    blast: false,
-                });
             }
         }
         if let (Some(water), Some(sol)) = (water, self.find(&(m.name.clone() + SOL))) {

@@ -88,6 +88,7 @@ const TABLE: &[Row] = &[
     ("wax", [(Breaks, "裂成几块"), (Turns("wax~melt"), "化成一摊，再烤那一摊着火"), (Sheds, "没变化"), (Chills, "冻硬，一敲就碎"), (Breaks, "打裂，化掉一点")]),
     ("bone", [(Breaks, "砸得重才裂"), (Burns, "先焦黑，小火，最后烧成发白发脆的一块"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("sugar_lump", [(Breaks, "一下就碎"), (Turns("sugar_lump~melt"), "化成焦黄的糖浆，凉了是琥珀色的硬糖；接着熬就焦成炭"), (Turns("sugar_lump~sol"), "化进水里，晾干了又析出来"), (Chills, "变冷"), (Same, "没事")]),
+    ("soap", [(Breaks, "裂成几块"), (Burns, "先烤干，再着火"), (Turns("soap~sol"), "慢慢化进水里"), (Chills, "变冷"), (Same, "没事")]),
     ("plastic", [(Same, "很韧，砸不坏"), (Turns("plastic~melt"), "变软，化成一摊，凉了又凝住；再烤着火"), (Sheds, "不吸水"), (Chills, "变冷，冻透了发脆"), (Same, "不导电")]),
     ("rubber", [(Same, "软韧，砸不坏；冻透了一敲就碎"), (Burns, "点得着，火很旺"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
     ("milk", [(Same, "没变化"), (Turns("steam"), "烧开；煮干了剩一层奶皮"), (Same, "混在一起"), (Turns("milk~ice"), "零下一度就结冰，厚了能站人"), (Conducts, "和水一样带电")]),
