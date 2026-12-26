@@ -80,7 +80,7 @@ fn fall(name: &str, plate: &str, cold: bool) -> f32 {
         // 冻透了缩一点，碰撞体跟着重做过一次；不缩的不重做
         let k = s.girth(i).x / p.size.x;
         assert!((k - s.long(i)).abs() < 0.01 && k < 1.0);
-    } else if s.girth(i) == p.size && p.size == Vec3::splat(r) && name != "latex" {
+    } else if s.girth(i) == p.size && p.size == Vec3::splat(r) {
         assert_eq!(col, p.col);
     }
     assert!((geom::measure(&p.geo, p.size).0 / p.vol - 1.0).abs() < 1e-4);
