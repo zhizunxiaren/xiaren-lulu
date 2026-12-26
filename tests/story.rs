@@ -1205,7 +1205,9 @@ impl Bot {
                 let lean = if self.g.me.push.is_some() { turn.clamp(-0.5, 0.5) } else { 0.0 };
                 let v = Vec2::from_angle(lean).rotate(n);
                 self.g.me.yaw = (-v.x).atan2(v.y);
-                self.tick(&Input { fwd: 1.0, ..Default::default() });
+                if !self.step_on() {
+                    break;
+                }
             }
         }
     }
@@ -1399,13 +1401,16 @@ impl Bot {
     fn axle(&self) -> Option<usize> {
         let s = &self.g.sim;
         let iron = s.lib().find("iron");
-        (0..s.parts.len()).find(|i| {
+        let ok = |i: &usize| {
             s.parts[*i].alive
                 && Some(s.parts[*i].mat) == iron
                 && s.parts[*i].mass > 100.0
                 && s.parts[*i].level == 0
                 && ["axle", "axle_ice"].contains(&s.ents[s.parts[*i].ent].name.as_str())
-        })
+        };
+        // 有两根时和提示一样，说的是近的那根
+        let far = |i: usize| s.pos(i).distance(self.g.me.pos);
+        (0..s.parts.len()).filter(ok).min_by(|a, b| far(*a).total_cmp(&far(*b)))
     }
 }
 /// 冰里的灯轴：先用一种办法照提示清开冰，再推回营地
@@ -2080,8 +2085,18 @@ impl Bot {
                 break;
             }
             self.g.me.yaw = (-d.x).atan2(-d.y);
-            self.tick(&Input { fwd: 1.0, ..Default::default() });
+            if !self.step_on() {
+                break;
+            }
         }
+    }
+    /// 往前迈一步。脚前是发红的熔岩就站住：谁都不会往里走
+    fn step_on(&mut self) -> bool {
+        let (p, yaw, f) = (self.g.me.pos, self.g.me.yaw, &self.g.sim.field);
+        let red = |x: f32, z: f32| f.cell(x, z).is_some_and(|c| f.molten(c) && !f.holds(c) && !f.baked(c));
+        let ahead = red(p.x - yaw.sin() * 0.5, p.z - yaw.cos() * 0.5) && !red(p.x, p.z);
+        self.tick(&Input { fwd: if ahead { 0.0 } else { 1.0 }, ..Default::default() });
+        !ahead
     }
     /// 照字面做提示说的事，去哪、对着哪都用画面上那个圆点
     fn obey(&mut self, s: &str) -> R {
@@ -2431,6 +2446,18 @@ impl Bot {
             let far = self.dist(LAMP.0, LAMP.1);
             if has("对准脚前的熔岩") || has("喷宽一点") {
                 return self.pave(4, &[-0.8, 0.8], 5.0);
+            }
+            if has("对准圆点那里的熔岩") {
+                // 走到断口跟前，左右各喷一段
+                let d = vec2(p.x - me.x, p.z - me.z);
+                if d.length() > 2.5 {
+                    self.push(p - vec3(d.x, 0.0, d.y).normalize() * 2.0, 4.0);
+                }
+                let side = vec3(-d.y, 0.0, d.x).normalize_or_zero() * 0.8;
+                for o in [-side, side] {
+                    self.spray(4, p + o, 4.0);
+                }
+                return Ok(());
             }
             if has("走到熔岩边上") || has("别踩上去。走到") {
                 let (x, y) = self.along(13.8, 0.0);
@@ -3810,6 +3837,77 @@ fn a2_melted_behind() {
         b.led("a3", 400)?;
         assert!(b.g.me.state.hurt < 0.3, "回来的路上烫伤了 {:.2}", b.g.me.state.hurt);
         Ok(())
+    });
+}
+impl Bot {
+    /// 把 a2 的一样东西挪到石台边上放好
+    fn set_down(&mut self, name: &str, x: f32, y: f32) {
+        let v = self.named(name);
+        let c = v.iter().map(|i| self.g.sim.pos(*i)).sum::<Vec3>() / v.len() as f32;
+        let to = self.ground(x, y) - Vec3::Y * 0.6;
+        let mut seen = vec![];
+        for i in v {
+            let h = self.g.sim.parts[i].body;
+            if !seen.contains(&h) {
+                seen.push(h);
+                let b = &mut self.g.sim.phys.bodies[h];
+                let p = b.translation() + (to - c).with_y(to.y - c.y);
+                b.set_translation(p, true);
+            }
+        }
+    }
+}
+/// 灯轴把石台上的油桶撞漏了，桶板还在：船长会再卸一桶，提示也改口叫人去搬，不会一直说推灯轴
+#[test]
+fn a2_leaky_keg() {
+    at_ash("a2_leaky", &["a1"], |b| {
+        b.wait(1.0);
+        b.set_down("lamp_frame", 487.6, -458.2);
+        b.set_down("oil_keg", 492.4, -453.8);
+        for i in b.named("oil_keg") {
+            b.g.sim.parts[i].mix = None;
+        }
+        b.led("a2", 400)
+    });
+}
+/// 灯轴滚到路旁的熔岩当中，停在一块壳上：提示叫人铺壳过去，不叫人往熔岩里走
+#[test]
+fn a2_stranded_axle() {
+    at_ash("a2_stranded", &["a1"], |b| {
+        b.wait(1.0);
+        b.set_down("lamp_frame", 487.6, -458.2);
+        b.set_down("oil_keg", 492.4, -453.8);
+        // 离正路远一点，找熔岩最宽的一段，放在当中
+        let f = &b.g.sim.field;
+        let lava = |x: f32, y: f32| f.cell(x, -y).is_some_and(|c| f.molten(c));
+        let wide = |a: f32| {
+            let v: Vec<f32> = (40..180).map(|k| k as f32 * 0.1).filter(|r| lava(LAMP.0 + a.cos() * r, LAMP.1 + a.sin() * r)).collect();
+            (v.len(), v.get(v.len() / 2).copied().unwrap_or(0.0))
+        };
+        let way = WAY.1.atan2(WAY.0) + std::f32::consts::PI;
+        let a = (10..54).map(|k| way + k as f32 * 0.1).max_by_key(|a| wide(*a).0).unwrap();
+        let (n, r) = wide(a);
+        let (x, y) = (LAMP.0 + a.cos() * r, LAMP.1 + a.sin() * r);
+        let p = vec3(x, f.level(x, -y).unwrap().0, -y);
+        b.note(format!("放在 {x:.1} {y:.1}，离中心 {r:.1}，那里熔岩宽 {:.1} 米", n as f32 * 0.1));
+        for _ in 0..240 {
+            b.g.sim.tool_cold(p, 1.0 / 60.0);
+            b.wait(0.02);
+        }
+        let i = b.axle().ok_or("没有灯轴")?;
+        let h = b.g.sim.parts[i].body;
+        b.g.sim.phys.bodies[h].set_translation(p + Vec3::Y * 0.5, true);
+        let mut told = false;
+        for _ in 0..400 {
+            if b.g.story.done.iter().any(|d| d == "a2") {
+                break;
+            }
+            told |= b.g.guide().contains("对准圆点那里的熔岩");
+            let _ = b.led("a2", 1);
+        }
+        assert!(told, "没有说怎么把灯轴接回来");
+        assert!(b.g.me.state.hurt < 0.5, "烫伤了 {:.2}", b.g.me.state.hurt);
+        b.until("a2", 1.0)
     });
 }
 /// 前五章做完，去找船长，坐船到烬山

@@ -503,7 +503,7 @@ quest a1 "断了的旧路" { who = "captain"; after = "f2"; also = ["w5", "b2", 
 quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; meet = "ash_dock";
   say = ["东西都卸在这儿了：木头的灯架，铁的灯轴，玻璃的透镜，一桶灯油。", "一样一样搬到石台中间去。木料和油见了熔岩就着，透镜磕不得。灯轴抱不动，推着走。", "壳过几分钟就化，先铺宽一点、喷厚一点再搬。东西弄坏了也别急，我船上还有备的。"];
   begin = "spawn lamp_frame 501.4 -475.4; spawn axle 503.7 -470.6 45; spawn lamp_lens 503 -478.4; spawn oil_keg 504.4 -479.2";
-  stock = ["lamp_frame 501.4 -475.4 40 0 45", "axle 503.7 -470.6 60 100 45", "lamp_lens 503 -478.4 40", "oil_keg 504.4 -479.2 40"];
+  stock = ["lamp_frame 501.4 -475.4 40 12 45", "axle 503.7 -470.6 60 100 45", "lamp_lens 503 -478.4 40", "oil_keg 504.4 -479.2 40 15"];
   guide = ["!near(great_lamp, 90) => 回烬山西北角的卸货处。按 M 打开地图，点一下就能过去：{ash_dock}",
     "hold(lamp_frame) & near(lamp_w, 2.6) => 到了，{drop}放下{@lamp_w}",
     "hold(oil_keg) & near(lamp_e, 2.6) => 到了，{drop}放下{@lamp_e}",
@@ -527,6 +527,8 @@ quest a2 "四样上石台" { who = "captain"; after = "a1"; at = "great_lamp"; m
     "!laid(oil_keg, great_lamp, 4.6) & !any(oil_keg) => 油桶没了，船长会再卸一桶下来。先走开二十步，等半分钟再回来",
     "!laid(oil_keg, great_lamp, 4.6) => 搬油桶，对准它按左键抱起来，别磕着：{oil_keg}",
     "!any(axle) => 灯轴断了，船长会再卸一根下来。先走开二十步，等半分钟再回来",
+    "any(breach) & !tool(cold) => 灯轴滚到熔岩当中去了，别踩过去。按 5 拿出寒气{@breach}",
+    "any(breach) => 对准圆点那里的熔岩按住左键，喷出一条黑壳，把灯轴和石台连起来：{breach}",
     "warm(axle, 80) & !near(axle, 7) => 灯轴烤得烫手（{glow}），得先浇凉。走到它跟前：{axle}",
     "warm(axle, 80) & !tool(water) => 灯轴烤得烫手（{glow}）。按 4 拿出水{@axle}",
     "warm(axle, 80) => 对准铁轴按住左键浇凉它（{glow}，要 80 ℃ 以下）{@axle}",

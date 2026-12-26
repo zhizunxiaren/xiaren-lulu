@@ -29,7 +29,7 @@
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料  stray 落在木工场外头的好木料
 //!   lens 一整块十五公斤以上的玻璃  cast 盛着整块玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭  mud 还露着、在冒气的泥
-//!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
+//!   axle 冰谷里的灯轴  rime 还挡着它的大块冰  breach 灯轴掉在熔岩当中时，路上断开的地方
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
@@ -234,7 +234,7 @@ impl Game {
                 let (s, mine) = (&self.sim, self.me.held.as_ref().map(|h| self.sim.parts[h.part].body));
                 (0..s.parts.len()).any(|i| {
                     let (p, at) = (&s.parts[i], s.pos(i));
-                    p.alive && p.level == 0 && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2)
+                    p.alive && p.level == 0 && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2) && self.full(first, i)
                 })
             }),
             // 过了河就算在北岸，回到南岸才改口；站在河中间时不变
@@ -435,6 +435,17 @@ impl Game {
                 out.map(|n| n.pos).min_by(near)
             }
             "axle" => self.axle().map(|i| s.pos(i)),
+            // 灯轴停在熔岩上的一块壳上，和任务地点不相连。先说人怎么到它跟前，再说它怎么滚回去
+            "breach" => {
+                let (at, l) = (s.pos(self.axle()?), spot?.at);
+                let at = vec2(at.x, at.z);
+                s.field.cell(at.x, at.y).filter(|c| s.field.molten(*c))?;
+                // 轮子底下那一小片不看
+                let by = |from: Vec2| at + (from - at).clamp_length_max(0.8);
+                let back = self.red(by(l), l)?;
+                let me = vec2(self.me.pos.x, self.me.pos.z);
+                Some(self.red(me, by(me)).unwrap_or(back))
+            }
             "lens" => self.lens().map(|i| s.pos(i)),
             "kettle" => self.kettle().map(|i| s.pos(i)),
             // 已经塞进窑膛的不算
@@ -556,12 +567,22 @@ impl Game {
         let (s, p) = (&self.sim, &self.sim.parts[i]);
         p.alive && p.mix.is_none() && p.mass > 3.0 && Some(p.mat) == s.lib().find("iron") && !s.is_fixed(i) && s.body_mass(i) < super::hands::LIGHT && !["anvil", "cauldron"].contains(&s.ents[p.ent].name.as_str())
     }
+    /// 坛子和桶碎了、漏空了，就不算还在
+    fn full(&self, name: &str, i: usize) -> bool {
+        !["acid_jar", "powder_keg", "oil_keg"].contains(&name) || self.sim.siblings(i).iter().any(|j| self.sim.parts[*j].mix.is_some())
+    }
+    /// 从 a 直着走到 b，头一处踩不得的熔岩
+    fn red(&self, a: Vec2, b: Vec2) -> Option<Vec3> {
+        let f = &self.sim.field;
+        let open = |p: &Vec2| f.cell(p.x, p.y).is_some_and(|c| f.molten(c) && !f.holds(c) && !f.baked(c));
+        let p = (0..=(a.distance(b) / 0.3) as usize).map(|k| a + (b - a).normalize_or_zero() * k as f32 * 0.3).find(open)?;
+        Some(vec3(p.x, f.level(p.x, p.y)?.0, p.y))
+    }
     /// 最近的一件还完好的物体
     fn thing(&self, name: &str, fixed: bool) -> Option<Vec3> {
         let s = &self.sim;
         let mut all: HashMap<usize, (usize, Vec3)> = HashMap::new();
-        // 坛子和桶碎了就不算还在
-        let whole = |i: &usize| !["acid_jar", "powder_keg"].contains(&name) || s.siblings(*i).iter().any(|j| s.parts[*j].mix.is_some());
+        let whole = |i: &usize| self.full(name, *i);
         let mine = |i: &usize| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name;
         // 有完好的就不去找碎片
         let sound = (0..s.parts.len()).filter(whole).any(|i| mine(&i) && s.parts[i].level == 0);
