@@ -2328,6 +2328,12 @@ impl Bot {
             self.wait(0.1);
             return Ok(());
         }
+        // 这句不带圆点
+        if has("先在岸上放下") {
+            self.click();
+            self.wait(1.0);
+            return Ok(());
+        }
         let Some(p) = at else {
             self.wait(1.0);
             return Ok(());
@@ -2462,13 +2468,6 @@ impl Bot {
             if has("走到熔岩边上") || has("别踩上去。走到") {
                 let (x, y) = self.along(13.8, 0.0);
                 return self.go(self.ground(x, y), 0.5);
-            }
-            if has("先在岸上放下") {
-                // 人可能正站在别的东西上，跟前放不下就换个方向
-                self.g.me.yaw += 0.9;
-                self.wait(0.4);
-                self.click();
-                return Ok(());
             }
             if has("到了，") {
                 self.drop_at(p - Vec3::Y * 1.0);
