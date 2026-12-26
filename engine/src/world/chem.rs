@@ -11,6 +11,7 @@ mod haste;
 pub(crate) mod joule;
 mod lapse;
 mod melt;
+mod swell;
 mod tools;
 mod vessel;
 
@@ -181,9 +182,9 @@ impl Sim {
     }
     /// 给部件加热 q（kJ，可为负）。先蒸发水分，再熔化，剩余的才升温
     pub fn heat_part(&mut self, i: usize, q: f32) {
-        self.heat_all(i, q, Spot::All);
+        self.heat_all(i, q, Spot::All, 0.0);
     }
-    fn heat_all(&mut self, i: usize, q: f32, spot: Spot) {
+    fn heat_all(&mut self, i: usize, q: f32, spot: Spot, dt: f32) {
         if !self.parts[i].alive || q == 0.0 {
             return;
         }
@@ -191,7 +192,8 @@ impl Sim {
         let m = self.pg.lib.get(self.parts[i].mat).clone();
         let is_mix = self.parts[i].mix.is_some();
         let p = &mut self.parts[i];
-        let mut t = p.t + q / c;
+        let was = p.t;
+        let mut t = was + q / c;
         if p.wet > 0.0 && t > 100.0 {
             let x = ((t - 100.0) * c / 2257.0).min(p.wet);
             p.wet -= x;
@@ -215,6 +217,10 @@ impl Sim {
             self.melt(i, x, spot);
         }
         self.parts[i].t = t.clamp(-120.0, 3000.0);
+        if !is_mix && self.parts[i].alive {
+            self.anneal(i, was, dt);
+            self.swell(i);
+        }
     }
     /// 烧透了断下来的木块四面透风，比整块的木料烧得快
     fn draught(&self, i: usize) -> f32 {
@@ -230,14 +236,6 @@ impl Sim {
         self.react_event(r, at);
         self.pending.push((at, kg * self.pg.lib.reactions[r].heat));
         self.remove(i);
-    }
-    /// 烧得滚烫的玻璃突然受冷会炸裂。平时淋雨、泼水碰不到这么大的温差
-    fn quench(&mut self, i: usize) {
-        let p = &self.parts[i];
-        if p.t > 250.0 && p.level == 0 && p.mix.is_none() && self.lib().get(p.mat).brk == Break::Shatter {
-            let at = self.pos(i);
-            self.fracture(i, at);
-        }
     }
     fn shrunk(&mut self, i: usize) {
         if self.parts[i].alive {
@@ -378,7 +376,9 @@ impl Sim {
                 continue;
             }
             self.conduct(a, b, ct);
-            self.mingle(a, b, ct);
+            if self.parts[a].alive && self.parts[b].alive {
+                self.mingle(a, b, ct);
+            }
         }
     }
     /// 两个部件的材料互相反应。返回有没有在反应
@@ -427,9 +427,14 @@ impl Sim {
         let (ca, cb) = (self.capacity(a), self.capacity(b));
         let eq = d * ca * cb / (ca + cb);
         let q = (k * area * d * ct).abs().min(eq.abs() * 0.4) * d.signum();
+        let skin = self.parts[b].t + eq / cb;
+        let solid = ma.phase == Phase::Solid && mb.phase == Phase::Solid;
         let (on_a, on_b) = (self.beside(b, a), self.beside(a, b));
         self.heat_at(a, -q, on_a);
         self.heat_at(b, q, on_b);
+        if solid && q != 0.0 {
+            self.contact_shock(if d > 0.0 { b } else { a }, skin);
+        }
     }
     pub fn ignite_part(&mut self, i: usize) {
         self.ignite_near(i, 0.0)
@@ -460,11 +465,13 @@ impl Sim {
     /// 单个部件：燃烧、散热、分解、向周围传火
     fn thermal(&mut self, i: usize, ct: f32) {
         if (self.parts[i].t - AMBIENT).abs() <= 1.0 && !self.cold_snap && !self.parts[i].burning {
+            self.settled_heat(i);
             return;
         }
         let air = self.air(self.pos(i));
         let hot = (self.parts[i].t - air).abs() > 1.0;
         if !hot && !self.parts[i].burning {
+            self.settled_heat(i);
             return;
         }
         let pg = self.pg.clone();
@@ -479,10 +486,7 @@ impl Sim {
         // 玻璃盖着凉得慢，不会裂
         let q = if glass && q > 0.0 && self.parts[i].t > 120.0 { q * self.shelter(i) } else { q };
         let q = if q > 0.0 { q * self.hearth(i) } else { q };
-        self.heat_part(i, -q);
-        if glass && self.parts[i].alive {
-            self.anneal(i, ct / SPEED);
-        }
+        self.heat_all(i, -q, Spot::All, ct / SPEED);
         if self.parts[i].alive && self.parts[i].t > GRASS_AT && !self.parts[i].burning && self.ticks / 4 % 8 == i as u64 % 8 {
             self.char_grass(i);
         }

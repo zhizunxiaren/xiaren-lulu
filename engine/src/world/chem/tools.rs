@@ -165,13 +165,16 @@ impl Sim {
             let p = &mut self.parts[i];
             // 冲水带走热量
             if p.t > 60.0 {
-                self.quench(i);
                 let c = self.capacity(i);
                 let q = ((self.parts[i].t - 40.0) * c * 0.5).min(3200.0 * dt);
                 self.heat_part(i, -q);
                 let at = self.pos(i);
                 self.signs.vent(at, q / 2600.0);
                 self.fx.push(Fx::Steam { p: at, kg: q / 2600.0 });
+                self.contact_shock(i, 40.0);
+                if !self.parts[i].alive {
+                    continue;
+                }
             }
             if self.lib().pair.contains_key(&(self.parts[i].mat, w)) {
                 // 会和水反应的材料：水留在它脚下
@@ -205,12 +208,12 @@ impl Sim {
         for i in self.reached(at, r) {
             if self.parts[i].t > -60.0 {
                 let a = self.parts[i].area.min(1.0);
-                self.quench(i);
                 // 冷雾裹住火苗，断了气也带走热：比正在烧出来的热大得多，几秒压灭一处。
                 // 明火没了以后，里头的热要一点点透出来，还得再喷几秒才灭透
                 let q = if self.parts[i].burning { 6000.0 * a } else { 2200.0 * a };
                 let q = self.ember(i).map_or(q, |at| q.min(self.capacity(i) * at * SOAK));
                 self.heat_part(i, -q * dt);
+                self.contact_shock(i, -60.0);
                 let at = self.lib().solo.get(&self.parts[i].mat).map_or(300.0, |r| self.lib().reactions[*r].at);
                 self.parts[i].burning &= self.parts[i].t > at;
             }

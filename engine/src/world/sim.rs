@@ -252,8 +252,12 @@ pub struct Sim {
     falling: Vec<(Vec<usize>, u64)>,
     /// 烧着的部件是不是盖严了，和哪一步看的
     pub(crate) shut: Map<usize, (bool, u64)>,
-    /// 正在凉的玻璃：上一次多少度，里外差多少度
+    /// 每种材料差多少度才裂，只在换材料表时算一次
+    pub(crate) shock: Vec<f32>,
+    /// 里外还没匀开的部件：上一次多少度，里外差多少度
     pub(crate) strain: Map<usize, (f32, f32)>,
+    /// 热裂出的碎块还在接触原来的冷面或热面，最后接触是哪一步
+    pub(crate) shocked: Map<usize, u64>,
     /// 正被压扁、松开还弹得回来的：各个方向剩几成。没压着的没有这一项
     pub(crate) squeeze: Map<usize, Vec3>,
     /// 热得胀大、冷得缩小了的：是原来的几倍。差得很少的不记
@@ -300,6 +304,7 @@ impl Sim {
             hour: 9.0,
             land: land.into(),
             sea,
+            shock: pg.lib.mats.iter().map(Material::shock).collect(),
             pg,
             phys,
             parts: vec![],
@@ -347,6 +352,7 @@ impl Sim {
             falling: vec![],
             shut: Map::default(),
             strain: Map::default(),
+            shocked: Map::default(),
             squeeze: Map::default(),
             grown: Map::default(),
             aura: Default::default(),
@@ -603,6 +609,9 @@ impl Sim {
             let Some(b) = self.bodies.remove(h) else { continue };
             self.touch_body(*h);
             for i in b.parts {
+                self.strain.remove(&i);
+                self.shocked.remove(&i);
+                self.grown.remove(&i);
                 let p = &mut self.parts[i];
                 (p.alive, p.burning, p.col, p.mix) = (false, false, None, None);
                 p.bonds.clear();

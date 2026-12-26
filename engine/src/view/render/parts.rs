@@ -47,7 +47,7 @@ impl Renderer {
             let (mut pos, mut size) = (pose.translation, half);
             let mut look = m.look;
             // 玻璃的这一格是绷了几成：裂纹跟着它长
-            let worn = if look == 4 { (sim.strained(i) / 100.0).clamp(0.0, 1.0) } else { p.char };
+            let worn = if look == 4 { (sim.strained(i) / sim.shock[p.mat.0 as usize].max(f32::EPSILON)).clamp(0.0, 1.0) } else { p.char };
             if let Some(x) = &p.mix {
                 let lv = x.level(lib);
                 if x.items.is_empty() || lv < 0.005 {
