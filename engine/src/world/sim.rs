@@ -237,6 +237,7 @@ pub struct Sim {
     pub(crate) smears: Vec<crate::world::chem::flow::Smear>,
     /// 正被大电流烧着的导体。每次供电重新算，不存档
     pub(crate) wires: HashSet<usize>,
+    pub(super) magnets: super::magnet::Magnets,
     /// 化开的奶酪、蜡摊在地上，正一点点凝住：哪种、在哪一格，凝了几成
     pub(crate) setting: HashMap<(usize, i32, i32), f32>,
     /// 正被水浇着的部件，和最后浇着它是第几步。水盖着的面火烤不进去
@@ -307,6 +308,7 @@ impl Sim {
             land: land.into(),
             sea,
             shock: pg.lib.mats.iter().map(Material::shock).collect(),
+            magnets: super::magnet::Magnets::new(&pg.lib),
             pg,
             phys,
             parts: vec![],
@@ -672,6 +674,7 @@ impl Sim {
             .user_data(i as u128);
         let b = self.springs.contact(b, i, p, m, self.squeeze.get(&i));
         let h = self.phys.insert_collider(b, Some(p.body));
+        self.magnets.placed(i, m);
         self.parts[i].col = Some(h);
     }
     pub fn pose(&self, i: usize) -> Pose {
@@ -819,6 +822,7 @@ impl Sim {
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
+        self.magnetism();
         // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
         let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;
         self.settled = self.phys.colliders.len();
@@ -826,6 +830,7 @@ impl Sim {
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
         self.sync_bounce();
         time("·物理", || self.phys.step_with_events(&Seams(&self.parts, &self.pg.lib), &()));
+        self.magnetic_contact();
         time("·绳布", || self.sway());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());

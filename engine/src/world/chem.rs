@@ -217,6 +217,10 @@ impl Sim {
             self.melt(i, x, spot);
         }
         self.parts[i].t = t.clamp(-120.0, 3000.0);
+        // 先看退没退磁，裂出来的碎块才跟着没了磁性
+        if m.magnet > 0.0 {
+            self.demagnetize(i);
+        }
         if !is_mix && self.parts[i].alive {
             self.anneal(i, was, dt);
             self.swell(i);
@@ -334,6 +338,8 @@ impl Sim {
                 (0..self.parts.len()).filter(|i| self.parts[*i].alive && self.parts[*i].battery).collect();
             if !src.is_empty() {
                 self.electrify(&src, 0.6);
+            } else {
+                self.magnets.disconnect();
             }
         }
     }

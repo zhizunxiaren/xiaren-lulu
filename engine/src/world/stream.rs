@@ -909,6 +909,7 @@ impl Sim {
                     && (p.mass - p.mass0).abs() < p.mass0 * 0.01
                     && p.mix.as_ref().is_none_or(|m| m.items.len() <= 1 && (m.mass().max(0.001) - p.mass0).abs() < 0.5)
                     && p.power <= 0.0
+                    && p.faded == 0.0
                     && self.pos(*i).distance(*at) < slack
             })
     }
