@@ -335,7 +335,7 @@ impl Game {
             let u = k as f32 / 12.0;
             floor(a.lerp(b, u) - Vec3::Y * sag * 4.0 * u * (1.0 - u))
         };
-        let mat = self.sim.lib().find("rope").unwrap_or_default();
+        let mat = self.sim.lib().plain_cord().unwrap_or_default();
         self.scene.cord = Some(Strand { id: usize::MAX, pts: (0..13).map(at).collect(), r: 0.018, mat, color: [0.70, 0.56, 0.34], t: vec![], wet: vec![], char: vec![] });
     }
 }

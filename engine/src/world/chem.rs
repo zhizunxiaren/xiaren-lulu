@@ -239,6 +239,24 @@ impl Sim {
             self.fracture(i, at);
         }
     }
+    /// 烧着的东西有 kg 公斤不是烧掉的，是化走、蚀走的：起头的分量跟着减，烧完留多少灰只按真烧掉的算
+    fn unburnt(&mut self, i: usize, kg: f32) {
+        // 还没烧过的不急，着起来那一刻再从头算
+        if self.parts[i].char > 0.0 && kg > 0.0 {
+            self.rebase(i, kg);
+        }
+    }
+    /// 起头的分量减去 kg（负的是添上），大小不变
+    fn rebase(&mut self, i: usize, kg: f32) {
+        let p = &mut self.parts[i];
+        let k = (1.0 - kg / p.mass0).max(0.02);
+        p.mass0 *= k;
+        if p.lump.is_none() {
+            p.size *= k.cbrt();
+            p.vol *= k;
+            p.area *= k.powf(2.0 / 3.0);
+        }
+    }
     fn shrunk(&mut self, i: usize) {
         if self.parts[i].alive {
             if self.parts[i].mass < self.parts[i].mass0 * 0.06 {
@@ -545,6 +563,11 @@ impl Sim {
             return self.char_slowly(i, r, area, ct);
         }
         let p = &self.parts[i];
+        if p.char <= 0.0 && p.mass < p.mass0 * 0.999 {
+            // 着火以前化掉、蚀掉的不算烧掉的
+            self.rebase(i, p.mass0 - p.mass);
+        }
+        let p = &self.parts[i];
         let x = (rx.rate * area * ct * self.draught(i)).min(p.mass);
         let heat = x * rx.heat;
         let c = self.capacity(i);
@@ -559,6 +582,8 @@ impl Sim {
             if p.mass <= p.mass0 * (1.0 - (1.0 - left) * WHITEN) {
                 (p.mat, p.mass, p.burning, p.char) = (bone, p.mass0 * left, false, 0.0);
                 p.mass0 = p.mass;
+                // 白骨架不再一层层化，用不着记哪一格化了多少
+                p.lump = None;
                 let hp = self.toughness(i);
                 (self.parts[i].hp, self.parts[i].hp0) = (hp, hp);
                 self.collider(i);
@@ -572,10 +597,11 @@ impl Sim {
         let gone = p.mass < p.mass0 * if p.level > 0 && !lib.get(p.mat).soft { 0.12 } else { 0.25 };
         self.spread(i, heat * 0.45);
         if gone {
-            let (m0, rest) = (self.parts[i].mass0, self.parts[i].mass);
+            // 剩下的那点要么断成块接着烧，要么这就烧光，灰一起算
+            let burnt = self.parts[i].mass0 - if snap { self.parts[i].mass } else { 0.0 };
             for (o, w) in &rx.out {
                 if lib.get(*o).phase != Phase::Gas && *o != self.parts[i].mat {
-                    self.emit(*o, (m0 - rest) * w, at, self.parts[i].t * 0.6);
+                    self.emit(*o, burnt * w, at, self.parts[i].t * 0.6);
                 }
             }
             if let Some(cell) = self.field.cell(at.x, at.z) {

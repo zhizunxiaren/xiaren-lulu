@@ -1406,6 +1406,16 @@ impl Program {
         if !errs.is_empty() {
             return Err(errs);
         }
+        // 先粗读一遍：哪些料子搓得成绳、表里又没有现成的绳子，也要占个名字，见 cord.rs
+        let mut rough = Matter::default();
+        for (file, b) in &mats {
+            let id = rough.add(&b.name, &b.title);
+            for (k, e, _) in &b.fields {
+                if let Ok(v) = pg.eval_const(e, file) {
+                    let _ = rough.set(id, k, &v);
+                }
+            }
+        }
         // 材料先全部登记名字，字段里才能互相引用（例如 melts = water）
         for (file, b) in &mats {
             pg.lib.add(&b.name, &b.title);
@@ -1421,6 +1431,10 @@ impl Program {
             let nums: Vec<(&str, f32)> = crate::content::made::PARTS.into_iter().chain(keys).filter_map(|k| Some((k, num(k)?))).chain([("phase", phase)]).collect();
             let more = pg.lib.sprout(id, |k| nums.iter().find(|n| n.0 == k).map(|n| n.1));
             pg.mats_at.extend(std::iter::repeat_n((file.clone(), b.line), more));
+            if rough.find(&b.name).is_some_and(|r| rough.wants_cord(r)) {
+                pg.lib.add_cord(id);
+                pg.mats_at.push((file.clone(), b.line));
+            }
         }
         pg.lib.air = match pg.lib.find("air") {
             Some(a) => a,
@@ -1457,7 +1471,11 @@ impl Program {
                 errs.push(Error { file: file.clone(), line: b.line, msg });
             }
         }
-        for (id, msg) in pg.lib.derive() {
+        // 推之前先填成分，推出反应；推完再填一遍，把推出来的比热、软化也带上
+        pg.lib.braid();
+        let bad = pg.lib.derive();
+        pg.lib.braid();
+        for (id, msg) in bad {
             let (file, line) = pg.mats_at[id.0 as usize].clone();
             errs.push(Error { file, line, msg });
         }

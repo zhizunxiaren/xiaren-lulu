@@ -87,7 +87,7 @@ impl Sim {
         }
     }
     /// 生成物并入近旁同种材料的小堆
-    fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> bool {
+    pub(crate) fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> bool {
         // 烧得通红的产物流到一起，凝成一块
         let e = Vec3::splat(if t > WELD { 0.9 } else { 0.45 });
         let j = self.near(at - e, at + e).into_iter().find(|j| {
@@ -203,6 +203,7 @@ impl Sim {
         let rx = &pg.lib.reactions[r];
         let ka = rx.input.iter().find(|v| v.0 == self.parts[j].mat).unwrap().1;
         self.parts[j].mass -= x * ka;
+        self.unburnt(j, x * ka);
         let q = self.pos(j);
         let tn = (self.parts[j].t + x * rx.heat / self.capacity(j)).min(rx.flame.max(self.parts[j].t));
         self.parts[j].t = tn;

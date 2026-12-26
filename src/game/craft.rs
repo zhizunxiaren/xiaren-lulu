@@ -2,7 +2,7 @@
 //! 没有配方，绑出来的是什么样就按什么样算：多重、多长、头多硬、有没有刃。
 use engine::base::math::*;
 use engine::content::geom::half_extents;
-use engine::content::matter::{Break, Phase};
+use engine::content::matter::{Break, MatId, Phase};
 use engine::world::heft::{Heft, Struck};
 use engine::world::sim::DT;
 use rapier3d::prelude::{Pose, RigidBodyHandle};
@@ -180,22 +180,22 @@ impl Game {
     pub(super) fn bind(&mut self, a: usize, b: usize) {
         const HOW: &str = "公斤绳子。对着密草按 F 拔一把，再按 G 就能搓出绳来；芦苇也行";
         // 连一小段绳子都没有，就先别动它们
-        if !self.pay_cord(0.0) {
+        let Some(rope) = self.cord_at_hand() else {
             self.refuse();
             return self.say(format!("绑东西要绳子，大约 0.3 {HOW}"));
-        }
+        };
         // 哪件当柄：更细长的那件
         let slim = |i: usize| self.sim.handle(i).filter(|_| self.sim.siblings(i).len() == 1).map(|h| h.2);
         let (ha, hb) = (slim(a), slim(b));
         let a_holds = ha.unwrap_or(0.0) >= hb.unwrap_or(0.0);
         let old = self.body_pose(b);
         self.offer(a, b, a_holds && ha.is_some(), !a_holds);
-        match self.sim.lash(a, b) {
+        match self.sim.lash_with(rope, a, b) {
             Ok(i) => {
                 // 用掉多少绳子，就从身边的绳子上剪掉多少
                 let cord = self.sim.lashed(a, b);
                 let need = cord.map_or(0.0, |c| self.sim.cord_kg(c));
-                if !self.pay_cord(need) {
+                if !self.pay_cord(rope, need) {
                     if let Some(c) = cord {
                         self.sim.untie(c);
                     }
@@ -229,18 +229,23 @@ impl Game {
             }
         }
     }
-    /// 手边一共有多少绳子可用：背包里的和脚边地上的，从中剪掉 need 公斤。不够就一点不动；need 是 0 就只问有没有
-    fn pay_cord(&mut self, need: f32) -> bool {
-        let Some(rope) = self.sim.lib().find("rope") else { return false };
+    /// 手边的绳子用哪种：脚边地上的先用，再看背包里的；哪种料子搓的都行，挑最多的
+    fn cord_at_hand(&self) -> Option<MatId> {
+        let me = self.me.pos;
+        let lib = self.sim.lib();
+        let near = (0..self.sim.parts.len()).filter(|i| self.sim.parts[*i].alive && self.sim.siblings(*i).len() == 1 && self.sim.pos(*i).distance(me) < 3.0).map(|i| (self.sim.parts[i].mat, self.sim.parts[i].mass));
+        let bag = self.me.bag.items.iter().filter(|p| p.title == lib.get(p.mat).title).map(|p| (p.mat, p.kg));
+        let v: Vec<(MatId, f32)> = near.chain(bag).filter(|x| lib.is_cord(x.0)).collect();
+        v.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|x| x.0)
+    }
+    /// 从手边这种绳子里剪掉 need 公斤，脚边地上的先剪，再剪背包里的。不够就一点不动，返回 false
+    fn pay_cord(&mut self, rope: MatId, need: f32) -> bool {
         let title = self.sim.lib().get(rope).title.clone();
         let me = self.me.pos;
         let near = (0..self.sim.parts.len()).find(|i| {
             let p = &self.sim.parts[*i];
             p.alive && p.mat == rope && p.mass >= need && self.sim.siblings(*i).len() == 1 && self.sim.pos(*i).distance(me) < 3.0
         });
-        if need == 0.0 {
-            return near.is_some() || self.me.bag.items.iter().any(|p| p.title == title);
-        }
         if let Some(i) = near {
             return self.sim.spend(i, need);
         }
@@ -256,13 +261,14 @@ impl Game {
         }
         ok
     }
-    /// 能搓成绳的：手里的干草，或者准星指着的芦苇、地上的干草
+    /// 能搓成绳的：手里的干草、棉花、布条，或者准星指着的芦苇、地上的干草。看的是料子和形状，见 Sim::stems
     pub(super) fn fibre(&self) -> Option<usize> {
         let i = self.held_part().or_else(|| self.pointed(4.2)?.part)?;
         let p = &self.sim.parts[i];
         let m = self.sim.lib().get(p.mat);
-        let reed = self.sim.ents[p.ent].name == "reed";
-        (p.alive && !p.burning && (m.name == "straw" && !self.sim.is_fixed(i) && self.sim.body_mass(i) < 12.0 || m.soft && reed)).then_some(i)
+        // 长在地上的软杆子（芦苇）就地搓；别的要拿得动
+        let handy = m.soft || !self.sim.is_fixed(i) && self.sim.body_mass(i) < 12.0;
+        (p.alive && !p.burning && handy && self.sim.stems(i).is_some()).then_some(i)
     }
     /// 搓成一卷绳子，装得下就收进背包
     pub(super) fn spin(&mut self, i: usize) {

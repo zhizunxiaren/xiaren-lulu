@@ -712,7 +712,7 @@ impl Field {
             if t > m.boil {
                 let x = ((t - m.boil) * c / m.latent_boil).min(kg);
                 t -= x * m.latent_boil / c;
-                self.liq[k][i] -= x / m.density / AREA;
+                self.liq[k][i] = (d - x / m.density / AREA).max(0.0);
                 match m.boils.filter(|b| lib.get(*b).made.known()) {
                     // 酒精、汽油烧开了，跑出来的是点得着的气
                     Some(b) => *self.dregs.entry((i, b)).or_insert(0.0) += x,

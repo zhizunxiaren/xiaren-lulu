@@ -442,7 +442,7 @@ impl Sim {
             let stub = self.stub(i);
             let p = &mut self.parts[i];
             if f.gone && f.out <= now {
-                let kg = p.mass0 * (1.0 - stub.powi(3));
+                let kg = p.mass0;
                 for (o, w) in rx.out.iter().filter(|o| lib.get(o.0).phase != Phase::Gas) {
                     let coal = f.shut && lib.get(*o).phase == Phase::Powder && lib.solo.contains_key(o);
                     let w = &if coal { kiln::YIELD } else { *w };

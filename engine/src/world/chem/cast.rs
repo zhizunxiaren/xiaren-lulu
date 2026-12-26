@@ -20,6 +20,8 @@ const WIDE: usize = 28;
 const FILM: f32 = 0.002;
 const FLAT: f32 = 0.14;
 const MOSTLY: f32 = 0.85;
+/// 半米以内已经有这么多块同样的，新凝的一小摊就粘到最大的那块上，不再多出一块
+const CLUMP: usize = 6;
 
 impl Sim {
     /// 第 i 格的 m 号液体凉到凝固了：连着的一片一起成形；大半还淌着就先等着。
@@ -137,6 +139,9 @@ impl Sim {
         }
         let heart = body.iter().map(|c| self.field.pos(*c) * deep[c]).sum::<Vec2>() / (mean * body.len() as f32);
         self.event("set");
+        if self.stick(solid, kg, heart, t) {
+            return;
+        }
         if vol < DROP || mean < FILM {
             return self.drip(solid, kg, heart, t);
         }
@@ -209,6 +214,22 @@ impl Sim {
         let p = &mut self.parts[id];
         (p.lump, p.vol, p.area) = (Some(Box::new(lump)), kg / pg.lib.get(solid).density, area);
         self.collider(id);
+    }
+    /// 边化边凝的，四周挤满了同样的碎块：新凝的粘上去，块数不会越滚越多
+    fn stick(&mut self, m: MatId, kg: f32, at: Vec2, t: f32) -> bool {
+        let at = vec3(at.x, self.field.ground(at.x, at.y), at.y);
+        let e = Vec3::splat(0.5);
+        let same = |j: &usize| self.parts[*j].mat == m && self.parts[*j].mix.is_none();
+        let v: Vec<usize> = self.near(at - e, at + e).into_iter().filter(same).collect();
+        let big = v.iter().copied().max_by(|a, b| self.parts[*a].mass.total_cmp(&self.parts[*b].mass).then(b.cmp(a)));
+        let Some(j) = big.filter(|j| v.len() >= CLUMP && kg < self.parts[*j].mass) else { return false };
+        let (c, q) = (self.capacity(j), kg * self.lib().get(m).cp);
+        let p = &mut self.parts[j];
+        p.t = (p.t * c + t * q) / (c + q);
+        p.mass += kg;
+        self.rebase(j, -kg);
+        self.resize(j);
+        true
     }
     /// 一小滴凝成扁扁的一片
     fn drip(&mut self, solid: MatId, kg: f32, at: Vec2, t: f32) {

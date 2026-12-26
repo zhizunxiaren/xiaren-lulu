@@ -276,34 +276,71 @@ fn known_things_burn_as_before() {
         assert!(near(r.at, at, 0.01) && near(r.heat, heat, 0.12) && near(r.rate, rate, 0.06) && near(r.flame, flame, 0.10) && near(r.air, air, 0.15) && (c - coal).abs() < 0.13, "{n}");
     }
 }
-/// 模拟里不许再按名字认材料。只剩两种例外：世界本身有的水、冰、水汽、熔岩、灰；和一个动作做出来的东西（割草得干草，搓出绳子……）
+/// 引擎的正式代码不许按名字认材料。能叫出名字的只有下面这几样公共产物，每样写明为什么；
+/// 名字恰好和材料一样、其实说的是别的东西，列在后一张里。多出来一处、或者名单里有用不上的，都不过
 #[test]
 fn no_material_is_known_by_name() {
-    let allow = ["water", "ice", "steam", "lava", "ash", "straw", "rope", "cut_reed", "wood"];
-    // 这几样只能当产物，不能拿来判断一件东西是什么
-    let made = ["straw", "rope", "cut_reed", "wood"];
+    #[rustfmt::skip]
+    let common = [
+        ("air", "空气：世界本来就泡在里头，烧东西从里头取氧"),
+        ("water", "清水：海、湖、雨、雪、法杖喷的，还有东西里烤出来的都是它"),
+        ("steam", "水汽：水烧开、东西烧着都冒"),
+        ("co2", "烧完的废气，石灰质遇酸也冒"),
+        ("charcoal", "有机质闷着烧剩下的炭"),
+        ("ash", "烧完剩下的灰"),
+        ("lava", "熔岩：地形里本来就有的那一片"),
+        ("acid", "酸：眼下只有这一种，改成看酸碱强弱以后拿掉"),
+        ("salt", "酸和石灰质反应剩下的盐"),
+        ("pulp", "有机质被酸泡烂剩下的软渣"),
+        ("sand", "石头类被酸蚀散剩下的砂"),
+    ];
+    #[rustfmt::skip]
+    let other = [
+        ("content/made.rs", "PARTS", "成分表里的一栏"),
+        ("content/matter.rs", "=> m.made.", "成分表里的一栏"),
+        ("content/matter.rs", "m.look", "画成什么样子"),
+        ("content/matter.rs", "if name == \"air\"", "登记空气时定它是气"),
+        ("content/lang.rs", "\"stone_look\"", "画成什么样子"),
+        ("content/lang.rs", "lib.add(", "没写空气的内容里补上空气"),
+        ("view/render/passes.rs", "&|ps|", "画面分几遍画，每遍叫什么"),
+        ("content/lang.rs", "没有材料，例如写成", "写错时给的例子"),
+        ("world/terrain.rs", "ZONES", "地形的名字"),
+        ("world/terrain.rs", "=> ball(", "地形的名字"),
+        ("world/terrain.rs", "\"lake\" | \"lava\"", "地形的名字"),
+        ("world/terrain.rs", "k == \"lava\"", "地形的名字"),
+        ("world/chem/kiln.rs", "self.event(", "报一声烧成了炭，给任务听的"),
+    ];
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
-    let mut bad = vec![];
-    let mut dirs = vec![std::path::PathBuf::from("engine/src/world")];
+    let (mut bad, mut used) = (vec![], std::collections::HashSet::new());
+    let mut dirs = vec![std::path::PathBuf::from("engine/src")];
     while let Some(d) = dirs.pop() {
         for f in std::fs::read_dir(d).unwrap().map(|f| f.unwrap().path()) {
             if f.is_dir() {
                 dirs.push(f);
                 continue;
             }
-            for (k, l) in std::fs::read_to_string(&f).unwrap().lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
-                for m in pg.lib.mats.iter().map(|m| m.name.as_str()) {
-                    let q = format!("\"{m}\"");
-                    let named = l.contains(&q) && (l.contains("find(") || l.contains(".name") || l.contains("matches!"));
-                    let ok = allow.contains(&m) && !(made.contains(&m) && l.contains(".name"));
-                    if named && !ok {
-                        bad.push(format!("{}:{} {}", f.display(), k + 1, l.trim()));
+            let (at, text) = (f.display().to_string(), std::fs::read_to_string(&f).unwrap());
+            // 文件末尾自带的测试不算
+            let text = text.split("#[cfg(test)]").next().unwrap();
+            for (k, l) in text.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
+                for m in pg.lib.mats.iter().filter(|m| !m.name.contains('~')) {
+                    if ![&m.name, &m.title].iter().any(|n| l.contains(&format!("\"{n}\""))) {
+                        continue;
+                    }
+                    if let Some(o) = other.iter().position(|o| at.ends_with(o.0) && l.contains(o.1)) {
+                        used.insert(format!("{o}"));
+                    } else if l.contains("find(") && common.iter().any(|c| c.0 == m.name) {
+                        used.insert(m.name.clone());
+                    } else {
+                        bad.push(format!("{at}:{} {}：{}", k + 1, m.name, l.trim()));
                     }
                 }
             }
         }
     }
     assert!(bad.is_empty(), "按名字认材料，改成看它的特性：{bad:#?}");
+    let idle: Vec<_> = common.iter().map(|c| c.0.to_string()).chain((0..other.len()).map(|o| o.to_string())).filter(|n| !used.contains(n)).collect();
+    assert!(idle.is_empty(), "名单里这几条用不上了，删掉：{idle:?}");
 }
 /// 存完档，材料表最前面插进了七种新的：背包里的、收在远处的，都还是原来那样东西
 #[test]

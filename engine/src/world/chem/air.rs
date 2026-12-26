@@ -64,8 +64,8 @@ impl Sim {
                     } else if hot {
                         self.field.fire[i] = 0.0;
                     }
-                    // 没着火的，会凝住的还得凝回来，不能抹掉
-                    if self.field.liq[o][i] <= 0.0005 && (hot || !damp) {
+                    // 只有烧到底的那一层抹掉；没着火的摊得再薄也还在
+                    if self.field.liq[o][i] <= 0.0005 && hot {
                         self.field.liq[o][i] = 0.0;
                         self.field.fire[i] = 0.0;
                     }

@@ -53,6 +53,7 @@ impl Sim {
         let (lo, hi) = self.part_aabb(i);
         let done = if icy(&m) { self.wear(i, kg, spot) } else { kg.min(self.parts[i].mass) };
         self.parts[i].mass -= done;
+        self.unburnt(i, done);
         let mut at = (lo + hi) / 2.0;
         if let Spot::Near(p, _) = spot {
             at = p.clamp(lo, hi);

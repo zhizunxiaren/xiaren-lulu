@@ -11,8 +11,8 @@ use crate::content::geom;
 
 /// 两样东西隔多远还能拉到一起（米）
 const APART: f32 = 0.4;
-/// 砸断一处绑扎要多大的能量 J
-const HOLD: f32 = 1500.0;
+/// 砸断一处绑扎要多大的能量 J：绳子每一分韧度多少
+const HOLD: f32 = 1500.0 / 900.0;
 /// 绳子半径，绕几圈
 const CORD: f32 = 0.009;
 const TURNS: usize = 3;
@@ -54,6 +54,10 @@ impl Sim {
     /// 把两件东西绑死成一件（石头绑在木棍上就是锤子）。绳子烧断、砸断就散开。
     /// 隔着一点缝会拉到一起；手里拿着的、重的不动，另一件过来。返回 a。绑不了时说明原因，世界不变
     pub fn lash(&mut self, a: usize, b: usize) -> Result<usize, &'static str> {
+        self.lash_with(self.lib().plain_cord().ok_or("没有绳子")?, a, b)
+    }
+    /// 同上，指明用哪种绳子：越韧的绑得越牢
+    pub fn lash_with(&mut self, mat: MatId, a: usize, b: usize) -> Result<usize, &'static str> {
         for i in [a, b] {
             let p = self.parts.get(i).filter(|p| p.alive).ok_or("已经没有了")?;
             let m = self.lib().get(p.mat);
@@ -71,7 +75,6 @@ impl Sim {
         if ha == hb {
             return Err("已经是一件了");
         }
-        let mat = self.lib().find("rope").ok_or("没有绳子")?;
         let shape = |s: &Sim, i: usize| s.parts[i].col.map(|c| s.phys.colliders[c].shared_shape().clone()).unwrap();
         let (sa, sb) = (shape(self, a), shape(self, b));
         let near = query::contact(&self.pose(a), &*sa, &self.pose(b), &*sb, APART).ok().flatten().ok_or("离得太远，绑不到一起")?;
@@ -120,8 +123,9 @@ impl Sim {
         }
         let held = self.held;
         self.fuse(ha, hb);
-        self.parts[a].bonds.push((b, HOLD));
-        self.parts[b].bonds.push((a, HOLD));
+        let hold = HOLD * self.lib().get(mat).tough;
+        self.parts[a].bonds.push((b, hold));
+        self.parts[b].bonds.push((a, hold));
         let gap = len / (pts.len() - 1) as f32;
         let gaps = pts.windows(2).map(|p| p[0].distance(p[1])).collect();
         let mut s = Soft::new(mat, 1, pts, gap, gap, CORD, self.air(mid));

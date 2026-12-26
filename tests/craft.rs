@@ -107,6 +107,89 @@ fn grass_and_reeds_make_rope() {
     s.spawn_asset("pine", vec3(-6.0, 0.0, 0.0), 0.0).unwrap();
     assert!(s.twist(n).is_err());
 }
+/// 没见过的料子：抽得出丝的都搓得成绳，结实和怕火随原料；抽不出丝的不行
+#[test]
+fn any_long_soft_fibre_makes_cord() {
+    use engine::content::geom::Shape;
+    let mut f = lulu::content::builtin();
+    f.push(("t.lulu".into(), r#"
+material cotton "棉花" { density = 40; tough = 40; hard = 0; break = splinter; fiber = 1; absorb = 4; ignite = 210; }
+material wool "羊毛" { density = 90; tough = 60; hard = 0; break = splinter; protein = 0.95; fat = 0.03; absorb = 1; }
+material nylon "尼龙丝" { density = 120; tough = 160; hard = 0; break = splinter; resin = 1; melt = 220; }
+material hide "皮条" { density = 900; tough = 500; hard = 0.05; break = splinter; protein = 0.85; fat = 0.1; water = 0.05; }
+material asbestos "石棉" { density = 140; tough = 60; hard = 0; break = splinter; rock = 1; }
+material sponge "泡沫" { density = 30; tough = 30; hard = 0.02; resin = 1; }
+material dough "面团" { density = 700; tough = 20; hard = 0; sugar = 0.5; water = 0.4; protein = 0.1; }
+"#.into()));
+    let pg = Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])));
+    let put = |s: &mut Sim, n: &str, size: Vec3| {
+        let m = s.lib().find(n).unwrap();
+        let kg = (s.lib().get(m).density * size.element_product() * 8.0).max(0.3);
+        s.spawn_piece(m, Shape::Box, size, rapier3d::prelude::Pose::from_translation(vec3(0.0, s.ground(0.0, 0.0) + size.y + 0.01, 0.0)), kg, Vec3::ZERO, 18.0)
+    };
+    let (wad, strip) = (vec3(0.2, 0.15, 0.2), vec3(0.6, 0.01, 0.02));
+    let world = || {
+        let mut s = Sim::empty(pg.clone());
+        s.sky.hold = true;
+        s.field.grass.fill(0.0);
+        s
+    };
+    // 搓得成的：分量不变，紧了，韧了；着火点、化不化和原料一样
+    let mut tough = vec![];
+    for (n, shape) in [("straw", wad), ("cotton", wad), ("wool", wad), ("nylon", wad), ("hide", strip), ("cloth", strip)] {
+        let mut s = world();
+        let i = put(&mut s, n, shape);
+        let kg = s.parts[i].mass;
+        let c = s.twist(i).unwrap_or_else(|e| panic!("{n}: {e}"));
+        let (raw, m) = (s.lib().get(s.lib().find(n).unwrap()).clone(), s.lib().get(s.parts[c].mat).clone());
+        eprintln!("{n} -> {} 韧 {:.0} 密 {:.0}", m.title, m.tough, m.density);
+        assert!((s.parts[c].mass - kg).abs() < 1e-3 && m.tough >= raw.tough && m.density >= 500.0 && m.melt == raw.melt && s.lib().is_cord(s.parts[c].mat), "{n}");
+        assert!(["straw", "cloth"].contains(&n) == (m.name == "rope"), "{n} {}", m.name);
+        // 拿它绑两块石头，用掉一段
+        let mat = s.parts[c].mat;
+        let (a, b) = (put(&mut s, "stone", Vec3::splat(0.08)), put(&mut s, "wood", vec3(0.03, 0.03, 0.4)));
+        let h = s.parts[b].body;
+        let by = s.pos(a) + vec3(0.12, 0.0, 0.0);
+        s.phys.bodies[h].set_translation(by, true);
+        s.lash_with(mat, a, b).unwrap();
+        tough.push((m.tough, s.parts[a].bonds[0].1));
+        assert!(s.spend(c, kg * 0.3));
+        let id = s.lashed(a, b).unwrap();
+        assert!(s.cord_kg(id) > 0.0);
+    }
+    // 越韧的绑得越牢
+    assert!(tough.iter().all(|(t, h)| (h / t - 1500.0 / 900.0).abs() < 1e-3), "{tough:?}");
+    // 搓不成的：不是细丝的，团成一坨的，本来就是绳子的
+    for (n, shape) in [("asbestos", wad), ("sponge", wad), ("dough", strip), ("hide", wad), ("cloth", wad), ("rope", wad), ("wood", strip), ("iron", strip)] {
+        let mut s = world();
+        let i = put(&mut s, n, shape);
+        assert!(s.twist(i).is_err(), "{n}");
+    }
+    // 尼龙的烤化了断，棉的烧断
+    let fire = |n: &str| {
+        let mut s = world();
+        let m = s.lib().find(&format!("{n}~cord")).unwrap();
+        let g = s.ground(0.0, 0.0);
+        let i = put(&mut s, "iron", Vec3::splat(0.3));
+        s.tie_with(m, engine::world::soft::Knot { part: Some(i), at: vec3(0.0, g + 0.6, 0.0) }, engine::world::soft::Knot { part: None, at: vec3(1.5, g, 0.0) }, 2.0).unwrap();
+        s.run(0.5);
+        let mut hot = 0.0f32;
+        for k in 0..900 {
+            // 绳子会晃，跟着它烧
+            let Some(r) = s.strands().first().cloned() else { return (k, hot) };
+            if s.strands().len() > 1 {
+                return (k, hot);
+            }
+            hot = r.t.iter().copied().fold(hot, f32::max);
+            s.tool_fire(r.pts[r.pts.len() / 2], DT);
+            s.step();
+        }
+        (900, hot)
+    };
+    let (cotton, nylon) = (fire("cotton"), fire("nylon"));
+    eprintln!("几步断、最热多少度：棉绳 {cotton:?} 尼龙绳 {nylon:?}");
+    assert!(cotton.0 < 900 && cotton.1 > 600.0 && nylon.0 < cotton.0 && nylon.1 < 230.0);
+}
 /// 对着矿脉敲 60 下以内，敲下来多少公斤
 fn mine(vein: &str, ore: &str, powder: &str, h: &Heft) -> (f32, f32) {
     let mut s = lab();

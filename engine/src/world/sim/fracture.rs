@@ -246,7 +246,13 @@ impl Sim {
             if self.chop.is_some() && m.soft {
                 self.twig(i);
             }
-            return self.remove(i);
+            let (mat, kg, t) = (self.parts[i].mat, self.parts[i].mass, self.parts[i].t);
+            self.remove(i);
+            // 敲成了渣，分量算到旁边同样的碎块里
+            if !m.soft {
+                self.pile_up(mat, kg, pose.translation, t);
+            }
+            return;
         }
         self.burst(i, at, if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 });
     }
@@ -327,9 +333,9 @@ impl Sim {
         let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
             (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
         let (local, old) = (p.local, p.bonds.clone());
-        // 太小的碎屑不单独成块：木头和金属的分量算到别的块里，石头的成了灰
+        // 太小的碎屑不单独成块，分量算到别的块里，一点不少
         let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (fused || m.0 >= 0.00015)).collect();
-        let whole = if tough(&m) || m.melt < 50.0 { cells.iter().map(|c| c.0.0).sum() } else { vol };
+        let whole: f32 = cells.iter().map(|c| c.0.0).sum();
         let mut made = vec![];
         for ((v, _, area), h, c) in cells {
             let k = v / whole;

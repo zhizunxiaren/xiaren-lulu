@@ -15,7 +15,7 @@ const LEAST: f32 = 0.2;
 impl Sim {
     /// 割掉 at 四周 0.8 米的草，得到一小捆干草。草太稀、着着火或在水里割不到
     pub fn mow(&mut self, at: Vec3) -> Option<usize> {
-        let straw = self.lib().find("straw")?;
+        let straw = self.lib().hay()?;
         let mut kg = 0.0;
         for i in self.field.around(vec2(at.x, at.z), 0.8) {
             let f = &mut self.field;
@@ -38,13 +38,16 @@ impl Sim {
         self.event("mow");
         Some(i)
     }
-    /// 把部件 i 所在的那件干草，或者一丛芦苇，搓成一卷绳子，分量不变。返回绳子
+    /// 把部件 i 所在的那件东西搓成一卷绳子，分量不变。抽得出丝、散的或者细长的都行：
+    /// 干草、芦苇、棉花、羊毛、布条。搓出来结不结实、怕不怕火，看原料。返回绳子
     pub fn twist(&mut self, i: usize) -> Result<usize, &'static str> {
         if !self.parts.get(i).is_some_and(|p| p.alive) {
             return Err("已经没有了");
         }
-        let rope = self.lib().find("rope").ok_or("搓不成绳子")?;
-        let ids = self.stems(i).ok_or("要用干草或芦苇来搓")?;
+        let ids = self.stems(i).ok_or("要用干草、芦苇这样细长柔软的来搓")?;
+        // 掺着几种料子的，按最多的那种
+        let most = ids.iter().copied().max_by(|a, b| self.parts[*a].mass.total_cmp(&self.parts[*b].mass).then(b.cmp(a))).unwrap();
+        let rope = self.lib().cord(self.parts[most].mat).ok_or("搓不成绳子")?;
         if ids.iter().any(|i| self.parts[*i].burning) {
             return Err("还在烧");
         }
@@ -56,33 +59,38 @@ impl Sim {
     }
     /// 把部件 i 所在的那一丛芦苇割倒切成段，堆在原地，分量不变。不是芦苇、或者烧着，返回空
     pub fn chop_reed(&mut self, i: usize) -> Option<usize> {
-        let reed = self.lib().find("cut_reed")?;
-        let ids = self.stems(i).filter(|v| v.iter().all(|i| !self.lib().get(self.parts[*i].mat).wisp() && !self.parts[*i].burning))?;
+        let ids = self.stems(i).filter(|v| v.iter().all(|i| self.lib().get(self.parts[*i].mat).soft && !self.parts[*i].burning))?;
+        let reed = self.lib().chopped(self.parts[i].mat)?;
         let c = self.remake(&ids, reed, Geo::Cyl(0.5), 0.6);
         self.parts[c].ent = self.ents.len();
         self.ents.push(Ent { name: "reed_pile".into(), title: "芦苇段堆".into(), ..Default::default() });
         self.event("mow");
         Some(c)
     }
-    /// 部件 i 所在的那件干草，或者一整丛芦苇。都不是就返回空
-    fn stems(&self, i: usize) -> Option<Vec<usize>> {
-        let wisp = |i: usize| self.lib().get(self.parts[i].mat).wisp();
+    /// 部件 i 所在的那件东西搓不搓得成绳：是的话返回要一起搓的那些部件。
+    /// 散的一把（干草、棉花）怎么都行；一丛长在地上的要有细长的杆子，芦苇行，树叶不行；织紧的要是细长的一条
+    pub fn stems(&self, i: usize) -> Option<Vec<usize>> {
+        let lib = self.lib();
+        let mat = |i: usize| lib.get(self.parts[i].mat);
+        if !self.parts[i].alive || self.parts[i].mix.is_some() || !mat(i).strands() {
+            return None;
+        }
         // 一丛芦苇是一起割的，几根杆子不一定连着
         let e = self.parts[i].ent;
-        let ids: Vec<usize> = if wisp(i) { self.siblings(i).to_vec() } else { self.ents[e].parts.iter().copied().chain([i]).filter(|j| self.parts[*j].alive && self.parts[*j].ent == e).collect() };
+        let ids: Vec<usize> = if !mat(i).soft { self.siblings(i).to_vec() } else { self.ents[e].parts.iter().copied().chain([i]).filter(|j| self.parts[*j].alive && self.parts[*j].ent == e).collect() };
         let ids = { let mut v = ids; v.sort_unstable(); v.dedup(); v };
         let kg: f32 = ids.iter().map(|i| self.parts[*i].mass).sum();
-        let lib = self.lib();
-        // 干草都行；叶子要细长的一根根的，芦苇可以，树叶不行
         let stem = |i: usize| {
             let p = &self.parts[i];
             let mut v = crate::content::geom::half_extents(&p.geo, p.size * p.scale).to_array();
             v.sort_by(f32::total_cmp);
             v[2] > v[1] * 6.0
         };
-        let grass = ids.iter().all(|i| wisp(*i));
-        let reed = ids.iter().all(|i| lib.get(self.parts[*i].mat).soft) && ids.iter().any(|i| stem(*i)) && kg < 10.0;
-        (grass || reed).then_some(ids)
+        let all = |f: &dyn Fn(usize) -> bool| ids.iter().all(|i| f(*i));
+        let grass = all(&|i| mat(i).loose());
+        let reed = all(&|i| mat(i).soft && mat(i).strands()) && ids.iter().any(|i| stem(*i)) && kg < 10.0;
+        let strip = all(&|i| mat(i).strands() && !mat(i).soft && stem(i) && lib.cord(self.parts[i].mat).is_some()) && kg < 10.0;
+        (grass || reed || strip).then_some(ids)
     }
     /// 把这几件换成一件别的东西，放在原地：分量、水分和冷热都不变。flat 是高和粗的比
     fn remake(&mut self, ids: &[usize], mat: MatId, geo: Geo, flat: f32) -> usize {
@@ -105,8 +113,8 @@ impl Sim {
     }
     /// 从一卷绳子上剪下 kg 公斤用掉。不够就不剪，返回 false
     pub fn spend(&mut self, i: usize, kg: f32) -> bool {
-        let rope = self.lib().find("rope");
-        let Some(p) = self.parts.get_mut(i).filter(|p| p.alive && Some(p.mat) == rope && p.mass >= kg) else { return false };
+        let pg = self.pg.clone();
+        let Some(p) = self.parts.get_mut(i).filter(|p| p.alive && p.mass >= kg && pg.lib.is_cord(p.mat)) else { return false };
         p.wet *= 1.0 - kg / p.mass;
         p.mass -= kg;
         if p.mass < 0.02 {
@@ -120,7 +128,14 @@ impl Sim {
     /// 砍碎的枝叶里掉下一根能用的树枝，分量是从枝叶里来的
     pub(crate) fn twig(&mut self, i: usize) {
         let p = &self.parts[i];
-        let Some(wood) = self.lib().find("wood").filter(|_| p.vol > 0.2 && self.lib().get(p.mat).phase == Phase::Solid) else { return };
+        let lib = self.lib();
+        if p.vol <= 0.2 || lib.get(p.mat).phase != Phase::Solid {
+            return;
+        }
+        // 这棵树的树干是什么木头，树枝就是什么木头；没有树干的灌木，按最像的木料
+        let trunk = self.ents[p.ent].parts.iter().map(|j| self.parts[*j].mat).find(|m| lib.get(*m).timber());
+        let leaf = lib.get(p.mat);
+        let Some(wood) = trunk.or_else(|| lib.kin(&leaf.made, 600.0, |m| m.timber())) else { return };
         let kg = (p.mass * 0.2).min(0.9);
         let (l, t) = (0.55, p.t);
         let r = (kg / self.lib().get(wood).density / (std::f32::consts::TAU * l)).sqrt();

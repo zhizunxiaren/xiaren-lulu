@@ -233,7 +233,10 @@ fn pierce(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
 impl Sim {
     /// 用一根长 len 的绳子把两头系起来，返回绳子的编号。太远、系不住时返回 None
     pub fn tie(&mut self, a: Knot, b: Knot, len: f32) -> Option<usize> {
-        let mat = self.lib().find("rope")?;
+        self.tie_with(self.lib().plain_cord()?, a, b, len)
+    }
+    /// 同上，指明用哪种绳子
+    pub fn tie_with(&mut self, mat: MatId, a: Knot, b: Knot, len: f32) -> Option<usize> {
         if !(0.1..=30.0).contains(&len) || a.at.distance(b.at) > len * 1.02 || a.part.is_some() && a.part == b.part {
             return None;
         }
