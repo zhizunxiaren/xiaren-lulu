@@ -3,7 +3,7 @@ members = ["engine"]
 
 [package]
 name = "lulu"
-version = "0.20.1"
+version = "0.20.2"
 edition = "2021"
 description = "灰湾岛：用 Lulu 引擎做的游戏"
 [dependencies]
