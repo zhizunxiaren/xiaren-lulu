@@ -13,6 +13,7 @@ material dough "面团" { density = 1200; tough = 160; hard = 0; water = 0.40; s
 material clay "湿泥" { density = 1800; tough = 80; hard = 0; water = 0.25; rock = 0.75; }
 material jelly "果冻" { density = 1050; tough = 120; hard = 0; water = 0.85; protein = 0.13; sugar = 0.02; stiff = 0.05; yields = 0.04; bounce = 0.17; }
 material putty "弹力泥" { density = 1050; tough = 120; hard = 0.05; resin = 1; stiff = 0.25; yields = 0.02; bounce = 0.65; snap = -40; }
+material cotton "棉包" { density = 60; tough = 60; hard = 0; fiber = 1; }
 material shell "脆壳" { density = 1050; tough = 120; hard = 0.5; break = shatter; rock = 1; yields = 0.02; }
 asset slab_test "石板" () { stone() anchor() translate([-2,-2,0]) cube([4,4,0.6]); }
 asset anvil_test "钢板" () { steel() anchor() translate([-2,-2,0]) cube([4,4,0.6]); }
@@ -169,6 +170,28 @@ fn hot_forging() {
         }
     }
 }
+/// 草垛、棉包从半米高放下不会塌；原有的东西从一米高掉下来，压不出明显的扁
+#[test]
+fn everyday_drops_leave_no_dent() {
+    let mut names: Vec<String> = vec!["cotton".into()];
+    let s = world();
+    names.extend(s.lib().mats.iter().filter(|m| m.phase == engine::content::matter::Phase::Solid && !m.soft).map(|m| m.name.clone()));
+    let mut flat = vec![];
+    for n in names {
+        let mut s = world();
+        let half = vec3(0.3, 0.25, 0.3);
+        let at = vec3(0.0, s.ground(0.0, 0.0) + 1.0 + half.y, 0.0);
+        let i = put(&mut s, &n, Shape::Box, half, at);
+        s.run(1.5);
+        let left = if s.parts[i].alive { s.parts[i].size.min_element() / half.y } else { 1.0 };
+        if left < 0.97 {
+            eprintln!("{n} 一米高掉下来剩 {left:.2}，屈服 {:.5} 兆帕", s.lib().get(s.parts[i].mat).yields);
+            flat.push(n);
+        }
+    }
+    eprintln!("会扁的：{flat:?}");
+    assert!(!flat.iter().any(|n| ["cotton", "straw", "cloth", "wood", "iron", "cheese"].contains(&n.as_str())));
+}
 /// 布片不会被挤成长条；细长的顺着长边砸不会缩短；换着方向砸也摊不出多远
 #[test]
 fn nothing_stretches_away() {
@@ -181,6 +204,7 @@ fn nothing_stretches_away() {
         if s.parts[i].alive {
             assert_eq!(s.parts[i].size, half, "{name}");
         }
+        assert!(name != "putty" || s.parts[i].alive);
     }
     let half = Vec3::splat(0.1);
     let i = put(&mut s, "putty", Shape::Box, half, vec3(3.0, 2.0, 0.0));

@@ -16,12 +16,17 @@ pub(super) struct Magnets {
     permanent: bool,
     powered: bool,
     refresh: bool,
+    /// 线圈正吸着铁
+    lifting: bool,
     amps: Map<usize, f32>,
     ids: Vec<usize>,
     fresh: Vec<usize>,
     last: Map<RigidBodyHandle, Load>,
     pressed: Vec<Contact>,
 }
+/// 贴到这么近算吸住了，顶在一起不到这么远算推开了（米）
+const STUCK: f32 = 0.004;
+const SHOVE: f32 = 0.12;
 impl Magnets {
     pub(super) fn new(lib: &Matter) -> Self {
         Self { permanent: lib.mats.iter().any(|m| m.magnet > 0.0), ..Default::default() }
@@ -274,10 +279,11 @@ impl Sim {
         self.sources().into_iter().filter_map(|i| self.magnet(i)).take(MOST / 2).flat_map(|m| m.poles()).collect()
     }
     /// 势能 U = μ₀ q₁q₂ / (4π √(r² + (a₁²+a₂²)/2))，力是它的负梯度
-    fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>) {
+    /// 返回是不是近近地顶着
+    fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>) -> bool {
         let (ha, hb) = (self.parts[left.i].body, self.parts[right.i].body);
         if ha == hb {
-            return;
+            return false;
         }
         let (a, b) = (&self.phys.bodies[ha], &self.phys.bodies[hb]);
         let soft = 0.5 * (left.a2 + right.a2);
@@ -328,20 +334,22 @@ impl Sim {
         for (k, &(x, y, f)) in pairs[..count].iter().enumerate() {
             pull(loads, (ha, a, x), (hb, b, y), f, if Some(k) == near { stop } else { Vec3::ZERO });
         }
+        stiffness < 0.0 && closest < SHOVE
     }
-    fn attract(&self, mag: &Magnet, j: usize, loads: &mut Map<RigidBodyHandle, Load>, pressed: &mut Vec<Contact>) {
+    fn attract(&self, mag: &Magnet, j: usize, loads: &mut Map<RigidBodyHandle, Load>, pressed: &mut Vec<Contact>) -> bool {
         let p = &self.parts[j];
         let m = self.lib().get(p.mat);
         let h = self.parts[mag.i].body;
         if h == p.body || !p.alive || m.magnetic <= 0.0 || m.magnet > 0.0 || self.current_in(j) != 0.0 {
-            return;
+            return false;
         }
         let strength = m.magnetic * m.lure(p.t);
-        let Some(c) = p.col.and_then(|c| self.phys.colliders.get(c)) else { return };
+        let Some(c) = p.col.and_then(|c| self.phys.colliders.get(c)) else { return false };
         let (a, b) = (&self.phys.bodies[h], &self.phys.bodies[p.body]);
         let w = self.pose(j);
         let size = half_extents(&p.geo, self.girth(j));
         let length = mag.ends[0].distance(mag.ends[1]);
+        let mut stuck = false;
         for x in mag.ends {
             let local = w.inverse_transform_point(x);
             let proj = c.shape().project_local_point(local, false);
@@ -362,6 +370,7 @@ impl Sim {
             let tesla = (mag.field.abs() * (field(gap) - field(gap + length))).min(2.1);
             let f = tesla * tesla * area * strength / (2.0 * MU);
             let (n, y) = (w.rotation * n, w.transform_point(proj.point));
+            stuck |= f > 0.0 && gap < STUCK;
             if f > 0.0 {
                 let (limit, stop) = approach(loads, (h, a, x), (p.body, b, y), n, gap, mag.a2, f);
                 pull(loads, (h, a, x), (p.body, b, y), n * if gap < 0.0001 { f } else { limit }, stop);
@@ -370,10 +379,15 @@ impl Sim {
                 }
             }
         }
+        stuck
     }
     pub(super) fn magnetism(&mut self) {
         if !self.magnets.permanent && !self.magnets.powered && self.magnets.last.is_empty() {
             return;
+        }
+        // 断了电，吸着的都掉下去
+        if !self.magnets.powered && std::mem::take(&mut self.magnets.lifting) {
+            self.event("dropped");
         }
         if self.magnets.refresh || self.ticks % 8 == 0 {
             self.magnets.ids = self.sources();
@@ -386,15 +400,24 @@ impl Sim {
         let mut loads = Map::default();
         let mut pressed = std::mem::take(&mut self.magnets.pressed);
         let pad = Vec3::splat(REACH);
+        let (mut stuck, mut lifting, mut shoved) = (false, false, false);
         for (k, mag) in magnets.iter().enumerate() {
             for other in &magnets[..k] {
-                self.between(mag, other, &mut loads);
+                shoved |= self.between(mag, other, &mut loads);
             }
             let [x, y] = mag.ends;
             for j in self.magnetic_near(x.min(y) - pad, x.max(y) + pad) {
-                self.attract(mag, j, &mut loads, &mut pressed);
+                if self.attract(mag, j, &mut loads, &mut pressed) {
+                    if self.current_in(mag.i) != 0.0 { lifting = true } else { stuck = true }
+                }
             }
         }
+        for (on, name) in [(stuck, "attract"), (lifting, "lift"), (shoved, "repel")] {
+            if on && !self.happened.contains(name) {
+                self.event(name);
+            }
+        }
+        self.magnets.lifting |= lifting;
         self.magnets.fresh.clear();
         self.magnets.pressed = pressed;
         // 力消失也要比较。睡着的以上次醒着时为准，慢慢挪走也叫得醒

@@ -35,11 +35,12 @@ fn numbers_are_about_right() {
     assert!(m("plastic").stiff_at(125.0) < 0.05 * m("plastic").stiff);
     assert!(m("iron").lure(20.0) > 0.98 && m("iron").lure(770.0) == 0.0 && m("copper").magnetic == 0.0);
 }
-/// 0.20.2 里原有材料弹多少，一个也不变
+/// 0.20.2 里原有材料弹多少，一个也不变。后来加的不算
+const LATER: [&str; 5] = ["black_magnet", "gum", "hard_steel", "earthenware", "granite_rock"];
 #[test]
 fn old_bounce_is_kept() {
     let l = lib("");
-    for m in l.mats.iter().filter(|m| m.phase == Phase::Solid) {
+    for m in l.mats.iter().filter(|m| m.phase == Phase::Solid && !LATER.contains(&m.name.as_str())) {
         let want = match m.name.as_str() {
             "iron" => 0.1,
             "rubber" => 0.4,

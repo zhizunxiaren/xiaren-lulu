@@ -7,6 +7,8 @@ use super::matter::*;
 const SWELL: [f32; 12] = [70.0, 100.0, 60.0, 5.0, 40.0, 40.0, 8.0, 8.0, 14.0, 5.0, 100.0, 300.0];
 /// 照 PARTS 的次序：压扁几成以内还弹得回来
 const LIMIT: [f32; 12] = [1.0, 0.03, 0.5, 0.01, 0.03, 0.02, 0.02, 0.02, 0.00125, 0.01, 0.04, 1.0];
+/// 蓬松的纤维（草、棉花）压下去是一根根弯了，松手又撑回来：比密实的多耐压几倍
+const FLUFF: f32 = 50.0;
 /// 含水多一成，软到原来的几分之一（以 10 为底的对数）
 const SOGGY: f32 = 3.3;
 /// 冻透、脆透了和冰差不多硬挺（兆帕）
@@ -73,7 +75,13 @@ impl Matter {
                 m.stiff = (mean(&|k| stiffness(k, m.hard)) * (-SOGGY * wet).ten() * full).max(1e-4);
             }
             if !has("yields") {
-                let bend = mean(&|k| if k == 10 { LIMIT[k] * 75f32.powf(rubbery(m.hard)) } else { LIMIT[k] });
+                // 八成以上是空的才算蓬松
+                let loose = if known { ((made.pores(m.density) - 0.8) / 0.15).clamp(0.0, 1.0) } else { 0.0 };
+                let bend = mean(&|k| match k {
+                    3 => LIMIT[k] * FLUFF.powf(loose),
+                    10 => LIMIT[k] * 75f32.powf(rubbery(m.hard)),
+                    _ => LIMIT[k],
+                });
                 m.yields = m.stiff * bend;
             }
             if !has("bounce") {

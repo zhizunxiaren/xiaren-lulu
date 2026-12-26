@@ -30,6 +30,38 @@ asset petrol_jar "汽油罐" () {
   inside() fill(petrol, kg = 45);
 }
 
+// 弹、磁、冷热开裂
+asset bar_magnet "磁铁" () {
+  black_magnet() translate([-0.12, -0.035, 0]) cube([0.24, 0.07, 0.07]);
+  // 红头、蓝头：同色的相斥
+  color([0.85, 0.12, 0.10]) plastic() translate([0.03, -0.03, 0.07]) cube([0.085, 0.06, 0.004]);
+  color([0.12, 0.30, 0.85]) plastic() translate([-0.115, -0.03, 0.07]) cube([0.085, 0.06, 0.004]);
+}
+asset iron_nail "铁钉" () {
+  iron() translate([-0.07, -0.008, 0.004]) cube([0.13, 0.016, 0.016]);
+  iron() translate([0.06, -0.012, 0]) cube([0.012, 0.024, 0.024]);
+}
+asset iron_cube "小铁块" (s = 0.07) { translate([-s/2, -s/2, 0]) iron() cube([s, s, s]); }
+asset gum_ball "乳胶球" (r = 0.13) { translate([0, 0, r]) gum() sphere(r); }
+asset steel_slab "钢板" () { translate([-0.8, -0.8, 0]) hard_steel() anchor() cube([1.6, 1.6, 0.12]); }
+asset stone_slab "石板" () { translate([-0.8, -0.8, 0]) stone() anchor() cube([1.6, 1.6, 0.12]); }
+asset clay_pot "陶罐" () { earthenware() pot(h = 0.42, r = 0.2, wall = 0.025, staves = 10); }
+asset granite_block "花岗岩" () { translate([-0.2, -0.16, 0]) granite_rock() cube([0.4, 0.32, 0.26]); }
+// 竖着的线圈，中间是铁芯。左边的铜条已经挨着电池，右边留个缺口，搭上铁条才通电
+asset coil_stand "线圈" () {
+  anchor() copper() {
+    translate([-0.52, 0.36, 0]) cube([0.16, 0.72, 0.05]);
+    translate([-0.48, 1.0, 0.05]) cube([0.06, 0.06, 0.5]);
+    translate([-0.42, 1.0, 0.49]) cube([0.375, 0.06, 0.06]);
+    translate([0.36, 0.7, 0]) cube([0.16, 0.38, 0.05]);
+    translate([0.42, 1.0, 0.05]) cube([0.06, 0.06, 0.99]);
+    translate([0.045, 1.0, 0.98]) cube([0.375, 0.06, 0.06]);
+  }
+  anchor() color([0.80, 0.42, 0.18]) coil(turns = 1200) copper() translate([0, 1.03, 0.46]) cylinder(h = 0.6, r = 0.05);
+  anchor() iron() translate([0, 1.03, 0.459]) cylinder(h = 0.602, r = 0.02);
+  anchor() stone() translate([-0.16, 0.87, 0]) cube([0.32, 0.32, 0.34]);
+}
+
 scene lab {
   // 炼药区
   at([4.5, 5]) cauldron();
@@ -96,6 +128,26 @@ scene lab {
   at([-10.9, -11.2]) wine_jar();
   at([-10.1, -11.2]) wine_jar();
   at([-8.1, -11.2]) petrol_jar();
+
+  // 磁铁和铁，隔开些，各放各的
+  at([6.6, -9.6]) bar_magnet();
+  at([8.2, -9.6]) bar_magnet();
+  for (k = [0:3]) at([7.0 + k * 0.25, -10.8], rot = 90) iron_nail();
+  at([8.2, -10.8]) iron_cube();
+  at([8.6, -10.8]) iron_cube();
+  // 线圈底下的石座上放着铁钉和小铁块，铁条在旁边
+  at([12, -11]) battery_box();
+  at([12, -11]) coil_stand();
+  at([12, -9.97], z = 0.34) iron_cube(s = 0.06);
+  at([13.4, -10.6], rot = 90) iron_bar(l = 0.9);
+  // 球、石板、钢板
+  at([7.0, -13.6]) gum_ball();
+  at([8.6, -13.6]) stone_slab();
+  at([10.6, -13.6]) steel_slab();
+  // 陶罐和花岗岩，底下没有草
+  at([13.2, -13.6]) clay_pot();
+  at([14.2, -13.6]) clay_pot();
+  at([15.2, -13.6]) granite_block();
 }
 
 experiment float "木头会漂" { hint = "把木箱或空木桶抓起来，扔进水池。"; when = "float"; }
@@ -116,3 +168,7 @@ experiment snap "烧断吊灯的绳子" { hint = "对着吊灯上面的绳子喷
 experiment set "化开又凝住" { hint = "把奶酪、巧克力或蜡烤化，停手等它凉。塑料也行。"; when = "set"; }
 experiment snap_cold "冻透了一敲就碎" { hint = "橡胶墩平常砸不坏。对着它喷寒气，冻透了再砸。"; when = "snap_cold"; }
 experiment taste "拿着吃" { hint = "拿起奶酪或巧克力，按 E 咬一口。蜡、塑料咬不动。"; when = "ate"; }
+experiment magnet "磁铁认铁也认头" { hint = "拿起磁铁凑近铁钉，铁钉自己贴上来。再拿它的红头去顶另一块的红头，会被推开。"; when = "repel"; }
+experiment coil "通了电才有磁性" { hint = "把铁条搭在电池和线圈之间的缺口上，铁块就被吸起来。再把铁条拿开，铁块掉下去。"; when = "dropped"; }
+experiment bounce "冻透的球不弹" { hint = "把乳胶球扔在石板上，看它弹多高。喷寒气把它冻透，再扔一次。"; when = "dead_bounce"; }
+experiment quench "烧烫了泼水会裂" { hint = "用火把陶罐烧烫，马上泼水。换成铁块就没事。"; when = "crack"; }

@@ -108,7 +108,7 @@ impl Sim {
             }
         }
     }
-    /// 布、叶子受力是皱起来，不是压扁
+    /// 叶子这类软料受力是皱起来，不是压扁
     fn squeezable(&self, i: usize) -> bool {
         let p = &self.parts[i];
         if self.pg.lib.get(p.mat).soft {
@@ -150,6 +150,17 @@ impl Sim {
         for (s, n, bounce, light) in strikes.0 {
             if !light {
                 self.signs.strike(s);
+            }
+            // 平常弹得高的，这回弹起来了，还是冻透了没弹起来
+            for (i, m) in s.parts.iter().zip(s.mats).filter_map(|(i, m)| Some(((*i)?, m?))) {
+                let m = self.pg.lib.get(m);
+                if s.speed > 2.0 && m.bounce > 0.5 {
+                    let dead = m.bounce_at(self.parts[i].t) < 0.5 * m.bounce;
+                    let name = if dead { "dead_bounce" } else { "bounce" };
+                    if (dead || bounce > 0.4) && !self.happened.contains(name) {
+                        self.event(name);
+                    }
+                }
             }
             let [a, b] = s.parts.map(|i| i.map_or(0.3 * MPA, |i| self.yield_stress(i)));
             let lost = s.e * (1.0 - bounce * bounce);
@@ -221,7 +232,8 @@ impl Sim {
     fn flatten(&mut self, i: usize, axis: usize, loss: f32) -> bool {
         let p = &mut self.parts[i];
         let m = self.pg.lib.get(p.mat);
-        if m.hard_at(p.t) > 0.2 && matches!(m.brk_at(p.t), Break::Crumble | Break::Shatter | Break::Splinter) {
+        // 纤维互相缠着，压了不会像泥那样往旁边流开
+        if m.made.fiber > 0.5 || m.hard_at(p.t) > 0.2 && matches!(m.brk_at(p.t), Break::Crumble | Break::Shatter | Break::Splinter) {
             return false;
         }
         let he = geom::half_extents(&p.geo, p.size);
