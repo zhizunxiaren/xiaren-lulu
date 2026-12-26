@@ -49,7 +49,13 @@ impl Sim {
                 let pg = self.pg.clone();
                 self.field.add_liquid(&pg.lib, at, m, kg, t)
             }
-            _ if self.pile_up(m, kg, at, t) => {}
+            _ => self.litter(m, kg, at, t, None),
+        }
+    }
+    /// 固体落在地上：并进近旁的小堆，没有就攒够了再落成一块。but 这件东西的碎块不算小堆
+    pub(crate) fn litter(&mut self, m: MatId, kg: f32, at: Vec3, t: f32, but: Option<usize>) {
+        match () {
+            _ if self.pile_up(m, kg, at, t, but) => {}
             _ if kg <= 0.25 && self.lib().find("ash") != Some(m) => {
                 // 一次只生成一点点，攒够了再落成一块
                 let k = self.crumbs.iter().position(|c| c.0 == m && c.1.distance(at) < 0.6).unwrap_or_else(|| {
@@ -87,12 +93,12 @@ impl Sim {
         }
     }
     /// 生成物并入近旁同种材料的小堆
-    pub(crate) fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32) -> bool {
+    pub(crate) fn pile_up(&mut self, m: MatId, kg: f32, at: Vec3, t: f32, but: Option<usize>) -> bool {
         // 烧得通红的产物流到一起，凝成一块
         let e = Vec3::splat(if t > WELD { 0.9 } else { 0.45 });
         let j = self.near(at - e, at + e).into_iter().find(|j| {
             let p = &self.parts[*j];
-            p.mat == m && p.mix.is_none() && p.mass < 40.0 && self.siblings(*j).len() == 1 && !self.is_fixed(*j)
+            p.mat == m && Some(p.ent) != but && p.mix.is_none() && p.mass < 40.0 && self.siblings(*j).len() == 1 && !self.is_fixed(*j)
         });
         let Some(j) = j else { return false };
         let cp = self.lib().get(m).cp;

@@ -246,11 +246,11 @@ impl Sim {
             if self.chop.is_some() && m.soft {
                 self.twig(i);
             }
-            let (mat, kg, t) = (self.parts[i].mat, self.parts[i].mass, self.parts[i].t);
+            let (mat, kg, t, ent) = (self.parts[i].mat, self.parts[i].mass, self.parts[i].t, self.parts[i].ent);
             self.remove(i);
-            // 敲成了渣，分量算到旁边同样的碎块里
+            // 敲成了渣，落在旁边。不算回同一件东西里，不然封口的蜡怎么也敲不干净
             if !m.soft {
-                self.pile_up(mat, kg, pose.translation, t);
+                self.litter(mat, kg, pose.translation, t, Some(ent));
             }
             return;
         }
