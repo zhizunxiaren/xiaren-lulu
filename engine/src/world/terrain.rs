@@ -80,6 +80,8 @@ pub struct Tile {
     pub water: Vec<f32>,
     pub pool: Vec<f32>,
     pub kind: Vec<u8>,
+    /// 这一块里有没有湖和海以外的液体。多半没有，省得一格格看
+    pub mixed: bool,
     pub air: Vec<f32>,
     pub zone: Vec<u32>,
     pub arid: Vec<f32>,
@@ -194,7 +196,7 @@ impl Terrain {
             used.store(self.now(), Relaxed);
             return t.clone();
         }
-        let mut t = Tile { h: vec![], grass: vec![], water: vec![], pool: vec![], kind: vec![], air: vec![], zone: vec![], arid: vec![], calm: vec![], ice: vec![] };
+        let mut t = Tile { h: vec![], grass: vec![], water: vec![], pool: vec![], kind: vec![], mixed: false, air: vec![], zone: vec![], arid: vec![], calm: vec![], ice: vec![] };
         let near = self.near(c, 1);
         for z in 0..T as i32 {
             for x in 0..T as i32 {
@@ -210,6 +212,7 @@ impl Terrain {
                 t.arid.push(s.arid);
             }
         }
+        t.mixed = t.pool.iter().any(|d| *d != 0.0);
         for k in 0..T * T {
             let (p, d) = if t.pool[k] > 0.004 { (&self.pools[t.kind[k] as usize], t.pool[k]) } else { (&self.pools[0], t.water[k]) };
             t.calm.push(p.feed.filter(|_| d > 0.004).unwrap_or_else(|| p.ice.map_or(t.air[k], |at| lull(t.air[k], d, at))));

@@ -363,7 +363,7 @@ impl Field {
                 self.ice[to.clone()].copy_from_slice(&t.ice[k.clone()]);
             }
             // 多半的地方没有别的液体，别白白铺开一层
-            for k in k.filter(|k| t.pool[*k] != 0.0) {
+            for k in k.filter(|k| t.mixed && t.pool[*k] != 0.0) {
                 if let Some(l) = self.pools[t.kind[k] as usize] {
                     self.liq[l][from + r * N + k % T] = t.pool[k];
                     self.ice[from + r * N + k % T] = t.ice[k];
@@ -408,7 +408,7 @@ impl Field {
         // 多半一格都没变：一层一层比，变了的记下来再收
         let mut diff = [false; T * T];
         // 除了湖和海，这一块地形里还有哪几种
-        let wild: Vec<Option<usize>> = (0..T * T).map(|k| self.pools[t.kind[k] as usize].filter(|_| t.pool[k] != 0.0)).collect();
+        let wild: Vec<Option<usize>> = (0..if t.mixed { T * T } else { 0 }).map(|k| self.pools[t.kind[k] as usize].filter(|_| t.pool[k] != 0.0)).collect();
         let own = |l: usize| wild.contains(&Some(l));
         for r in 0..T {
             let (at, k) = (a + r * N..a + r * N + T, r * T..r * T + T);
