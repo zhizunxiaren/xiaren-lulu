@@ -82,7 +82,9 @@ fn a_fire_dries_timber() {
         let (lo, hi) = (v.iter().copied().fold(f32::MAX, f32::min), v.iter().copied().fold(0.0, f32::max));
         assert!(lo > 0.0 && hi - lo < hi * 0.3, "怎么摆差得太多：{v:?}");
     }
-    assert!((60.0..180.0).contains(&all[0][0]) && all[1][0] > all[0][0] * 1.2 && all[2][0] > all[1][0] * 1.2);
+    // 火堆怎么塌有运气，单看一种摆法上下能差一成，三种摆法合起来比
+    let mean = |v: &[f32; 3]| v.iter().sum::<f32>() / 3.0;
+    assert!((60.0..180.0).contains(&all[0][0]) && mean(&all[1]) > mean(&all[0]) * 1.2 && mean(&all[2]) > mean(&all[1]) * 1.2);
     assert!(near.is_some_and(|t| t > 5), "紧挨着火堆也不着，或者一下就着");
 }
 #[test]

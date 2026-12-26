@@ -151,7 +151,10 @@ impl Sim {
         let (vel, spin) = (self.phys.bodies[body].linvel(), self.phys.bodies[body].angvel());
         let small = v.split_off(1);
         let p = &mut self.parts[i];
+        let was = p.mass;
         p.mass = v[0].cells() * each;
+        // 分出去的不是烧掉的，起头的分量也按这个比例减，不然最后多算出灰来
+        p.mass0 *= p.mass / was.max(1e-9);
         p.lump = v.pop().map(Box::new);
         for l in small {
             let p = &self.parts[i];

@@ -54,36 +54,38 @@ impl Sim {
     }
     /// 固体落在地上：并进近旁的小堆，没有就攒够了再落成一块。but 这件东西的碎块不算小堆
     pub(crate) fn litter(&mut self, m: MatId, kg: f32, at: Vec3, t: f32, but: Option<usize>) {
-        match () {
-            _ if self.pile_up(m, kg, at, t, but) => {}
-            _ if kg <= 0.25 && self.lib().find("ash") != Some(m) => {
-                // 一次只生成一点点，攒够了再落成一块
-                let k = self.crumbs.iter().position(|c| c.0 == m && c.1.distance(at) < 0.6).unwrap_or_else(|| {
-                    if self.crumbs.len() >= 48 {
-                        self.crumbs.remove(0);
-                    }
-                    self.crumbs.push((m, at, 0.0, t));
-                    self.crumbs.len() - 1
-                });
-                let c = &mut self.crumbs[k];
-                c.3 = (c.3 * c.2 + t * kg) / (c.2 + kg);
-                c.2 += kg;
-                if c.2 > 0.25 {
-                    let (m, p, kg, t) = self.crumbs.swap_remove(k);
-                    let v = self.rng.v() * 0.3;
-                    self.spawn_loose(m, kg, p + Vec3::Y * 0.05, v, t);
-                }
+        if self.pile_up(m, kg, at, t, but) {
+            return;
+        }
+        if kg > 0.25 {
+            let v = self.rng.v() * 0.4;
+            self.spawn_loose(m, kg, at + Vec3::Y * 0.05, v, t);
+        } else if self.lib().find("ash") == Some(m) {
+            if let Some(c) = self.field.cell(at.x, at.z) {
+                self.field.soot[c] = (self.field.soot[c] + kg * 0.4).min(1.0);
             }
-            _ if kg > 0.25 => {
-                let v = self.rng.v() * 0.4;
-                self.spawn_loose(m, kg, at + Vec3::Y * 0.05, v, t);
-            }
-            _ => {
-                if let Some(c) = self.field.cell(at.x, at.z) {
-                    self.field.soot[c] = (self.field.soot[c] + kg * 0.4).min(1.0);
+        } else {
+            // 一次只生成一点点，攒够了再落成一块
+            let k = self.crumbs.iter().position(|c| c.0 == m && c.1.distance(at) < 0.6).unwrap_or_else(|| {
+                if self.crumbs.len() >= 48 {
+                    self.crumbs.remove(0);
                 }
+                self.crumbs.push((m, at, 0.0, t));
+                self.crumbs.len() - 1
+            });
+            let c = &mut self.crumbs[k];
+            c.3 = (c.3 * c.2 + t * kg) / (c.2 + kg);
+            c.2 += kg;
+            if c.2 > 0.25 {
+                let (m, p, kg, t) = self.crumbs.swap_remove(k);
+                let v = self.rng.v() * 0.3;
+                self.spawn_loose(m, kg, p + Vec3::Y * 0.05, v, t);
             }
         }
+    }
+    /// 掉在地上、还没攒成一块的渣：是什么，多少公斤
+    pub fn grit(&self) -> impl Iterator<Item = (MatId, f32)> + '_ {
+        self.crumbs.iter().map(|c| (c.0, c.2))
     }
     /// 溶液干掉以后剩下的东西落成堆
     pub(crate) fn strew(&mut self, all: bool) {

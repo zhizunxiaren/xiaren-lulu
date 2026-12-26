@@ -48,9 +48,6 @@ fn write(k: usize, d: &mut Dice) -> String {
     if phase == "liquid" && d.f() < 0.6 {
         parts[0] += d.to(0.3, 3.0);
     }
-    // 只写了水和酒精、别的没交代的，等 made.rs 能算了再放开
-    let bare = parts.iter().enumerate().all(|(i, x)| *x == 0.0 || i == 0 || i == 11);
-    parts[7] += if bare && parts[0] > 0.0 { 0.04 * (parts[0] + parts[11]) } else { 0.0 };
     let sum: f32 = parts.iter().sum::<f32>() / d.to(0.9, 0.995);
     let list = ["water", "fat", "protein", "fiber", "sugar", "salt", "lime", "rock", "metal", "carbon", "resin", "spirit"];
     let mut s = format!("material any{k} \"料{k}\" {{ phase = {phase}; ");
@@ -132,6 +129,7 @@ fn stock(s: &Sim) -> Vec<f32> {
     let area = engine::world::field::CELL.powi(2);
     let mut v = vec![0.0f32; s.lib().mats.len()];
     s.parts.iter().filter(|p| p.alive).for_each(|p| v[p.mat.0 as usize] += p.mass);
+    s.grit().for_each(|(m, kg)| v[m.0 as usize] += kg);
     for c in s.field.around(Vec2::ZERO, 8.0) {
         for (k, l) in s.field.kinds.iter().zip(&s.field.liq) {
             v[k.0 as usize] += l[c] * area * s.lib().get(*k).density;

@@ -107,6 +107,10 @@ impl Made {
     }
     /// 水全跑掉以后
     fn dried(&self) -> Made {
+        // 只写了多少水和酒精、没说别的是什么，剩下的当是矿物
+        if self.sum() - self.water - self.spirit < 0.005 {
+            return Made { rock: 1.0, ..Made::default() };
+        }
         let k = 1.0 / self.solids().max(0.02);
         Made { water: 0.0, spirit: 0.0, ..Made::of(self.list().map(|x| x * k)) }
     }
@@ -249,6 +253,8 @@ const WEEP: f32 = 0.15;
 const HEADY: f32 = 0.2;
 /// 一公斤净放这么多千焦，液体才烧得起来。牛奶、果汁烧不着
 const LIVELY: f32 = 6000.0;
+/// 水占到这么多，里头的油就点不着了
+const SOGGY: f32 = 0.5;
 
 /// 液体受热以后走哪条路
 #[derive(PartialEq)]
@@ -609,8 +615,10 @@ impl Matter {
                     blast: false,
                 }),
                 _ if m.phase == Phase::Liquid => {
-                    // 跑得成气的才在面上着火。糖、蛋白跑不成气，只会焦
-                    let airs = Made { fat: made.fat, resin: made.resin, spirit: made.spirit, ..Made::default() };
+                    // 跑得成气的才在面上着火。糖、蛋白跑不成气，只会焦；
+                    // 一多半是水的，油裹在水里也跑不出来，得先把水烧干
+                    let out = if made.water < SOGGY { 1.0 } else { 0.0 };
+                    let airs = Made { fat: made.fat * out, resin: made.resin * out, spirit: made.spirit, ..Made::default() };
                     if airs.mean(|t| t.heat) - 2257.0 * made.water >= LIVELY {
                         self.react(burning(id, &m, [steam, co2, coal, ash]));
                     }
