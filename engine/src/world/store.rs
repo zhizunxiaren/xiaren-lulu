@@ -248,6 +248,9 @@ fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Na
     if b.write || b.more() {
         poles(b, s, if b.write { ids } else { &made });
     }
+    if b.write || b.more() {
+        s.keep_sizes(b, if b.write { ids } else { &made });
+    }
     made
 }
 /// 线圈绕了几圈、磁性丢了几成。多半都没有，只记有的
