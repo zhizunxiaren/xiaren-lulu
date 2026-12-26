@@ -2463,6 +2463,13 @@ impl Bot {
                 let (x, y) = self.along(13.8, 0.0);
                 return self.go(self.ground(x, y), 0.5);
             }
+            if has("先在岸上放下") {
+                // 人可能正站在别的东西上，跟前放不下就换个方向
+                self.g.me.yaw += 0.9;
+                self.wait(0.4);
+                self.click();
+                return Ok(());
+            }
             if has("到了，") {
                 self.drop_at(p - Vec3::Y * 1.0);
                 return Ok(());
@@ -3856,6 +3863,14 @@ impl Bot {
             }
         }
     }
+}
+/// 伤重了，提示指的地方真能把伤养好
+#[test]
+fn a1_badly_hurt() {
+    at_ash("a1_hurt", &[], |b| {
+        b.g.me.state.hurt = 0.8;
+        b.led("a1", 60)
+    });
 }
 /// 灯轴把石台上的油桶撞漏了，桶板还在：船长会再卸一桶，提示也改口叫人去搬，不会一直说推灯轴
 #[test]
