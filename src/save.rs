@@ -119,7 +119,8 @@ fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story
     let mut hap: Vec<String> = s.happened.iter().cloned().collect();
     hap.sort();
     b.strs(&mut hap);
-    s.happened = hap.into_iter().collect();
+    // 硝石化进水里，原来叫另一个名字
+    s.happened = hap.into_iter().map(|h| if h == "melt_niter" { "melt_saltpeter".into() } else { h }).collect();
     if old {
         return;
     }

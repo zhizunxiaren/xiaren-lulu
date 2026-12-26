@@ -4,6 +4,8 @@ use super::*;
 
 /// 隔多少步看一回
 const EVERY: u64 = 120;
+/// 还剩几成没变时，才看得出它变了
+const SEEN: f32 = 0.9;
 
 impl Sim {
     /// 轮到的部件、锅里的东西、地上的液体各变一点
@@ -32,7 +34,7 @@ impl Sim {
         // 架子上、箱子里的放得住，掉在土里的才烂
         let (lo, hi) = self.part_aabb(i);
         let c = (lo + hi) / 2.0;
-        if lo.y > self.ground(c.x, c.z) + 0.04 {
+        if lo.y > self.ground(c.x, c.z) + 0.02 {
             return;
         }
         let kg = self.parts[i].mass * (1.0 - (-s.rate * secs).exp());
@@ -44,7 +46,10 @@ impl Sim {
         for (o, w) in &s.out {
             self.litter(*o, kg * w, side, self.parts[i].t, None);
         }
-        self.happened.insert(s.name.clone());
+        // 看得出来了才算发生过
+        if self.parts[i].mass < self.parts[i].mass0 * SEEN {
+            self.happened.insert(s.name.clone());
+        }
         self.shrunk(i);
     }
     /// 部件 i 在地上的液体里泡了 secs 秒，没人看着：一次算完锈掉、蚀掉多少。热早散了，气早飘走了
@@ -102,7 +107,9 @@ impl Sim {
     fn season_pot(&mut self, i: usize, secs: f32) {
         let pg = self.pg.clone();
         let t = self.parts[i].t;
-        let x = self.parts[i].mix.as_mut().unwrap();
+        // 盖严的放得住
+        let Some(x) = self.parts[i].mix.as_mut().filter(|x| x.open) else { return };
+        let all = x.mass();
         let mut done = vec![];
         for k in 0..x.items.len() {
             let (m, kg) = x.items[k];
@@ -110,12 +117,15 @@ impl Sim {
             let kg = kg * (1.0 - (-s.rate * secs).exp());
             x.items[k].1 -= kg;
             s.out.iter().for_each(|(o, w)| x.add(*o, kg * w));
-            done.push(s.name.clone());
+            let made = x.items.iter().filter(|q| q.0 == s.out[0].0).map(|q| q.1).sum::<f32>();
+            if made > (1.0 - SEEN) * all * s.out[0].1 {
+                done.push(s.name.clone());
+            }
         }
-        if !done.is_empty() {
-            self.parts[i].mass = self.parts[i].mix.as_ref().unwrap().mass().max(0.001);
-            self.happened.extend(done);
+        if x.mass() != all {
+            self.parts[i].mass = x.mass().max(0.001);
         }
+        self.happened.extend(done);
     }
     /// 地上的一摊摊
     fn season_pools(&mut self, secs: f32) {
