@@ -29,12 +29,17 @@ use crate::world::terrain::{tile_of, Plant, Terrain, Tid, FORMS};
 
 /// 地面由三角形拼成，冰面由长条拼成，拼缝会被当成一堵墙或一道坎，滑过去的东西就卡在缝上。
 /// 地面上的接触一律用那块三角形自己的朝向；冰面条的侧面不挡已经在冰上的东西
-pub(crate) struct Seams;
-impl PhysicsHooks for Seams {
+pub(crate) struct Seams<'a>(pub &'a [Part], pub &'a crate::content::matter::Matter);
+impl PhysicsHooks for Seams<'_> {
     fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
         let ModifiableContacts::Rigid(m) = &mut c.contacts else { return };
+        let mut bounce = false;
         for (h, tri, sign) in [(c.collider1, m.manifold.subshape1, 1.0), (c.collider2, m.manifold.subshape2, -1.0)] {
             let Some(k) = c.colliders.get(h).filter(|k| k.active_hooks().contains(ActiveHooks::MODIFY_SOLVER_CONTACTS)) else { continue };
+            if k.user_data < NOT_PART {
+                bounce = true;
+                continue;
+            }
             if let Some(b) = k.shape().as_cuboid() {
                 // 贴着上沿的才算接缝，从水里撞上冰边的照样挡住
                 let top = k.translation().y + b.half_extents.y;
@@ -57,6 +62,9 @@ impl PhysicsHooks for Seams {
                     s.dist = (s.anchor2 - s.anchor1).dot(n);
                 }
             }
+        }
+        if bounce {
+            *m.restitution = self.rebound(c.colliders[c.collider1].user_data, c.colliders[c.collider2].user_data);
         }
     }
 }
@@ -893,6 +901,7 @@ impl Sim {
                 let p = &self.parts[*i];
                 p.alive
                     && p.ent == e
+                    && !self.squashed(*i)
                     && !p.burning
                     && p.char < 0.01
                     && p.hp >= p.hp0 * 0.999

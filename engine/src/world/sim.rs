@@ -3,6 +3,7 @@
 mod assembly;
 mod bury;
 mod ground;
+mod squeeze;
 pub(crate) mod forces;
 pub(crate) mod fracture;
 
@@ -256,6 +257,7 @@ pub struct Sim {
     pub(crate) strain: Map<usize, (f32, f32)>,
     /// 正被压扁、松开还弹得回来的：各个方向剩几成。没压着的没有这一项
     pub(crate) squeeze: Map<usize, Vec3>,
+    springs: squeeze::Springs,
     /// 热得胀大、冷得缩小了的：是原来的几倍。差得很少的不记
     pub(crate) grown: Map<usize, f32>,
     pub(crate) aura: crate::world::touch::Aura,
@@ -348,6 +350,7 @@ impl Sim {
             shut: Map::default(),
             strain: Map::default(),
             squeeze: Map::default(),
+            springs: Default::default(),
             grown: Map::default(),
             aura: Default::default(),
             softs: vec![],
@@ -603,6 +606,7 @@ impl Sim {
             let Some(b) = self.bodies.remove(h) else { continue };
             self.touch_body(*h);
             for i in b.parts {
+                self.forget_spring(i);
                 let p = &mut self.parts[i];
                 (p.alive, p.burning, p.col, p.mix) = (false, false, None, None);
                 p.bonds.clear();
@@ -612,6 +616,24 @@ impl Sim {
         }
         self.softs.retain(|s| s.pins.iter().all(|p| p.part.is_none_or(|i| self.parts[i].alive)));
         self.joints.retain(|j| self.parts[j.a].alive && self.parts[j.b].alive);
+    }
+    fn collision_shape(&self, i: usize, crumb: bool) -> ColliderBuilder {
+        let p = &self.parts[i];
+        let s = self.girth(i);
+        let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
+        let worn = p.lump.as_ref().filter(|_| !crumb).and_then(|l| l.solid());
+        let b = match &p.geo {
+            _ if worn.is_some() => worn.map(ColliderBuilder::new),
+            Geo::Box => None,
+            // 碎屑看不清棱角，用盒子碰撞，便宜得多
+            _ if crumb => None,
+            Geo::Cyl(t) if s.x != s.z => hull(&squeeze::oval(*t, s)),
+            Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
+            Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
+            g => hull(&Hull::of(g, s)),
+        };
+        let he = geom::half_extents(&p.geo, s).max(Vec3::splat(0.004));
+        b.unwrap_or_else(|| ColliderBuilder::cuboid(he.x, he.y, he.z))
     }
     /// （重新）生成碰撞体
     pub(crate) fn collider(&mut self, i: usize) {
@@ -623,21 +645,8 @@ impl Sim {
             return;
         }
         let m = self.pg.lib.get(p.mat);
-        let s = self.girth(i);
         let crumb = p.level > 0 && p.vol * p.scale.powi(3) < CRUMB;
-        let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
-        let worn = p.lump.as_ref().filter(|_| !crumb).and_then(|l| l.solid());
-        let b = match &p.geo {
-            _ if worn.is_some() => worn.map(ColliderBuilder::new),
-            Geo::Box => None,
-            // 碎屑看不清棱角，用盒子碰撞，便宜得多
-            _ if crumb => None,
-            Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
-            Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
-            g => hull(&Hull::of(g, s)),
-        };
-        let he = geom::half_extents(&p.geo, s).max(Vec3::splat(0.004));
-        let b = b.unwrap_or_else(|| ColliderBuilder::cuboid(he.x, he.y, he.z));
+        let b = self.collision_shape(i, crumb);
         let g = if m.soft {
             groups(G_SOFT, G_TERRAIN)
         } else if crumb {
@@ -650,9 +659,9 @@ impl Sim {
             .mass(p.mass.max(0.01))
             .friction(m.friction)
             .friction_combine_rule(slick(m.friction))
-            .restitution(m.bounce)
             .collision_groups(g)
             .user_data(i as u128);
+        let b = self.springs.contact(b, i, p, m, self.squeeze.get(&i));
         let h = self.phys.insert_collider(b, Some(p.body));
         self.parts[i].col = Some(h);
     }
@@ -806,7 +815,8 @@ impl Sim {
         self.settled = self.phys.colliders.len();
         let few = !new && self.phys.active_bodies().take(CROWD).count() < CROWD;
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
-        time("·物理", || self.phys.step_with_events(&Seams, &()));
+        self.sync_bounce();
+        time("·物理", || self.phys.step_with_events(&Seams(&self.parts, &self.pg.lib), &()));
         time("·绳布", || self.sway());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());

@@ -198,6 +198,7 @@ impl Sim {
         self.chop = Some(self.pos(i) - self.focus);
         self.cleave = h.edge > 0.4;
         self.damage(i, e, at);
+        self.dent(i, dir, e);
         self.rebuild();
         (self.chop, self.cleave) = (None, false);
         Struck { e, bite, broke: false }
