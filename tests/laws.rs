@@ -83,7 +83,7 @@ fn who_reacts_with_whom() {
         ("acid", "zinc"), ("acid", "aluminum"), ("acid", "sodium"), ("vinegar", "iron"), ("vinegar", "zinc"), ("vinegar", "soda"), ("vinegar", "shell"), ("acid", "lye"), ("acid", "slaked_lime"),
         ("vinegar", "lye"), ("acid", "rust"), ("acid", "patina"), ("acid", "bone"), ("acid", "meat"), ("lye", "aluminum"), ("lye", "zinc"), ("lye", "oil"), ("lye", "meat"),
         ("potassium", "water"), ("rust", "zinc"), ("patina", "iron"), ("patina", "charcoal"), ("patina", "aluminum"),
-        ("water", "iron"), ("brine", "iron"), ("vitriol~sol", "iron"), ("vitriol~sol", "zinc"), ("saltpeter", "wood"), ("soda~sol", "vinegar"), ("saltpeter", "flour"), ("saltpeter", "oil"), ("milk", "vinegar"), ("milk", "acid"),
+        ("water", "iron"), ("brine", "iron"), ("vitriol~sol", "iron"), ("vitriol~sol", "zinc"), ("saltpeter", "wood"), ("soda~sol", "vinegar"), ("saltpeter", "flour"), ("saltpeter", "oil"), ("milk", "vinegar"), ("sodium", "brine"), ("potassium", "milk"), ("milk", "acid"),
     ];
     let no = [
         ("acid", "copper"), ("acid", "gold"), ("vinegar", "gold"), ("acid", "glass"), ("acid", "stone"), ("acid", "plastic"), ("acid", "wax"), ("acid", "vinegar"), ("acid", "wood"),
@@ -365,5 +365,5 @@ fn what_changes_in_time() {
     let mut v: Vec<_> = l.slow.iter().map(|(m, s)| format!("{} → {}（{:.0} 秒去一半）", l.get(*m).name, s.out.iter().map(|o| format!("{} {:.2}", l.get(o.0).name, o.1)).collect::<Vec<_>>().join(" "), 0.693 / s.rate)).collect();
     v.sort();
     eprintln!("{}", v.join("\n"));
-    assert!(l.slow.values().all(|s| s.out.iter().map(|o| o.1).sum::<f32>() <= 1.001 && s.rate > 0.0));
+    assert!(l.slow.values().all(|s| (s.out.iter().map(|o| o.1).sum::<f32>() - 1.0).abs() < 1e-3 && s.rate > 0.0));
 }

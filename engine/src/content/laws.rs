@@ -81,8 +81,8 @@ impl Matter {
         }
         let pools = pick(self, &|m| m.phase == Phase::Liquid);
         for m in &metals {
-            self.in_water(*m, c);
             for l in &pools {
+                self.in_water(*m, *l, c);
                 self.displace(*m, *l, c);
                 self.corrode(*m, *l, c);
             }
@@ -190,18 +190,19 @@ impl Matter {
     }
     /// 放久了自己变的：糖水成酒，奶酸了结块，沾了土的生鲜烂掉
     pub(super) fn age(&mut self) {
-        let (Some(water), Some(pulp)) = (self.find("water"), self.find("pulp")) else { return };
+        let (Some(water), Some(pulp), Some(co2)) = (self.find("water"), self.find("pulp"), self.find("co2")) else { return };
         for id in (0..self.mats.len() as u16).map(MatId) {
             let m = self.get(id).clone();
             let made = m.made;
             let root = m.name.split('~').next().unwrap_or(&m.name);
             let slow = if let Some(wine) = self.find(&(root.to_owned() + BREWED)).filter(|w| *w != id && m.phase == Phase::Liquid && made.water >= 0.4) {
-                Slow { name: format!("{root}~ferment"), out: vec![(wine, 1.0 - made.sugar * (1.0 - TIPPLE))], rate: BREW, low: 12.0, high: 45.0 }
+                Slow { name: format!("{root}~ferment"), out: vec![(wine, 1.0 - made.sugar * (1.0 - TIPPLE)), (co2, made.sugar * (1.0 - TIPPLE))], rate: BREW, low: 12.0, high: 45.0 }
             } else if let Some((curd, k)) = self.curd(id) {
                 Slow { name: format!("{root}~sour"), out: vec![(curd, k), (water, 1.0 - k)], rate: TURN, low: 8.0, high: 50.0 }
             } else if m.phase == Phase::Solid && made.water >= 0.3 && made.protein + made.sugar >= 0.08 && made.salt < 0.08 && m.melt > 5.0 {
-                // 越湿烂得越快；水跑掉一些，剩下软渣
-                Slow { name: format!("{root}~rot"), out: vec![(pulp, 0.6)], rate: ROT * ((made.water - 0.25) * 4.0), low: 5.0, high: 55.0 }
+                // 越湿烂得越快；冒一点气，剩下软渣
+                let gas = (made.sugar + made.protein + made.fiber).min(0.4) * 0.5;
+                Slow { name: format!("{root}~rot"), out: vec![(pulp, 1.0 - gas), (co2, gas)], rate: ROT * ((made.water - 0.25) * 4.0), low: 5.0, high: 55.0 }
             } else {
                 continue;
             };
@@ -216,14 +217,20 @@ impl Matter {
         self.meet([(id, 700.0), (by, 300.0)], vec![], rest, r);
     }
     /// 太活泼的金属见水就烧起来，水变成碱
-    fn in_water(&mut self, id: MatId, c: Common) {
-        let m = self.get(id).clone();
+    fn in_water(&mut self, id: MatId, wet: MatId, c: Common) {
+        let (m, l) = (self.get(id).clone(), self.get(wet).clone());
+        // 盐水、牛奶里的水也是水；酸和碱液另有说法
+        let part = if self.base(wet) == c.water { 1.0 - l.leave } else { l.made.water };
+        if part < 0.5 || l.nature.sour + l.nature.alkali > 0.0 {
+            return;
+        }
         let (n, v) = (m.nature, m.nature.active.unwrap());
         let Some(h) = c.hydrogen.filter(|_| v >= WILD) else { return };
         let lye = self.mats.iter().enumerate().filter(|k| k.1.phase == Phase::Liquid && k.1.nature.alkali > 0.0);
         let Some(lye) = lye.max_by(|a, b| a.1.nature.alkali.total_cmp(&b.1.nature.alkali)).map(|k| MatId(k.0 as u16)) else { return };
-        let r = Reaction { heat: (v - BASIC) * VOLT, rate: 1.2, ..plain(&format!("{}_water", m.name), format!("{}遇水", m.title)) };
-        self.meet([(id, n.share), (c.water, 18.0)], vec![(h, 1.0)], lye, r);
+        let r = Reaction { heat: (v - BASIC) * VOLT, rate: 1.2, ..plain(&if wet == c.water { format!("{}_water", m.name) } else { format!("{}~{}", m.name, l.name) }, format!("{}遇{}", m.title, l.title)) };
+        let need = 18.0 / part;
+        self.meet([(id, n.share), (wet, need)], vec![(h, 1.0), (l.leaves.unwrap_or(c.pulp), need - 18.0)], lye, r);
     }
     /// 置换：活泼的金属放进不活泼金属的盐水里，把它析出来
     fn displace(&mut self, id: MatId, brine: MatId, c: Common) {

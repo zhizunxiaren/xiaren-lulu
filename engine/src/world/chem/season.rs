@@ -44,7 +44,11 @@ impl Sim {
         let x = hi.x + 0.12;
         let side = vec3(x, self.ground(x, c.z), c.z);
         for (o, w) in &s.out {
-            self.litter(*o, kg * w, side, self.parts[i].t, None);
+            if pg.lib.get(*o).phase == Phase::Gas {
+                self.emit(*o, kg * w, c, self.parts[i].t);
+            } else {
+                self.litter(*o, kg * w, side, self.parts[i].t, None);
+            }
         }
         // 看得出来了才算发生过
         if self.parts[i].mass < self.parts[i].mass0 * SEEN {
@@ -110,13 +114,15 @@ impl Sim {
         // 盖严的放得住
         let Some(x) = self.parts[i].mix.as_mut().filter(|x| x.open) else { return };
         let all = x.mass();
-        let mut done = vec![];
+        let (mut done, mut gas) = (vec![], vec![]);
         for k in 0..x.items.len() {
             let (m, kg) = x.items[k];
             let Some(s) = pg.lib.slow.get(&m).filter(|s| pg.lib.get(m).phase == Phase::Liquid && (s.low..s.high).contains(&t)) else { continue };
             let kg = kg * (1.0 - (-s.rate * secs).exp());
             x.items[k].1 -= kg;
-            s.out.iter().for_each(|(o, w)| x.add(*o, kg * w));
+            for (o, w) in &s.out {
+                if pg.lib.get(*o).phase == Phase::Gas { gas.push((*o, kg * w)) } else { x.add(*o, kg * w) }
+            }
             let made = x.items.iter().filter(|q| q.0 == s.out[0].0).map(|q| q.1).sum::<f32>();
             if made > (1.0 - SEEN) * all * s.out[0].1 {
                 done.push(s.name.clone());
@@ -126,6 +132,8 @@ impl Sim {
             self.parts[i].mass = x.mass().max(0.001);
         }
         self.happened.extend(done);
+        let at = self.pos(i) + Vec3::Y * 0.3;
+        gas.into_iter().for_each(|(o, kg)| self.emit(o, kg, at, t));
     }
     /// 地上的一摊摊
     fn season_pools(&mut self, secs: f32) {

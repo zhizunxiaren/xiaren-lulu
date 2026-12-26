@@ -112,7 +112,7 @@ pub struct Reaction {
 #[derive(Debug, Clone)]
 pub struct Slow {
     pub name: String,
-    /// 变成什么，各占几成（跑掉的气不写，所以加起来可以不到 1）
+    /// 变成什么，各占几成，加起来是 1。头一样是主要的
     pub out: Vec<(MatId, f32)>,
     /// 每秒变掉几成
     pub rate: f32,
