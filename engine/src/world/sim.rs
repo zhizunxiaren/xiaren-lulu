@@ -3,7 +3,7 @@
 mod assembly;
 mod bury;
 mod ground;
-mod squeeze;
+pub(crate) mod squeeze;
 pub(crate) mod forces;
 pub(crate) mod fracture;
 

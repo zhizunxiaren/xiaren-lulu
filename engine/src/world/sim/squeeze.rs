@@ -5,6 +5,8 @@ use crate::world::store::Bin;
 use std::collections::{BTreeMap, BTreeSet};
 
 const BOUNCE: f32 = 0.15;
+/// 碰得比这还慢就不弹了（米每秒），不然挤着的一堆会一直轻轻抖
+pub(crate) const GENTLE: f32 = 0.1;
 const CHANGE: f32 = 0.02;
 const MPA: f32 = 1e6;
 pub(super) type Loads = BTreeMap<usize, Vec3>;

@@ -398,5 +398,5 @@ fn a_pile_settles() {
     let sleeping = (0..100).filter(|j| body(&s, *j).is_sleeping()).count();
     eprintln!("40 块磁铁、60 块铁，P99 {p99:.3} 毫秒，睡着 {sleeping}，末秒最大速度 {peak:.4} 米/秒");
     assert_eq!(s.poles().len(), 64);
-    assert!(p99 <= 6.0 && peak < 0.1);
+    assert!(p99 <= 6.0 && peak < 0.1 && sleeping == 100);
 }

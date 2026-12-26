@@ -64,7 +64,12 @@ impl PhysicsHooks for Seams<'_> {
             }
         }
         if bounce {
-            *m.restitution = self.rebound(c.colliders[c.collider1].user_data, c.colliders[c.collider2].user_data);
+            let body = |h: Option<RigidBodyHandle>| h.and_then(|h| c.bodies.get(h));
+            let slow = m.solver_contacts.iter().all(|k| {
+                let v = |h| body(h).map_or(Vec3::ZERO, |b| b.velocity_at_point(k.anchor1));
+                (v(c.rigid_body1) - v(c.rigid_body2)).dot(*m.normal).abs() < squeeze::GENTLE
+            });
+            *m.restitution = if slow { 0.0 } else { self.rebound(c.colliders[c.collider1].user_data, c.colliders[c.collider2].user_data) };
         }
     }
 }
