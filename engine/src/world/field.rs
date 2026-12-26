@@ -10,8 +10,7 @@ use std::collections::BTreeMap;
 mod layer;
 mod magma;
 pub use layer::{Layer, Sheet};
-pub(crate) use magma::calm;
-pub use magma::{CRUST, FEED};
+pub use magma::CRUST;
 
 /// 活动窗口：玩家周围这么多格是实时计算的，窗口跟着玩家走
 pub const TILES: usize = 13;
@@ -87,10 +86,12 @@ pub struct Field {
     pub rain: f32,
     pub soak: f32,
     pub bound: f32,
-    /// 水是第几种液体
+    /// 清水是第几种液体
     water: Option<usize>,
-    /// 熔岩是第几种液体
-    lava: Option<usize>,
+    /// 地形里原有的几种液体各是第几种，次序同 `Terrain::pools`
+    pools: Vec<Option<usize>>,
+    /// 自带热源的液体（熔岩）：第几种，多少度结壳
+    fed: Vec<(usize, f32)>,
     /// 每个区块还要保持活动多少步
     pub awake: Vec<u8>,
     /// 离开期间水该流、还没补上的秒数
@@ -143,12 +144,8 @@ fn differ(d: &mut [bool], v: &[f32], most: f32, raw: &[f32]) {
         d.iter_mut().zip(v.iter().zip(raw)).for_each(|(d, x)| *d |= far(x));
     }
 }
-/// 冷的地方，水面本来就冻着
-pub(crate) fn frozen(air: f32, water: f32) -> f32 {
-    iced(air, water, 0.0)
-}
-/// deep 米深、at 度结冰的一格，待在 air 度的地方会冻多厚
-fn iced(air: f32, deep: f32, at: f32) -> f32 {
+/// deep 米深、at 度结冰的一格，待在 air 度的地方会冻多厚。冷的地方，水面本来就冻着
+pub(crate) fn iced(air: f32, deep: f32, at: f32) -> f32 {
     if air < at - 2.0 { deep.min(0.3) } else { 0.0 }
 }
 
@@ -158,13 +155,10 @@ const FLOW_LAG: f32 = 0.5;
 const OWED: f32 = 300.0;
 /// 冷风每平方米每度从水面带走多少热（kW）
 const FROST: f32 = 2.0;
-/// 冰下的水停在冰点附近，不会跟着空气一直冷下去
-pub(crate) fn settled(air: f32, water: f32) -> f32 {
-    lull(air, water, 0.0)
-}
 /// 不到这么深（米）的一层，跟着空气一起冷下去
 const WET: f32 = 0.005;
-fn lull(air: f32, deep: f32, at: f32) -> f32 {
+/// 冰下的水停在冰点附近，不会跟着空气一直冷下去
+pub(crate) fn lull(air: f32, deep: f32, at: f32) -> f32 {
     if deep > WET { air.max(at - 0.6) } else { air }
 }
 
@@ -223,7 +217,8 @@ impl Field {
             soak: 0.0,
             bound: terrain.bound(),
             water: None,
-            lava: None,
+            pools: vec![],
+            fed: vec![],
             awake: vec![AWAKE; NB * NB],
             owed: 0.0,
             dregs: BTreeMap::new(),
@@ -234,26 +229,30 @@ impl Field {
             id: 0,
             tick: 0,
         };
-        f.water = lib.find("water").and_then(|w| f.slot(w));
-        f.lava = lib.find("lava").and_then(|w| f.slot(w));
+        f.settle(lib, terrain);
         f.bases = f.kinds.iter().map(|m| lib.base(*m)).collect();
         f.goo = f.sticky(lib);
         f.icy = f.skins(lib);
         f
     }
     /// 换了材料表：液体可能多了几种。返回新的每一种原来排第几
-    pub(crate) fn refit(&mut self, lib: &Matter) -> Vec<Option<usize>> {
+    pub(crate) fn refit(&mut self, lib: &Matter, terrain: &Terrain) -> Vec<Option<usize>> {
         let kinds: Vec<MatId> = (0..lib.mats.len() as u16).map(MatId).filter(|m| lib.get(*m).phase == Phase::Liquid).collect();
         let from: Vec<Option<usize>> = kinds.iter().map(|m| self.slot(*m)).collect();
         self.liq = from.iter().map(|k| k.map_or(Layer::default(), |k| std::mem::take(&mut self.liq[k]))).collect();
         self.kinds = kinds;
-        self.water = lib.find("water").and_then(|w| self.slot(w));
-        self.lava = lib.find("lava").and_then(|w| self.slot(w));
+        self.settle(lib, terrain);
         self.bases = self.kinds.iter().map(|m| lib.base(*m)).collect();
         self.goo = self.sticky(lib);
         self.icy = self.skins(lib);
         self.dregs.clear();
         from
+    }
+    /// 认一认清水、地形里原有的液体、自带热源的液体各是第几种
+    pub(crate) fn settle(&mut self, lib: &Matter, terrain: &Terrain) {
+        self.water = lib.find("water").and_then(|w| self.slot(w));
+        self.pools = terrain.pools().iter().map(|p| if p.name.is_empty() { self.water } else { lib.find(&p.name).and_then(|m| self.slot(m)) }).collect();
+        self.fed = self.kinds.iter().enumerate().filter_map(|(k, m)| Some((k, lib.skin(*m)?))).collect();
     }
     fn sticky(&self, lib: &Matter) -> Vec<(usize, Material)> {
         self.kinds.iter().map(|m| lib.get(*m)).enumerate().filter(|m| m.1.thick > 0.05 || m.1.congeals()).map(|(k, m)| (k, m.clone())).collect()
@@ -298,7 +297,7 @@ impl Field {
     pub(crate) fn crusty(&self, c: Tid) -> bool {
         let a = self.start(c);
         let any = |v: &[f32]| (0..T).any(|r| v[a + r * N..][..T].iter().fold(false, |o, x| o | (*x > 0.0)));
-        any(&self.ice) || self.lava.is_some_and(|l| !self.liq[l].is_dry() && any(&self.liq[l]))
+        any(&self.ice) || self.fed.iter().any(|l| !self.liq[l.0].is_dry() && any(&self.liq[l.0]))
     }
     /// 窗口里的区块
     pub fn tiles(&self) -> impl Iterator<Item = Tid> {
@@ -359,13 +358,16 @@ impl Field {
                 a[to.clone()].fill(0.0);
             }
             self.t[to.clone()].copy_from_slice(&t.calm[k.clone()]);
-            if let Some(w) = self.water {
+            if let Some(w) = self.pools[0] {
                 self.liq[w][to.clone()].copy_from_slice(&t.water[k.clone()]);
                 self.ice[to.clone()].copy_from_slice(&t.ice[k.clone()]);
             }
-            // 多半的地方没有熔岩，别白白铺开一层
-            if let Some(l) = self.lava.filter(|_| t.lava[k.clone()].iter().any(|d| *d != 0.0)) {
-                self.liq[l][to].copy_from_slice(&t.lava[k]);
+            // 多半的地方没有别的液体，别白白铺开一层
+            for k in k.filter(|k| t.pool[*k] != 0.0) {
+                if let Some(l) = self.pools[t.kind[k] as usize] {
+                    self.liq[l][from + r * N + k % T] = t.pool[k];
+                    self.ice[from + r * N + k % T] = t.ice[k];
+                }
             }
         }
         let cells: Vec<usize> = if patch.is_some() { self.cells(c).collect() } else { vec![] };
@@ -384,20 +386,20 @@ impl Field {
             self.awake[bz * NB + bx] = if patch.is_some() { AWAKE } else { 1 };
         }
     }
-    /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样。pools 是水和熔岩各在第几种
-    pub(crate) fn untouched(t: &Tile, k: usize, pools: [Option<usize>; 2], kinds: usize) -> Vec<f32> {
-        let mut v = vec![t.h[k], calm(t, k), if pools[0].is_some() { frozen(t.air[k], t.water[k]) } else { 0.0 }, t.grass[k], 0.0, 0.0, 0.0];
+    /// 区块里第 k 格没人动过时的样子，和 `load` 摆出来的一样。pools 是地形里原有的液体各在第几种
+    pub(crate) fn untouched(t: &Tile, k: usize, pools: &[Option<usize>], kinds: usize) -> Vec<f32> {
+        let mut v = vec![t.h[k], t.calm[k], if pools[t.kind[k] as usize].is_some() { t.ice[k] } else { 0.0 }, t.grass[k], 0.0, 0.0, 0.0];
         v.resize(7 + kinds, 0.0);
-        for (l, d) in pools.into_iter().zip([t.water[k], t.lava[k]]) {
-            if let Some(l) = l {
+        for (l, d) in [(pools[0], t.water[k]), (pools[t.kind[k] as usize], t.pool[k])] {
+            if let Some(l) = l.filter(|_| d != 0.0) {
                 v[7 + l] = d;
             }
         }
         v
     }
-    /// 水和熔岩各是第几种液体
-    pub(crate) fn pools(&self) -> [Option<usize>; 2] {
-        [self.water, self.lava]
+    /// 地形里原有的几种液体各是第几种
+    pub(crate) fn pools(&self) -> &[Option<usize>] {
+        &self.pools
     }
     /// 区块里和原样不同的格子
     pub fn patch(&self, terrain: &Terrain, c: Tid) -> Patch {
@@ -405,6 +407,9 @@ impl Field {
         let a = self.start(c);
         // 多半一格都没变：一层一层比，变了的记下来再收
         let mut diff = [false; T * T];
+        // 除了湖和海，这一块地形里还有哪几种
+        let wild: Vec<Option<usize>> = (0..T * T).map(|k| self.pools[t.kind[k] as usize].filter(|_| t.pool[k] != 0.0)).collect();
+        let own = |l: usize| wild.contains(&Some(l));
         for r in 0..T {
             let (at, k) = (a + r * N..a + r * N + T, r * T..r * T + T);
             let d = &mut diff[k.clone()];
@@ -415,8 +420,16 @@ impl Field {
             for v in [&self.damp, &self.fire, &self.soot] {
                 differ(d, &v[at.clone()], 1e-4, &NONE);
             }
-            for (l, v) in self.liq.iter().enumerate().filter(|(l, v)| !v.is_dry() || Some(*l) == self.water || Some(*l) == self.lava) {
-                let raw = if Some(l) == self.water { &t.water[k.clone()] } else if Some(l) == self.lava { &t.lava[k.clone()] } else { &NONE };
+            for (l, v) in self.liq.iter().enumerate().filter(|(l, v)| !v.is_dry() || Some(*l) == self.pools[0] || own(*l)) {
+                let mut some = NONE;
+                let raw = if Some(l) == self.pools[0] {
+                    &t.water[k.clone()]
+                } else if own(l) {
+                    k.clone().filter(|k| wild[*k] == Some(l)).for_each(|k| some[k % T] = t.pool[k]);
+                    &some[..]
+                } else {
+                    &NONE[..]
+                };
                 differ(d, &v[at.clone()], 2e-3, raw);
             }
         }

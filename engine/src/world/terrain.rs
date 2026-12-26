@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::base::math::*;
 use crate::content::lang::Land;
-use crate::world::field::{calm, frozen};
+use crate::content::pool::Pool;
+use crate::world::field::{iced, lull};
 
 pub const CELL: f32 = 0.5;
 /// 区块边长（格）。地形、物体和存档都按区块加载
@@ -59,10 +60,11 @@ pub const ZONES: [(&str, f32); 4] = [("snow", -9.0), ("desert", 34.0), ("ash", 2
 pub struct Spot {
     pub h: f32,
     pub grass: f32,
-    /// 水深（米）
+    /// 湖、河、海有多深（米），装的是 Terrain::pools 的第 0 种
     pub water: f32,
-    /// 熔岩深（米）。有熔岩的地方没有水
-    pub lava: f32,
+    /// 别的液体有多深（米），是第几种。有它的地方没有上面那种
+    pub pool: f32,
+    pub kind: u8,
     pub air: f32,
     pub zone: [f32; 4],
     /// 树林的茂密程度，和不许长树的程度
@@ -76,7 +78,8 @@ pub struct Tile {
     pub h: Vec<f32>,
     pub grass: Vec<f32>,
     pub water: Vec<f32>,
-    pub lava: Vec<f32>,
+    pub pool: Vec<f32>,
+    pub kind: Vec<u8>,
     pub air: Vec<f32>,
     pub zone: Vec<u32>,
     pub arid: Vec<f32>,
@@ -100,6 +103,8 @@ pub struct Wide {
 }
 pub struct Terrain {
     pub land: Option<Land>,
+    /// 这片地上原有的液体，第 0 种是湖、河、海里的
+    pools: Vec<Pool>,
     /// 算好的区块，各是什么时候最后用到的
     tiles: RwLock<HashMap<Tid, (Arc<Tile>, AtomicU64)>>,
     uses: AtomicU64,
@@ -124,6 +129,7 @@ impl Terrain {
         }
         let t = Arc::new(Terrain {
             land: land.cloned(),
+            pools: land.map_or_else(|| vec![Pool::default()], |l| l.pools.clone()),
             tiles: Default::default(),
             uses: AtomicU64::new(0),
             asked: Default::default(),
@@ -160,6 +166,13 @@ impl Terrain {
     pub fn bound(&self) -> f32 {
         self.land.as_ref().map_or(40.0, |l| l.bound)
     }
+    pub fn pools(&self) -> &[Pool] {
+        &self.pools
+    }
+    /// 第 kind 种液体是不是自带热源，一直滚烫
+    pub fn hot(&self, kind: u8) -> bool {
+        self.pools[kind as usize].feed.is_some()
+    }
     /// 请后台线程先把这些区块算好
     pub fn ask(&self, list: impl Iterator<Item = Tid>) {
         let have = self.tiles.read().unwrap();
@@ -181,7 +194,7 @@ impl Terrain {
             used.store(self.now(), Relaxed);
             return t.clone();
         }
-        let mut t = Tile { h: vec![], grass: vec![], water: vec![], lava: vec![], air: vec![], zone: vec![], arid: vec![], calm: vec![], ice: vec![] };
+        let mut t = Tile { h: vec![], grass: vec![], water: vec![], pool: vec![], kind: vec![], air: vec![], zone: vec![], arid: vec![], calm: vec![], ice: vec![] };
         let near = self.near(c, 1);
         for z in 0..T as i32 {
             for x in 0..T as i32 {
@@ -190,14 +203,18 @@ impl Terrain {
                 t.h.push(s.h);
                 t.grass.push(s.grass);
                 t.water.push(s.water);
-                t.lava.push(s.lava);
+                t.pool.push(s.pool);
+                t.kind.push(s.kind);
                 t.air.push(s.air);
                 t.zone.push(pack(s.zone));
                 t.arid.push(s.arid);
             }
         }
-        t.calm = (0..T * T).map(|k| calm(&t, k)).collect();
-        t.ice = (0..T * T).map(|k| frozen(t.air[k], t.water[k])).collect();
+        for k in 0..T * T {
+            let (p, d) = if t.pool[k] > 0.004 { (&self.pools[t.kind[k] as usize], t.pool[k]) } else { (&self.pools[0], t.water[k]) };
+            t.calm.push(p.feed.filter(|_| d > 0.004).unwrap_or_else(|| p.ice.map_or(t.air[k], |at| lull(t.air[k], d, at))));
+            t.ice.push(p.ice.map_or(0.0, |at| iced(t.air[k], d, at)));
+        }
         let t = Arc::new(t);
         let mut all = self.tiles.write().unwrap();
         // 太多了就扔掉最久没用的。不能按离 c 多远来扔：后台先算前面的，会把身后正要收起来的扔掉，又得当场重算
@@ -276,15 +293,17 @@ impl Terrain {
     fn survey(&self, c: Tid) -> (Vec<[f32; 4]>, Vec<Vec<Plant>>) {
         let near = self.near(c, 4);
         let o = vec2(c.0 as f32, c.1 as f32) * TILE;
-        let far = (0..256).map(|i| Self::far_of(&self.eval(o + vec2((i % 16) as f32, (i / 16) as f32) * FAR_STEP, &near))).collect();
+        let far = (0..256).map(|i| self.far_of(&self.eval(o + vec2((i % 16) as f32, (i / 16) as f32) * FAR_STEP, &near))).collect();
         let plants = (0..16).map(|i| self.sow((c.0 + i % 4, c.1 + i / 4), &near)).collect();
         (far, plants)
     }
-    fn far_of(s: &Spot) -> [f32; 4] {
-        let lv = if s.water > 0.0 { s.h + s.water } else { s.h - 0.5 };
+    fn far_of(&self, s: &Spot) -> [f32; 4] {
+        let deep = s.water.max(s.pool);
+        let lv = if deep > 0.0 { s.h + deep } else { s.h - 0.5 };
+        let hot = if self.hot(s.kind) { s.pool } else { 0.0 };
         // 远处的熔岩焦痕记成 9，比烧透的 8 还多一档，着色器认得出来，画成发红的
-        let char = if s.lava > 0.0 { 16.0 * 9.0 } else { 0.0 };
-        [s.h + s.lava, lv + s.lava, char + s.grass * 0.99 + (s.woods * (1.0 - s.bare) * 8.0).floor(), f32::from_bits(pack(s.zone))]
+        let char = if hot > 0.0 { 16.0 * 9.0 } else { 0.0 };
+        [s.h + hot, lv + if hot > 0.0 { hot - 0.5 - deep } else { 0.0 }, char + s.grass * 0.99 + (s.woods * (1.0 - s.bare) * 8.0).floor(), f32::from_bits(pack(s.zone))]
     }
     pub fn plants(&self, c: Tid) -> &[Plant] {
         let side = 2 * WIDE;
@@ -304,7 +323,7 @@ impl Terrain {
             let r = |k: i32| hash(gx * 7 + k * 1031, gz * 13 - k * 577);
             let p = vec2(gx as f32 + 0.12 + 0.76 * r(1), gz as f32 + 0.12 + 0.76 * r(2)) * side;
             let s = self.eval(p, near);
-            if s.water.max(s.lava) > 0.0 || s.bare > 0.25 || p.x.abs().max(p.y.abs()) > l.bound - 6.0 {
+            if s.water.max(s.pool) > 0.0 || s.bare > 0.25 || p.x.abs().max(p.y.abs()) > l.bound - 6.0 {
                 continue;
             }
             let e = 1.0;
@@ -334,12 +353,12 @@ impl Terrain {
 pub const FORMS: usize = 5;
 
 /// 笔刷影响的范围（内容坐标）
-fn reach((k, a): &(String, Vec<f32>)) -> (Vec2, Vec2) {
+fn reach((k, a, _): &(String, Vec<f32>, u8)) -> (Vec2, Vec2) {
     let g = |i: usize| a.get(i).copied().unwrap_or(0.0);
     let ball = |x: f32, y: f32, r: f32| (vec2(x - r, y - r), vec2(x + r, y + r));
     match k.as_str() {
         "isle" => ball(g(2), g(3), g(0) * if a.len() > 2 { 1.35 } else { 1.0 } + 30.0),
-        "hill" | "flat" | "bare" | "mount" | "dune" | "lake" | "lava" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
+        "hill" | "flat" | "bare" | "mount" | "dune" | "lake" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
         "glade" | "arid" | "woods" | "snow" | "desert" | "ash" | "swamp" => ball(g(0), g(1), g(2) * 1.25 + 1.0),
         _ => {
             let w = g(0) * 1.4 + 1.0;
@@ -357,10 +376,10 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
     let (mut h, mut bare, mut lv, mut glade) = (-3.4, 0.0f32, 0.0, 0.0f32);
     let mut zone = [0.0f32; 4];
     let mut arid = 0.0f32;
-    let mut hot = false;
+    let mut kind = 0;
     let mut woods = smooth(0.42, 0.66, noise(p * 0.017 + 41.0) * 0.75 + noise(p * 0.06 + 2.0) * 0.25);
     for i in near {
-        let (k, a) = &l.brushes[*i];
+        let (k, a, n) = &l.brushes[*i];
         let g = |i: usize| a.get(i).copied().unwrap_or(0.0);
         // 折线笔刷：前两个数是宽和高，后面是点
         let line = || {
@@ -406,8 +425,8 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
                 let d = round() + n2 * 0.12;
                 h += (g(3) + bump * 0.4 - h) * (1.0 - smooth(0.62, 1.05, d));
             }
-            // 湖、熔岩池：液面高度和深度。周围不够高的地方自动垫出岸
-            "lake" | "lava" => {
+            // 湖、别的液体的池子：液面高度和深度。周围不够高的地方自动垫出岸
+            "lake" => {
                 let d = round() + n1 * 0.24;
                 let bed = 1.0 - smooth(0.55, 1.0, d);
                 let shore = g(3) + 0.5 + bump;
@@ -415,9 +434,10 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
                 h += (g(3) - g(4) - h) * bed;
                 // 只有挖到液面以下的地方才有水。岸外的坡后来再削低，也不会凭空多出水来
                 if d < 1.0 && h < g(3) {
-                    (lv, hot) = (g(3), k == "lava");
+                    (lv, kind) = (g(3), *n);
                 }
-                if k == "lava" {
+                // 池边寸草不生
+                if *n > 0 {
                     bare = bare.max(1.0 - smooth(1.1, 1.4, d));
                 }
             }
@@ -453,7 +473,7 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
         }
     }
     let deep = if h < lv { lv - h } else { 0.0 };
-    let (water, lava) = if hot { (0.0, deep) } else { (deep, 0.0) };
+    let (water, pool) = if kind > 0 { (0.0, deep) } else { (deep, 0.0) };
     // 高处更冷，山顶积雪
     let high = smooth(46.0, 62.0, h + n1 * 14.0) * (1.0 - zone[2]);
     zone[0] = zone[0].max(high);
@@ -463,7 +483,7 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
     // 沙滩和水边不长草
     let shore = h - if deep > 0.0 { lv } else { 0.0 };
     let grass = (smooth(0.22, 0.45, g) * smooth(0.55, 1.3, shore + n2 * 0.6) * (1.0 - bare) * dry * (1.0 - 0.94 * arid)).clamp(0.0, 1.0);
-    Spot { h, grass, water, lava, air, zone, woods: woods.clamp(0.0, 1.0), bare: bare.max(glade), arid }
+    Spot { h, grass, water, pool, kind, air, zone, woods: woods.clamp(0.0, 1.0), bare: bare.max(glade), arid }
 }
 /// 没有地形定义时的场地：一块平地，一个水池，四周是坡
 fn yard(p: Vec2) -> Spot {

@@ -258,7 +258,7 @@ impl Sim {
             Some(c) => if self.field.holds(c) { 0.0 } else if self.field.molten(c) { f32::MAX } else { self.field.depth(c) },
             None => {
                 let s = self.stream.terrain.at(p.x, p.y);
-                if s.lava > 0.0 { f32::MAX } else if s.zone[0] > 0.5 { 0.0 } else { (s.h + s.water - h).max(-h) }
+                if s.pool > 0.0 && self.stream.terrain.hot(s.kind) { f32::MAX } else if s.zone[0] > 0.5 { 0.0 } else { (s.h + s.water.max(s.pool) - h).max(-h) }
             }
         };
         (deep < 0.45 && p.x.abs().max(p.y.abs()) < self.field.bound - 3.0).then_some(h)
@@ -1133,7 +1133,7 @@ impl Sim {
         let base = self.stream.terrain.tile(t);
         let mut h = base.h.clone();
         let mut soot = vec![0.0; T * T];
-        let mut lv: Vec<f32> = (0..T * T).map(|k| if base.water[k] > 0.0 { base.h[k] + base.water[k] } else { base.h[k] - 0.5 }).collect();
+        let mut lv: Vec<f32> = (0..T * T).map(|k| (base.h[k], base.water[k].max(base.pool[k]))).map(|(h, d)| if d > 0.0 { h + d } else { h - 0.5 }).collect();
         let mut grass = base.grass.clone();
         for (k, v) in self.stream.patches.get(&t).into_iter().flat_map(|p| p.iter()) {
             let k = *k as usize;
@@ -1143,8 +1143,8 @@ impl Sim {
         (0..16).map(|i| (i % 4, i / 4)).map(|(x, z)| {
             let k = z * 8 * T + x * 8;
             // 远处的熔岩：焦痕多出一档，见 terrain.rs 的 far_of
-            if base.lava[k] > 0.0 {
-                return (x, z, [base.h[k] + base.lava[k], base.h[k] + base.lava[k] - 0.5, 0.0, 9.0 / 8.0]);
+            if base.pool[k] > 0.0 && self.stream.terrain.hot(base.kind[k]) {
+                return (x, z, [base.h[k] + base.pool[k], base.h[k] + base.pool[k] - 0.5, 0.0, 9.0 / 8.0]);
             }
             (x, z, [h[k], lv[k], grass[k], soot[k]])
         }).collect()

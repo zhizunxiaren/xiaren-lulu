@@ -268,8 +268,7 @@ impl Sim {
                 t.smoke += 0.03 * f.fire[c].min(1.0);
             } else if f.t[c] > 200.0 {
                 // 熔岩结了黑壳，烤人就差多了
-                let dim = if f.molten(c) { ((f.t[c] + 273.0) / (FEED + 273.0)).powi(4) } else { 1.0 };
-                t.heat += f.t[c] * 0.004 * dim;
+                t.heat += f.t[c] * 0.004 * f.glare(c);
             }
         }
         if f.rain > 0.05 && self.open_sky(feet + Vec3::Y * (tall + 0.1)) {

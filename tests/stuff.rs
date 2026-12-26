@@ -288,7 +288,6 @@ fn no_material_is_known_by_name() {
         ("co2", "烧完的废气，石灰质遇酸也冒"),
         ("charcoal", "有机质闷着烧剩下的炭"),
         ("ash", "烧完剩下的灰"),
-        ("lava", "熔岩：地形里本来就有的那一片"),
         ("acid", "酸：眼下只有这一种，改成看酸碱强弱以后拿掉"),
         ("salt", "酸和石灰质反应剩下的盐"),
         ("pulp", "有机质被酸泡烂剩下的软渣"),
@@ -306,8 +305,6 @@ fn no_material_is_known_by_name() {
         ("content/lang.rs", "没有材料，例如写成", "写错时给的例子"),
         ("world/terrain.rs", "ZONES", "地形的名字"),
         ("world/terrain.rs", "=> ball(", "地形的名字"),
-        ("world/terrain.rs", "\"lake\" | \"lava\"", "地形的名字"),
-        ("world/terrain.rs", "k == \"lava\"", "地形的名字"),
         ("world/chem/kiln.rs", "self.event(", "报一声烧成了炭，给任务听的"),
     ];
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));

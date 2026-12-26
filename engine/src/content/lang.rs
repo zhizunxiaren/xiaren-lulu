@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::base::math::*;
 use crate::content::matter::*;
+use crate::content::pool::Pool;
 
 #[derive(Debug, Clone)]
 pub struct Error {
@@ -627,9 +628,22 @@ pub struct Land {
     pub name: String,
     /// 可活动范围的半边长
     pub bound: f32,
-    pub brushes: Vec<(String, Vec<f32>)>,
+    /// 形状、数值、挖出来的坑里装 pools 的第几种
+    pub brushes: Vec<(String, Vec<f32>, u8)>,
+    /// 地形里有哪几种液体，第 0 种是湖、河、海里的
+    pub pools: Vec<Pool>,
     /// 自然生长的植物和石头
     pub grow: Vec<Grow>,
+}
+impl Land {
+    /// 地形里多一种液体，返回它是第几种
+    fn pour(&mut self, p: Pool) -> u8 {
+        let n = self.pools.iter().position(|x| *x == p).unwrap_or_else(|| {
+            self.pools.push(p);
+            self.pools.len() - 1
+        });
+        n as u8
+    }
 }
 /// 一条生长规则：["资产", "地貌", 每百平方米几株, 最低, 最高, 最陡, 成片程度]
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1492,7 +1506,13 @@ impl Program {
                 }
             }
             if kind == "land" {
-                let mut l = Land { name: b.name.clone(), bound: 98.0, ..Default::default() };
+                let mut l = Land { name: b.name.clone(), bound: 98.0, pools: vec![Pool::default()], ..Default::default() };
+                if let Some(Val::Str(v)) = fields.get("sea") {
+                    match pg.lib.pool(v) {
+                        Some(p) => l.pools[0] = p,
+                        None => errs.push(Error { file: file.clone(), line: b.line, msg: format!("sea 要写一种液体，`{v}` 不是") }),
+                    }
+                }
                 if let Some(v) = fields.get("bound").and_then(|v| v.num()) {
                     l.bound = v as f32;
                 }
@@ -1520,14 +1540,23 @@ impl Program {
                     for x in v.iter() {
                         let Val::List(x) = x else { continue };
                         let Some(Val::Str(k)) = x.first() else { continue };
-                        l.brushes.push((k.to_string(), x[1..].iter().filter_map(|v| v.num()).map(|v| v as f32).collect()));
+                        // 拿一种液体的名字当笔刷，就是装着它的一个湖
+                        let (k, n) = match pg.lib.pool(k) {
+                            Some(p) => ("lake", l.pour(p)),
+                            None => (&**k, 0),
+                        };
+                        l.brushes.push((k.to_string(), x[1..].iter().filter_map(|v| v.num()).map(|v| v as f32).collect(), n));
                     }
                 }
                 // 同名的地形接着往下画
                 match pg.lands.iter_mut().find(|x| x.name == l.name) {
                     Some(x) => {
                         x.bound = x.bound.max(l.bound);
-                        x.brushes.extend(l.brushes);
+                        if fields.contains_key("sea") {
+                            x.pools[0] = l.pools[0].clone();
+                        }
+                        let to: Vec<u8> = l.pools.into_iter().enumerate().map(|(n, p)| if n == 0 { 0 } else { x.pour(p) }).collect();
+                        x.brushes.extend(l.brushes.into_iter().map(|(k, a, n)| (k, a, to[n as usize])));
                         x.grow.extend(l.grow);
                     }
                     None => pg.lands.push(l),

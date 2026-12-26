@@ -1,11 +1,13 @@
 //! 熔岩：放着一直滚烫，浇水、喷寒气结出能站人的黑壳，过几分钟又慢慢化开；走开也一样。
 use engine::base::math::*;
-use engine::world::field::{CRUST, FEED};
+use engine::world::field::CRUST;
 use engine::world::sim::*;
 use engine::world::store::{world as store, Bin};
 use lulu::game::*;
 use std::sync::Arc;
 
+/// 一直敞着的熔岩停在多少度
+const FEED: f32 = 1150.0;
 const DT: f32 = 1.0 / 60.0;
 /// 沙漠里一片空地，离驿站的旧窑远远的
 const HERE: Vec3 = vec3(700.0, 0.0, -100.0);
@@ -178,13 +180,16 @@ fn a_person_can_cross() {
 }
 /// 地图上放一池，半径 r 米。返回内容和液面高度
 fn ashen(r: f32) -> (Arc<engine::content::lang::Program>, f32) {
+    pond("lava", r)
+}
+fn pond(what: &str, r: f32) -> (Arc<engine::content::lang::Program>, f32) {
     let flat = Sim::vacant(Arc::new(lulu::content::compile(&lulu::content::builtin()).unwrap()), "island").wild_spot(vec2(HERE.x, HERE.z)).h;
     let top = flat - 0.4;
     let mut f = lulu::content::builtin();
     let w = f.iter_mut().find(|x| x.0 == "wilds.lulu").unwrap();
     let last = "[\"bare\", -20, 655, 12]\n";
     assert!(w.1.contains(last));
-    w.1 = w.1.replace(last, &format!("[\"bare\", -20, 655, 12],\n    [\"lava\", {}, {}, {r}, {top}, 1.2]\n", HERE.x, -HERE.z));
+    w.1 = w.1.replace(last, &format!("[\"bare\", -20, 655, 12],\n    [\"{what}\", {}, {}, {r}, {top}, 1.2]\n", HERE.x, -HERE.z));
     (Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0]))), top)
 }
 /// 内容里像放湖一样放一池：一来就是滚烫的，不会自己凉，不长草，认路绕开；结的壳存档读档还在
@@ -193,7 +198,7 @@ fn a_pool_on_the_map() {
     let (pg, top) = ashen(9.0);
     let mut s = Sim::vacant(pg.clone(), "island");
     let p = vec2(HERE.x, HERE.z);
-    assert!(s.wild_spot(p).lava > 1.0 && s.wild_spot(p).water == 0.0 && s.wild_spot(p).grass == 0.0);
+    assert!(s.wild_spot(p).pool > 1.0 && s.wild_spot(p).water == 0.0 && s.wild_spot(p).grass == 0.0);
     assert!(s.wade(p).is_none());
     s.arrive(HERE);
     s.run(60.0);
@@ -239,4 +244,72 @@ fn a_big_lake_is_cheap() {
     let awake = s.field.live().len();
     eprintln!("每步：放着 {idle:.2} 毫秒，喷着 {busy:.2} 毫秒，醒着 {awake} 格");
     assert!(idle < 8.0 && busy < 8.0);
+}
+/// 湖里装什么只要写上那种液体的名字：油湖、酸湖、铁水湖，不用改程序。
+/// 一来就是满的，放着不变，没动过的不进存档；油湖点得着，酸湖点不着；只有自带热源的才滚烫、结壳
+#[test]
+fn a_lake_of_anything() {
+    for (what, burns) in [("oil", true), ("acid", false), ("lye", false)] {
+        let (pg, _) = pond(what, 9.0);
+        let mut s = Sim::vacant(pg.clone(), "island");
+        s.sky.hold = true;
+        let p = vec2(HERE.x, HERE.z);
+        let spot = s.wild_spot(p);
+        assert!(spot.pool > 1.0 && spot.water == 0.0 && spot.grass == 0.0, "{what}");
+        assert!(s.wade(p).is_none(), "{what}：深得走不过去");
+        s.arrive(HERE);
+        s.run(30.0);
+        let i = mid(&s);
+        assert_eq!(s.lib().get(s.field.main_liquid(i).unwrap()).name, what);
+        assert!(s.field.depth(i) > 1.0 && !s.field.molten(i) && (s.field.t[i] - s.field.air[i]).abs() < 3.0, "{what} {}", s.field.t[i]);
+        let tile = engine::world::terrain::tile_of(p.x, p.y);
+        let odd = s.field.patch(&s.terrain(), tile);
+        assert!(odd.len() <= 4, "{what}：{} 格自己变了 {:?}", odd.len(), &odd[..odd.len().min(3)]);
+        for i in s.field.around(p, 1.5) {
+            s.field.t[i] = 500.0;
+            s.field.fire[i] = 1.0;
+            s.field.wake(i);
+        }
+        s.run(10.0);
+        // 油面上的火苗一闪一闪，看着了的那一大片热不热
+        let lit = s.field.around(p, 8.0).into_iter().filter(|i| s.field.t[*i] > 300.0).count();
+        eprintln!("{what}：点火十秒后 {lit} 格烧着");
+        assert_eq!(lit > 40, burns, "{what}");
+        let d = s.field.depth(i);
+        let mut out = Bin::writer();
+        store(&mut out, &mut s, true);
+        let mut s = Sim::vacant(pg, "island");
+        store(&mut Bin::reader(out.d), &mut s, true);
+        s.arrive(HERE);
+        let i = mid(&s);
+        assert!((s.field.depth(i) - d).abs() < 0.01, "{what}：读档变了");
+    }
+}
+/// 海里装的是什么也由内容说；写了不是液体的会报错
+#[test]
+fn a_sea_of_anything() {
+    let sea = |what: &str| {
+        let mut f = lulu::content::builtin();
+        let w = f.iter_mut().find(|x| x.0 == "island.lulu").unwrap();
+        w.1 = w.1.replacen("  bound = 98;\n", &format!("  bound = 98;\n  sea = {what};\n"), 1);
+        lulu::content::compile(&f)
+    };
+    let e = sea("wood").err().unwrap();
+    assert!(e.iter().any(|e| e.msg.contains("sea 要写一种液体")), "{}", e[0]);
+    let s = Sim::vacant(Arc::new(sea("oil").unwrap_or_else(|e| panic!("{}", e[0]))), "island");
+    let deep: Vec<usize> = (0..s.field.h.len()).filter(|i| s.field.depth(*i) > 0.5).collect();
+    assert!(deep.len() > 500 && deep.iter().all(|i| s.lib().get(s.field.main_liquid(*i).unwrap()).name == "oil"));
+}
+/// 边玩边改：把熔岩池改成油湖，没动过的换成冷的油
+#[test]
+fn a_lake_can_change_its_mind() {
+    let ((lava, _), (oil, _)) = (ashen(9.0), pond("oil", 9.0));
+    let mut s = Sim::vacant(lava, "island");
+    s.arrive(HERE);
+    s.run(2.0);
+    let i = mid(&s);
+    assert!(s.field.molten(i));
+    let base = s.base();
+    s.renew(&mut engine::world::stream::renew::Draft::new(oil, base));
+    assert!(!s.field.molten(i) && s.lib().get(s.field.main_liquid(i).unwrap()).name == "oil" && s.field.t[i] < 80.0, "{} 度", s.field.t[i]);
 }

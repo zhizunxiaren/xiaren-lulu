@@ -25,7 +25,7 @@ const DIR: [(i32, i32); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1
 impl Blaze {
     pub(super) fn new(base: &Tile, patch: Option<&Patch>) -> Blaze {
         let zero = || vec![0.0; T * T];
-        let pool = base.water.iter().zip(&base.lava).map(|(w, l)| w.max(*l) >= 0.01).collect();
+        let pool = base.water.iter().zip(&base.pool).map(|(w, l)| w.max(*l) >= 0.01).collect();
         let mut b = Blaze { grass: base.grass.clone(), fire: zero(), soot: zero(), damp: zero(), pool, lit: vec![], fresh: vec![] };
         for (k, v) in patch.into_iter().flatten() {
             let i = *k as usize;
@@ -84,10 +84,7 @@ impl Sim {
     }
     /// 地形原样里第 i 格的地表记录
     pub(super) fn unmarked(&self, base: &Tile, i: usize) -> Vec<f32> {
-        let [water, lava] = ["water", "lava"].map(|n| self.lib().find(n).and_then(|w| self.field.slot(w)));
-        let mut v = vec![base.h[i], calm(base, i), 0.0, 0.0, 0.0, 0.0, 0.0];
-        v.extend((0..self.field.liq.len()).map(|l| if Some(l) == water { base.water[i] } else if Some(l) == lava { base.lava[i] } else { 0.0 }));
-        v
+        Field::untouched(base, i, self.field.pools(), self.field.liq.len())
     }
     /// 把烧过的样子写回地表记录
     pub(super) fn embers(&mut self, t: Tid) {
