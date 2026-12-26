@@ -169,6 +169,8 @@ impl Sim {
             return;
         }
         self.strain.remove(&i);
+        self.squeeze.remove(&i);
+        self.grown.remove(&i);
         let bonds = std::mem::take(&mut self.parts[i].bonds);
         let hole = self.pos(i);
         for (j, _) in bonds {

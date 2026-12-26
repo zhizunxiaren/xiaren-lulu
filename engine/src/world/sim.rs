@@ -254,6 +254,10 @@ pub struct Sim {
     pub(crate) shut: Map<usize, (bool, u64)>,
     /// 正在凉的玻璃：上一次多少度，里外差多少度
     pub(crate) strain: Map<usize, (f32, f32)>,
+    /// 正被压扁、松开还弹得回来的：各个方向剩几成。没压着的没有这一项
+    pub(crate) squeeze: Map<usize, Vec3>,
+    /// 热得胀大、冷得缩小了的：是原来的几倍。差得很少的不记
+    pub(crate) grown: Map<usize, f32>,
     pub(crate) aura: crate::world::touch::Aura,
     /// 绳子和布，见 soft.rs
     pub(crate) softs: Vec<crate::world::soft::Soft>,
@@ -343,6 +347,8 @@ impl Sim {
             falling: vec![],
             shut: Map::default(),
             strain: Map::default(),
+            squeeze: Map::default(),
+            grown: Map::default(),
             aura: Default::default(),
             softs: vec![],
             soft_id: 1,
@@ -577,6 +583,8 @@ impl Sim {
     pub(crate) fn slot(&mut self, p: Part) -> usize {
         if self.dead.front().is_some_and(|d| d.1 + 240 < self.ticks) {
             let (i, _) = self.dead.pop_front().unwrap();
+            self.squeeze.remove(&i);
+            self.grown.remove(&i);
             self.parts[i] = p;
             return i;
         }
@@ -615,7 +623,7 @@ impl Sim {
             return;
         }
         let m = self.pg.lib.get(p.mat);
-        let s = p.size * p.scale;
+        let s = self.girth(i);
         let crumb = p.level > 0 && p.vol * p.scale.powi(3) < CRUMB;
         let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
         let worn = p.lump.as_ref().filter(|_| !crumb).and_then(|l| l.solid());
@@ -676,9 +684,17 @@ impl Sim {
     pub fn pos(&self, i: usize) -> Vec3 {
         self.pose(i).translation
     }
+    /// 现在多大：烧化剩下的大小，加上压扁、胀缩
+    pub fn girth(&self, i: usize) -> Vec3 {
+        let p = &self.parts[i];
+        let s = p.size * p.scale;
+        // 多半没有这两样，别让四舍五入动到原来的数
+        let s = self.squeeze.get(&i).map_or(s, |k| s * *k);
+        self.grown.get(&i).map_or(s, |k| s * *k)
+    }
     pub fn part_aabb(&self, i: usize) -> (Vec3, Vec3) {
         let (p, q) = (self.pose(i), &self.parts[i]);
-        aabb(p.translation, p.rotation, geom::half_extents(&q.geo, q.size * q.scale))
+        aabb(p.translation, p.rotation, geom::half_extents(&q.geo, self.girth(i)))
     }
     /// 换手里拿的东西。拿着的时候不和人相撞，免得长木板在人堆里卡住
     pub fn hold(&mut self, h: Option<RigidBodyHandle>) {
