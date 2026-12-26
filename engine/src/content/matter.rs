@@ -68,13 +68,16 @@ pub struct Material {
     pub soften: f32,
     /// 液体有多稠：0 像水，1 几乎不流。没写的按成分算
     pub thick: f32,
+    /// 写了零也算写过，化开的液体和跑出来的气都得记住
+    pub(super) thick_given: bool,
+    pub(super) burn_given: bool,
     /// 塑料、橡胶几度开始冻脆
     pub snap: f32,
-    /// 溶进水里。糖和盐不用写
+    /// 溶进水里。糖盐满八成默认溶
     pub dissolves: bool,
     /// 几度着火；没写的按成分算
     pub ignite: f32,
-    /// 每平方米每秒烧掉几公斤；没写的按成分算
+    /// 每平方米每秒烧掉几公斤；没写的按成分算，气体按 1 算
     pub burn: f32,
     /// 0 普通 1 木纹 2 石 3 金属 4 玻璃 5 叶 6 布 7 砖 8 颗粒 9 冰
     pub look: u32,
@@ -179,6 +182,8 @@ impl Matter {
             soften: f32::INFINITY,
             snap: f32::NEG_INFINITY,
             thick: 0.0,
+            thick_given: false,
+            burn_given: false,
             dissolves: false,
             ignite: f32::INFINITY,
             burn: 0.0,
@@ -255,11 +260,17 @@ impl Matter {
             "carbon" => m.made.carbon = share()?,
             "resin" => m.made.resin = share()?,
             "spirit" => m.made.spirit = share()?,
-            "thick" => m.thick = share()?,
+            "thick" => {
+                m.thick = share()?;
+                m.thick_given = true;
+            }
             "snap" => m.snap = num()?,
             "dissolves" => m.dissolves = num()? != 0.0,
             "ignite" => m.ignite = num()?,
-            "burn" => m.burn = num()?,
+            "burn" => {
+                m.burn = num()?;
+                m.burn_given = true;
+            }
             "latent" => m.latent = num()?,
             "latent_boil" => m.latent_boil = num()?,
             "melts" => m.melts = target,

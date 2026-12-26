@@ -35,6 +35,8 @@ pub const PARTS: [&str; N] = ["water", "fat", "protein", "fiber", "sugar", "salt
 /// 每一样自己的脾气
 struct Trait {
     cp: f32,
+    k: f32,
+    density: f32,
     /// 烧一公斤：用多少氧气，出多少水汽，放多少热（千焦），留下多少炭，几度着火
     air: f32,
     steam: f32,
@@ -42,26 +44,30 @@ struct Trait {
     coal: f32,
     at: f32,
 }
-const fn fuel(cp: f32, air: f32, steam: f32, heat: f32, coal: f32, at: f32) -> Trait {
-    Trait { cp, air, steam, heat, coal, at }
+const fn fuel([cp, k, density]: [f32; 3], air: f32, steam: f32, heat: f32, coal: f32, at: f32) -> Trait {
+    Trait { cp, k, density, air, steam, heat, coal, at }
 }
-const fn inert(cp: f32) -> Trait {
-    fuel(cp, 0.0, 0.0, 0.0, 0.0, 0.0)
+const fn inert(cp: f32, k: f32, density: f32) -> Trait {
+    fuel([cp, k, density], 0.0, 0.0, 0.0, 0.0, 0.0)
 }
+/// 照 PARTS 的次序，前三个数是比热、接触导热、实心密度
 #[rustfmt::skip]
 const TRAITS: [Trait; N] = [
-    inert(4.18),
-    fuel(2.0, 3.40, 1.30, 42000.0, 0.00, 250.0),
-    fuel(1.6, 1.50, 0.60, 22000.0, 0.20, 330.0),
-    fuel(1.6, 1.25, 0.55, 19920.0, 0.15, 300.0),
-    fuel(1.3, 1.07, 0.60, 16000.0, 0.20, 320.0),
-    inert(0.9), inert(0.9), inert(0.85), inert(0.45),
+    inert(4.18, 0.6, 1000.0),
+    fuel([2.0, 0.20,  900.0], 3.40, 1.30, 42000.0, 0.00, 250.0),
+    fuel([1.6, 0.18, 1300.0], 1.50, 0.60, 22000.0, 0.20, 330.0),
+    fuel([1.6, 0.18, 1500.0], 1.25, 0.55, 19920.0, 0.15, 300.0),
+    fuel([1.3, 0.15, 1500.0], 1.07, 0.60, 16000.0, 0.20, 320.0),
+    inert(0.9, 0.5, 2200.0),
+    inert(0.9, 0.5, 2600.0),
+    inert(0.85, 0.5, 2500.0),
+    inert(0.45, 3.0, 7800.0),
     COAL,
-    fuel(1.9, 3.00, 1.00, 38000.0, 0.05, 340.0),
-    fuel(2.4, 2.10, 1.17, 27000.0, 0.00, 365.0),
+    fuel([1.9, 0.15, 1000.0], 3.00, 1.00, 38000.0, 0.05, 340.0),
+    fuel([2.4, 0.16,  800.0], 2.10, 1.17, 27000.0, 0.00, 365.0),
 ];
 /// 炭再烧掉一公斤的量，留下来没烧的要从上面扣掉
-const COAL: Trait = fuel(1.0, 2.67, 0.0, 32800.0, 0.0, 350.0);
+const COAL: Trait = fuel([1.0, 0.15, 1800.0], 2.67, 0.0, 32800.0, 0.0, 350.0);
 /// 从草那样松到木头那样实（每立方米多少公斤）。松的火钻得进去：着得早，不成炭，有一部分没烧透就成了烟
 const LOOSE: f32 = 60.0;
 const DENSE: f32 = 600.0;
@@ -172,10 +178,13 @@ impl Material {
     pub fn congeals(&self) -> bool {
         self.phase == Phase::Liquid && self.made.known() && self.freezes.is_some() && self.freeze > 10.0 && self.freeze < 400.0
     }
+    fn melt_thick(&self) -> f32 {
+        if self.thick_given { self.thick } else { self.made.thick() }
+    }
     /// 明火对着烧，热有几成当场就把面上化掉：化点越低、化出来越稀、传热越快，越是一层层直接化走。
     /// 冰是一；奶酪化出来又稠又不传热，糊在面上，多半还得慢慢烤；烧红了才化的是零
     pub fn sheds(&self) -> f32 {
-        let run = 1.0 - self.made.thick();
+        let run = 1.0 - self.melt_thick();
         if self.melts.is_some() { part(-self.melt, -400.0, 0.0) * run * run * (self.k / 0.6).min(1.0) } else { 0.0 }
     }
     /// 又松又薄的一层纤维、绒毛：热和水一下子就透到里头
@@ -303,7 +312,7 @@ impl Matter {
         if made.fuel() > 0.05 && made.frame() > 0.0 && phase == 0.0 {
             self.add(&(name.clone() + BONE), &format!("烧白的{title}"));
         }
-        if made.sugar + made.salt >= SOLUBLE || num("dissolves").is_some_and(|x| x != 0.0) {
+        if num("dissolves").map_or(made.sugar + made.salt >= SOLUBLE, |x| x != 0.0) {
             self.add(&(name + SOL), &format!("{title}水"));
         }
         self.mats.len() - was
@@ -339,8 +348,8 @@ impl Matter {
         if !has("melt") && made.candy() {
             m.melt = CANDY;
         }
-        if !has("thick") && m.phase == Phase::Liquid {
-            m.thick = made.thick();
+        if m.phase == Phase::Liquid {
+            m.thick = m.melt_thick();
         }
         if !has("conducts") {
             m.conducts = made.metal >= 0.5 || m.phase == Phase::Liquid && made.water >= WATERY;
@@ -353,6 +362,18 @@ impl Matter {
         }
         if !has("cp") {
             m.cp = made.mean(|t| t.cp) / made.sum();
+        }
+        if !has("k") || !has("absorb") {
+            // 成分按重量写，算孔隙得把各样占的体积加起来
+            let sum = made.sum();
+            let volume = made.mean(|t| 1.0 / t.density) / sum;
+            let pores = (1.0 - m.density * volume).clamp(0.0, 1.0);
+            if !has("k") {
+                m.k = made.mean(|t| t.k) / sum * (1.0 - 0.8 * pores);
+            }
+            if !has("absorb") && matches!(m.phase, Phase::Solid | Phase::Powder) {
+                m.absorb = (pores * (0.2 + 0.8 * made.fiber / sum)).clamp(0.0, 1.0);
+            }
         }
         if !has("latent") {
             m.latent = 334.0 * made.water + 160.0 * made.fat + 120.0 * made.sugar + 200.0 * made.metal + 100.0 * made.resin + 60.0;
@@ -423,7 +444,8 @@ impl Matter {
             let coal = coal.filter(|_| made.candy() && steam.is_some());
             self.mats[k.0 as usize] = Material {
                 color: if made.candy() { caramel(base.color) } else { base.color },
-                thick: made.thick(),
+                thick: base.melt_thick(),
+                absorb: 0.0,
                 name: self.get(k).name.clone(),
                 title: self.get(k).title.clone(),
                 phase: Phase::Liquid,
@@ -564,7 +586,8 @@ impl Matter {
         if m.phase == Phase::Gas {
             if !self.solo.contains_key(&id) && made.fuel() > 0.2 {
                 // 遇到火从一头烧到另一头，和沼气一样
-                self.react(Reaction { rate: 1.0, blast: true, ..burning(id, &m, [steam, co2, coal, ash]) });
+                let rate = if m.burn_given { m.burn } else { 1.0 };
+                self.react(Reaction { rate, blast: true, ..burning(id, &m, [steam, co2, coal, ash]) });
             }
             return;
         }
