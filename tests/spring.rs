@@ -169,6 +169,29 @@ fn hot_forging() {
         }
     }
 }
+/// 布片不会被挤成长条；细长的顺着长边砸不会缩短；换着方向砸也摊不出多远
+#[test]
+fn nothing_stretches_away() {
+    let mut s = world();
+    let tool = Heft { kg: 0.1, hard: 1.0, ..Heft::HAMMER };
+    let rod = vec3(0.03, 0.2, 0.03);
+    for (name, half, at) in [("cloth", vec3(0.2, 0.01, 0.2), vec3(1.0, 2.0, 0.0)), ("putty", rod, vec3(2.0, 2.0, 0.0))] {
+        let i = put(&mut s, name, Shape::Box, half, at);
+        s.wield(&tool, i, at, -Vec3::Y);
+        if s.parts[i].alive {
+            assert_eq!(s.parts[i].size, half, "{name}");
+        }
+    }
+    let half = Vec3::splat(0.1);
+    let i = put(&mut s, "putty", Shape::Box, half, vec3(3.0, 2.0, 0.0));
+    for k in 0..30 {
+        let at = s.pos(i);
+        s.wield(&tool, i, at, -Vec3::AXES[k % 3]);
+        let d = s.parts[i].size / half;
+        assert!(s.parts[i].alive && d.min_element() > 0.149 && d.max_element() < 2.6, "第 {k} 下 {d}");
+    }
+    eprintln!("换着方向砸三十下，三边是原来的 {:.2?} 倍", s.parts[i].size / half);
+}
 /// 冻过的钢更脆，但不会一砸就扁
 #[test]
 fn cold_steel_is_not_softer() {

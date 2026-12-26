@@ -8,6 +8,10 @@ const BOUNCE: f32 = 0.15;
 /// 碰得比这还慢就不弹了（米每秒），不然挤着的一堆会一直轻轻抖
 pub(crate) const GENTLE: f32 = 0.1;
 const CHANGE: f32 = 0.02;
+/// 顺着压的那一边比另外的边长过这么多倍，就是弯，不是压扁
+const SLENDER: f32 = 2.0;
+/// 最薄压到原来的几成。往旁边最多也只摊开这么多
+const THIN: f32 = 0.15;
 const MPA: f32 = 1e6;
 pub(super) type Loads = BTreeMap<usize, Vec3>;
 
@@ -104,8 +108,12 @@ impl Sim {
             }
         }
     }
+    /// 布、叶子受力是皱起来，不是压扁
     fn squeezable(&self, i: usize) -> bool {
         let p = &self.parts[i];
+        if self.pg.lib.get(p.mat).soft {
+            return false;
+        }
         p.alive && p.bonds.is_empty() && p.mix.is_none() && p.lump.is_none() && self.held != Some(p.body)
             && self.pg.lib.get(p.mat).phase == Phase::Solid && self.bodies.get(&p.body).is_some_and(|b| !b.fixed && b.parts.len() == 1)
     }
@@ -216,8 +224,13 @@ impl Sim {
         if m.hard_at(p.t) > 0.2 && matches!(m.brk_at(p.t), Break::Crumble | Break::Shatter | Break::Splinter) {
             return false;
         }
+        let he = geom::half_extents(&p.geo, p.size);
+        if he[axis] > SLENDER * he[(axis + 1) % 3].min(he[(axis + 2) % 3]) {
+            return false;
+        }
         let original = self.springs.original.entry(i).or_insert(p.size);
-        let left = (1.0 - loss).max(0.15 * original[axis] / p.size[axis]);
+        let wide = (0..3).filter(|k| *k != axis).map(|k| p.size[k] / original[k]).fold(0.0, f32::max);
+        let left = (1.0 - loss).max(THIN * original[axis] / p.size[axis]).max(THIN * wide * wide);
         if left >= 1.0 {
             return false;
         }
