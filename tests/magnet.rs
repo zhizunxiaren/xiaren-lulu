@@ -197,6 +197,8 @@ fn work_and_momentum() {
         };
         let start = energy(&s);
         let (mut high, mut momentum, mut travel) = (f32::MIN, 0.0f32, 0.0f32);
+        // 慢了十二步以上的，引擎会各自让它停下（只减不加），那以后只核对能量
+        let mut slow = 0;
         for _ in 0..180 {
             s.step();
             let (a, b) = (body(&s, i), body(&s, j));
@@ -204,7 +206,10 @@ fn work_and_momentum() {
             assert!(total.is_finite());
             high = high.max(total);
             travel = travel.max(s.pos(i).distance(AT));
-            momentum = momentum.max((a.linvel() * a.mass() + b.linvel() * b.mass()).length());
+            slow = if a.linvel().length().min(b.linvel().length()) < 0.35 { slow + 1 } else { 0 };
+            if slow <= 12 {
+                momentum = momentum.max((a.linvel() * a.mass() + b.linvel() * b.mass()).length());
+            }
         }
         eprintln!("{name} 与 {other} 反向 {flip}：初始 {start:.7} J，最高 {high:.7} J，最大动量 {momentum:.7}，移动 {travel:.4} 米");
         assert!(travel > 0.005 && high <= start + start.abs() * 0.02 && momentum < 1e-3);
