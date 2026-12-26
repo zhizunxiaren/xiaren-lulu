@@ -302,7 +302,10 @@ fn wander_opening() {
 }
 /// 从一章的开头接着玩，每个任务做之前都先乱来几分钟
 fn chapter(name: &str, quests: &[&str]) {
-    let (seeds, minutes, _) = setup(("1-1", 2.0, ""));
+    chapter_of(name, quests, "1-1");
+}
+fn chapter_of(name: &str, quests: &[&str], seeds: &str) {
+    let (seeds, minutes, _) = setup((seeds, 2.0, ""));
     let only = std::env::var("Q").unwrap_or_default();
     let mut bad = vec![];
     for s in &seeds {
@@ -413,4 +416,14 @@ fn far_from_the_job() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+/// 乱来以后正好走到奶酪架子跟前，得说清那块糖怎么拿
+#[test]
+fn wander_c6_sugar() {
+    chapter_of("wander_c6_sugar", &["a1", "a2", "a3"], "104-104");
+}
+/// 灯轴的轮子陷进壳里又冻住，推不动，得有退路
+#[test]
+fn wander_c6_dug_in() {
+    chapter_of("wander_c6_dug_in", &["a1", "a2", "a3"], "111-111");
 }

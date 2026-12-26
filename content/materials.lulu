@@ -1,7 +1,7 @@
 // 材料表。单位：密度 kg/m³，比热 cp kJ/(kg·K)，温度 ℃，潜热 kJ/kg
 // 成分写各占几成，加起来不超过 1：water 水 fat 油脂 protein 蛋白 fiber 纤维 sugar 糖和淀粉 salt 盐 lime 石灰质 rock 矿物 metal 金属 carbon 炭 resin 胶质（塑料、橡胶、漆、松脂） spirit 酒精汽油。
 // 写了成分，再写几度变软 soften、几度化 melt，化开、凝住、烤干、烧、冻脆、怕酸、溶于水就都有了，不用另写反应，见 docs/lulu.md。
-// ignite 几度着火、burn 每平方米每秒烧几公斤，是可选的：不写就按成分算
+// ignite 几度着火、burn 每平方米每秒烧几公斤，是可选的：不写就按成分算，气体的 burn 默认是 1
 // chokes：气，每立方米多少公斤就呛得受不了；stifles = true 的气能闷灭火；corrodes = true 的液体蚀皮肉
 // tough 是打碎每公斤所需的能量（J），hard 是硬度 0..1（木头 0.3，铁 1），k 是接触导热 kW/(m²·K)
 
@@ -32,22 +32,22 @@ material rope "绳子" {
   fiber = 0.95; rock = 0.05; ignite = 260; burn = 0.015;
 }
 material stone "石头" {
-  color = [0.50, 0.50, 0.48]; density = 2500; cp = 0.85; k = 0.5;
+  color = [0.50, 0.50, 0.48]; density = 2500; cp = 0.85; k = 0.5; absorb = 0;
   tough = 25; hard = 0.6; friction = 0.8; break = crumble; look = stone_look; melt = 1300;
   rock = 1;
 }
 material brick "砖" {
-  color = [0.62, 0.29, 0.20]; density = 1900; cp = 0.84; k = 0.4;
+  color = [0.62, 0.29, 0.20]; density = 1900; cp = 0.84; k = 0.4; absorb = 0;
   tough = 18; hard = 0.45; friction = 0.8; break = crumble; look = brick;
   rock = 1;
 }
 material limestone "石灰石" {
-  color = [0.80, 0.77, 0.68]; density = 2600; cp = 0.9; k = 0.5;
+  color = [0.80, 0.77, 0.68]; density = 2600; cp = 0.9; k = 0.5; absorb = 0;
   tough = 18; hard = 0.5; friction = 0.8; break = crumble; look = stone_look;
   lime = 1;
 }
 material glass "玻璃" {
-  color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4;
+  color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4; absorb = 0;
   tough = 1.2; hard = 0.55; friction = 0.4; break = shatter; look = glassy;
   melt = 1000; melts = molten_glass; latent = 120;
   rock = 1;
@@ -58,20 +58,20 @@ material ice "冰" {
   melt = 0; melts = water; latent = 334;
 }
 material iron "铁" {
-  color = [0.42, 0.43, 0.46]; density = 7870; cp = 0.45; k = 3.0;
+  color = [0.42, 0.43, 0.46]; density = 7870; cp = 0.45; k = 3.0; absorb = 0;
   tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1;
   melt = 1538; melts = molten_iron; latent = 247;
   metal = 1;
 }
 material copper "铜" {
-  color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0;
+  color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0; absorb = 0;
   tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085;
   metal = 1;
 }
 
 // ── 粉末 ──
 material charcoal "木炭" {
-  color = [0.10, 0.10, 0.11]; density = 400; cp = 1.0; absorb = 0.3; tough = 12; hard = 0; phase = powder; break = crumble; look = grain;
+  color = [0.10, 0.10, 0.11]; density = 400; cp = 1.0; k = 0.2; absorb = 0.3; tough = 12; hard = 0; phase = powder; break = crumble; look = grain;
   carbon = 1; ignite = 350; burn = 0.005;
 }
 material sulfur "硫磺" {
@@ -114,7 +114,7 @@ material water "水" {
   freeze = 0; freezes = ice; latent = 334; boil = 100; boils = steam; latent_boil = 2257;
 }
 material oil "油" {
-  color = [0.20, 0.13, 0.04]; density = 850; cp = 2.0; k = 0.2; phase = liquid; friction = 0.1;
+  color = [0.20, 0.13, 0.04]; density = 850; cp = 2.0; k = 0.2; absorb = 0; phase = liquid; friction = 0.1;
   fat = 1;
 }
 material acid "酸液" {
@@ -140,8 +140,8 @@ material hydrogen "氢气"     { density = 0.084; cp = 14.3; phase = gas; color 
 material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color = [0.45, 0.44, 0.43]; chokes = 0.02; }
 
 // ── 吃的 ──
-material meat "生肉" { color = [0.52, 0.16, 0.14]; density = 1050; cp = 3.4; k = 0.45; tough = 400; hard = 0.05; friction = 0.7; water = 0.72; protein = 0.20; fat = 0.07; rock = 0.01; }
-material roast "烤肉" { color = [0.34, 0.17, 0.08]; density = 950; cp = 3.0; k = 0.40; tough = 400; hard = 0.05; friction = 0.7; water = 0.55; protein = 0.31; fat = 0.12; rock = 0.02; }
+material meat "生肉" { color = [0.52, 0.16, 0.14]; density = 1050; cp = 3.4; k = 0.45; absorb = 0; tough = 400; hard = 0.05; friction = 0.7; water = 0.72; protein = 0.20; fat = 0.07; rock = 0.01; }
+material roast "烤肉" { color = [0.34, 0.17, 0.08]; density = 950; cp = 3.0; k = 0.40; absorb = 0; tough = 400; hard = 0.05; friction = 0.7; water = 0.55; protein = 0.31; fat = 0.12; rock = 0.02; }
 
 // ── 后来添的，只能接在末尾 ──
 material molten_glass "玻璃液" {
@@ -161,7 +161,7 @@ material niter "硝石矿" {
   tough = 15; hard = 0.35; friction = 0.8; break = crumble; look = stone_look; crush = saltpeter;
 }
 material rubber "橡胶" {
-  color = [0.15, 0.16, 0.18]; density = 1100; cp = 1.9; k = 0.08; tough = 700; hard = 0.05; friction = 0.95; bounce = 0.4;
+  color = [0.15, 0.16, 0.18]; density = 1100; cp = 1.9; k = 0.08; absorb = 0; tough = 700; hard = 0.05; friction = 0.95; bounce = 0.4;
   resin = 0.95; rock = 0.05; snap = -35;
 }
 material sand "沙子" {
@@ -186,7 +186,7 @@ material lava "熔岩" {
 }
 // 耐火泥：烧不化，磕碰也不容易碎，做坩埚用
 material fireclay "耐火泥" {
-  color = [0.70, 0.56, 0.42]; density = 2000; cp = 0.9; k = 1.4;
+  color = [0.70, 0.56, 0.42]; density = 2000; cp = 0.9; k = 1.4; absorb = 0;
   tough = 160; hard = 0.45; friction = 0.7; break = crumble; look = stone_look;
   rock = 1;
 }
@@ -207,12 +207,12 @@ material pulp "软渣" {
 }
 
 // ── 物性实验场摆的一排。只写了是什么做的，没有给它们写任何反应 ──
-material cheese "奶酪" { color = [0.95, 0.75, 0.30]; density = 1080; tough = 60; hard = 0.05; water = 0.40; fat = 0.30; protein = 0.25; rock = 0.05; soften = 40; melt = 65; }
-material chocolate "巧克力" { color = [0.24, 0.12, 0.06]; density = 1250; tough = 20; hard = 0.1; fat = 0.35; sugar = 0.5; protein = 0.08; fiber = 0.07; soften = 28; melt = 34; }
-material wax "蜡" { color = [0.92, 0.88, 0.74]; density = 900; tough = 40; hard = 0.05; fat = 1; soften = 38; melt = 62; }
-material bone "骨头" { color = [0.88, 0.84, 0.72]; density = 1800; tough = 90; hard = 0.45; lime = 0.6; protein = 0.3; water = 0.1; }
-material sugar_lump "糖块" { color = [0.95, 0.94, 0.90]; density = 1500; tough = 12; hard = 0.1; sugar = 1; }
-material plastic "塑料" { color = [0.85, 0.30, 0.25]; density = 950; tough = 600; hard = 0.15; resin = 1; melt = 130; }
-material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
-material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; phase = liquid; water = 0.83; spirit = 0.12; sugar = 0.05; }
-material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; phase = liquid; spirit = 1; boil = 90; }
+material cheese "奶酪" { color = [0.95, 0.75, 0.30]; density = 1080; k = 0.2; absorb = 0; tough = 60; hard = 0.05; water = 0.40; fat = 0.30; protein = 0.25; rock = 0.05; soften = 40; melt = 65; }
+material chocolate "巧克力" { color = [0.24, 0.12, 0.06]; density = 1250; k = 0.2; absorb = 0; tough = 20; hard = 0.1; fat = 0.35; sugar = 0.5; protein = 0.08; fiber = 0.07; soften = 28; melt = 34; }
+material wax "蜡" { color = [0.92, 0.88, 0.74]; density = 900; k = 0.2; absorb = 0; tough = 40; hard = 0.05; fat = 1; soften = 38; melt = 62; }
+material bone "骨头" { color = [0.88, 0.84, 0.72]; density = 1800; k = 0.2; absorb = 0; tough = 90; hard = 0.45; lime = 0.6; protein = 0.3; water = 0.1; }
+material sugar_lump "糖块" { color = [0.95, 0.94, 0.90]; density = 1500; k = 0.2; absorb = 0; tough = 12; hard = 0.1; sugar = 1; }
+material plastic "塑料" { color = [0.85, 0.30, 0.25]; density = 950; k = 0.2; absorb = 0; tough = 600; hard = 0.15; resin = 1; melt = 130; }
+material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; k = 0.2; absorb = 0; phase = liquid; water = 0.87; fat = 0.04; protein = 0.03; sugar = 0.05; salt = 0.01; }
+material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; k = 0.2; absorb = 0; phase = liquid; water = 0.83; spirit = 0.12; sugar = 0.05; }
+material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; k = 0.2; absorb = 0; phase = liquid; spirit = 1; boil = 90; }

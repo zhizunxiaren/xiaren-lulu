@@ -210,6 +210,7 @@ quest s1 "走丢的羊" { who = "xiaoman"; after = "q2"; side = 1; at = "pen";
   guide = ["!near(hayfield, 90) => 小满的羊还没找回来。先回灰湾村东边的草垛场：{hayfield}",
     "!any(sheep) => 羊都进圈了，站一会儿别吓着它们{@pen}",
     "!hold(hay) & !hold(sugar_brick) & near(hay, 4) => 按 1，对准干草按左键抱起来：{hay}",
+    "!hold(hay) & !hold(sugar_brick) & near(sugar_brick, 3) => 按 1，对准那块糖按左键抱起来，羊一样跟着走：{sugar_brick}",
     "!hold(hay) & !hold(sugar_brick) => 去抱一捆干草，羊会跟着干草走：{hay} | 拿奶酪架子上那块糖也行，羊一样跟着走：{sugar_brick}",
     "near(pen, 3.2) => 站在羊圈里别动，等羊自己走进来{@pen} | 还有羊在外面，拿着吃的出去把它领进来：{sheep}",
     "!near(sheep, 9) => 拿着吃的去找羊，慢慢靠近：{sheep}",

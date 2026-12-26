@@ -89,6 +89,11 @@ fn buried(w: &Sim, i: usize) -> bool {
     };
     w.near(vec3(c.x, hi.y, c.z), vec3(c.x, hi.y + 0.2, c.z)).into_iter().any(on)
 }
+/// 停在熔岩的壳上，底下陷进去了几厘米：两百多公斤的东西卡在里头，推不出来
+pub(crate) fn mired(w: &Sim, i: usize) -> bool {
+    let low = w.siblings(i).iter().filter(|j| w.parts[**j].body == w.parts[i].body).map(|j| w.part_aabb(*j).0.y).fold(f32::INFINITY, f32::min);
+    w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.molten(c) && low < w.field.h[c] + w.field.depth(c) - 0.04)
+}
 /// 任务要用的东西被毁掉、压住、玩家又不在旁边时，悄悄补一份，免得走进死胡同
 fn restock(w: &mut Sim, list: &[String]) {
     for l in list {
@@ -112,8 +117,15 @@ fn restock(w: &mut Sim, list: &[String]) {
         // 裹在外面的冰本来就是要化掉的，不算在内
         let ice = w.lib().find("ice");
         let good = |i: usize, p: &Part| p.alive && Some(p.mat) != ice && w.ents[p.ent].name == name && p.level == 0 && p.char < 0.5 && p.hp > 0.0 && here(i);
-        // 陷在熔岩里的也捞不上来
-        let pit = |i: usize| w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.molten(c) && !w.field.holds(c) && w.pos(i).y < w.field.h[c] + w.field.depth(c) + 0.5);
+        // 陷在熔岩里的也捞不上来。大半沉到面下的，上头再结了壳也是冻死在里面
+        let pit = |i: usize| {
+            // 陷得浅的，等人走开了再收
+            let left = vec2(w.focus.x, w.focus.z).distance(vec2(w.pos(i).x, w.pos(i).z)) > 8.0;
+            left && mired(w, i) || w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| {
+                let over = w.pos(i).y - w.field.h[c] - w.field.depth(c);
+                w.field.molten(c) && over < if w.field.holds(c) { 0.0 } else { 0.5 }
+            })
+        };
         let sunk: Vec<usize> = (0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && !w.is_fixed(*i) && Some(w.parts[*i].body) != w.held && here(*i) && pit(*i)).collect();
         let left = w.parts.iter().enumerate().filter(|(i, p)| good(*i, p) && !sunk.contains(i) && !sea(*i) && !buried(w, *i)).count();
         let one = b.parts.iter().filter(|p| Some(p.mat) != ice).count();
@@ -122,10 +134,11 @@ fn restock(w: &mut Sim, list: &[String]) {
         let split = core > 0.0 && w.parts.iter().any(|p| p.alive && w.ents[p.ent].name == name) && !w.parts.iter().enumerate().any(|(i, p)| good(i, p) && p.mass >= core);
         // 少了大半件就补一件
         if left * 2 + one < made * 2 || split {
-            // 陷在熔岩里的就当沉下去了
-            let mut old = sunk;
-            // 断了的那根连同碎冰先收走，免得堆在原地卡住新的
-            if split {
+            // 陷在熔岩里的就当沉下去了，连着的也一起，免得轮子没了还剩一根光杆
+            let went = |i: &usize| sunk.iter().any(|j| w.parts[*j].body == w.parts[*i].body);
+            let mut old: Vec<usize> = (0..w.parts.len()).filter(went).collect();
+            // 断了的那根连同碎冰、轮子没了剩下的光杆先收走，免得堆在原地卡住新的，提示也还指着它
+            if core > 0.0 {
                 old.extend((0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && here(*i) && Some(w.parts[*i].body) != w.held));
             }
             for i in old {

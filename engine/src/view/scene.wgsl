@@ -47,7 +47,8 @@ fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32);
 fn noise(p: vec3f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
   // 八个角的 h31 一起算：每个轴只有两种取值，乘积和小数部分共用
-  let a = fract(i * 0.1031); let b = fract((i + 1.0) * 0.1031);
+  // 加一用整数来加：写成 i + 1.0，显卡会把乘法拆开，同一个角从两边的格子算出来差一丁点，碰巧就跳出一道直角的接缝
+  let a = fract(i * 0.1031); let b = fract(vec3f(vec3i(i) + 1) * 0.1031);
   let x = vec4f(a.x, b.x, a.x, b.x); let y = vec4f(a.y, a.y, b.y, b.y);
   let xy = x * 31.32 + y * (y + 31.32);
   let d0 = xy + a.z * (2.0 * x + 31.32); let d1 = xy + b.z * (2.0 * x + 31.32);

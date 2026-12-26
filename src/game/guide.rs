@@ -21,6 +21,7 @@
 //!   warm(名字, ℃)   它比这还烫，认 axle（灯轴）、lens（正在凉的那块玻璃，在锅里也算）和 kettle（熬油锅）
 //!   soil(方)        背着这么多刨出来的土
 //!   sunk()          那块玻璃埋在土里
+//!   mired(秒)       灯轴陷进熔岩的壳里，这么久没挪动
 //!   made()          手里是自己绑成的工具
 //! 任务的 before 写法一样，在去找人接任务的路上说，教一样顺手的本事。不照做也行，说够 45 秒或者走远了就不再提。
 //! 说法可以写几句，用 | 分开：在同一步停得越久，说得越具体。
@@ -29,7 +30,7 @@
 //!   grass 附近的密草  dead 电缆上还没通电的那个断口
 //!   damp 任务地点还没干透的大木料  blaze 正烧着的大木料  stray 落在木工场外头的好木料
 //!   lens 一整块十五公斤以上的玻璃  cast 盛着整块玻璃的坩埚  shard 裂下来的碎玻璃  coal 还没塞进窑膛的木炭  mud 还露着、在冒气的泥
-//!   axle 冰谷里的灯轴  rime 还挡着它的大块冰
+//!   axle 冰谷里的灯轴  rime 还挡着它的大块冰  breach 灯轴停在熔岩上时，路上或它背后还没结壳的地方
 //!   fire 最近的火苗  sheep 还没进圈的羊  parched 还干着的地  ice 还冻着的地方
 //!   shore 最近的岸，头顶有桥板、中间有桩子的方向不算近
 //! {drop} 是放下手里东西的键，有柄的东西和别的不一样。
@@ -40,7 +41,7 @@ use engine::base::math::*;
 use engine::content::lang::Def;
 
 use super::{Game, Input, Mode};
-use crate::story::{call, holds, Stage, NAMES};
+use crate::story::{call, holds, mired, Stage, NAMES};
 
 /// 同一步停留多少秒以后换下一句
 const TIERS: [f32; 2] = [25.0, 60.0];
@@ -57,6 +58,8 @@ const STEP: f32 = 0.2;
 
 #[derive(Default)]
 pub(super) struct Guide {
+    /// 陷住的灯轴在哪，多久没动了
+    still: Option<(Vec3, f32)>,
     /// 现在显示的话
     pub text: String,
     wait: f32,
@@ -224,6 +227,17 @@ impl Game {
                 p.alive && self.sim.ents[p.ent].name == first && self.sim.is_fixed(i) && at.y > self.sim.field.ground(at.x, at.z) + 4.0
             }),
             "soil" => self.me.soil >= num(0),
+            // 灯轴陷在壳里，好一会儿没挪动
+            "mired" => {
+                let Some(i) = self.axle().filter(|i| mired(&self.sim, *i)) else {
+                    self.guide.still = None;
+                    return false;
+                };
+                let p = self.sim.pos(i);
+                let (was, t) = self.guide.still.filter(|s| s.0.distance(p) < 0.5).unwrap_or((p, 0.0));
+                self.guide.still = Some((was, t + STEP));
+                t > num(0)
+            }
             "sunk" => self.lens().is_some_and(|i| self.sim.pos(i).y < self.sim.ground(self.sim.pos(i).x, self.sim.pos(i).z)),
             "warm" if first == "lens" => self.lens().or_else(|| self.cast()).is_some_and(|i| self.sim.parts[i].t > num(1)),
             "warm" if first == "kettle" => self.kettle().is_some_and(|i| self.sim.parts[i].t > num(1)),
@@ -234,7 +248,7 @@ impl Game {
                 let (s, mine) = (&self.sim, self.me.held.as_ref().map(|h| self.sim.parts[h.part].body));
                 (0..s.parts.len()).any(|i| {
                     let (p, at) = (&s.parts[i], s.pos(i));
-                    p.alive && p.level == 0 && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2)
+                    p.alive && p.level == 0 && Some(p.body) != mine && s.ents[p.ent].name == first && vec2(at.x, at.z).distance(l.at) < num(2) && self.full(first, i)
                 })
             }),
             // 过了河就算在北岸，回到南岸才改口；站在河中间时不变
@@ -435,6 +449,24 @@ impl Game {
                 out.map(|n| n.pos).min_by(near)
             }
             "axle" => self.axle().map(|i| s.pos(i)),
+            // 灯轴停在熔岩上的一块壳上，和任务地点不相连。先说人怎么到它跟前，再说它怎么滚回去
+            "breach" => {
+                let (i, l) = (self.axle()?, spot?.at);
+                let flat = |i: usize| vec2(s.pos(i).x, s.pos(i).z);
+                let at = flat(i);
+                s.field.cell(at.x, at.y).filter(|c| s.field.molten(*c))?;
+                // 轮子底下那一小片不看
+                let by = |from: Vec2| at + (from - at).clamp_length_max(0.8);
+                let me = vec2(self.me.pos.x, self.me.pos.z);
+                if let Some(back) = self.red(by(l), l) {
+                    return Some(self.red(me, by(me)).unwrap_or(back));
+                }
+                // 推它得站在后面：它只朝垂直于轴的方向滚，背着石台的那一侧要站得住人
+                let wheel = s.siblings(i).iter().copied().max_by(|a, b| flat(*a).distance(at).total_cmp(&flat(*b).distance(at)))?;
+                let n = (flat(wheel) - at).try_normalize()?.perp();
+                let foot = at - n * n.dot(l - at).signum() * 1.3;
+                self.red(foot, foot)
+            }
             "lens" => self.lens().map(|i| s.pos(i)),
             "kettle" => self.kettle().map(|i| s.pos(i)),
             // 已经塞进窑膛的不算
@@ -556,12 +588,22 @@ impl Game {
         let (s, p) = (&self.sim, &self.sim.parts[i]);
         p.alive && p.mix.is_none() && p.mass > 3.0 && Some(p.mat) == s.lib().find("iron") && !s.is_fixed(i) && s.body_mass(i) < super::hands::LIGHT && !["anvil", "cauldron"].contains(&s.ents[p.ent].name.as_str())
     }
+    /// 坛子和桶碎了、漏空了，就不算还在
+    fn full(&self, name: &str, i: usize) -> bool {
+        !["acid_jar", "powder_keg", "oil_keg"].contains(&name) || self.sim.siblings(i).iter().any(|j| self.sim.parts[*j].mix.is_some())
+    }
+    /// 从 a 直着走到 b，头一处踩不得的熔岩
+    fn red(&self, a: Vec2, b: Vec2) -> Option<Vec3> {
+        let f = &self.sim.field;
+        let open = |p: &Vec2| f.cell(p.x, p.y).is_some_and(|c| f.molten(c) && !f.holds(c) && !f.baked(c));
+        let p = (0..=(a.distance(b) / 0.3) as usize).map(|k| a + (b - a).normalize_or_zero() * k as f32 * 0.3).find(open)?;
+        Some(vec3(p.x, f.level(p.x, p.y)?.0, p.y))
+    }
     /// 最近的一件还完好的物体
     fn thing(&self, name: &str, fixed: bool) -> Option<Vec3> {
         let s = &self.sim;
         let mut all: HashMap<usize, (usize, Vec3)> = HashMap::new();
-        // 坛子和桶碎了就不算还在
-        let whole = |i: &usize| !["acid_jar", "powder_keg"].contains(&name) || s.siblings(*i).iter().any(|j| s.parts[*j].mix.is_some());
+        let whole = |i: &usize| self.full(name, *i);
         let mine = |i: &usize| s.parts[*i].alive && s.parts[*i].char < 0.5 && (fixed || !s.is_fixed(*i)) && s.ents[s.parts[*i].ent].name == name;
         // 有完好的就不去找碎片
         let sound = (0..s.parts.len()).filter(whole).any(|i| mine(&i) && s.parts[i].level == 0);

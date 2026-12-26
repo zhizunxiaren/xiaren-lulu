@@ -981,7 +981,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lulu"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "lulu-engine",
  "rapier3d",

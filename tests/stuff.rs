@@ -702,3 +702,189 @@ fn fireclay_holds_what_burns_through_iron() {
         assert_eq!(s.parts[pot].bonds.len() == walls && left > 19.0, holds, "{asset}");
     }
 }
+
+fn materials(extra: &str) -> Matter {
+    let mut f = lulu::content::builtin();
+    f.push(("t.lulu".into(), extra.into()));
+    lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])).lib
+}
+
+#[test]
+fn known_materials_keep_k_and_absorb() {
+    let lib = materials("");
+    for (k, absorb, names) in [
+        (0.12, 0.3, "wood"),
+        (0.05, 0.4, "leaf"),
+        (0.08, 0.2, "straw"),
+        (0.05, 0.8, "cloth"),
+        (0.05, 0.5, "rope"),
+        (0.5, 0.0, "stone stone~melt limestone"),
+        (0.4, 0.0, "brick glass roast"),
+        (3.0, 0.0, "iron"),
+        (4.0, 0.0, "copper copper~melt"),
+        (0.2, 0.3, "charcoal"),
+        (0.45, 0.0, "meat"),
+        (0.08, 0.0, "rubber"),
+        (0.3, 0.2, "sand"),
+        (0.08, 1.0, "cut_reed"),
+        (1.4, 0.0, "fireclay"),
+        (0.2, 0.0, "oil cheese cheese~melt chocolate chocolate~melt wax wax~melt bone bone~burnt"),
+        (0.2, 0.0, "sugar_lump sugar_lump~melt sugar_lump~dry plastic plastic~melt milk milk~dry wine wine~dry petrol petrol~gas"),
+        (0.2, 0.1, "cheese~dry bone~dry"),
+        (0.45, 0.1, "meat~dry"),
+        (0.4, 0.1, "roast~dry"),
+        (0.6, 0.0, "milk~ice wine~ice sugar_lump~sol"),
+    ] {
+        for n in names.split_whitespace() {
+            let m = lib.get(lib.find(n).unwrap_or_else(|| panic!("缺了 {n}")));
+            assert_eq!((m.k, m.absorb), (k, absorb), "{n}");
+        }
+    }
+}
+
+#[test]
+fn shedding_uses_melt_thickness() {
+    let lib = materials(r#"
+material 稀胶 { resin = 1; melt = 100; k = 0.6; thick = 0; }
+material 稠蜡 { fat = 1; melt = 100; k = 0.6; thick = 0.75; }
+material 原胶 { resin = 1; melt = 100; k = 0.6; }
+"#);
+    for (n, thick) in [("稀胶", 0.0), ("稠蜡", 0.75), ("原胶", 0.95)] {
+        let m = lib.get(lib.find(n).unwrap());
+        assert_eq!(lib.get(m.melts.unwrap()).thick, thick, "{n}");
+        assert_eq!(m.sheds(), 0.75 * (1.0 - thick) * (1.0 - thick), "{n}");
+    }
+}
+
+#[test]
+fn dissolves_overrides_sugar_and_salt() {
+    let lib = materials(r#"
+material 糖盐 { sugar = 0.4; salt = 0.4; }
+material 封糖 { sugar = 1; dissolves = false; }
+material 封盐 { salt = 1; phase = powder; dissolves = false; }
+material 淡盐 { salt = 0.79; }
+material 易溶 { salt = 0.1; dissolves = true; }
+"#);
+    let water = lib.find("water").unwrap();
+    for (n, soluble) in [("糖盐", true), ("封糖", false), ("封盐", false), ("淡盐", false), ("易溶", true)] {
+        let sol = lib.find(&format!("{n}~sol"));
+        let rx = lib.pair.get(&(lib.find(n).unwrap(), water));
+        assert_eq!(sol.is_some(), soluble, "{n}");
+        assert_eq!(rx.map(|i| lib.reactions[*i].out[0].0), sol, "{n}");
+    }
+}
+
+#[test]
+fn heat_follows_parts_and_pores() {
+    let lib = materials(r#"
+material 实金 { metal = 1; density = 7800; }
+material 清液 { phase = liquid; water = 1; }
+material 石盐 { lime = 0.25; rock = 0.5; salt = 0.25; density = 2700; }
+material 混料 { metal = 0.25; rock = 0.5; density = 4000; }
+material 松石 { rock = 1; density = 500; }
+material 油块 { fat = 1; density = 900; }
+material 胶块 { resin = 1; density = 1100; }
+material 杂料 { protein = 0.25; sugar = 0.25; carbon = 0.25; fiber = 0.25; density = 1800; }
+material 未知 {}
+"#);
+    let m = |n: &str| lib.get(lib.find(n).unwrap());
+    for (n, k) in [("实金", 3.0), ("清液", 0.6), ("石盐", 0.5), ("未知", 0.2)] {
+        assert!((m(n).k - k).abs() < 0.01 && m(n).absorb < 0.01, "{n}");
+    }
+    assert!((m("混料").k - (3.0 + 2.0 * 0.5) / 3.0).abs() < 0.001);
+    assert!(m("松石").k > 0.0 && m("松石").k < m("石盐").k);
+    for n in ["油块", "胶块", "杂料"] {
+        assert!((0.1..=0.2).contains(&m(n).k) && m(n).absorb < 0.01, "{n}");
+    }
+}
+
+#[test]
+fn loose_fibers_soak_up_water() {
+    let lib = materials(r#"
+material 绒 { fiber = 1; density = 50; melt = 80; }
+material 板 { fiber = 1; density = 1200; }
+material 泡沫 { resin = 1; density = 50; }
+material 浆 { phase = liquid; fiber = 0.8; water = 0.2; density = 200; }
+material 防水绒 { fiber = 1; density = 50; absorb = 0; }
+material 隔热绒 { fiber = 1; density = 50; k = 0; }
+material 特制浆 { phase = liquid; water = 1; k = 0.2; absorb = 4; }
+"#);
+    let m = |n: &str| lib.get(lib.find(n).unwrap());
+    let fluff = m("绒");
+    assert!((0.7..=1.0).contains(&fluff.absorb) && fluff.absorb > m("板").absorb && fluff.absorb > m("泡沫").absorb);
+    assert!(fluff.k < m("板").k);
+    assert_eq!(m("浆").absorb, 0.0);
+    assert_eq!(m("绒~melt").absorb, 0.0);
+    assert_eq!((m("防水绒").k, m("防水绒").absorb), (fluff.k, 0.0));
+    assert_eq!((m("隔热绒").k, m("隔热绒").absorb), (0.0, fluff.absorb));
+    assert_eq!((m("特制浆").k, m("特制浆").absorb), (0.2, 4.0));
+}
+
+#[test]
+fn gas_needs_fuel_and_uses_burn_rate() {
+    let lib = materials(r#"
+material 淡气 { phase = gas; spirit = 0.2; burn = 0.4; }
+material 浓气 { phase = gas; fat = 0.1; spirit = 0.11; burn = 0.4; }
+material 轻气 { phase = gas; spirit = 1; }
+material 慢酒 { phase = liquid; spirit = 1; burn = 0.12; }
+material 零速酒 { phase = liquid; spirit = 1; burn = 0; }
+"#);
+    assert!(!lib.solo.contains_key(&lib.find("淡气").unwrap()));
+    for (n, rate) in [("浓气", 0.4), ("轻气", 1.0), ("慢酒~gas", 0.12), ("零速酒~gas", 0.0), ("petrol~gas", 1.0)] {
+        let r = &lib.reactions[lib.solo[&lib.find(n).unwrap()]];
+        assert!(r.blast, "{n}");
+        assert_eq!(r.rate, rate, "{n}");
+    }
+}
+
+#[test]
+fn sugar_melts_and_liquids_boil() {
+    let lib = materials(r#"
+material 硬糖 { sugar = 0.7; protein = 0.09; }
+material 掺粉 { sugar = 0.7; protein = 0.05; fiber = 0.05; }
+material 少糖 { sugar = 0.69; }
+material 蛋酒 { phase = liquid; water = 0.4; protein = 0.08; spirit = 0.2; }
+material 少水 { phase = liquid; water = 0.39; protein = 0.08; }
+material 少蛋 { phase = liquid; water = 0.4; protein = 0.079; }
+material 浓浆 { phase = liquid; water = 0.3; fat = 0.7; boil = 110; }
+material 稀水 { phase = liquid; water = 0.99; salt = 0.01; }
+material 烈酒 { phase = liquid; water = 0.8; spirit = 0.2; }
+material 热油 { phase = liquid; water = 0.29; fat = 0.51; boil = 145; }
+material 半油 { phase = liquid; water = 0.29; fat = 0.5; boil = 145; }
+"#);
+    let m = |n: &str| lib.get(lib.find(n).unwrap());
+    assert_eq!(m("硬糖").melt, 160.0);
+    assert_eq!(m("硬糖").melts.unwrap(), lib.find("硬糖~melt").unwrap());
+    assert!(m("掺粉").melts.is_none() && m("少糖").melts.is_none());
+    assert_eq!(m("蛋酒").boil, 72.0);
+    assert_eq!(m("蛋酒").leaves.unwrap(), lib.find("蛋酒~set").unwrap());
+    for n in ["少水", "少蛋", "浓浆"] {
+        assert_eq!(m(n).boils.unwrap(), lib.find("steam").unwrap());
+        assert_eq!(m(n).leaves.unwrap(), lib.find(&format!("{n}~dry")).unwrap());
+    }
+    assert_eq!(m("稀水").boils.unwrap(), lib.find("steam").unwrap());
+    assert!(m("稀水").leaves.is_none() && lib.find("稀水~dry").is_none());
+    for n in ["烈酒", "热油"] {
+        assert_eq!(m(n).boils.unwrap(), lib.find(&format!("{n}~gas")).unwrap());
+        assert!(m(n).leaves.is_none());
+    }
+    assert!(m("半油").boils.is_none() && m("oil").boils.is_none());
+}
+
+#[test]
+fn lime_fizzes_and_leaves_pulp_or_sand() {
+    let lib = materials(r#"
+material 少灰 { lime = 0.049; rock = 0.5; }
+material 灰壳 { lime = 0.05; rock = 0.4; fiber = 0.4; }
+material 灰枝 { lime = 0.05; rock = 0.4; fiber = 0.41; }
+"#);
+    let id = |n: &str| lib.find(n).unwrap();
+    let acid = id("acid");
+    assert!(!lib.pair.contains_key(&(id("少灰"), acid)));
+    for (n, rest) in [("灰壳", "sand"), ("灰枝", "pulp")] {
+        let r = &lib.reactions[lib.pair[&(id(n), acid)]];
+        for product in ["co2", rest] {
+            assert!(r.out.iter().any(|&(k, x)| k == id(product) && x > 0.0), "{n} 没有{product}");
+        }
+    }
+}
