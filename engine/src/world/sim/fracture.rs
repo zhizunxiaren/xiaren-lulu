@@ -324,8 +324,8 @@ impl Sim {
         let hull = if p.lump.is_some() { hull.wrap() } else { hull };
         let cells = hull.voronoi(&seeds, stretch);
         let p = &self.parts[i];
-        let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
-            (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
+        let (ent, body, mass, t, wet, burning, ch, anchor, color, level, faded) =
+            (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level, p.faded);
         let (local, old) = (p.local, p.bonds.clone());
         // 太小的碎屑不单独成块：木头和金属的分量算到别的块里，石头的成了灰
         let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (fused || m.0 >= 0.00015)).collect();
@@ -369,6 +369,8 @@ impl Sim {
                 age: 0.0,
                 float: 0.0,
                 lump: None,
+                turns: 0.0,
+                faded,
             };
             let id = self.add_part(part);
             self.parts[id].hp = self.toughness(id) * 1.5;

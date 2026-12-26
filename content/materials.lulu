@@ -50,6 +50,7 @@ material glass "玻璃" {
   color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4; absorb = 0;
   tough = 1.2; hard = 0.55; friction = 0.4; break = shatter; look = glassy;
   melt = 1000; melts = molten_glass; latent = 120;
+  stiff = 44444; swell = 9; // 里外差一百度就裂，和原来一样
   rock = 1;
 }
 material ice "冰" {
@@ -59,13 +60,13 @@ material ice "冰" {
 }
 material iron "铁" {
   color = [0.42, 0.43, 0.46]; density = 7870; cp = 0.45; k = 3.0; absorb = 0;
-  tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1;
+  tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1; swell = 12; magnetic = 1;
   melt = 1538; melts = molten_iron; latent = 247;
   metal = 1;
 }
 material copper "铜" {
   color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0; absorb = 0;
-  tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085;
+  tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085; swell = 17;
   metal = 1;
 }
 

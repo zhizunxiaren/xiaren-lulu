@@ -106,6 +106,10 @@ pub struct Part {
     pub float: f32,
     /// 化过一点的冰：每一小格还剩多少。没化过的是空的
     pub lump: Option<Box<Lump>>,
+    /// 线圈绕了几圈，0 不是线圈
+    pub turns: f32,
+    /// 永磁体烧过头，磁性丢了几成
+    pub faded: f32,
 }
 #[derive(Default)]
 pub struct Ent {
@@ -500,6 +504,8 @@ impl Sim {
                     age: 0.0,
                     float: 0.0,
                     lump: None,
+                    turns: s.turns,
+                    faded: 0.0,
                 });
                 // 焊得更牢的部件自身也更结实
                 self.parts[id].hp = self.toughness(id) * s.weld.max(1.0);
@@ -906,6 +912,8 @@ impl Sim {
             age: 0.0,
             float: 0.0,
             lump: None,
+            turns: 0.0,
+            faded: 0.0,
         });
         self.parts[id].hp = self.toughness(id);
         self.parts[id].hp0 = self.parts[id].hp;

@@ -480,6 +480,8 @@ pub struct PartSpec {
     pub fill: Option<Fill>,
     pub battery: bool,
     pub lamp: bool,
+    /// 线圈绕了几圈，0 不是线圈
+    pub turns: f32,
     pub line: u32,
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -558,6 +560,7 @@ struct Ctx {
     weld: f32,
     battery: bool,
     lamp: bool,
+    turns: f32,
     inside: Option<bool>,
 }
 impl Ctx {
@@ -574,6 +577,7 @@ impl Ctx {
             weld: 1.0,
             battery: false,
             lamp: false,
+            turns: 0.0,
             inside: None,
         }
     }
@@ -974,6 +978,7 @@ impl Eval<'_> {
                 a!();
                 c.lamp = true;
             }
+            "coil" => c.turns = num(&a!("turns")[0], 100.0).max(0.0),
             "union" => {
                 a!();
             }
@@ -1228,6 +1233,7 @@ impl Eval<'_> {
             fill: None,
             battery: c.battery,
             lamp: c.lamp,
+            turns: c.turns,
             line,
         });
         if self.out.parts.len() > 4000 {

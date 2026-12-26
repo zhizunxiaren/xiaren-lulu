@@ -39,7 +39,20 @@ pub struct Material {
     /// 有多硬 0..1：硬的敲得动软的，软的敲不动硬的
     pub hard: f32,
     pub friction: f32,
+    /// 弹回来的速度是撞上去的几成。这一项和下面六项没写的，由 firm.rs 按成分推
     pub bounce: f32,
+    /// 压同样一下要多大的劲（杨氏模量，兆帕）
+    pub stiff: f32,
+    /// 压到多大的劲就回不去了（兆帕）
+    pub yields: f32,
+    /// 热一度长百万分之几
+    pub swell: f32,
+    /// 能被磁化多强，铁是 1
+    pub magnetic: f32,
+    /// 永磁体的剩磁（特斯拉）
+    pub magnet: f32,
+    /// 热过几度没了磁性
+    pub curie: f32,
     pub brk: Break,
     pub conducts: bool,
     /// 电阻率（微欧米）：越大，通电越烫
@@ -161,6 +174,12 @@ impl Matter {
             hard: 0.3,
             friction: 0.7,
             bounce: 0.05,
+            stiff: 0.0,
+            yields: 0.0,
+            swell: 0.0,
+            magnetic: 0.0,
+            magnet: 0.0,
+            curie: 770.0,
             brk: Break::Crumble,
             conducts: false,
             ohm: 0.5,
@@ -208,6 +227,7 @@ impl Matter {
             _ => Err(format!("`{key}` 要写一个词")),
         };
         let share = || num().and_then(|x| if (0.0..=1.0).contains(&x) { Ok(x) } else { Err(format!("`{key}` 是占几成，要在 0 到 1 之间")) });
+        let above = || num().and_then(|x| if x > 0.0 { Ok(x) } else { Err(format!("`{key}` 必须大于 0")) });
         match key {
             "color" => {
                 let Val::List(l) = v else { return Err("color 要写 [r,g,b]".into()) };
@@ -232,7 +252,18 @@ impl Matter {
             "tough" => m.tough = num()?,
             "hard" => m.hard = num()?,
             "friction" => m.friction = num()?,
-            "bounce" => m.bounce = num()?,
+            "bounce" => m.bounce = share()?,
+            "stiff" => m.stiff = above()?,
+            "yields" => m.yields = above()?,
+            "swell" => m.swell = num()?,
+            "magnetic" => m.magnetic = share()?,
+            "magnet" => {
+                m.magnet = num()?;
+                if !(0.0..=2.0).contains(&m.magnet) {
+                    return Err("magnet 是剩磁，要在 0 到 2 特斯拉之间".into());
+                }
+            }
+            "curie" => m.curie = num()?,
             "conducts" => m.conducts = num()? != 0.0,
             "ohm" => {
                 m.ohm = num()?;
