@@ -13,6 +13,7 @@ material soda "小苏打" { dissolves = true; salt = 0.9; density = 1100; phase 
 material patina "氧化铜" { density = 3000; phase = powder; ore_of = copper; bound = 0.20; }
 material vitriol "蓝矾" { density = 1200; phase = powder; salt = 0.6; water = 0.36; dissolves = true; salt_of = copper; held = 0.25; }
 material flour "面粉" { density = 600; phase = powder; sugar = 0.75; protein = 0.12; fiber = 0.03; water = 0.10; }
+material juice "果汁" { density = 1050; phase = liquid; water = 0.84; sugar = 0.14; fiber = 0.02; }
 material shell "贝壳" { density = 2500; lime = 0.95; protein = 0.05; }
 "#;
 fn pg() -> Arc<engine::content::lang::Program> {
@@ -82,14 +83,14 @@ fn who_reacts_with_whom() {
         ("acid", "zinc"), ("acid", "aluminum"), ("acid", "sodium"), ("vinegar", "iron"), ("vinegar", "zinc"), ("vinegar", "soda"), ("vinegar", "shell"), ("acid", "lye"), ("acid", "slaked_lime"),
         ("vinegar", "lye"), ("acid", "rust"), ("acid", "patina"), ("acid", "bone"), ("acid", "meat"), ("lye", "aluminum"), ("lye", "zinc"), ("lye", "oil"), ("lye", "meat"),
         ("potassium", "water"), ("rust", "zinc"), ("patina", "iron"), ("patina", "charcoal"), ("patina", "aluminum"),
-        ("water", "iron"), ("brine", "iron"), ("vitriol~sol", "iron"), ("vitriol~sol", "zinc"), ("saltpeter", "wood"), ("soda~sol", "vinegar"), ("saltpeter", "flour"), ("saltpeter", "oil"),
+        ("water", "iron"), ("brine", "iron"), ("vitriol~sol", "iron"), ("vitriol~sol", "zinc"), ("saltpeter", "wood"), ("soda~sol", "vinegar"), ("saltpeter", "flour"), ("saltpeter", "oil"), ("milk", "vinegar"), ("milk", "acid"),
     ];
     let no = [
         ("acid", "copper"), ("acid", "gold"), ("vinegar", "gold"), ("acid", "glass"), ("acid", "stone"), ("acid", "plastic"), ("acid", "wax"), ("acid", "vinegar"), ("acid", "wood"),
         ("lye", "iron"), ("lye", "copper"), ("lye", "gold"), ("lye", "stone"), ("lye", "soda"), ("lye", "limestone"), ("vinegar", "meat"),
         ("water", "zinc"), ("water", "copper"), ("brine", "gold"), ("water", "aluminum"), ("water", "gold"),
         ("rust", "copper"), ("rust", "gold"), ("rust", "iron"), ("alumina", "charcoal"), ("alumina", "zinc"), ("alumina", "iron"), ("patina", "gold"),
-        ("vitriol~sol", "copper"), ("vitriol~sol", "gold"), ("saltpeter", "stone"), ("saltpeter", "iron"),
+        ("vitriol~sol", "copper"), ("vitriol~sol", "gold"), ("saltpeter", "stone"), ("saltpeter", "iron"), ("juice", "vinegar"), ("milk", "water"),
     ];
     let bad: Vec<_> = yes.iter().filter(|p| pair(l, p.0, p.1).is_none()).map(|p| format!("{} 和 {} 该反应", p.0, p.1)).chain(no.iter().filter_map(|p| Some(format!("{} 和 {} 不该反应：{}", p.0, p.1, pair(l, p.0, p.1)?.title)))).collect();
     assert!(bad.is_empty(), "{bad:#?}");
@@ -215,6 +216,60 @@ fn iron_rusts_in_water() {
     eprintln!("泡一分钟锈掉几克：清水 {:.2}，盐水 {:.2}，铜 {:.2}，铝 {:.2}", fresh.0, briny.0, copper.0, al.0);
     assert!(fresh.1 && fresh.0 > 0.0 && briny.0 > fresh.0 * 2.5 && briny.0 < 60.0 && copper.0 == 0.0 && al.0 == 0.0);
 }
+/// 锈了的铁变成锈色，也变脆；没锈的铜原样
+#[test]
+fn rust_shows_and_weakens() {
+    let after = |metal: &str| {
+        let (mut s, i) = dip(metal, "brine");
+        let hp = s.parts[i].hp0;
+        s.run(120.0);
+        let own = s.lib().get(s.parts[i].mat).color;
+        (Vec3::from_array(s.parts[i].color.unwrap_or(own)).distance(Vec3::from_array(own)), s.parts[i].hp0 / hp)
+    };
+    let (iron, copper) = (after("iron"), after("copper"));
+    eprintln!("盐水里泡两分钟：铁变色 {:.2}、还剩 {:.2} 的结实；铜 {:.2}、{:.2}", iron.0, iron.1, copper.0, copper.1);
+    assert!(iron.0 > 0.15 && (0.3..0.95).contains(&iron.1) && copper == (0.0, 1.0));
+}
+/// 铁块丢在水里走开，回来照样锈了，和守着看差不多
+#[test]
+fn iron_rusts_while_you_are_away() {
+    let gone = |away: bool| {
+        let (mut s, at) = pond("water");
+        let iron = s.lib().find("iron").unwrap();
+        let g = s.ground(at.x, at.z);
+        s.spawn_piece(iron, engine::content::geom::Shape::Box, Vec3::splat(0.1), Pose::from_translation(vec3(at.x, g + 0.11, at.z)), 60.0, Vec3::ZERO, 18.0);
+        s.run(2.0);
+        if away {
+            s.journey(vec3(300.0, 0.0, 400.0), 60.0);
+            s.arrive(at);
+        } else {
+            s.run(60.0);
+        }
+        let i = (0..s.parts.len()).find(|i| s.parts[*i].alive && s.parts[*i].mat == iron && s.parts[*i].mass > 50.0).unwrap();
+        1000.0 * (60.0 - s.parts[i].mass)
+    };
+    let (seen, away) = (gone(false), gone(true));
+    eprintln!("一分钟锈掉几克：守着 {seen:.2}，走开 {away:.2}");
+    assert!(seen > 0.5 && (away / seen - 1.0).abs() < 0.1);
+}
+/// 岛上挖个坑灌满
+fn pond(bath: &str) -> (Sim, Vec3) {
+    let mut s = Sim::vacant(pg(), "island");
+    let at = vec3(-120.0, 0.0, -470.0);
+    s.arrive(at);
+    s.sky.hold = true;
+    let c = vec2(at.x, at.z);
+    for i in s.field.around(c, 1.2) {
+        s.field.h[i] -= 0.4;
+    }
+    s.reshape(at, 2.0, 0.0);
+    let k = s.field.slot(s.lib().find(bath).unwrap()).unwrap();
+    for i in s.field.around(c, 1.0) {
+        s.field.liq[k][i] = 0.3;
+    }
+    s.field.wake_all();
+    (s, at)
+}
 /// 面粉和硝石混在一锅里烧会炸；只有面粉的不炸。木头挨着硝石烧得更猛
 #[test]
 fn saltpeter_feeds_the_fire() {
@@ -239,4 +294,76 @@ fn saltpeter_feeds_the_fire() {
     let g = &l.reactions[l.solo[&l.find("gunpowder").unwrap()]];
     eprintln!("火药 {:.0} 千焦", g.heat);
     assert!(g.blast && (g.heat - 3000.0).abs() < 60.0);
+}
+/// 糖水在锅里放久了成酒，烫着的、冰着的不成；牛奶滴了醋马上结块，自己放着要久得多
+#[test]
+fn slow_changes() {
+    let pot = |items: &[(&str, f32)], t: f32, secs: f32| {
+        let mut s = world(pg());
+        s.spawn_asset("cauldron", vec3(0.0, s.ground(0.0, 0.0), 0.0), 0.0).unwrap();
+        s.run(1.0);
+        let list: Vec<_> = items.iter().map(|(n, kg)| (s.lib().find(n).unwrap_or_else(|| panic!("没有 {n}")), *kg)).collect();
+        let i = (0..s.parts.len()).find(|i| s.parts[*i].mix.is_some()).unwrap();
+        s.parts[i].mix.as_mut().unwrap().items = list;
+        for _ in 0..secs as usize {
+            // 一直是这个温度
+            for p in &mut s.parts {
+                p.t = t;
+            }
+            s.run(1.0);
+        }
+        let x = s.parts[i].mix.clone().unwrap();
+        let has = move |s: &Sim, n: &str| x.items.iter().filter(|q| s.lib().get(q.0).name == n).map(|q| q.1).sum::<f32>();
+        move |n: &str| has(&s, n)
+    };
+    let (warm, hot, cold) = (pot(&[("juice", 20.0)], 25.0, 300.0), pot(&[("juice", 20.0)], 70.0, 300.0), pot(&[("juice", 20.0)], 5.0, 300.0));
+    eprintln!("果汁放五分钟：温的出酒 {:.1} 公斤，烫的 {:.1}，凉的 {:.1}", warm("juice~wine"), hot("juice~wine"), cold("juice~wine"));
+    assert!(warm("juice~wine") > 8.0 && hot("juice~wine") == 0.0 && cold("juice~wine") == 0.0);
+    let (sour, plain) = (pot(&[("milk", 20.0), ("vinegar", 2.0)], 25.0, 20.0), pot(&[("milk", 20.0)], 25.0, 20.0));
+    eprintln!("牛奶二十秒：加了醋结块 {:.2} 公斤，没加 {:.2}", sour("milk~curd"), plain("milk~curd"));
+    assert!(sour("milk~curd") > 2.0 && plain("milk~curd") < 0.2);
+}
+/// 肉掉在土里慢慢烂；冻着的、摆在石头上的不烂；离开一阵回来，和一直看着的差不多
+#[test]
+fn meat_rots_in_the_dirt() {
+    let left = |t: f32, up: f32, away: bool| {
+        let mut s = Sim::vacant(pg(), "island");
+        let at = vec3(-120.0, 0.0, -470.0);
+        s.arrive(at);
+        s.sky.hold = true;
+        let g = s.ground(at.x, at.z);
+        let stone = s.lib().find("stone").unwrap();
+        if up > 0.0 {
+            s.spawn_piece(stone, engine::content::geom::Shape::Box, vec3(0.5, up / 2.0, 0.5), Pose::from_translation(vec3(at.x, g + up / 2.0, at.z)), 300.0, Vec3::ZERO, t);
+            s.run(1.0);
+        }
+        let meat = s.lib().find("meat").unwrap();
+        let i = s.spawn_piece(meat, engine::content::geom::Shape::Box, Vec3::splat(0.08), Pose::from_translation(vec3(at.x, g + up + 0.1, at.z)), 4.0, Vec3::ZERO, t);
+        s.parts[i].t = t;
+        if away {
+            s.run(2.0);
+            s.journey(vec3(300.0, 0.0, 400.0), 300.0);
+            s.arrive(at);
+        } else {
+            for _ in 0..300 {
+                if t < 0.0 {
+                    s.parts[i].t = t;
+                }
+                s.run(1.0);
+            }
+        }
+        (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == meat).map(|i| s.parts[i].mass).sum::<f32>() / 4.0
+    };
+    let v = (left(18.0, 0.0, false), left(18.0, 0.0, true), left(-20.0, 0.0, false), left(18.0, 0.3, false));
+    eprintln!("肉放五分钟剩几成：土里 {:.2}，走开再回来 {:.2}，冻着 {:.2}，石头上 {:.2}", v.0, v.1, v.2, v.3);
+    assert!((0.4..0.85).contains(&v.0) && (v.0 - v.1).abs() < 0.06 && v.2 == 1.0 && v.3 == 1.0);
+}
+/// 哪些东西放久了会变，列给人看
+#[test]
+fn what_changes_in_time() {
+    let l = &pg().lib;
+    let mut v: Vec<_> = l.slow.iter().map(|(m, s)| format!("{} → {}（{:.0} 秒去一半）", l.get(*m).name, s.out.iter().map(|o| format!("{} {:.2}", l.get(o.0).name, o.1)).collect::<Vec<_>>().join(" "), 0.693 / s.rate)).collect();
+    v.sort();
+    eprintln!("{}", v.join("\n"));
+    assert!(l.slow.values().all(|s| s.out.iter().map(|o| o.1).sum::<f32>() <= 1.001 && s.rate > 0.0));
 }

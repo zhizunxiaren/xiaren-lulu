@@ -3,6 +3,7 @@
 mod air;
 mod anneal;
 mod seep;
+mod season;
 mod cast;
 pub(crate) mod flow;
 mod fuse;
@@ -347,6 +348,7 @@ impl Sim {
             }
             self.note_warm(i);
         }
+        self.seasons();
         if turn == 3 {
             self.turn_warm();
         }

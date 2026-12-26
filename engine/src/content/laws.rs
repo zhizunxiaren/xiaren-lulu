@@ -3,6 +3,7 @@
 //! 一切按“份”算：各要多少克由性格定，热量由两边的差定，所以质量和能量都有来处。
 use super::matter::*;
 use super::nature::Nature;
+use super::made::{BREWED, CURD};
 
 /// 一份活泼度（伏）值多少热（千焦）
 const VOLT: f32 = 96.5;
@@ -33,6 +34,15 @@ const RUSTING: f32 = 2e-5;
 const BRINY: f32 = 5.0;
 /// 抓氧这么紧的，锈一层就把里头护住了：铝、锌
 const SEALED: f32 = 170.0;
+/// 凝出来的块里水占几成；点一公斤奶要多少份酸
+pub(super) const MOISTURE: f32 = 0.6;
+const DROP: f32 = 0.05;
+/// 糖变成酒的有几成，别的成了气跑掉
+pub(super) const TIPPLE: f32 = 0.51;
+/// 一秒变掉几成：糖水发酵，奶自己酸了结块，生鲜烂掉（水占一半的）
+const BREW: f32 = 1.0 / 300.0;
+const TURN: f32 = 1.0 / 900.0;
+const ROT: f32 = 1.0 / 1500.0;
 
 /// 公共产物
 #[derive(Clone, Copy)]
@@ -161,8 +171,41 @@ impl Matter {
             let rest = if made.fuel() > made.rock { c.pulp } else { c.sand };
             let out = vec![(c.co2, need * made.lime * LIME_GAS), (c.water, wet + 9.0), (rest, need * (1.0 - made.lime))];
             self.meet([(id, need), (acid, one)], out, c.salt, rx("acid_lime".into(), eats, CHALK, 0.35 * made.lime.max(0.3)));
+        } else if let Some((curd, k)) = self.curd(id) {
+            // 酸一点就结块，剩下清汤
+            let milk = 1000.0;
+            let sour = one * DROP;
+            let r = Reaction { heat: 1.0, rate: 0.3, ..plain(&format!("{}~curdle", m.name), format!("{}遇{}结块", m.title, a.title)) };
+            let whey = milk * (made.water - k * MOISTURE) + wet * DROP;
+            self.meet([(id, milk), (acid, sour)], vec![(curd, milk * k), (c.water, whey.max(0.0))], c.salt, r);
         } else if made.protein >= 0.1 && made.fat < 0.7 && s >= 0.5 && m.phase != Phase::Liquid {
             self.rot(id, acid, c, format!("{}泡烂了{}", a.title, m.title));
+        }
+    }
+    /// 含蛋白的汤水能凝出什么块、每公斤凝出多少
+    fn curd(&self, id: MatId) -> Option<(MatId, f32)> {
+        let m = self.get(id);
+        let curd = self.find(&(m.name.clone() + CURD))?;
+        Some((curd, ((m.made.fat + m.made.protein) / (1.0 - MOISTURE)).min(m.made.water / MOISTURE).min(0.95)))
+    }
+    /// 放久了自己变的：糖水成酒，奶酸了结块，沾了土的生鲜烂掉
+    pub(super) fn age(&mut self) {
+        let (Some(water), Some(pulp)) = (self.find("water"), self.find("pulp")) else { return };
+        for id in (0..self.mats.len() as u16).map(MatId) {
+            let m = self.get(id).clone();
+            let made = m.made;
+            let root = m.name.split('~').next().unwrap_or(&m.name);
+            let slow = if let Some(wine) = self.find(&(root.to_owned() + BREWED)).filter(|w| *w != id && m.phase == Phase::Liquid && made.water >= 0.4) {
+                Slow { name: format!("{root}~ferment"), out: vec![(wine, 1.0 - made.sugar * (1.0 - TIPPLE))], rate: BREW, low: 12.0, high: 45.0 }
+            } else if let Some((curd, k)) = self.curd(id) {
+                Slow { name: format!("{root}~sour"), out: vec![(curd, k), (water, 1.0 - k)], rate: TURN, low: 8.0, high: 50.0 }
+            } else if m.phase == Phase::Solid && made.water >= 0.3 && made.protein + made.sugar >= 0.08 && made.salt < 0.08 && m.melt > 5.0 {
+                // 越湿烂得越快；水跑掉一些，剩下软渣
+                Slow { name: format!("{root}~rot"), out: vec![(pulp, 0.6)], rate: ROT * ((made.water - 0.25) * 4.0), low: 5.0, high: 55.0 }
+            } else {
+                continue;
+            };
+            self.slow.insert(id, slow);
         }
     }
     /// 强酸强碱都泡得烂蛋白

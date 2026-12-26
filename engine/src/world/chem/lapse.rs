@@ -164,8 +164,15 @@ impl Sim {
             if f.done {
                 continue;
             }
+            // 离开的工夫里该烂的也烂了、该酿的也酿了
+            if self.parts[f.i].alive {
+                self.season(f.i, (now - f.from) as f32);
+                self.soak(f.i, (now - f.from) as f32);
+            }
             if pots.contains(&f.i) {
-                self.settle_water(f, now);
+                if self.parts[f.i].alive {
+                    self.settle_water(f, now);
+                }
                 continue;
             }
             if self.parts[f.i].alive && !self.parts[f.i].burning {

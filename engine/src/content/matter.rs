@@ -108,6 +108,18 @@ pub struct Reaction {
     pub flame: f32,
     pub blast: bool,
 }
+/// 放久了自己慢慢变的：糖水成酒、牛奶结块、肉烂掉
+#[derive(Debug, Clone)]
+pub struct Slow {
+    pub name: String,
+    /// 变成什么，各占几成（跑掉的气不写，所以加起来可以不到 1）
+    pub out: Vec<(MatId, f32)>,
+    /// 每秒变掉几成
+    pub rate: f32,
+    /// 多冷就停，多热就死
+    pub low: f32,
+    pub high: f32,
+}
 #[derive(Default)]
 pub struct Matter {
     pub mats: Vec<Material>,
@@ -118,6 +130,8 @@ pub struct Matter {
     pub solo: HashMap<MatId, usize>,
     /// 两种材料接触的反应
     pub pair: HashMap<(MatId, MatId), usize>,
+    /// 放久了会变的
+    pub slow: HashMap<MatId, Slow>,
     /// 三样以上凑齐了才有的反应（配火药）
     pub(super) many: Vec<usize>,
     /// 每种材料自己写明了哪几项

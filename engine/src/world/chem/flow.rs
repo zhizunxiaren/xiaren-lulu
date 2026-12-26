@@ -4,7 +4,12 @@ use super::*;
 /// 泼上去的酸要多少秒才蚀完
 const CLING: f32 = 7.0;
 /// 比这还慢的（生锈）泼一下看不出来，也不冒泡
-const SLOW: f32 = 1e-3;
+pub(super) const SLOW: f32 = 1e-3;
+/// 慢反应攒多少回算一次
+const HEAP: u64 = 30;
+/// 每平方米锈掉多少公斤，颜色就大半变了；多少公斤，就明显脆了
+const COAT: f32 = 0.01;
+const BITTEN: f32 = 0.25;
 /// 沾在部件上、还没反应完的液体
 pub(crate) struct Smear {
     pub(super) part: usize,
@@ -83,6 +88,21 @@ impl Sim {
                 let v = self.rng.v() * 0.3;
                 self.spawn_loose(m, kg, p + Vec3::Y * 0.05, v, t);
             }
+        }
+    }
+    /// 表面锈掉 kg 公斤：颜色渐渐变成锈色，也渐渐变脆，最脆剩四成
+    pub(super) fn tarnish(&mut self, i: usize, rust: MatId, kg: f32) {
+        let whole = self.toughness(i);
+        let (to, own) = (self.lib().get(rust).color, self.lib().get(self.parts[i].mat).color);
+        let p = &mut self.parts[i];
+        let deep = kg / p.area.max(1e-4);
+        let k = 1.0 - (-deep / COAT).exp();
+        let was = p.color.unwrap_or(own);
+        p.color = Some(std::array::from_fn(|c| was[c] + (to[c] - was[c]) * k));
+        if p.hp0 > whole * 0.4 {
+            let weak = (-deep / BITTEN).exp();
+            p.hp *= weak;
+            p.hp0 *= weak;
         }
     }
     /// 掉在地上、还没攒成一块的渣：是什么，多少公斤
@@ -322,6 +342,12 @@ impl Sim {
                 if self.parts[i].t.max(self.field.t[cell]) < rx.at {
                     continue;
                 }
+                // 生锈这样慢的攒一会儿再算，不然一次的量小到秤上看不出来
+                let ct = match (rx.rate < SLOW, (self.ticks / 4 + i as u64) % HEAP) {
+                    (false, _) => ct,
+                    (true, 0) => ct * HEAP as f32,
+                    _ => continue,
+                };
                 let ka = rx.input.iter().find(|x| x.0 == self.parts[i].mat).unwrap().1;
                 let kb = 1.0 - ka;
                 let have = self.field.liq[k][cell] * AREA * lib.get(lm).density;
@@ -357,6 +383,7 @@ impl Sim {
                     self.react_event(r, at);
                 } else {
                     self.happened.insert(rx.name.clone());
+                    self.tarnish(i, rx.out[0].0, x * ka);
                 }
                 self.shrunk(i);
             }

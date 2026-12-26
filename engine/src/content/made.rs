@@ -243,6 +243,12 @@ const SOL: &str = "~sol";
 const ICE: &str = "~ice";
 const SET: &str = "~set";
 const GAS: &str = "~gas";
+/// 糖水放成的酒，汤水里凝出来的块
+pub(super) const BREWED: &str = "~wine";
+pub(super) const CURD: &str = "~curd";
+/// 糖至少这么多才发得起来；蛋白至少这么多才结得成块
+const SWEET: f32 = 0.06;
+const MILKY: f32 = 0.015;
 /// 有机质烧光以后剩下的白骨架
 const BONE: &str = "~burnt";
 /// 糖几度化开
@@ -305,6 +311,10 @@ impl Matter {
             }
             if way == Boil::Set {
                 self.add(&(name.clone() + SET), &format!("凝住的{title}"));
+            } else if made.protein >= MILKY && made.water >= 0.5 {
+                self.add(&(name.clone() + CURD), &format!("{title}结的块"));
+            } else if made.sugar >= SWEET && made.water >= 0.4 && made.spirit < 0.1 {
+                self.add(&(name.clone() + BREWED), &format!("{title}酿的酒"));
             }
             if (way == Boil::Set || way == Boil::Dry) && made.solids() >= DAMP {
                 self.add(&(name.clone() + DRY), &format!("熬干的{title}"));
@@ -326,7 +336,10 @@ impl Matter {
             self.add(&(name.clone() + BONE), &format!("烧白的{title}"));
         }
         if num("dissolves").map_or(made.sugar + made.salt >= SOLUBLE, |x| x != 0.0) {
-            self.add(&(name + SOL), &format!("{title}水"));
+            self.add(&(name.clone() + SOL), &format!("{title}水"));
+            if made.sugar >= 0.5 {
+                self.add(&(name + BREWED), &format!("{title}酿的酒"));
+            }
         }
         self.mats.len() - was
     }
@@ -350,6 +363,7 @@ impl Matter {
                 self.behave(id);
             }
             self.oxidize();
+            self.age();
         }
         bad
     }
@@ -505,6 +519,7 @@ impl Matter {
                 nature: base.nature.thinned(SOLVED),
                 ..w
             };
+            self.brew(k, id);
         }
     }
     /// 液体：冷了冻上，热了凝住、熬干或者跑成气
@@ -589,9 +604,32 @@ impl Matter {
                 ..turn(self, k)
             };
         }
+        if let Some(k) = self.find(&(self.get(id).name.clone() + CURD)) {
+            // 油脂和蛋白聚成块，六成是水
+            let sum = (made.fat + made.protein) / (1.0 - super::laws::MOISTURE);
+            self.mats[k.0 as usize] = Material {
+                color: std::array::from_fn(|i| more(0.5, base.color[i]) + 0.5 * [0.97, 0.94, 0.85][i]),
+                density: 1050.0,
+                tough: 30.0,
+                hard: 0.02,
+                made: Made { water: super::laws::MOISTURE, fat: made.fat / sum, protein: made.protein / sum, ..Made::default() },
+                nature: Default::default(),
+                ..turn(self, k)
+            };
+        }
+        self.brew(id, id);
         if let Some(k) = gas {
             self.mats[k.0 as usize] = Material { phase: Phase::Gas, density: 1.5, cp: 1.6, ..turn(self, k) };
         }
+    }
+    /// 糖水 from 放成的酒：糖变成酒精，跑掉一些气。名字跟着 id 走
+    fn brew(&mut self, from: MatId, id: MatId) {
+        let Some(k) = self.find(&(self.get(id).name.clone() + BREWED)) else { return };
+        let (l, own) = (self.get(from).clone(), self.get(k).clone());
+        let (s, m) = (l.made.sugar, l.made);
+        let left = 1.0 - s * (1.0 - super::laws::TIPPLE);
+        let made = Made { sugar: 0.0, spirit: m.spirit + s * super::laws::TIPPLE, ..m };
+        self.mats[k.0 as usize] = Material { name: own.name, title: own.title, made: Made::of(made.list().map(|x| x / left)), density: l.density * 0.92, leave: 0.0, leaves: None, base: None, ..l };
     }
     /// 会发生哪些反应
     fn behave(&mut self, id: MatId) {
