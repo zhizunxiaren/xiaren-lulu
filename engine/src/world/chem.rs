@@ -215,6 +215,9 @@ impl Sim {
             self.melt(i, x, spot);
         }
         self.parts[i].t = t.clamp(-120.0, 3000.0);
+        if m.magnet > 0.0 {
+            self.demagnetize(i);
+        }
     }
     /// 烧透了断下来的木块四面透风，比整块的木料烧得快
     fn draught(&self, i: usize) -> f32 {
@@ -336,6 +339,8 @@ impl Sim {
                 (0..self.parts.len()).filter(|i| self.parts[*i].alive && self.parts[*i].battery).collect();
             if !src.is_empty() {
                 self.electrify(&src, 0.6);
+            } else {
+                self.magnets.disconnect();
             }
         }
     }
