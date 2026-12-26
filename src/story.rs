@@ -89,6 +89,11 @@ fn buried(w: &Sim, i: usize) -> bool {
     };
     w.near(vec3(c.x, hi.y, c.z), vec3(c.x, hi.y + 0.2, c.z)).into_iter().any(on)
 }
+/// 停在熔岩的壳上，底下陷进去了几厘米：两百多公斤的东西卡在里头，推不出来
+pub(crate) fn mired(w: &Sim, i: usize) -> bool {
+    let low = w.siblings(i).iter().filter(|j| w.parts[**j].body == w.parts[i].body).map(|j| w.part_aabb(*j).0.y).fold(f32::INFINITY, f32::min);
+    w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.molten(c) && low < w.field.h[c] + w.field.depth(c) - 0.04)
+}
 /// 任务要用的东西被毁掉、压住、玩家又不在旁边时，悄悄补一份，免得走进死胡同
 fn restock(w: &mut Sim, list: &[String]) {
     for l in list {
@@ -114,7 +119,9 @@ fn restock(w: &mut Sim, list: &[String]) {
         let good = |i: usize, p: &Part| p.alive && Some(p.mat) != ice && w.ents[p.ent].name == name && p.level == 0 && p.char < 0.5 && p.hp > 0.0 && here(i);
         // 陷在熔岩里的也捞不上来。大半沉到面下的，上头再结了壳也是冻死在里面
         let pit = |i: usize| {
-            w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| {
+            // 陷得浅的，等人走开了再收
+            let left = vec2(w.focus.x, w.focus.z).distance(vec2(w.pos(i).x, w.pos(i).z)) > 8.0;
+            left && mired(w, i) || w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| {
                 let over = w.pos(i).y - w.field.h[c] - w.field.depth(c);
                 w.field.molten(c) && over < if w.field.holds(c) { 0.0 } else { 0.5 }
             })
