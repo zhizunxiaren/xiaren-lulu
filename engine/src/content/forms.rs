@@ -113,6 +113,19 @@ impl Matter {
                 self.mingle.push(id);
             }
         }
+        // 固体、粉末里，碰着哪种气会反应的，才去看四周有没有
+        for id in (0..self.mats.len() as u16).map(MatId) {
+            let phase = self.get(id).phase;
+            let gassy = self.pair.keys().any(|k| k.0 == id && self.get(k.1).phase == Phase::Gas);
+            let cold = |k: &MatId, r: &usize| self.get(*k).phase == Phase::Powder && self.reactions[*r].at < 20.0;
+            let eager = phase == Phase::Powder && self.pair.iter().any(|(k, r)| k.0 == id && cold(&k.1, r));
+            if gassy && matches!(phase, Phase::Solid | Phase::Powder) {
+                self.airs.push(id);
+            }
+            if eager {
+                self.eager.push(id);
+            }
+        }
     }
     /// 填好上面占了名字的，登记它们怎么来
     pub(super) fn forms(&mut self) {
@@ -146,6 +159,11 @@ impl Matter {
             }
             if m.nature.splits > 0.0 && m.phase != Phase::Liquid {
                 self.split(id, of(self, SPENT), [co2, steam], oxygen, ammonia);
+            }
+            // 带氧的水，热到分解：跑掉氧，剩下水
+            if let (Some(o), true) = (oxygen, m.phase == Phase::Liquid && m.nature.splits > 0.0 && m.nature.gives > 0.0) {
+                let l = &mut self.mats[id.0 as usize];
+                (l.boil, l.boils, l.leaves, l.leave) = (m.nature.splits, Some(o), Some(water), 1.0 - m.nature.gives);
             }
             if let Some(k) = of(self, GAS).filter(|_| m.nature.sublimes) {
                 self.fume(id, k);
@@ -186,11 +204,6 @@ impl Matter {
                 for x in &frosts {
                     self.rob(id, *x, coal.unwrap_or(ash), ash);
                 }
-            }
-            // 碰着哪种气会反应的，热着的时候才去看四周有没有
-            let gassy = |r: &usize| self.reactions[*r].input.iter().any(|x| self.get(x.0).phase == Phase::Gas);
-            if m.phase != Phase::Gas && self.pair.iter().any(|(k, r)| k.0 == id && gassy(r)) {
-                self.airs.push(id);
             }
         }
     }

@@ -348,7 +348,12 @@ impl Sim {
             if self.parts[i].mix.is_some() {
                 self.vessel(i, dt, ct);
             } else {
-                self.thermal(i, ct);
+                if !self.clouds.is_empty() && self.pg.lib.airs.contains(&self.parts[i].mat) {
+                    self.rob_gas(i, ct);
+                }
+                if self.parts[i].alive {
+                    self.thermal(i, ct);
+                }
             }
             self.note_warm(i);
         }
@@ -385,14 +390,14 @@ impl Sim {
                 }
             }
         }
-        // 烧起来的粉末会互相散进去，被产物隔开一点也接着反应
+        // 烧起来的粉末会互相散进去，被产物隔开一点也接着反应；凉着就能反应的，要倒在一堆
         for a in 0..self.parts.len() {
             let p = &self.parts[a];
-            if !p.alive || p.t < 500.0 || p.mix.is_some() || lib.get(p.mat).phase != Phase::Powder {
+            if !p.alive || p.t < 500.0 && !lib.eager.contains(&p.mat) || p.mix.is_some() || lib.get(p.mat).phase != Phase::Powder {
                 continue;
             }
             let (m, c) = (p.mat, self.pos(a));
-            let e = Vec3::splat(0.35);
+            let e = Vec3::splat(if p.t < 500.0 { 0.08 } else { 0.35 });
             for b in self.near(c - e, c + e) {
                 let q = &self.parts[b];
                 if q.mix.is_none() && lib.get(q.mat).phase == Phase::Powder && lib.pair.contains_key(&(m, q.mat)) && !pairs.contains(&(a, b)) && !pairs.contains(&(b, a)) {
@@ -533,12 +538,6 @@ impl Sim {
         }
         if !self.parts[i].alive {
             return;
-        }
-        if !self.clouds.is_empty() && lib.airs.contains(&self.parts[i].mat) {
-            self.rob_gas(i, ct);
-            if !self.parts[i].alive {
-                return;
-            }
         }
         let Some(&r) = lib.solo.get(&self.parts[i].mat) else { return };
         let rx = &lib.reactions[r];

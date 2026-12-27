@@ -152,6 +152,8 @@ pub struct Matter {
     /// 碰到一起就反应的几种气
     pub mingle: Vec<MatId>,
     pub oxygen: Option<MatId>,
+    /// 凉着碰到别的粉就反应的粉
+    pub eager: Vec<MatId>,
     /// 材料单独即可进行的反应（燃烧、分解、爆炸）
     pub solo: HashMap<MatId, usize>,
     /// 两种材料接触的反应

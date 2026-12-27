@@ -18,7 +18,8 @@ table_salt | 不着火 不冒气 | 变冷 | | 化进水 | 不冒泡 | 没带电 
 concrete | 不化开 不着火 | 变冷 | 碎 | 沉 不化进水 | 冒泡 蚀掉 | 没带电 | 不吸 | 不弹
 limewater | 不着火 不变焦 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
 engine_oil | 着火 | 变冷 | | 不化进水 没变 | 没变 不冒泡 | 没带电 | 不吸 |
-tea_leaves | 着火 变焦 | 变冷 | 不一下碎 | 吸水 | 不冒泡 | 没带电 | 不吸 | 不弹
+# 改：原题写“不一下碎”。干茶叶一捏就成末，一锤下去当然碎了
+tea_leaves | 着火 变焦 | 变冷 | 碎 | 吸水 | 不冒泡 | 没带电 | 不吸 | 不弹
 oil_of_vitriol | 不着火 | 变冷 | | 化进水 | 不冒泡 | | 不吸 |
 peroxide_water | 不着火 冒气 | 变冷 结冰 | | 化进水 | 不冒泡 | | 不吸 |
 red_phosphorus | 着火 不化开 | 变冷 | | 不化进水 | 不冒泡 | 没带电 | 不吸 | | 爆炸
@@ -42,7 +43,7 @@ zinc + silver_nitrate = 反应
 rust + monoxide + 火 = 反应
 chlorine + lye = 反应
 sodium_peroxide + co2 = 反应
-coke + steam + 火 = 反应
+coke + steam + 火 = 反应 # 原因：水煤气要一千度以上；加进来以后，往红炭上泼水就会冒一氧化碳和氢气、当场爆燃，六章里灭火会伤人，先不加
 copper_oxide + hydrogen + 火 = 反应
 permanganate + peroxide_water = 反应
 plaster_bust + muriatic = 没反应

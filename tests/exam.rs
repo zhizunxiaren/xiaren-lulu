@@ -148,7 +148,11 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     work(&mut s, i, secs, &mut bad, |s, p| {
         let at = p;
         match how {
-            0 => s.tool_fire(p, DT),
+            0 => {
+                // 气飘着，火跟着它
+                let p = s.clouds.iter().find(|c| c.mat == id).map_or(p, |c| c.p);
+                s.tool_fire(p, DT)
+            }
             // 冻到零下六十度，敲一锤
             1 if frozen.is_none() => {
                 s.tool_cold(p, DT);
@@ -227,19 +231,33 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
 fn meet(pg: &Arc<Program>, a: MatId, b: MatId, fire: bool) -> bool {
     let mut s = world(pg);
     let mut bad = vec![];
+    let airy = |m: MatId| pg.lib.get(m).phase == Phase::Gas;
+    // 拿气去通烫着的固体：先把固体烧热十秒，再放气，和课本上的实验一样
+    let late = fire && airy(a) != airy(b);
+    let (a, b) = if airy(a) { (b, a) } else { (a, b) };
     let i = put(&mut s, a, 0.15, start(pg.lib.get(a)));
+    if late {
+        work(&mut s, i, 10.0, &mut bad, |s, p| s.tool_fire(p, DT));
+    }
     let j = put(&mut s, b, 0.15, start(pg.lib.get(b)));
     if let Some(j) = j {
         let h = s.parts[j].body;
-        let at = s.pos(j) + vec3(0.151, 0.0, 0.0);
+        // 两样粉倒在一堆
+        let both = [a, b].iter().all(|m| pg.lib.get(*m).phase == Phase::Powder);
+        let at = s.pos(j) + vec3(if both { 0.05 } else { 0.151 }, 0.0, 0.0);
         s.phys.bodies[h].set_translation(at, true);
     }
     // 气也要挨着，不能放在头顶上飘走
     let low = s.ground(0.0, 0.0) + 0.3;
     s.clouds.iter_mut().for_each(|c| c.p.y = low);
     work(&mut s, i.or(j), 15.0, &mut bad, |s, p| if fire { s.tool_fire(p, DT) });
-    // 化开了、跑成气了还是它
-    let forms = |x: MatId| [Some(x), pg.lib.get(x).melts, pg.lib.get(x).boils].into_iter().flatten();
+    // 化开了、跑成气了、烤焦了还是它
+    let coal = pg.lib.find("charcoal");
+    let forms = |x: MatId| {
+        let m = pg.lib.get(x);
+        let burnt = pg.lib.burns(x).and_then(|r| r.out.iter().map(|o| o.0).find(|o| Some(*o) == coal));
+        [Some(x), m.melts, m.boils, burnt].into_iter().flatten()
+    };
     forms(a).any(|a| forms(b).any(|b| pg.lib.pair.get(&(a, b)).is_some_and(|r| s.happened.contains(&pg.lib.reactions[*r].name))))
 }
 /// 考一行：对不上的几格，（哪一格，应该，实际）；不算分的有几格

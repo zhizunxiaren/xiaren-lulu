@@ -177,7 +177,7 @@ impl Material {
     }
     /// 冻得脆了几成。里头有水的冻成冰碴，油脂冻硬，塑料橡胶要冷得多才脆
     pub fn brittle(&self, t: f32) -> f32 {
-        ((self.made.water * 2.0 + self.made.fat * 0.8).min(1.0) * part(-t, 0.0, 18.0)).max(self.glassed(t))
+        ((self.made.water * 2.0 + (self.made.fat + self.made.spirit) * 0.8).min(1.0) * part(-t, 0.0, 18.0)).max(self.glassed(t))
     }
     /// 塑料、橡胶冷到像玻璃一样了几成
     fn glassed(&self, t: f32) -> f32 {

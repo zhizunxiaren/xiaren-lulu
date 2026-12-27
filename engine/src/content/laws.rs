@@ -304,8 +304,13 @@ impl Matter {
     fn displace(&mut self, id: MatId, brine: MatId, c: Common) {
         let (m, l) = (self.get(id), self.get(brine));
         let (n, v) = (m.nature, m.nature.active.unwrap());
-        let Some(metal) = l.nature.salt_of else { return };
-        let other = self.get(metal).nature;
+        // 游戏里没有这种金属的，换出来的细末是黑灰色的一层
+        let ion = l.nature.plus.filter(|x| x.active.is_some() && x.sign != "Fe3");
+        let Some(metal) = l.nature.salt_of.or_else(|| self.find("black_lees").filter(|_| ion.is_some())) else { return };
+        let mut other = self.get(metal).nature;
+        if let (None, Some(x)) = (l.nature.salt_of, ion) {
+            (other.active, other.share) = (x.active, x.share);
+        }
         let Some(w) = other.active.filter(|w| v > w + 0.1 && v < WILD) else { return };
         let need = other.share / l.nature.held;
         let title = format!("{}换出{}", m.title, self.get(metal).title);
