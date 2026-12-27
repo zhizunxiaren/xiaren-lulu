@@ -68,7 +68,7 @@ fn read(sheet: &str) -> Result<Vec<Line>, String> {
 }
 /// 每一格能写哪些
 const WORDS: [&[&str]; 9] = [
-    &["着火", "化开", "烤干", "变焦", "爆炸", "凝住", "没变"],
+    &["着火", "化开", "烤干", "变焦", "爆炸", "凝住", "冒气", "升华", "没变"],
     &["变冷", "结冰", "变硬", "变脆", "冻碎"],
     &["一下碎", "碎", "没碎"],
     &["化进水", "吸水", "浮", "沉", "凝住", "冒泡", "没变"],
@@ -211,7 +211,7 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     // 粉结成了硬块
     let solid = m.phase == Phase::Powder && most.iter().enumerate().any(|(k, kg)| pg.lib.mats[k].phase == Phase::Solid && *kg > was * 0.5);
     let all: [&[(&'static str, bool)]; 9] = [
-        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set") || made("~set")), ("没变", !burnt && !boom && left > 0.97)],
+        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set") || made("~set")), ("冒气", bubbles && !burnt), ("升华", made("~gas") && !got(m.melts)), ("没变", !burnt && !boom && left > 0.97)],
         &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5 || m.brk == Break::Ductile && temper(cold, m.hard) < 0.5), ("变硬", m.hard_at(cold) > m.hard_at(18.0) + 0.05), ("冻碎", frozen.is_some() && !whole)],
         &[("一下碎", first && !whole), ("碎", !whole), ("没碎", whole)],
         &[("化进水", left < 0.98 && made("~sol") || how == 3 && blent), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("凝住", solid), ("冒泡", bubbles), ("没变", left > 0.98)],

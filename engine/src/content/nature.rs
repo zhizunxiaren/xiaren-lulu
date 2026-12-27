@@ -1,6 +1,7 @@
 //! 化学性格：一种材料在化学上爱干什么。只有几个数，照课本：金属活动性顺序、抢氧的力气、酸碱有多少。
 //! 反应的配比按“份”（当量）来：一份酸对一份碱，一份金属换一份氢，一份氧原子的一半是八克。
 //! 由它推出哪些反应，见 laws.rs。
+use super::ions::{Ion, MINUS, PLUS};
 use super::lang::Val;
 use super::matter::*;
 
@@ -28,6 +29,20 @@ pub struct Nature {
     pub hydrolyzes: bool,
     /// 粉和水调了会凝成块，一公斤粉要几公斤水：水泥、石膏
     pub sets: f32,
+    /// 盐、酸、碱在水里拆成哪两半，每公斤多少份。见 ions.rs
+    pub plus: Option<Ion>,
+    pub minus: Option<Ion>,
+    pub eq: f32,
+    /// 几度分解：自己带的氧、二氧化碳、氨都跑出来
+    pub splits: f32,
+    /// 让哪一样在常温就分解，自己不少：二氧化锰之于双氧水
+    pub catalyzes: Option<MatId>,
+    /// 夺电子的单质，一份几克：氯 35.5，碘 127。硫不用写
+    pub takes: f32,
+    /// 不化，直接跑成气：樟脑、碘
+    pub sublimes: bool,
+    /// 夺水的浓酸：把糖、木头、棉花变成炭
+    pub dehydrates: bool,
     /// 自己带着多少氧（每公斤），挨着可燃的一烧就放出来：硝石
     pub gives: f32,
     /// 是哪种金属的盐，每公斤里有多少这种金属：蓝矾里的铜
@@ -44,13 +59,13 @@ pub struct Nature {
 }
 impl Default for Nature {
     fn default() -> Nature {
-        Nature { active: None, share: 28.0, grip: None, ore_of: None, bound: 0.3, sour: 0.0, alkali: 0.0, strong: 1.0, fizz: 0.0, fizzes: None, hydrolyzes: false, sets: 0.0, gives: 0.0, salt_of: None, held: 0.25, solve: 0.0, burns_to: None, flame: 900.0, sulfide: 0.0 }
+        Nature { active: None, share: 28.0, grip: None, ore_of: None, bound: 0.3, sour: 0.0, alkali: 0.0, strong: 1.0, fizz: 0.0, fizzes: None, hydrolyzes: false, sets: 0.0, plus: None, minus: None, eq: 0.0, splits: 0.0, catalyzes: None, takes: 0.0, sublimes: false, dehydrates: false, gives: 0.0, salt_of: None, held: 0.25, solve: 0.0, burns_to: None, flame: 900.0, sulfide: 0.0 }
     }
 }
 impl Nature {
     /// 化进水里，一公斤溶液里只有 k 公斤它：酸、碱、金属都跟着稀
     pub(super) fn thinned(&self, k: f32) -> Nature {
-        Nature { sour: self.sour * k, alkali: self.alkali * k, fizz: self.fizz * k, fizzes: self.fizzes, held: self.held * k, strong: self.strong, salt_of: self.salt_of, ..Nature::default() }
+        Nature { sour: self.sour * k, alkali: self.alkali * k, fizz: self.fizz * k, fizzes: self.fizzes, held: self.held * k, strong: self.strong, plus: self.plus, minus: self.minus, eq: self.eq * k, gives: 0.0, salt_of: self.salt_of, ..Nature::default() }
     }
     /// 抢氧的力气
     pub fn pull(&self) -> f32 {
@@ -79,15 +94,34 @@ impl Nature {
                 self.hydrolyzes = v.num().is_some_and(|x| x != 0.0);
                 return Some(Ok(()));
             }
+            "catalyzes" => {
+                self.catalyzes = target;
+                return Some(Ok(()));
+            }
+            "sublimes" | "dehydrates" => {
+                let on = v.num().is_some_and(|x| x != 0.0);
+                *(if key == "sublimes" { &mut self.sublimes } else { &mut self.dehydrates }) = on;
+                return Some(Ok(()));
+            }
+            "cation" | "anion" => {
+                let list: &[Ion] = if key == "cation" { &PLUS } else { &MINUS };
+                let word = if let Val::Str(s) = v { s.to_string() } else { String::new() };
+                let one = list.iter().find(|x| x.sign == word).copied();
+                let all: Vec<&str> = list.iter().map(|x| x.sign).collect();
+                *(if key == "cation" { &mut self.plus } else { &mut self.minus }) = one;
+                return Some(if one.is_some() { Ok(()) } else { Err(format!("`{key}` 能写 {}", all.join(" "))) });
+            }
             "active" => (self.active.insert(0.0), -3.0, 3.5),
             "share" => (&mut self.share, 1.0, 200.0),
             "grip" => (self.grip.insert(0.0), 0.0, 400.0),
             "bound" => (&mut self.bound, 0.02, 0.9),
-            "sour" => (&mut self.sour, 0.0, 30.0),
+            "sour" => (&mut self.sour, 0.0, 60.0),
             "alkali" => (&mut self.alkali, 0.0, 60.0),
             "strong" => (&mut self.strong, 0.0, 1.0),
             "fizz" => (&mut self.fizz, 0.0, 0.6),
             "sets" => (&mut self.sets, 0.05, 2.0),
+            "splits" => (&mut self.splits, 20.0, 1500.0),
+            "takes" => (&mut self.takes, 5.0, 130.0),
             "gives" => (&mut self.gives, 0.0, 0.95),
             "held" => (&mut self.held, 0.01, 0.9),
             "sulfide" => (&mut self.sulfide, 0.0, 0.6),

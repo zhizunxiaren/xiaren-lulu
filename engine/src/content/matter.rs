@@ -147,8 +147,11 @@ pub struct Matter {
     pub steam: Option<MatId>,
     /// 碰着水就化进去的气，多半一种也没有
     pub soluble: Vec<MatId>,
-    /// 烫了夺得走二氧化碳里的氧的金属：镁、铝
-    pub robbers: Vec<MatId>,
+    /// 烫了和四周的气反应的固体：镁夺二氧化碳里的氧，铁锈被氢气还原，铁在氯气里烧
+    pub airs: Vec<MatId>,
+    /// 碰到一起就反应的几种气
+    pub mingle: Vec<MatId>,
+    pub oxygen: Option<MatId>,
     /// 材料单独即可进行的反应（燃烧、分解、爆炸）
     pub solo: HashMap<MatId, usize>,
     /// 两种材料接触的反应
@@ -253,7 +256,7 @@ impl Matter {
             Val::Str(s) => self.names.get(&**s).copied().ok_or(format!("没有材料 `{s}`")),
             _ => Err(format!("`{key}` 要写材料名")),
         };
-        let target = matches!(key, "melts" | "boils" | "freezes" | "crush" | "seeps" | "base" | "leaves" | "ore_of" | "salt_of" | "burns_to" | "fizzes").then(|| refer(v)).transpose()?;
+        let target = matches!(key, "melts" | "boils" | "freezes" | "crush" | "seeps" | "base" | "leaves" | "ore_of" | "salt_of" | "burns_to" | "fizzes" | "catalyzes").then(|| refer(v)).transpose()?;
         let m = &mut self.mats[id.0 as usize];
         let num = || v.num().map(|x| x as f32).ok_or(format!("`{key}` 要写数字"));
         let word = || match v {

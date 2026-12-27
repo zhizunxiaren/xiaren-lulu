@@ -139,6 +139,10 @@ impl Made {
     fn mixes(&self) -> bool {
         self.water >= 0.02 && self.fat + self.resin < 0.02 && self.sugar + self.spirit >= 0.3
     }
+    /// 带着结晶水的盐：胆矾、明矾。一烤水就跑，剩下发白的粉
+    fn hydrate(&self) -> bool {
+        self.salt >= 0.4 && self.water >= MOIST && self.fuel() < LEAN
+    }
     /// 有机质烧光了还立着的骨架：骨头、贝壳
     fn frame(&self) -> f32 {
         let f = self.lime + self.rock;
@@ -287,7 +291,7 @@ const SOL: &str = "~sol";
 /// 液体冻上的、烫熟凝住的、烧开跑掉的
 const ICE: &str = "~ice";
 pub(super) const SET: &str = "~set";
-const GAS: &str = "~gas";
+pub(super) const GAS: &str = "~gas";
 /// 糖水放成的酒，汤水里凝出来的块
 pub(super) const BREWED: &str = "~wine";
 pub(super) const CURD: &str = "~curd";
@@ -380,7 +384,7 @@ impl Matter {
         }
         if made.candy() {
             self.add(&(name.clone() + DRY), &format!("焦黄的{title}"));
-        } else if (made.fuel() > 0.0 || made.water >= MOIST && made.frame() > 0.0) && made.water >= DAMP {
+        } else if made.hydrate() && phase != 2.0 || (made.fuel() > 0.0 || made.water >= MOIST && made.frame() > 0.0) && made.water >= DAMP {
             self.add(&(name.clone() + DRY), &format!("烤干的{title}"));
         }
         if made.fuel() >= LEAN && made.frame() > 0.0 && phase == 0.0 {
@@ -450,6 +454,7 @@ impl Matter {
     /// 反应表读完以后，把没写的都推出来
     pub fn derive(&mut self) -> Vec<(MatId, String)> {
         let mut bad = vec![];
+        self.ionize();
         for id in (0..self.mats.len() as u16).map(MatId) {
             let m = self.get(id);
             if m.made.sum() > 1.001 {
@@ -460,10 +465,12 @@ impl Matter {
         }
         if bad.is_empty() {
             self.solve_in_baths();
+            self.rehydrate();
             self.kindle();
             self.dissolve();
             self.forms();
             self.laws();
+            self.note_gases();
             self.explode();
             for id in (0..self.mats.len() as u16).map(MatId).filter(|i| self.get(*i).made.known()).collect::<Vec<_>>() {
                 self.behave(id);
@@ -558,8 +565,8 @@ impl Matter {
             self.mats[k.0 as usize] = Material {
                 name: self.get(k).name.clone(),
                 title: self.get(k).title.clone(),
-                color: brown(base.color),
-                phase: Phase::Solid,
+                color: if base.made.hydrate() { pale(base.color) } else { brown(base.color) },
+                phase: if base.made.hydrate() { base.phase } else { Phase::Solid },
                 density: base.density * (1.0 - 0.5 * base.made.water),
                 cp: made.mean(|t| t.cp) / made.sum(),
                 tough: base.tough * 0.6,
@@ -603,8 +610,18 @@ impl Matter {
         }
         self.solution(id, sol);
     }
+    /// 失了水的盐碰着水，又变回原来的颜色，放出热
+    fn rehydrate(&mut self) {
+        let Some(water) = self.find("water") else { return };
+        for id in (0..self.mats.len() as u16).map(MatId) {
+            let m = self.get(id);
+            let Some(dry) = self.find(&(m.name.clone() + DRY)).filter(|_| m.made.hydrate() && m.phase != Phase::Liquid) else { continue };
+            let (name, title, w) = (format!("{}~rehydrate", m.name), format!("{}吸了水", self.get(dry).title), m.made.water);
+            self.react(Reaction { name, title, input: vec![(dry, 1.0 - w), (water, w)], out: vec![(id, 1.0)], air: 0.0, at: 0.0, heat: 200.0, rate: 0.3, flame: 100.0, blast: false });
+        }
+    }
     /// 化在水里、兑了水的样子
-    fn solution(&mut self, id: MatId, sol: Option<MatId>) {
+    pub(super) fn solution(&mut self, id: MatId, sol: Option<MatId>) {
         let (base, steam) = (self.get(id).clone(), self.find("steam"));
         if let (Some(k), Some(water)) = (sol, self.find("water")) {
             let w = self.get(water).clone();
@@ -838,6 +855,10 @@ fn skeleton(m: &Material, r: Reaction, [white, steam, co2]: [MatId; 3], bad: [Ma
 fn caramel(c: [f32; 3]) -> [f32; 3] {
     let to = [0.62, 0.30, 0.06];
     std::array::from_fn(|i| c[i] * 0.2 + to[i] * 0.8)
+}
+/// 失了结晶水，发白
+fn pale(c: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| c[i] * 0.15 + [0.93, 0.93, 0.92][i] * 0.85)
 }
 /// 烤成焦黄
 fn brown(c: [f32; 3]) -> [f32; 3] {

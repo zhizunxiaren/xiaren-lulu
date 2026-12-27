@@ -89,6 +89,7 @@ material sulfur "硫磺" {
 material saltpeter "硝石" {
   color = [0.92, 0.90, 0.86]; density = 1900; cp = 0.95; absorb = 0.15; tough = 12; hard = 0; phase = powder; look = grain;
   gives = 0.40; solve = -333;
+  cation = "K"; anion = "NO3";
 }
 material gunpowder "火药" {
   color = [0.20, 0.19, 0.19]; density = 1000; cp = 1.0; absorb = 0.3; tough = 12; hard = 0; phase = powder; look = grain;
@@ -105,10 +106,12 @@ material aluminum "铝粉" {
 material quicklime "生石灰" {
   color = [0.93, 0.92, 0.88]; density = 1500; cp = 0.76; tough = 12; hard = 0; phase = powder; look = grain;
   alkali = 35.7;
+  cation = "Ca";
 }
 material slaked_lime "熟石灰" {
   color = [0.88, 0.88, 0.85]; density = 1300; cp = 1.18; absorb = 0.2; tough = 12; hard = 0; phase = powder; look = grain;
   alkali = 27;
+  cation = "Ca";
 }
 material sodium "钠" {
   color = [0.78, 0.78, 0.74]; density = 968; cp = 1.23; k = 2.0; tough = 60; hard = 0.05; break = ductile; look = metal; conducts = true;
@@ -124,6 +127,7 @@ material alumina "炉渣" {
 }
 material salt "盐渣" {
   color = [0.70, 0.74, 0.66]; density = 1500; cp = 0.9; absorb = 0.15; tough = 8; hard = 0; phase = powder; look = grain;
+  cation = "Na"; anion = "Cl";
 }
 
 // ── 液体 ──
@@ -154,11 +158,24 @@ material lye "碱液" {
 // ── 气体 ──
 material air      "空气"     { density = 1.2;   cp = 1.0;  phase = gas; }
 material steam    "水蒸气"   { density = 0.6;   cp = 2.0;  phase = gas; color = [0.95, 0.96, 0.97]; }
-material co2      "二氧化碳" { density = 1.98;  cp = 0.84; phase = gas; color = [0.60, 0.62, 0.66]; chokes = 0.1; stifles = true; }
-material so2      "二氧化硫" { density = 2.6;   cp = 0.64; phase = gas; color = [0.80, 0.80, 0.50]; chokes = 0.002; }
+material co2      "二氧化碳" { density = 1.98;  cp = 0.84; phase = gas; color = [0.60, 0.62, 0.66]; chokes = 0.1; stifles = true; sour = 45; strong = 0.01; anion = "CO3"; }
+material so2      "二氧化硫" { density = 2.6;   cp = 0.64; phase = gas; color = [0.80, 0.80, 0.50]; chokes = 0.002; sour = 31; strong = 0.2; anion = "SO3"; }
 material hydrogen "氢气"     { density = 0.084; cp = 14.3; phase = gas; color = [0.80, 0.90, 1.00]; burns_to = steam; share = 1; grip = 120; ignite = 500; }
-material monoxide "一氧化碳" { density = 1.15;  cp = 1.04; phase = gas; color = [0.62, 0.62, 0.64]; chokes = 0.004; }
+material monoxide "一氧化碳" { density = 1.15;  cp = 1.04; phase = gas; color = [0.62, 0.62, 0.64]; chokes = 0.004; share = 14; grip = 141; }
 material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color = [0.45, 0.44, 0.43]; chokes = 0.02; }
+
+material oxygen   "氧气"     { density = 1.33;  cp = 0.92; phase = gas; color = [0.80, 0.90, 1.00]; }
+material ammonia  "氨气"     { density = 0.72;  cp = 2.1;  phase = gas; color = [0.90, 0.92, 0.90]; alkali = 58.7; strong = 0.1; cation = "NH4"; chokes = 0.001; }
+material chlorine "氯气"     { density = 2.95;  cp = 0.48; phase = gas; color = [0.75, 0.85, 0.35]; sour = 28; strong = 0.2; anion = "Cl"; takes = 35.5; chokes = 0.0005; }
+material muriatic_gas "氯化氢" { density = 1.52; cp = 0.8; phase = gas; color = [0.88, 0.90, 0.88]; sour = 27.4; anion = "Cl"; chokes = 0.0008; }
+material sulfide_gas "硫化氢" { density = 1.42; cp = 1.0;  phase = gas; color = [0.80, 0.82, 0.60]; sour = 58; strong = 0.05; anion = "S"; chokes = 0.0005; }
+material nitrogen_dioxide "二氧化氮" { density = 1.9; cp = 0.8; phase = gas; color = [0.60, 0.25, 0.10]; sour = 21; strong = 0.8; anion = "NO3"; chokes = 0.0005; }
+
+// ── 两样溶液倒在一起沉下来的 ──
+material white_lees "白色沉淀" { color = [0.93, 0.93, 0.92]; density = 2300; tough = 5; hard = 0; phase = powder; look = grain; rock = 1; }
+material blue_lees "蓝色沉淀" { color = [0.25, 0.55, 0.80]; density = 2300; tough = 5; hard = 0; phase = powder; look = grain; rock = 1; }
+material brown_lees "红褐色沉淀" { color = [0.48, 0.22, 0.10]; density = 2300; tough = 5; hard = 0; phase = powder; look = grain; rock = 1; }
+material black_lees "黑色沉淀" { color = [0.10, 0.09, 0.09]; density = 2300; tough = 5; hard = 0; phase = powder; look = grain; rock = 1; }
 
 // ── 吃的 ──
 material meat "生肉" { color = [0.52, 0.16, 0.14]; density = 1050; cp = 3.4; k = 0.45; absorb = 0; tough = 400; hard = 0.05; friction = 0.7; water = 0.72; protein = 0.20; fat = 0.07; rock = 0.01; }

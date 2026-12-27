@@ -4,6 +4,7 @@ mod forms;
 pub mod pool;
 pub mod geom;
 pub mod lang;
+mod ions;
 mod laws;
 pub mod made;
 pub mod matter;
