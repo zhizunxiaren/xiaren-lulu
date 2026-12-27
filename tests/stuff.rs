@@ -320,7 +320,7 @@ fn no_material_is_known_by_name() {
                 dirs.push(f);
                 continue;
             }
-            let (at, text) = (f.display().to_string(), std::fs::read_to_string(&f).unwrap());
+            let (at, text) = (f.display().to_string().replace('\\', "/"), std::fs::read_to_string(&f).unwrap());
             // 文件末尾自带的测试不算
             let text = text.split("#[cfg(test)]").next().unwrap();
             for (k, l) in text.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
