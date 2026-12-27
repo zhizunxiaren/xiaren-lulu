@@ -689,18 +689,19 @@ impl Far {
         }
     }
 }
-/// 一格地表：低 10 位是格号，往上每一位说后面有没有这一层。没写的那层和原样分毫不差
+/// 头一个字里除了格号，还记得下几层
+const FIRST: usize = 22;
+/// 一格地表：低 10 位是格号，往上每一位说后面有没有这一层，记不下的接着另起几个字。没写的那层和原样分毫不差。
+/// 液体不到十六种的时候只有头一个字，和以前的存档一样
 fn pack_cell(b: &mut Bin, k: u16, v: &[f32], base: &[f32]) {
     let slots: Vec<usize> = (0..7).chain(b.pools.iter().map(|l| 7 + l)).collect();
-    let mut head = k as u32;
-    for (n, i) in slots.iter().enumerate() {
-        head |= ((v[*i].to_bits() != base[*i].to_bits()) as u32) << (10 + n);
-    }
-    b.u(&mut head);
-    for (n, i) in slots.iter().enumerate() {
-        if head >> (10 + n) & 1 == 1 {
-            b.f(&mut { v[*i] });
-        }
+    let has: Vec<bool> = slots.iter().map(|i| v[*i].to_bits() != base[*i].to_bits()).collect();
+    let bits = |x: &[bool]| x.iter().enumerate().fold(0, |w, (n, on)| w | (*on as u32) << n);
+    let (first, rest) = has.split_at(has.len().min(FIRST));
+    b.u(&mut (k as u32 | bits(first) << 10));
+    rest.chunks(32).for_each(|x| b.u(&mut bits(x)));
+    for (i, _) in slots.iter().zip(&has).filter(|x| *x.1) {
+        b.f(&mut { v[*i] });
     }
 }
 fn open_cell(b: &mut Bin, base: impl Fn(usize) -> Vec<f32>) -> (u16, Vec<f32>) {
@@ -708,12 +709,19 @@ fn open_cell(b: &mut Bin, base: impl Fn(usize) -> Vec<f32>) -> (u16, Vec<f32>) {
     b.u(&mut head);
     let k = head as usize & (T * T - 1);
     let mut v = base(k);
-    b.bad |= head >> 10 >> (7 + b.pools.len()) != 0;
-    for n in 0..7 + b.pools.len() {
-        if head >> (10 + n) & 1 == 1 {
-            let i = if n < 7 { n } else { 7 + b.pools[n - 7] };
-            b.f(&mut v[i]);
-        }
+    let n = 7 + b.pools.len();
+    let mut words = vec![(head >> 10, n.min(FIRST))];
+    for at in (FIRST..n).step_by(32) {
+        let mut w = 0;
+        b.u(&mut w);
+        words.push((w, (n - at).min(32)));
+    }
+    // 用不着的位上有东西，是坏了
+    b.bad |= words.iter().any(|(w, n)| (*w as u64) >> n != 0);
+    let has = words.into_iter().flat_map(|(w, n)| (0..n).map(move |i| w >> i & 1 == 1));
+    for (n, _) in has.enumerate().filter(|x| x.1) {
+        let i = if n < 7 { n } else { 7 + b.pools[n - 7] };
+        b.f(&mut v[i]);
     }
     (k as u16, v)
 }

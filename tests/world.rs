@@ -591,3 +591,31 @@ fn changing_your_mind_while_loading() {
     g.begin(Goal::New);
     drop(g);
 }
+/// 液体再多，地表也存得进、读得回。以前一格只记得下十五种
+#[test]
+fn many_liquids_are_kept() {
+    use engine::world::{sim::Sim, store};
+    let mut f = lulu::content::builtin();
+    let more: String = (0..70).map(|k| format!("material brew{k} \"第{k}种水\" {{ density = {}; phase = liquid; water = 1; }}\n", 900 + k)).collect();
+    f.push(("t.lulu".into(), more));
+    let pg = std::sync::Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0])));
+    let mut s = Sim::empty(pg.clone());
+    s.sky.hold = true;
+    let names = ["brew0", "brew7", "brew31", "brew32", "brew69", "water"];
+    for (k, n) in names.iter().enumerate() {
+        s.field.add_liquid(&pg.lib, vec3(k as f32 * 4.0 - 10.0, 0.0, 0.0), pg.lib.find(n).unwrap(), 20.0, 18.0);
+    }
+    let sum = |s: &Sim, n: &str| s.field.liq[s.field.slot(pg.lib.find(n).unwrap()).unwrap()].iter().sum::<f32>();
+    let was: Vec<f32> = names.iter().map(|n| sum(&s, n)).collect();
+    let mut bin = store::Bin::writer();
+    store::world(&mut bin, &mut s, true);
+    let mut t = Sim::vacant(pg.clone(), "");
+    let mut read = store::Bin::reader(bin.finish());
+    store::world(&mut read, &mut t, true);
+    assert!(!read.bad && s.field.liq.len() > 80);
+    t.arrive(Vec3::ZERO);
+    for (n, a) in names.iter().zip(was) {
+        let b = sum(&t, n);
+        assert!(a > 0.0 && (a - b).abs() < a * 1e-3, "{n}：存了 {a}，读回 {b}");
+    }
+}
