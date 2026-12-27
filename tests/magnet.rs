@@ -167,11 +167,17 @@ fn induced(s: &Sim, i: usize, j: usize) -> f32 {
     -scale * sum * step
 }
 fn potential(s: &Sim) -> f32 {
-    let poles = s.poles();
+    let mut poles = s.poles();
+    let wide = (AREA / TAU).sqrt();
+    // 两头的极各往里收一点
+    for m in poles.chunks_mut(2) {
+        let n = (m[0].0 - m[1].0).normalize() * 0.2 * wide;
+        (m[0].0, m[1].0) = (m[0].0 - n, m[1].0 + n);
+    }
     let mut u = 0.0;
     for (x, q) in &poles[..2] {
         for (y, p) in &poles[2..] {
-            u += MU * q * p / (4.0 * PI * (x.distance_squared(*y) + AREA / TAU).sqrt());
+            u += MU * q * p / (4.0 * PI * wide) * (PI / 2.0 - (x.distance(*y) / wide).atan());
         }
     }
     u
@@ -355,6 +361,40 @@ fn a_core_on_the_axis_and_no_battery_left() {
     s.run(0.4);
     eprintln!("另插铁芯，另一端吸力 {bare:.3} → {core:.3} N，撤掉全部电源后剩 {} 个极", s.poles().len());
     assert!(s.poles().is_empty() && body(&s, j).user_force() == Vec3::ZERO);
+}
+/// 长条、扁片，面对面贴住、隔一点：同极总是推、异极总是拉，贴住时和 B²A/2μ₀ 差不多，越远越小
+#[test]
+fn close_faces_push_and_pull() {
+    for (name, h) in [("neo", BAR), ("ferrite", BAR), ("neo", vec3(0.06, 0.025, 0.06)), ("ferrite", vec3(0.05, 0.05, 0.05))] {
+        let k = if h.y < h.z * 0.5 { 1 } else { 0 };
+        let axis = Vec3::AXES[k];
+        let force = |flip: bool, gap: f32| {
+            let mut s = world();
+            let i = put(&mut s, name, AT, h);
+            let j = put(&mut s, name, AT + axis * (2.0 * h[k] + gap), h);
+            if flip {
+                let turn = if k == 0 { Quat::from_rotation_y(PI) } else { Quat::from_rotation_x(PI) };
+                s.phys.bodies[s.parts[j].body].set_rotation(turn, true);
+            }
+            // 一个钉住，另一个很沉，量的就是这一刻的力
+            fix(&mut s, i);
+            let b = &mut s.phys.bodies[s.parts[j].body];
+            b.set_additional_mass(1e6, true);
+            b.recompute_mass_properties_from_colliders(&s.phys.colliders);
+            s.step();
+            body(&s, j).user_force().dot(axis)
+        };
+        let mut s = world();
+        let i = put(&mut s, name, AT, h);
+        let area = 4.0 * h.element_product() / h[k];
+        let ideal = field(&s, i).powi(2) * area / (2.0 * MU);
+        let gaps = [0.001, 0.01, 0.03, 0.08, 0.2];
+        let (push, pull) = (gaps.map(|g| force(true, g)), gaps.map(|g| force(false, g)));
+        eprintln!("{name} {h:.3?}：同极 {push:.1?}，异极 {pull:.1?}，理论贴住 {ideal:.0} N");
+        assert!(push.iter().all(|f| *f > 0.0) && pull.iter().all(|f| *f < 0.0));
+        assert!(push.windows(2).all(|w| w[1] < w[0]) && pull.windows(2).all(|w| w[1] > w[0]));
+        assert!((0.5..1.1).contains(&(push[0] / ideal)));
+    }
 }
 /// 磁铁太多时先算玩家身边的，后放下的也照样吸
 #[test]

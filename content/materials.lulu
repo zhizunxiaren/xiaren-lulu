@@ -219,8 +219,8 @@ material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; k = 0.2; 
 material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; k = 0.2; absorb = 0; phase = liquid; spirit = 1; boil = 90; }
 
 // ── 物理实验摆的几样：弹、磁、冷热开裂，都只写特性 ──
-material black_magnet "磁铁" { color = [0.16, 0.16, 0.18]; density = 5000; cp = 0.7; k = 1.5; absorb = 0; tough = 60; hard = 0.8; break = crumble; look = metal; rock = 1; magnet = 0.4; curie = 450; }
+material black_magnet "强磁铁" { color = [0.16, 0.16, 0.18]; density = 7400; cp = 0.5; k = 1.5; absorb = 0; tough = 60; hard = 0.8; break = crumble; look = metal; rock = 1; magnet = 1; curie = 310; }
 material gum "乳胶" { color = [0.85, 0.42, 0.22]; density = 950; k = 0.2; absorb = 0; tough = 700; hard = 0.04; resin = 1; snap = -40; }
 material hard_steel "钢" { color = [0.62, 0.65, 0.70]; density = 7850; cp = 0.46; k = 8; absorb = 0; tough = 1200; hard = 1; break = ductile; look = metal; metal = 1; conducts = true; ohm = 0.15; magnetic = 0.9; melt = 1450; }
-material earthenware "陶" { color = [0.72, 0.40, 0.26]; density = 1900; cp = 0.84; k = 0.7; absorb = 0.05; tough = 9; hard = 0.38; break = crumble; look = stone_look; rock = 1; swell = 9; }
+material earthenware "陶" { color = [0.72, 0.40, 0.26]; density = 1900; cp = 0.84; k = 0.7; absorb = 0.05; tough = 18; hard = 0.38; break = crumble; look = stone_look; rock = 1; swell = 9; }
 material granite_rock "花岗岩" { color = [0.60, 0.55, 0.54]; density = 2700; cp = 0.82; k = 2.5; absorb = 0; tough = 35; hard = 0.75; break = crumble; look = stone_look; rock = 1; }

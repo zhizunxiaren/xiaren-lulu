@@ -254,7 +254,9 @@ impl Sim {
             }
             return self.remove(i);
         }
-        self.burst_at(i, at, if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 }, thermal);
+        let most = if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 };
+        // 石头、陶热裂开是几大块，玻璃才炸得碎
+        self.burst_at(i, at, if thermal && m.brk == Break::Crumble { most.min(4) } else { most }, thermal);
     }
     /// 裂成几块，最多 most 块，分量不变
     pub(crate) fn burst(&mut self, i: usize, at: Vec3, most: usize) {

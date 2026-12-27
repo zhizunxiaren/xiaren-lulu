@@ -18,6 +18,8 @@ pub(super) struct Magnets {
     refresh: bool,
     /// 线圈正吸着铁
     lifting: bool,
+    /// 有两块同极近近地顶着
+    shoved: bool,
     amps: Map<usize, f32>,
     ids: Vec<usize>,
     fresh: Vec<usize>,
@@ -80,6 +82,12 @@ impl Magnet {
     fn poles(&self) -> [(Vec3, f32); 2] {
         [(self.ends[0], self.q), (self.ends[1], -self.q)]
     }
+    /// 算力时极往里收一点：两头贴住了，仍分得清往哪边推
+    fn inner(&self) -> [(Vec3, f32); 2] {
+        let long = self.ends[0] - self.ends[1];
+        let inset = long.normalize_or_zero() * (0.2 * self.a2.sqrt()).min(0.1 * long.length());
+        [(self.ends[0] - inset, self.q), (self.ends[1] + inset, -self.q)]
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -128,29 +136,21 @@ struct Contact {
     energy: f32,
     impulse: f32,
 }
-/// 斥力本身也会拉大间距。解 d' = d + dt·v + dt²·F(d')/m，免得强磁铁一步推得太远
-fn repel(a: &RigidBody, x: Vec3, b: &RigidBody, y: Vec3, soft: f32, k: f32) -> Vec3 {
-    let r = x - y;
-    let n = r.normalize_or_zero();
-    let free = (r + (a.velocity_at_point(x) - b.velocity_at_point(y)) * DT).length();
+/// 斥力本身也会拉大间距，强磁铁一步会推得太远，所以按这一步末尾的位置算。返回这一步里两边相对挪多少。
+/// 几对极要用同一个位移，单独削弱哪一对，合力的方向都会反过来
+fn shift(a: &RigidBody, x: Vec3, b: &RigidBody, y: Vec3, force: impl Fn(Vec3) -> Vec3) -> Vec3 {
+    let free = (a.velocity_at_point(x) - b.velocity_at_point(y)) * DT;
+    let n = force(free).normalize_or_zero();
     let gain = DT * DT * n.dot(response(a, x, n) + response(b, y, n));
-    let force = |d: f32| {
-        let rr = d * d + soft;
-        k * d / (rr * rr.sqrt())
-    };
-    let mut hi = free + gain * force(free);
-    if hi > 1.01 * free {
-        let mut lo = free;
-        // 软化半径以内斥力先增后减，上界用峰值
-        if free * free < 0.5 * soft {
-            hi = free + gain * force((0.5 * soft).sqrt());
-        }
+    let push = |t: f32| gain * n.dot(force(free + n * t));
+    let (mut lo, mut hi) = (0.0, push(0.0));
+    if hi > 1e-5 {
         for _ in 0..10 {
-            let d = 0.5 * (lo + hi);
-            if d < free + gain * force(d) { lo = d; } else { hi = d; }
+            let t = 0.5 * (lo + hi);
+            if t < push(t) { lo = t; } else { hi = t; }
         }
     }
-    n * force(hi)
+    free + n * hi
 }
 /// 还没贴住时，磁力最多把间隙走完。贴住后由接触面承压，不能把吸力也限成零
 fn approach(loads: &Map<RigidBodyHandle, Load>, (ha, a, x): Point, (hb, b, y): Point, n: Vec3, d: f32, soft: f32, f: f32) -> (f32, Vec3) {
@@ -278,7 +278,8 @@ impl Sim {
         }
         self.sources().into_iter().filter_map(|i| self.magnet(i)).take(MOST / 2).flat_map(|m| m.poles()).collect()
     }
-    /// 势能 U = μ₀ q₁q₂ / (4π √(r² + (a₁²+a₂²)/2))，力是它的负梯度
+    /// 两极之间的力是 μ₀ q₁q₂ / (4π (r² + s²))，s² 是极面积除以 2π：远处照平方反比，两面贴住时正好是 B²A/2μ₀。
+    /// 对应的势能 U = μ₀ q₁q₂ / (4π s) · (π/2 − atan(r/s))
     /// 返回是不是近近地顶着
     fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>) -> bool {
         let (ha, hb) = (self.parts[left.i].body, self.parts[right.i].body);
@@ -287,51 +288,57 @@ impl Sim {
         }
         let (a, b) = (&self.phys.bodies[ha], &self.phys.bodies[hb]);
         let soft = 0.5 * (left.a2 + right.a2);
-        let mut pairs = [(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO); 4];
+        let force = |k: f32, r: Vec3| r.normalize_or_zero() * (k / (r.length_squared() + soft));
+        let mut pairs = [(Vec3::ZERO, Vec3::ZERO, 0.0, Vec3::ZERO); 4];
         let mut count = 0;
         let mut closest = REACH;
         let mut stiffness = 0.0;
         let mut near = None;
-        let mut total = Vec3::ZERO;
-        for (x, q) in left.poles() {
-            for (y, p) in right.poles() {
-                let r = x - y;
-                if r.length_squared() > REACH * REACH {
+        for (x, q) in left.inner() {
+            for (y, p) in right.inner() {
+                let d = x.distance(y);
+                if d > REACH {
                     continue;
                 }
                 let k = MU / (4.0 * PI) * q * p;
-                let rr = r.length_squared() + soft;
-                let f = if k > 0.0 { repel(a, x, b, y, soft, k) } else { r * (k / (rr * rr.sqrt())) };
-                if r.length_squared() < closest * closest {
-                    closest = r.length();
-                    stiffness = -k / (rr * rr.sqrt());
+                if d < closest {
+                    closest = d;
+                    stiffness = -k / ((d * d + soft) * d.max(1e-4));
                     near = Some(count);
                 }
-                pairs[count] = (x, y, f);
+                pairs[count] = (x, y, k, Vec3::ZERO);
                 count += 1;
-                total += f;
             }
         }
+        let pairs = &mut pairs[..count];
+        let moved = match near {
+            Some(k) if stiffness < 0.0 => shift(a, pairs[k].0, b, pairs[k].1, |u| pairs.iter().map(|(x, y, k, _)| force(*k, *x - *y + u)).sum()),
+            _ => Vec3::ZERO,
+        };
+        for (x, y, k, f) in pairs.iter_mut() {
+            *f = force(*k, *x - *y + moved);
+        }
+        let mut total: Vec3 = pairs.iter().map(|p| p.3).sum();
         // 按四对极的合力限速，否则相消的两股力会被截掉一股
         let mut stop = Vec3::ZERO;
         if let Some(k) = near {
-            let (x, y, _) = pairs[k];
+            let (x, y, ..) = pairs[k];
             // 软化区里吸力像弹簧。用下一步的相对速度消掉横向过冲，转动也算进来
             if stiffness > 0.0 && closest * closest < soft {
                 let change = |n| n + (response(a, x, n) + response(b, y, n)) * (stiffness * DT * DT);
                 let gain = Mat3::from_cols(change(Vec3::X), change(Vec3::Y), change(Vec3::Z)).inverse();
                 let v = a.velocity_at_point(x) - b.velocity_at_point(y);
                 let limited = gain * (total - v * (stiffness * DT));
-                pairs[k].2 += limited - total;
+                pairs[k].3 += limited - total;
                 total = limited;
             }
             let n = (y - x).normalize_or_zero();
             let f = total.dot(n);
             let (limit, j) = approach(loads, (ha, a, x), (hb, b, y), n, closest, soft, f);
-            pairs[k].2 += n * (limit - f);
+            pairs[k].3 += n * (limit - f);
             stop = j;
         }
-        for (k, &(x, y, f)) in pairs[..count].iter().enumerate() {
+        for (k, &(x, y, _, f)) in pairs.iter().enumerate() {
             pull(loads, (ha, a, x), (hb, b, y), f, if Some(k) == near { stop } else { Vec3::ZERO });
         }
         stiffness < 0.0 && closest < SHOVE
@@ -412,12 +419,14 @@ impl Sim {
                 }
             }
         }
-        for (on, name) in [(stuck, "attract"), (lifting, "lift"), (shoved, "repel")] {
+        for (on, name) in [(stuck, "attract"), (lifting, "lift"), (self.magnets.shoved && !shoved, "repel")] {
             if on && !self.happened.contains(name) {
                 self.event(name);
             }
         }
         self.magnets.lifting |= lifting;
+        // 顶着又分开了，才算推开
+        self.magnets.shoved = shoved;
         self.magnets.fresh.clear();
         self.magnets.pressed = pressed;
         // 力消失也要比较。睡着的以上次醒着时为准，慢慢挪走也叫得醒
