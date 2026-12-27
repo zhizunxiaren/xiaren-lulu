@@ -267,9 +267,9 @@ fn pad(s: &str, w: usize) -> String {
     let n: usize = s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
     format!("{s}{}", " ".repeat(w.saturating_sub(n)))
 }
-/// 两份考题里的东西，一起编译
+/// 三份考题里的东西，一起编译
 fn things() -> Arc<Program> {
-    compile(["things", "things2"].map(|f| std::fs::read_to_string(format!("tests/exam/{f}.lulu")).unwrap()).join("\n"))
+    compile(["things", "things2", "things3"].map(|f| std::fs::read_to_string(format!("tests/exam/{f}.lulu")).unwrap()).join("\n"))
 }
 /// 只写特性、不改程序：每样东西的表现都和预期表里写的一样
 #[test]
@@ -280,6 +280,11 @@ fn new_things_behave_as_expected() {
 #[test]
 fn other_things_behave_as_expected() {
     sit("expect2.txt");
+}
+/// 题库先写死、规律提交以后才抽的三十样
+#[test]
+fn drawn_things_behave_as_expected() {
+    sit("expect3.txt");
 }
 fn sit(sheet: &str) {
     let pg = things();

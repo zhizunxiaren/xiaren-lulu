@@ -1,0 +1,69 @@
+# 第三份考题，写法见 expect.txt 开头，2026-12-27。
+# 三十样、三十对是拿规律那次提交的编号从 pool.txt 里抽的：python3 tests/exam/draw.py 5901dc67c757729490634249ac8b78aba87f0555
+# 两样放一起的答案在规律动手以前就写在题库里了；单样的答案抽完就写、写完提交，再跑第一次。
+# 烧那格多两个词：冒气（没着火、冒出不是水汽的气）、升华。
+# 名字 | 烧 | 冻 | 砸 | 泡水 | 泡酸 | 通电 | 磁铁靠近 | 摔下来 | 扬起来点火
+
+# ── 单样 ──
+urea | 化开 不着火 | 变冷 | | 化进水 | 不冒泡 | 没带电 | 不吸 | | 不爆炸
+balloon_gas | 着火 | 不结冰 | | 不化进水 | 不冒泡 | 着火 | 不吸 |
+propane | 着火 | 不结冰 | | 不化进水 | 不冒泡 | 着火 | 不吸 |
+match_head @ 5x5x5 | 着火 不化开 | 变冷 | 碎 | 沉 | 不冒泡 | | 不吸 | 不弹
+roof_tile @ 20x20x1.5 | 不化开 不着火 | 变冷 | 碎 | 沉 不化进水 | 没变 | 没带电 | 不吸 | 不弹
+plaster_bust | 烤干 不着火 不化开 | 变冷 | 碎 | 沉 不化进水 | 没变 不冒泡 | 没带电 | 不吸 | 不弹
+coke | 着火 不化开 | 变冷 不变脆 | 碎 | 不化进水 | 没变 | 带电 | 不吸 | 不弹
+diesel | 着火 | 变冷 | | 不化进水 没变 | 没变 不冒泡 | 没带电 | 不吸 |
+washing_soda | 不着火 不冒气 | 变冷 | | 化进水 | 冒泡 蚀掉 | 没带电 | 不吸 | | 不爆炸
+table_salt | 不着火 不冒气 | 变冷 | | 化进水 | 不冒泡 | 没带电 | 不吸 | | 不爆炸
+concrete | 不化开 不着火 | 变冷 | 碎 | 沉 不化进水 | 冒泡 蚀掉 | 没带电 | 不吸 | 不弹
+limewater | 不着火 不变焦 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+engine_oil | 着火 | 变冷 | | 不化进水 没变 | 没变 不冒泡 | 没带电 | 不吸 |
+tea_leaves | 着火 变焦 | 变冷 | 不一下碎 | 吸水 | 不冒泡 | 没带电 | 不吸 | 不弹
+oil_of_vitriol | 不着火 | 变冷 | | 化进水 | 不冒泡 | | 不吸 |
+peroxide_water | 不着火 冒气 | 变冷 结冰 | | 化进水 | 不冒泡 | | 不吸 |
+red_phosphorus | 着火 不化开 | 变冷 | | 不化进水 | 不冒泡 | 没带电 | 不吸 | | 爆炸
+silicone_mat @ 20x20x1 | 不化开 着火 | 变冷 不变脆 不冻碎 | 没碎 | 沉 没变 | 没变 | 没带电 | 不吸 | 弹
+biscuit @ 10x10x1 | 着火 变焦 | 变冷 | 碎 | 吸水 | 不冒泡 | 没带电 | 不吸 | 不弹
+egg_white | 凝住 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+kaolin | 不着火 不化开 | 变冷 | | 不化进水 | 没变 不冒泡 | 没带电 | 不吸 | | 不爆炸
+nichrome @ 20x0.2x0.2 | 不化开 不着火 | 变冷 不变脆 | 没碎 | 沉 没变 | | 带电 | 不吸 |
+white_glue | 烤干 | 变冷 结冰 | | 化进水 | 不冒泡 | | 不吸 |
+peanut_oil | 着火 | 变冷 结冰 | | 不化进水 没变 | 没变 不冒泡 | 没带电 | 不吸 |
+hydrogen_sulfide | 着火 | 不结冰 | | 化进水 | 不冒泡 | 着火 | 不吸 |
+paint | 着火 | 变冷 | | 不化进水 | 不冒泡 | 没带电 | 不吸 |
+chili_powder | 着火 变焦 | 变冷 | | 不化进水 | 不冒泡 | 没带电 | 不吸 | | 爆炸
+vaseline | 化开 着火 | 变冷 变硬 | | 浮 不化进水 | 没变 | 没带电 | 不吸 | 不弹
+firework_powder | 爆炸 | 变冷 | | | | 着火 | 不吸 | | 爆炸
+soy_milk | 不凝住 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+
+# ── 两样放在一起 ──
+saltpeter + sulfur + 火 = 反应
+zinc + silver_nitrate = 反应
+rust + monoxide + 火 = 反应
+chlorine + lye = 反应
+sodium_peroxide + co2 = 反应
+coke + steam + 火 = 反应
+copper_oxide + hydrogen + 火 = 反应
+permanganate + peroxide_water = 反应
+plaster_bust + muriatic = 没反应
+quicklime + muriatic = 反应
+oil_of_vitriol + cotton = 反应
+silver_nitrate + muriatic = 反应
+zinc_powder + sulfur + 火 = 反应
+hartshorn + muriatic = 反应
+kerosene + sodium = 没反应
+copper_oxide + weak_vitriol = 反应
+al_ingot + co2 = 没反应
+brine + weak_vitriol = 没反应
+chlorate + white_sugar + 火 = 反应
+glass + muriatic = 没反应
+alumina + charcoal + 火 = 没反应
+aluminum + iodine = 反应
+co2 + copper + 火 = 没反应
+rust + lye = 没反应
+nitrogen + iron + 火 = 没反应
+blue_vitriol + barium_water = 反应
+sal_ammoniac + limewater = 反应
+sand + charcoal + 火 = 没反应
+plastic + lye = 没反应
+wax + muriatic = 没反应
