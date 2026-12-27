@@ -1,6 +1,50 @@
 // 考题：游戏里没有的东西，只写它是什么做的、多硬、几度化，不改程序。每样在 expect.txt 里写一行该有的表现。
-// 正式的三十样由大家出题。下面四样是格式的例子，出题时换掉或者接着写。
-material candle "蜡烛" { color = [0.95, 0.92, 0.80]; density = 900; tough = 30; hard = 0.05; fat = 1; melt = 60; }
-material shell "贝壳" { color = [0.92, 0.86, 0.78]; density = 2700; tough = 40; hard = 0.5; lime = 0.95; protein = 0.05; break = shatter; }
-material tin "锡" { color = [0.80, 0.81, 0.83]; density = 7300; cp = 0.23; k = 3; tough = 2500; hard = 0.3; metal = 1; melt = 232; break = ductile; look = metal; }
-material eraser "橡皮" { color = [0.75, 0.45, 0.40]; density = 1100; tough = 3000; hard = 0.1; resin = 1; break = ductile; }
+// 三十样来自《三十种游戏里没有的东西》，数照实物写，没写的让引擎自己推。
+// 胀、剩磁、居里点、可磁化、电阻率、弹还没有字段，等物理并进来再补。
+
+// ── 金属：化学数照金属活动性顺序表，lead、gold 是铅和金 ──
+material al_ingot "铝锭" { color = [0.80, 0.82, 0.85]; density = 2700; hard = 0.45; tough = 900; break = ductile; look = metal; metal = 1; melt = 660; active = 1.66; share = 9; grip = 278; }
+material nickel "镍块" { color = [0.75, 0.74, 0.68]; density = 8900; hard = 0.8; tough = 900; break = ductile; look = metal; metal = 1; melt = 1455; active = 0.25; share = 29.3; grip = 120; }
+material lead "铅块" { color = [0.38, 0.40, 0.44]; density = 11340; hard = 0.1; tough = 500; break = ductile; look = metal; metal = 1; melt = 327; active = 0.13; share = 103.6; grip = 110; }
+material spring_steel "弹簧钢片" { color = [0.55, 0.57, 0.60]; density = 7850; hard = 1; tough = 1200; break = ductile; look = metal; metal = 1; melt = 1450; active = 0.44; share = 28; grip = 137; }
+material tungsten "钨丝" { color = [0.45, 0.46, 0.48]; density = 19300; hard = 1; tough = 900; break = ductile; look = metal; metal = 1; melt = 3422; }
+material gold_coin "金币" { color = [0.95, 0.76, 0.25]; density = 19300; hard = 0.25; tough = 900; break = ductile; look = metal; metal = 1; melt = 1064; active = -1.5; share = 65.7; }
+// ── 磁铁：钕铁硼多半是铁；磁石是铁的氧化物，氧占 27.6% ──
+material nd_magnet "钕磁铁" { color = [0.70, 0.71, 0.73]; density = 7500; hard = 0.7; tough = 30; break = shatter; look = metal; metal = 1; active = 0.6; share = 28; grip = 150; }
+material fridge_magnet "冰箱贴" { color = [0.25, 0.22, 0.22]; density = 3700; hard = 0.1; tough = 200; resin = 0.2; rock = 0.8; }
+material lodestone "天然磁石" { color = [0.20, 0.19, 0.20]; density = 5100; hard = 0.6; tough = 25; rock = 1; ore_of = iron; bound = 0.276; }
+// ── 石头、陶、玻璃 ──
+material granite "花岗岩" { color = [0.62, 0.58, 0.56]; density = 2700; hard = 0.7; tough = 40; rock = 1; }
+material porcelain "瓷盘" { color = [0.96, 0.96, 0.95]; density = 2400; hard = 0.6; tough = 2; break = shatter; rock = 1; }
+material quartz_glass "石英玻璃" { color = [0.88, 0.93, 0.95]; density = 2200; hard = 0.7; tough = 1.5; break = shatter; rock = 1; melt = 1700; }
+material marble "大理石" { color = [0.93, 0.92, 0.90]; density = 2700; hard = 0.5; tough = 20; lime = 1; }
+material seashell "贝壳" { color = [0.92, 0.86, 0.78]; density = 2700; hard = 0.4; tough = 40; lime = 0.95; protein = 0.05; }
+material mud_ball "湿泥团" { color = [0.40, 0.30, 0.22]; density = 1800; hard = 0; tough = 30; rock = 0.75; water = 0.25; }
+// ── 吃的 ──
+material dough "面团" { color = [0.94, 0.88, 0.74]; density = 1200; hard = 0; tough = 60; water = 0.40; sugar = 0.47; protein = 0.09; fat = 0.02; fiber = 0.02; }
+material jelly "果冻" { color = [0.85, 0.30, 0.30]; density = 1050; hard = 0; tough = 30; water = 0.85; protein = 0.13; sugar = 0.02; }
+material boiled_egg "煮鸡蛋" { color = [0.97, 0.95, 0.90]; density = 1050; hard = 0.03; tough = 40; water = 0.75; protein = 0.13; fat = 0.11; rock = 0.01; }
+material butter "黄油" { color = [0.97, 0.88, 0.50]; density = 910; hard = 0.03; tough = 30; fat = 0.82; water = 0.16; protein = 0.02; soften = 28; melt = 35; }
+material candy_shell "糖壳" { color = [0.85, 0.35, 0.15]; density = 1500; hard = 0.3; tough = 6; break = shatter; sugar = 1; }
+material sponge_cake "海绵蛋糕" { color = [0.95, 0.80, 0.45]; density = 300; hard = 0; tough = 20; water = 0.3; sugar = 0.45; fat = 0.15; protein = 0.1; }
+// ── 塑料、橡胶、软东西 ──
+material rubber_ball "实心橡胶球" { color = [0.75, 0.25, 0.20]; density = 950; hard = 0.04; tough = 700; resin = 1; }
+material acrylic "有机玻璃" { color = [0.85, 0.92, 0.95]; density = 1190; hard = 0.3; tough = 60; break = shatter; resin = 1; melt = 160; }
+material foam_sponge "海绵" { color = [0.95, 0.85, 0.40]; density = 30; hard = 0; tough = 80; absorb = 10; resin = 1; }
+material cowhide "牛皮" { color = [0.55, 0.35, 0.20]; density = 900; hard = 0.05; tough = 500; break = splinter; protein = 0.8; fat = 0.1; water = 0.1; }
+// ── 液体 ──
+material alcohol95 "95 度酒精" { color = [0.90, 0.93, 0.96]; density = 800; phase = liquid; spirit = 0.95; water = 0.05; }
+material honey "蜂蜜" { color = [0.88, 0.58, 0.12]; density = 1420; phase = liquid; thick = 0.9; sugar = 0.80; water = 0.18; protein = 0.02; }
+material ferrofluid "磁流体" { color = [0.08, 0.07, 0.07]; density = 1400; phase = liquid; thick = 0.3; fat = 0.4; rock = 0.6; }
+// ── 气体 ──
+material coal_gas "煤气" { color = [0.80, 0.80, 0.85]; density = 1.9; phase = gas; fat = 1; }
+material helium "氦气" { color = [0.90, 0.90, 0.95]; density = 0.18; cp = 5.2; phase = gas; }
+
+// ── 只在“两样放在一起”里用的药品 ──
+material zinc "锌粒" { color = [0.72, 0.74, 0.78]; density = 7140; hard = 0.5; tough = 600; break = ductile; look = metal; metal = 1; melt = 420; active = 0.76; share = 32.7; grip = 175; }
+material magnesium "镁块" { color = [0.80, 0.81, 0.82]; density = 1740; hard = 0.4; tough = 500; break = ductile; look = metal; metal = 1; melt = 650; active = 2.37; share = 12.2; grip = 301; }
+material potassium "钾" { color = [0.75, 0.75, 0.80]; density = 860; hard = 0.05; tough = 40; look = metal; metal = 1; melt = 63; active = 2.93; share = 39.1; grip = 182; }
+material table_vinegar "白醋" { color = [0.95, 0.95, 0.90]; density = 1010; phase = liquid; water = 0.95; sour = 0.8; strong = 0.1; }
+material baking_soda "小苏打" { color = [0.97, 0.97, 0.98]; density = 1100; phase = powder; salt = 1; alkali = 11.9; strong = 0.2; fizz = 0.52; }
+material blue_vitriol "胆矾水" { color = [0.15, 0.45, 0.85]; density = 1150; phase = liquid; water = 0.8; salt = 0.2; salt_of = copper; held = 0.08; }
+material zinc_vitriol "皓矾水" { color = [0.85, 0.90, 0.92]; density = 1150; phase = liquid; water = 0.8; salt = 0.2; salt_of = zinc; held = 0.08; }
