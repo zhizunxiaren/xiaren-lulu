@@ -3,6 +3,7 @@
 mod assembly;
 mod bury;
 mod ground;
+pub(crate) mod squeeze;
 pub(crate) mod forces;
 pub(crate) mod fracture;
 pub use fracture::temper;
@@ -107,6 +108,10 @@ pub struct Part {
     pub float: f32,
     /// 化过一点的冰：每一小格还剩多少。没化过的是空的
     pub lump: Option<Box<Lump>>,
+    /// 线圈绕了几圈，0 不是线圈
+    pub turns: f32,
+    /// 永磁体烧过头，磁性丢了几成
+    pub faded: f32,
 }
 #[derive(Default)]
 pub struct Ent {
@@ -233,6 +238,7 @@ pub struct Sim {
     pub(crate) smears: Vec<crate::world::chem::flow::Smear>,
     /// 正被大电流烧着的导体。每次供电重新算，不存档
     pub(crate) wires: HashSet<usize>,
+    pub(super) magnets: super::magnet::Magnets,
     /// 化开的奶酪、蜡摊在地上，正一点点凝住：哪种、在哪一格，凝了几成
     pub(crate) setting: HashMap<(usize, i32, i32), f32>,
     /// 正被水浇着的部件，和最后浇着它是第几步。水盖着的面火烤不进去
@@ -249,8 +255,17 @@ pub struct Sim {
     falling: Vec<(Vec<usize>, u64)>,
     /// 烧着的部件是不是盖严了，和哪一步看的
     pub(crate) shut: Map<usize, (bool, u64)>,
-    /// 正在凉的玻璃：上一次多少度，里外差多少度
+    /// 每种材料差多少度才裂，只在换材料表时算一次
+    pub(crate) shock: Vec<f32>,
+    /// 里外还没匀开的部件：上一次多少度，里外差多少度
     pub(crate) strain: Map<usize, (f32, f32)>,
+    /// 热裂出的碎块还在接触原来的冷面或热面，最后接触是哪一步
+    pub(crate) shocked: Map<usize, u64>,
+    /// 正被压扁、松开还弹得回来的：各个方向剩几成。没压着的没有这一项
+    pub(crate) squeeze: Map<usize, Vec3>,
+    springs: squeeze::Springs,
+    /// 热得胀大、冷得缩小了的：是原来的几倍。差得很少的不记
+    pub(crate) grown: Map<usize, f32>,
     pub(crate) aura: crate::world::touch::Aura,
     /// 绳子和布，见 soft.rs
     pub(crate) softs: Vec<crate::world::soft::Soft>,
@@ -293,6 +308,8 @@ impl Sim {
             hour: 9.0,
             land: land.into(),
             sea,
+            shock: pg.lib.mats.iter().map(Material::shock).collect(),
+            magnets: super::magnet::Magnets::new(&pg.lib),
             pg,
             phys,
             parts: vec![],
@@ -340,6 +357,10 @@ impl Sim {
             falling: vec![],
             shut: Map::default(),
             strain: Map::default(),
+            shocked: Map::default(),
+            squeeze: Map::default(),
+            springs: Default::default(),
+            grown: Map::default(),
             aura: Default::default(),
             softs: vec![],
             soft_id: 1,
@@ -501,6 +522,8 @@ impl Sim {
                     age: 0.0,
                     float: 0.0,
                     lump: None,
+                    turns: s.turns,
+                    faded: 0.0,
                 });
                 // 焊得更牢的部件自身也更结实
                 self.parts[id].hp = self.toughness(id) * s.weld.max(1.0);
@@ -572,6 +595,8 @@ impl Sim {
     pub(crate) fn slot(&mut self, p: Part) -> usize {
         if self.dead.front().is_some_and(|d| d.1 + 240 < self.ticks) {
             let (i, _) = self.dead.pop_front().unwrap();
+            self.squeeze.remove(&i);
+            self.grown.remove(&i);
             self.parts[i] = p;
             return i;
         }
@@ -590,6 +615,10 @@ impl Sim {
             let Some(b) = self.bodies.remove(h) else { continue };
             self.touch_body(*h);
             for i in b.parts {
+                self.forget_spring(i);
+                self.strain.remove(&i);
+                self.shocked.remove(&i);
+                self.grown.remove(&i);
                 let p = &mut self.parts[i];
                 (p.alive, p.burning, p.col, p.mix) = (false, false, None, None);
                 p.bonds.clear();
@@ -599,6 +628,24 @@ impl Sim {
         }
         self.softs.retain(|s| s.pins.iter().all(|p| p.part.is_none_or(|i| self.parts[i].alive)));
         self.joints.retain(|j| self.parts[j.a].alive && self.parts[j.b].alive);
+    }
+    fn collision_shape(&self, i: usize, crumb: bool) -> ColliderBuilder {
+        let p = &self.parts[i];
+        let s = self.girth(i);
+        let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
+        let worn = p.lump.as_ref().filter(|_| !crumb).and_then(|l| l.solid());
+        let b = match &p.geo {
+            _ if worn.is_some() => worn.map(ColliderBuilder::new),
+            Geo::Box => None,
+            // 碎屑看不清棱角，用盒子碰撞，便宜得多
+            _ if crumb => None,
+            Geo::Cyl(t) if squeeze::uneven(s) => hull(&squeeze::oval(*t, s)),
+            Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
+            Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
+            g => hull(&Hull::of(g, s)),
+        };
+        let he = geom::half_extents(&p.geo, s).max(Vec3::splat(0.004));
+        b.unwrap_or_else(|| ColliderBuilder::cuboid(he.x, he.y, he.z))
     }
     /// （重新）生成碰撞体
     pub(crate) fn collider(&mut self, i: usize) {
@@ -610,21 +657,8 @@ impl Sim {
             return;
         }
         let m = self.pg.lib.get(p.mat);
-        let s = p.size * p.scale;
         let crumb = p.level > 0 && p.vol * p.scale.powi(3) < CRUMB;
-        let hull = |h: &Hull| ColliderBuilder::convex_hull(&h.verts);
-        let worn = p.lump.as_ref().filter(|_| !crumb).and_then(|l| l.solid());
-        let b = match &p.geo {
-            _ if worn.is_some() => worn.map(ColliderBuilder::new),
-            Geo::Box => None,
-            // 碎屑看不清棱角，用盒子碰撞，便宜得多
-            _ if crumb => None,
-            Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
-            Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
-            g => hull(&Hull::of(g, s)),
-        };
-        let he = geom::half_extents(&p.geo, s).max(Vec3::splat(0.004));
-        let b = b.unwrap_or_else(|| ColliderBuilder::cuboid(he.x, he.y, he.z));
+        let b = self.collision_shape(i, crumb);
         let g = if m.soft {
             groups(G_SOFT, G_TERRAIN)
         } else if crumb {
@@ -637,10 +671,11 @@ impl Sim {
             .mass(p.mass.max(0.01))
             .friction(m.friction)
             .friction_combine_rule(slick(m.friction))
-            .restitution(m.bounce)
             .collision_groups(g)
             .user_data(i as u128);
+        let b = self.springs.contact(b, i, p, m, self.squeeze.get(&i));
         let h = self.phys.insert_collider(b, Some(p.body));
+        self.magnets.placed(i, m);
         self.parts[i].col = Some(h);
     }
     pub fn pose(&self, i: usize) -> Pose {
@@ -671,9 +706,17 @@ impl Sim {
     pub fn pos(&self, i: usize) -> Vec3 {
         self.pose(i).translation
     }
+    /// 现在多大：烧化剩下的大小，加上压扁、胀缩
+    pub fn girth(&self, i: usize) -> Vec3 {
+        let p = &self.parts[i];
+        let s = p.size * p.scale;
+        // 多半没有这两样，别让四舍五入动到原来的数
+        let s = self.squeeze.get(&i).map_or(s, |k| s * *k);
+        self.grown.get(&i).map_or(s, |k| s * *k)
+    }
     pub fn part_aabb(&self, i: usize) -> (Vec3, Vec3) {
         let (p, q) = (self.pose(i), &self.parts[i]);
-        aabb(p.translation, p.rotation, geom::half_extents(&q.geo, q.size * q.scale))
+        aabb(p.translation, p.rotation, geom::half_extents(&q.geo, self.girth(i)))
     }
     /// 换手里拿的东西。拿着的时候不和人相撞，免得长木板在人堆里卡住
     pub fn hold(&mut self, h: Option<RigidBodyHandle>) {
@@ -780,12 +823,15 @@ impl Sim {
         time("·挪窗口", || self.follow());
         self.crack_on();
         self.buoyancy();
+        self.magnetism();
         // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
         let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;
         self.settled = self.phys.colliders.len();
         let few = !new && self.phys.active_bodies().take(CROWD).count() < CROWD;
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
-        time("·物理", || self.phys.step_with_events(&Seams, &()));
+        self.sync_bounce();
+        time("·物理", || self.phys.step_with_events(&Seams(&self.parts, &self.pg.lib), &()));
+        self.magnetic_contact();
         time("·绳布", || self.sway());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());
@@ -907,6 +953,8 @@ impl Sim {
             age: 0.0,
             float: 0.0,
             lump: None,
+            turns: 0.0,
+            faded: 0.0,
         });
         self.parts[id].hp = self.toughness(id);
         self.parts[id].hp0 = self.parts[id].hp;

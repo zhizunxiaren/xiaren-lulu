@@ -169,6 +169,9 @@ impl Sim {
             return;
         }
         self.strain.remove(&i);
+        self.forget_spring(i);
+        self.shocked.remove(&i);
+        self.grown.remove(&i);
         let bonds = std::mem::take(&mut self.parts[i].bonds);
         let hole = self.pos(i);
         for (j, _) in bonds {
@@ -196,6 +199,9 @@ impl Sim {
         self.dirty.insert(h);
     }
     pub fn fracture(&mut self, i: usize, at: Vec3) {
+        self.fracture_at(i, at, false);
+    }
+    pub(crate) fn fracture_at(&mut self, i: usize, at: Vec3, thermal: bool) {
         if !self.parts[i].alive {
             return;
         }
@@ -208,7 +214,7 @@ impl Sim {
         let all = self.parts.iter().filter(frag).count();
         let live = self.parts.iter().filter(frag).filter(|p| self.phys.bodies.get(p.body).is_some_and(|b| !b.is_sleeping())).count();
         // 满地碎块时，挨撞的先只裂不碎，等安静些再说；玩家亲手砸的照碎
-        if self.chop.is_none() && vol >= 0.0008 && !m.soft && (all > 450 || live > if p.level > 0 { 160 } else { 320 }) {
+        if self.chop.is_none() && (thermal || vol >= 0.0008 && !m.soft) && (all > 450 || live > if p.level > 0 { 160 } else { 320 }) {
             self.parts[i].hp = self.parts[i].hp0 * 0.5;
             return;
         }
@@ -218,7 +224,7 @@ impl Sim {
             return;
         }
         // 矿石敲成小块以后再敲就成了粉
-        if let Some(to) = m.crush.filter(|_| p.level > 0 && p.mass < 40.0) {
+        if let Some(to) = m.crush.filter(|_| !thermal && p.level > 0 && p.mass < 40.0) {
             let (kg, t, at) = (p.mass, p.t, pose.translation);
             self.fx.push(Fx::Break { p: at, mat: p.mat, size: vol.cbrt() });
             self.remove(i);
@@ -242,7 +248,7 @@ impl Sim {
             _ => f32::MAX,
         };
         self.fx.push(Fx::Break { p: pose.translation, mat: p.mat, size: vol.cbrt() });
-        if vol < dust || m.soft {
+        if !thermal && (vol < dust || m.soft) {
             if self.chop.is_some() && m.soft {
                 self.twig(i);
             }
@@ -254,10 +260,15 @@ impl Sim {
             }
             return;
         }
-        self.burst(i, at, if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 });
+        let most = if all > 450 { 2 } else if live > 120 { 3 } else if live > 60 { 4 } else { 9 };
+        // 石头、陶热裂开是几大块，玻璃才炸得碎
+        self.burst_at(i, at, if thermal && m.brk == Break::Crumble { most.min(4) } else { most }, thermal);
     }
     /// 裂成几块，最多 most 块，分量不变
     pub(crate) fn burst(&mut self, i: usize, at: Vec3, most: usize) {
+        self.burst_at(i, at, most, false);
+    }
+    fn burst_at(&mut self, i: usize, at: Vec3, most: usize, thermal: bool) {
         let pose = self.pose(i);
         let p = &self.parts[i];
         let mut m = self.pg.lib.get(p.mat).clone();
@@ -330,11 +341,17 @@ impl Sim {
         let hull = if p.lump.is_some() { hull.wrap() } else { hull };
         let cells = hull.voronoi(&seeds, stretch);
         let p = &self.parts[i];
-        let (ent, body, mass, t, wet, burning, ch, anchor, color, level) =
-            (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level);
+        let (ent, body, mass, t, wet, burning, ch, anchor, color, level, faded) =
+            (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level, p.faded);
         let (local, old) = (p.local, p.bonds.clone());
-        // 太小的碎屑不单独成块，分量算到别的块里，一点不少
-        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (fused || m.0 >= 0.00015)).collect();
+        // 太小的碎屑不单独成块：分量算到别的块里，一点不少
+        let keep = fused || thermal && vol < 0.0008;
+        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (keep || m.0 >= 0.00015)).collect();
+        // 热裂只分开，不磨成粉
+        if thermal && cells.len() < 2 {
+            self.parts[i].hp *= 0.5;
+            return;
+        }
         let whole: f32 = cells.iter().map(|c| c.0.0).sum();
         let mut made = vec![];
         for ((v, _, area), h, c) in cells {
@@ -375,8 +392,13 @@ impl Sim {
                 age: 0.0,
                 float: 0.0,
                 lump: None,
+                turns: 0.0,
+                faded,
             };
             let id = self.add_part(part);
+            if thermal {
+                self.shocked.insert(id, self.ticks);
+            }
             self.parts[id].hp = self.toughness(id) * 1.5;
             self.parts[id].hp0 = self.parts[id].hp;
             if split {

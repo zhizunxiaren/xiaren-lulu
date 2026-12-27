@@ -488,7 +488,7 @@ impl Sim {
     }
     /// 挨在一起的烫东西互相烤着，散得慢（chem.rs 里散掉的热六成给近旁）：连着的几件一起往前算，
     /// 旁边的凉了，烤着自己的热也就没了。返回各自最后多少度；不挨着别人的不在里面
-    fn huddle(&self, all: &[Fate], now: f64) -> Vec<Option<f32>> {
+    fn huddle(&self, all: &[Fate], now: f64) -> Vec<Option<(f32, f32)>> {
         let mut out = vec![None; all.len()];
         let hot = |f: &Fate| {
             let q = &self.parts[f.i];
@@ -519,6 +519,7 @@ impl Sim {
         let caps: Vec<f32> = set.iter().map(|k| self.capacity(all[*k].i)).collect();
         let fades: Vec<Fade> = set.iter().map(|k| self.fade(&all[*k])).collect();
         let mut t: Vec<f32> = set.iter().map(|k| self.parts[all[*k].i].t).collect();
+        let mut strain = vec![0.0; set.len()];
         let mut at = set.iter().map(|k| start(*k)).fold(NEVER, f64::min);
         let mut dt = 0.25;
         while at < now {
@@ -534,13 +535,15 @@ impl Sim {
                 let air = all[set[a]].air;
                 let rate = (lose[a] / (t[a] - air).max(1.0) / caps[a]).max(1e-9);
                 let goal = air + gain[a] / caps[a] / rate;
-                t[a] = goal + (t[a] - goal) * (-rate * h).exp();
+                let next = goal + (t[a] - goal) * (-rate * h).exp();
+                strain[a] = self.cooled(all[set[a]].i, strain[a], t[a], next, h);
+                t[a] = next;
             }
             at += h as f64;
             dt *= 1.06;
         }
         for (a, k) in set.iter().enumerate().filter(|(a, _)| kin[*a]) {
-            out[*k] = Some(t[a]);
+            out[*k] = Some((t[a], strain[a]));
         }
         out
     }
@@ -563,11 +566,11 @@ impl Sim {
         let area = walls.iter().map(|w| self.parts[w.i].area * self.parts[w.i].scale.powi(2)).sum::<f32>() + 0.1 * r * r;
         let shelter = if glassy(self.lib().get(self.parts[f.i].mat)) && (f.shut || self.buried(f.i)) { SHELTER } else { 1.0 };
         let kiln = |t: f32| if t > kiln::DULL { 1.0 - f.sides as f32 * 0.2 } else { 1.0 };
-        let (t, _) = cool(heat / c, f.air, (now - f.from) as f32, |t| radiate(t, f.air) * area * SPEED * shelter * kiln(t) / c);
+        let (t, _) = cool(heat / c, f.air, (now - f.from) as f32, |t| radiate(t, f.air) * area * SPEED * shelter * kiln(t) / c, |_, _, _| {});
         ids.into_iter().for_each(|i| self.parts[i].t = t);
     }
     /// 没在烧的：冷热回到当地气温，冰块化掉
-    fn settle_heat(&mut self, f: &Fate, now: f64, huddled: Option<f32>) {
+    fn settle_heat(&mut self, f: &Fate, now: f64, huddled: Option<(f32, f32)>) {
         let i = f.i;
         // 还闷着、没到复燃的时候：接着慢慢热
         if let (Some(at), true) = (self.ember(i), f.lit == NEVER) {
@@ -587,20 +590,19 @@ impl Sim {
         }
         let start = if f.lit < NEVER { f.out } else { f.from };
         let left = (now - start) as f32;
-        let shelter = if f.shut || self.buried(i) { SHELTER } else { 1.0 };
-        if self.would_crack(i, f.air, shelter) {
-            let at = self.pos(i);
-            self.parts[i].t = f.air;
-            self.fracture(i, at);
-            return;
-        }
         let fade = self.fade(f);
         let (m, c) = (&fade.m, self.capacity(i));
         let melts = m.melts;
         // 冰化着的时候温度不动，下面另算
         let still = |t: f32| melts.is_some() && t >= m.melt && f.air > m.melt;
-        let alone = || cool(self.parts[i].t, f.air, left, |t| if still(t) { 0.0 } else { fade.kw(t) / c });
-        let (mut t, left) = huddled.map_or_else(alone, |t| (t, 0.0));
+        let mut s = huddled.map_or(0.0, |x| x.1);
+        let alone = || cool(self.parts[i].t, f.air, left, |t| if still(t) { 0.0 } else { fade.kw(t) / c }, |a, b, dt| s = self.cooled(i, s, a, b, dt));
+        let (mut t, left) = huddled.map_or_else(alone, |(t, _)| (t, 0.0));
+        let shelter = if f.shut || self.buried(i) { SHELTER } else { 1.0 };
+        if self.would_crack(i, f.air, shelter, s) {
+            self.parts[i].t = if glassy(m) && melts.is_some() { f.air } else { t };
+            return self.split_hot(i);
+        }
         if let (Some(to), true) = (melts, t >= m.melt && f.air > m.melt) {
             t = m.melt;
             let p = &self.parts[i];
@@ -664,7 +666,7 @@ impl Fade {
     }
 }
 /// 从 t 度起放 secs 秒，变成多少度，还剩几秒没用上。rate：这么热的时候每秒降几度
-fn cool(mut t: f32, air: f32, mut secs: f32, rate: impl Fn(f32) -> f32) -> (f32, f32) {
+fn cool(mut t: f32, air: f32, mut secs: f32, rate: impl Fn(f32) -> f32, mut change: impl FnMut(f32, f32, f32)) -> (f32, f32) {
     for _ in 0..120 {
         if secs <= 0.0 || (t - air).abs() < 0.5 {
             break;
@@ -678,7 +680,9 @@ fn cool(mut t: f32, air: f32, mut secs: f32, rate: impl Fn(f32) -> f32) -> (f32,
         secs -= dt;
         let half = rate(t - first * dt / 2.0);
         // 半路上就到了化的时候：先按原来的快慢走到那儿
+        let was = t;
         t -= if half == 0.0 { first } else { half } * dt;
+        change(was, t, dt);
     }
     (t, secs)
 }

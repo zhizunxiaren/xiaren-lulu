@@ -16,26 +16,32 @@ pub(crate) fn blast_reach(e: f32) -> f32 {
 impl Sim {
     pub(super) fn impacts(&mut self) {
         let mut hits = vec![];
-        let (mut strikes, mut rubs): (Vec<Strike>, Vec<Rub>) = (vec![], vec![]);
+        let mut strikes = squeeze::Strikes::default();
+        let mut rubs: Vec<Rub> = vec![];
+        let mut loads = squeeze::Loads::new();
         let mut bumps = vec![];
         let mut knocks: Vec<(RigidBodyHandle, Vec3, f32, Vec3)> = vec![];
         for c in self.phys.contact_pairs() {
             let j = c.total_impulse_magnitude();
-            if j < 2.0 {
+            if j <= 0.0 {
                 continue;
             }
             let id = |h: ColliderHandle| {
                 self.phys.colliders.get(h).filter(|c| c.user_data < NOT_PART).map(|c| c.user_data as usize)
             };
             let (a, b) = (id(c.collider1), id(c.collider2));
+            let light = j < 2.0;
+            if !self.load(&mut loads, c, [a, b]) && light {
+                continue;
+            }
             let inv = |i: Option<usize>| match i {
                 Some(i) if !self.is_fixed(i) => 1.0 / self.phys.bodies[self.parts[i].body].mass().max(0.01),
                 _ => 0.0,
             };
-            let spot = c.find_deepest_contact().and_then(|(m, p)| Some((m.data.normal, self.phys.colliders.get(c.collider1)?.position().transform_point(p.local_p1))));
+            let spot = c.find_deepest_contact().and_then(|(m, p)| Some((m.data.normal, self.phys.colliders.get(c.collider1)?.position().transform_point(p.local_p1), m.data.restitution)));
             // 碰到的那一点朝对方压过去有多快。滚着、蹭着的再快，也不等于撞得重
             let toward = |i: Option<usize>| {
-                let (Some(i), Some((n, at))) = (i, spot) else { return 0.0 };
+                let (Some(i), Some((n, at, _))) = (i, spot) else { return 0.0 };
                 self.pace.get(&self.parts[i].body).map_or(0.0, |p| (p.0 + p.1.cross(at - self.phys.bodies[self.parts[i].body].center_of_mass())).dot(n))
             };
             // 都睡着了，留着的是睡前那一步的受力，不能反复算作撞击
@@ -44,7 +50,7 @@ impl Sim {
             if w <= 0.0 || still(a) && still(b) {
                 continue;
             }
-            if let Some((n, at)) = spot {
+            if let Some((n, at, bounce)) = spot {
                 let mats = [a, b].map(|i| i.map(|i| self.parts[i].mat));
                 let (hit, on) = ((toward(a) - toward(b)).abs(), |i: Option<usize>| {
                     let b = i.and_then(|i| self.phys.bodies.get(self.parts[i].body))?;
@@ -52,13 +58,8 @@ impl Sim {
                 });
                 if hit > 0.3 {
                     let one = Strike { at, parts: [a, b], mats, speed: hit, kg: 1.0 / w, e: hit * hit * 0.5 / w };
-                    // 地面是一块块拼的，同时碰着几块也只算一下
-                    match strikes.iter_mut().find(|s| s.parts == one.parts) {
-                        Some(s) if s.e < one.e => *s = one,
-                        Some(_) => {}
-                        None => strikes.push(one),
-                    }
-                } else {
+                    strikes.add(one, n, bounce, light);
+                } else if !light {
                     let (p, q) = (on(a).unwrap_or_default(), on(b).unwrap_or_default());
                     let flat = |v: Vec3| (v - n * v.dot(n)).length();
                     let (slide, roll) = (flat(p.1 - q.1), flat(p.0 - q.0));
@@ -73,6 +74,9 @@ impl Sim {
                         }
                     }
                 }
+            }
+            if light {
+                continue;
             }
             // 冲量折算成撞击能量；静置的重力冲量对应的能量极小
             let e = j * j * w * 0.5;
@@ -110,7 +114,6 @@ impl Sim {
             hits.push((a, b, e, blow, at, spot.map_or(Vec3::Y, |s| s.0)));
         }
         self.bumps.extend(bumps);
-        strikes.into_iter().for_each(|s| self.signs.strike(s));
         self.signs.rubs = rubs;
         for (_, at, e, push) in knocks {
             self.knock(at, e, push);
@@ -143,6 +146,7 @@ impl Sim {
                 self.damage(i, e * share, at);
             }
         }
+        self.compress(loads, strikes);
     }
     /// 力是不是顺着这件东西最长的方向压过来：两头顶着的柱子
     fn end_on(&self, i: usize, n: Vec3) -> bool {

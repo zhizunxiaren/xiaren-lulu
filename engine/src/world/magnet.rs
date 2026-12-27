@@ -1,0 +1,498 @@
+//! 磁极、感应和线圈。只记通电的这一轮和睡着时受的力，退磁跟着部件走。
+use super::sim::{Sim, DT};
+use crate::base::math::*;
+use crate::base::table::Map;
+use crate::content::geom::{half_extents, Shape};
+use crate::content::matter::{Material, Matter};
+use rapier3d::prelude::{Pose, RigidBody, RigidBodyHandle};
+use std::f32::consts::{PI, TAU};
+
+const MU: f32 = 4e-7 * PI;
+const REACH: f32 = 3.0;
+const MOST: usize = 64;
+
+#[derive(Default)]
+pub(super) struct Magnets {
+    permanent: bool,
+    powered: bool,
+    refresh: bool,
+    /// 线圈正吸着铁
+    lifting: bool,
+    /// 有两块同极近近地顶着
+    shoved: bool,
+    amps: Map<usize, f32>,
+    ids: Vec<usize>,
+    fresh: Vec<usize>,
+    last: Map<RigidBodyHandle, Load>,
+    pressed: Vec<Contact>,
+}
+/// 贴到这么近算吸住了，顶在一起不到这么远算推开了（米）
+const STUCK: f32 = 0.004;
+const SHOVE: f32 = 0.12;
+impl Magnets {
+    pub(super) fn new(lib: &Matter) -> Self {
+        Self { permanent: lib.mats.iter().any(|m| m.magnet > 0.0), ..Default::default() }
+    }
+    pub(super) fn placed(&mut self, i: usize, m: &Material) {
+        if m.magnet > 0.0 {
+            self.permanent = true;
+            if let Err(k) = self.ids.binary_search(&i) {
+                self.ids.insert(k, i);
+            }
+        }
+        // 刚放下的碰撞体要等物理走一步，near 才能找到
+        if (self.permanent || self.powered) && m.magnetic > 0.0 {
+            self.fresh.push(i);
+        }
+    }
+    pub(super) fn disconnect(&mut self) {
+        self.amps.clear();
+        self.refresh |= self.powered;
+        self.powered = false;
+    }
+}
+
+/// 局部坐标下，朝着 n 看过去有多大
+fn section(g: &Shape, h: Vec3, n: Vec3) -> f32 {
+    let sides = vec3(h.y * h.z, h.x * h.z, h.x * h.y);
+    match g {
+        Shape::Cyl(_) => PI * sides.y * n.y.abs() + 4.0 * h.y * (n.x * h.z).hypot(n.z * h.x),
+        Shape::Sph => PI * (sides * n).length(),
+        _ => 4.0 * sides.dot(n.abs()),
+    }
+}
+/// 扁片沿厚度充磁，线圈总是沿绕线的轴
+fn axis(g: &Shape, h: Vec3, coil: bool) -> usize {
+    if coil && matches!(g, Shape::Cyl(_)) {
+        return 1;
+    }
+    let k = h.min_position();
+    if !coil && 2.0 * h[k] < h[(k + 1) % 3].min(h[(k + 2) % 3]) { k } else { h.max_position() }
+}
+
+struct Magnet {
+    i: usize,
+    ends: [Vec3; 2],
+    area: f32,
+    a2: f32,
+    field: f32,
+    q: f32,
+}
+impl Magnet {
+    fn poles(&self) -> [(Vec3, f32); 2] {
+        [(self.ends[0], self.q), (self.ends[1], -self.q)]
+    }
+    fn inset(&self) -> f32 {
+        (0.2 * self.a2.sqrt()).min(0.1 * self.ends[0].distance(self.ends[1]))
+    }
+    /// 算力时极往里收一点：两头贴住了，仍分得清往哪边推
+    fn inner(&self) -> [(Vec3, f32); 2] {
+        let inset = (self.ends[0] - self.ends[1]).normalize_or_zero() * self.inset();
+        [(self.ends[0] - inset, self.q), (self.ends[1] + inset, -self.q)]
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Load {
+    force: Vec3,
+    torque: Vec3,
+    impulse: Vec3,
+    spin: Vec3,
+}
+impl Load {
+    fn changed(&self, old: Self) -> bool {
+        let different = |a: Vec3, b: Vec3| a.distance_squared(b) > 0.01 * b.length_squared().max(1e-8);
+        different(self.force, old.force) || different(self.torque, old.torque)
+    }
+}
+
+type Point<'a> = (RigidBodyHandle, &'a RigidBody, Vec3);
+/// 在两端同时施力，力矩各自绕重心算
+fn pull(loads: &mut Map<RigidBodyHandle, Load>, a: Point, b: Point, f: Vec3, stop: Vec3) {
+    for ((h, body, at), force, j) in [(a, f, stop), (b, -f, -stop)] {
+        if body.is_dynamic() {
+            let l = loads.entry(h).or_default();
+            l.force += force;
+            l.torque += (at - body.center_of_mass()).cross(force);
+            l.impulse += j;
+            l.spin += (at - body.center_of_mass()).cross(j);
+        }
+    }
+}
+
+/// 在 at 推一下，作用点本身的速度改变量
+fn response(b: &RigidBody, at: Vec3, impulse: Vec3) -> Vec3 {
+    let m = b.mass_properties();
+    let arm = at - b.center_of_mass();
+    m.effective_inv_mass * impulse + (m.effective_world_inv_inertia * arm.cross(impulse)).cross(arm)
+}
+/// 去掉整对一起走的动能
+fn relative(a: &RigidBody, b: &RigidBody) -> (Vec3, f32) {
+    let kg = (a.mass() + b.mass()).max(1e-6);
+    let v = (a.linvel() * a.mass() + b.linvel() * b.mass()) / kg;
+    (v, (a.kinetic_energy() + b.kinetic_energy() - 0.5 * kg * v.length_squared()).max(0.0))
+}
+struct Contact {
+    bodies: [RigidBodyHandle; 2],
+    was: [Pose; 2],
+    energy: f32,
+    impulse: f32,
+}
+/// 斥力本身也会拉大间距，强磁铁一步会推得太远，所以按这一步末尾的位置算。返回这一步里两边相对挪多少。
+/// 几对极要用同一个位移，单独削弱哪一对，合力的方向都会反过来
+fn shift(a: &RigidBody, x: Vec3, b: &RigidBody, y: Vec3, force: impl Fn(Vec3) -> Vec3) -> Vec3 {
+    let free = (a.velocity_at_point(x) - b.velocity_at_point(y)) * DT;
+    let n = force(free).normalize_or_zero();
+    let gain = DT * DT * n.dot(response(a, x, n) + response(b, y, n));
+    let push = |t: f32| gain * n.dot(force(free + n * t));
+    let (mut lo, mut hi) = (0.0, push(0.0));
+    if hi > 1e-5 {
+        for _ in 0..10 {
+            let t = 0.5 * (lo + hi);
+            if t < push(t) { lo = t; } else { hi = t; }
+        }
+    }
+    free + n * hi
+}
+/// 还没贴住时，磁力最多把间隙走完。贴住后由接触面承压，不能把吸力也限成零
+fn approach(loads: &Map<RigidBodyHandle, Load>, (ha, a, x): Point, (hb, b, y): Point, n: Vec3, d: f32, soft: f32, f: f32) -> (f32, Vec3) {
+    let mut speed = (a.velocity_at_point(x) - b.velocity_at_point(y)).dot(n);
+    // 一步就飞过整个软化区时给另一极的力留余量，慢慢靠近时要能贴实
+    let allowed = if speed * DT > d && d * d > soft { 0.99 * d / DT } else { d / DT };
+    if speed > allowed {
+        // 一步掠过好几个极时，前面已经刹掉的速度不能再扣
+        let dv = |h, b: &RigidBody, at| loads.get(&h).map_or(Vec3::ZERO, |l| {
+            let m = b.mass_properties();
+            m.effective_inv_mass * l.impulse + (m.effective_world_inv_inertia * l.spin).cross(at - b.center_of_mass())
+        });
+        speed += (dv(ha, a, x) - dv(hb, b, y)).dot(n);
+    }
+    let inv = n.dot(response(a, x, n) + response(b, y, n)).max(1e-9);
+    let room = (allowed - speed) / inv;
+    let stop = n * room.min(0.0);
+    (f.min(room.max(0.0) / DT), stop)
+}
+
+impl Sim {
+    pub(super) fn demagnetize(&mut self, i: usize) {
+        let p = &mut self.parts[i];
+        let m = self.pg.lib.get(p.mat);
+        if p.alive && m.magnet > 0.0 && p.t >= m.curie && p.faded < 1.0 {
+            p.faded = 1.0;
+            self.event("demagnetized");
+        }
+    }
+    /// 从线圈中点到接头是半条展开的线，每圈只分到截面的 1/n
+    pub(super) fn coil_ohms(&self, i: usize, rho: f32) -> f64 {
+        let p = &self.parts[i];
+        let h = half_extents(&p.geo, self.girth(i));
+        let k = axis(&p.geo, h, true);
+        let around = match p.geo {
+            Shape::Cyl(_) => TAU * h.x,
+            _ => 4.0 * (h[(k + 1) % 3] + h[(k + 2) % 3]),
+        };
+        let wire = section(&p.geo, h, Vec3::AXES[k]) / p.turns;
+        (rho * 1e-6 * p.turns * around * 0.5 / wire.max(1e-12)) as f64
+    }
+    /// 正端流出、负端流入都算正，两个半段取平均。略去求电压时接地的小漏电
+    pub(super) fn current(&mut self, i: usize, at: Vec3, out: f32) {
+        if out.abs() < 1e-3 {
+            return;
+        }
+        let p = &self.parts[i];
+        let k = axis(&p.geo, half_extents(&p.geo, self.girth(i)), true);
+        let side = self.pose(i).inverse_transform_point(at)[k];
+        *self.magnets.amps.entry(i).or_default() += if side < 0.0 { -0.5 * out } else { 0.5 * out };
+        if p.turns > 0.0 {
+            self.magnets.powered = true;
+            self.magnets.refresh = true;
+        }
+    }
+    fn current_in(&self, i: usize) -> f32 {
+        if self.parts[i].turns > 0.0 { self.magnets.amps.get(&i).copied().unwrap_or(0.0) } else { 0.0 }
+    }
+    /// 铁芯可以和绕组装在同一刚体上，只看轴线是否穿过或碰到它
+    fn core(&self, i: usize, ends: [Vec3; 2]) -> f32 {
+        let gap = Vec3::splat(0.005);
+        let [x, y] = ends;
+        let ray = rapier3d::prelude::Ray::new(x, y - x);
+        let mut best = 0.0f32;
+        for j in self.magnetic_near(x.min(y) - gap, x.max(y) + gap) {
+            let p = &self.parts[j];
+            let m = self.lib().get(p.mat);
+            if i == j || !p.alive || m.magnetic <= 0.0 {
+                continue;
+            }
+            let Some(c) = p.col.and_then(|c| self.phys.colliders.get(c)) else { continue };
+            let pose = self.pose(j);
+            if c.shape().intersects_ray(&pose, &ray, 1.0) || ends.iter().any(|e| c.shape().distance_to_point(&pose, *e, true) <= 0.005) {
+                best = best.max(m.magnetic * m.lure(p.t));
+            }
+        }
+        1.0 + 19.0 * best
+    }
+    fn magnet(&self, i: usize) -> Option<Magnet> {
+        let p = &self.parts[i];
+        if !p.alive {
+            return None;
+        }
+        let m = self.lib().get(p.mat);
+        let amps = self.current_in(i);
+        let coil = amps != 0.0;
+        let h = half_extents(&p.geo, self.girth(i));
+        let k = axis(&p.geo, h, coil);
+        let w = self.pose(i);
+        let r = w.rotation * Vec3::AXES[k] * h[k];
+        let ends = [w.translation + r, w.translation - r];
+        let field = if coil {
+            (MU * p.turns * amps / (2.0 * h[k]).max(1e-6) * self.core(i, ends)).clamp(-1.6, 1.6)
+        } else {
+            m.magnet * m.lure(p.t) * (1.0 - p.faded)
+        };
+        let area = section(&p.geo, h, Vec3::AXES[k]);
+        (field != 0.0 && area > 0.0).then_some(Magnet { i, ends, area, a2: area / TAU, field, q: field * area / MU })
+    }
+    /// 太多时只算离玩家近的
+    fn sources(&self) -> Vec<usize> {
+        let mut all: Vec<usize> = self.parts.iter().enumerate().filter_map(|(i, p)| {
+            (p.alive && (self.lib().get(p.mat).magnet > 0.0 && p.faded < 1.0 || self.current_in(i) != 0.0)).then_some(i)
+        }).collect();
+        if all.len() > MOST / 2 {
+            all.sort_by(|a, b| self.pos(*a).distance_squared(self.focus).total_cmp(&self.pos(*b).distance_squared(self.focus)));
+            all.truncate(MOST / 2);
+            all.sort_unstable();
+        }
+        all
+    }
+    fn magnetic_near(&self, lo: Vec3, hi: Vec3) -> Vec<usize> {
+        let mut near = self.near(lo, hi);
+        if !self.magnets.fresh.is_empty() {
+            near.extend_from_slice(&self.magnets.fresh);
+            near.sort_unstable();
+            near.dedup();
+        }
+        near
+    }
+    /// 当前各极的位置和极强，正的是北极
+    pub fn poles(&self) -> Vec<(Vec3, f32)> {
+        if !self.magnets.permanent && !self.magnets.powered {
+            return vec![];
+        }
+        self.sources().into_iter().filter_map(|i| self.magnet(i)).take(MOST / 2).flat_map(|m| m.poles()).collect()
+    }
+    /// 两个极面当作两片圆盘，力是 k/s² · (1 − r/√(r² + 2s²))，k = μ₀ q₁q₂ / 4π，s² 是极面积除以 2π：
+    /// 远处照平方反比，两面贴住时正好是 B²A/2μ₀，中间越远越小。对应的势能 U = k/s² · (√(r² + 2s²) − r)
+    /// 返回是不是近近地顶着
+    fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>) -> bool {
+        let (ha, hb) = (self.parts[left.i].body, self.parts[right.i].body);
+        if ha == hb {
+            return false;
+        }
+        let (a, b) = (&self.phys.bodies[ha], &self.phys.bodies[hb]);
+        let soft = 0.5 * (left.a2 + right.a2);
+        let force = |k: f32, r: Vec3| {
+            let d = r.length();
+            let far = (d * d + 2.0 * soft).sqrt();
+            // 1 − d/far，远了直接减会丢精度
+            r.normalize_or_zero() * (2.0 * k / (far * (far + d)))
+        };
+        let mut pairs = [(Vec3::ZERO, Vec3::ZERO, 0.0, Vec3::ZERO); 4];
+        let mut count = 0;
+        let mut closest = REACH;
+        let mut stiffness = 0.0;
+        let mut near = None;
+        for (x, q) in left.inner() {
+            for (y, p) in right.inner() {
+                let d = x.distance(y);
+                if d > REACH {
+                    continue;
+                }
+                let k = MU / (4.0 * PI) * q * p;
+                if d < closest {
+                    closest = d;
+                    stiffness = -force(k, Vec3::X * d).x / d.max(1e-4);
+                    near = Some(count);
+                }
+                pairs[count] = (x, y, k, Vec3::ZERO);
+                count += 1;
+            }
+        }
+        let pairs = &mut pairs[..count];
+        let moved = match near {
+            Some(k) if stiffness < 0.0 => shift(a, pairs[k].0, b, pairs[k].1, |u| pairs.iter().map(|(x, y, k, _)| force(*k, *x - *y + u)).sum()),
+            _ => Vec3::ZERO,
+        };
+        for (x, y, k, f) in pairs.iter_mut() {
+            *f = force(*k, *x - *y + moved);
+        }
+        let mut total: Vec3 = pairs.iter().map(|p| p.3).sum();
+        // 按四对极的合力限速，否则相消的两股力会被截掉一股
+        let mut stop = Vec3::ZERO;
+        if let Some(k) = near {
+            let (x, y, ..) = pairs[k];
+            // 软化区里吸力像弹簧。用下一步的相对速度消掉横向过冲，转动也算进来
+            if stiffness > 0.0 && closest * closest < soft {
+                let change = |n| n + (response(a, x, n) + response(b, y, n)) * (stiffness * DT * DT);
+                let gain = Mat3::from_cols(change(Vec3::X), change(Vec3::Y), change(Vec3::Z)).inverse();
+                let v = a.velocity_at_point(x) - b.velocity_at_point(y);
+                let limited = gain * (total - v * (stiffness * DT));
+                pairs[k].3 += limited - total;
+                total = limited;
+            }
+            let n = (y - x).normalize_or_zero();
+            let f = total.dot(n);
+            // 极收在里头，能走的间隙要从端面算起
+            let gap = (closest - left.inset() - right.inset()).max(0.0);
+            let (limit, j) = approach(loads, (ha, a, x), (hb, b, y), n, gap, soft, f);
+            if gap > 0.0001 {
+                pairs[k].3 += n * (limit - f);
+            }
+            stop = j;
+        }
+        for (k, &(x, y, _, f)) in pairs.iter().enumerate() {
+            pull(loads, (ha, a, x), (hb, b, y), f, if Some(k) == near { stop } else { Vec3::ZERO });
+        }
+        stiffness < 0.0 && closest < SHOVE
+    }
+    fn attract(&self, mag: &Magnet, j: usize, loads: &mut Map<RigidBodyHandle, Load>, pressed: &mut Vec<Contact>) -> bool {
+        let p = &self.parts[j];
+        let m = self.lib().get(p.mat);
+        let h = self.parts[mag.i].body;
+        if h == p.body || !p.alive || m.magnetic <= 0.0 || m.magnet > 0.0 || self.current_in(j) != 0.0 {
+            return false;
+        }
+        let strength = m.magnetic * m.lure(p.t);
+        let Some(c) = p.col.and_then(|c| self.phys.colliders.get(c)) else { return false };
+        let (a, b) = (&self.phys.bodies[h], &self.phys.bodies[p.body]);
+        let w = self.pose(j);
+        let size = half_extents(&p.geo, self.girth(j));
+        let length = mag.ends[0].distance(mag.ends[1]);
+        let mut stuck = false;
+        for x in mag.ends {
+            let local = w.inverse_transform_point(x);
+            let proj = c.shape().project_local_point(local, false);
+            let delta = proj.point - local;
+            let d = delta.length();
+            if d > REACH {
+                continue;
+            }
+            // 两面贴住时碰撞求解允许轻微嵌入，吸力不能反向
+            let n = if d < 1e-6 {
+                let from = local * 1.01;
+                (c.shape().project_local_point(from, false).point - from).normalize_or_zero()
+            } else if proj.is_inside { -delta / d } else { delta / d };
+            let area = mag.area.min(section(&p.geo, size, n));
+            let gap = if proj.is_inside { 0.0 } else { d };
+            // 沿两极连线展开，远端的场与近端相消
+            let field = |r: f32| mag.a2 / (r * r + mag.a2);
+            let tesla = (mag.field.abs() * (field(gap) - field(gap + length))).min(2.1);
+            let f = tesla * tesla * area * strength / (2.0 * MU);
+            let (n, y) = (w.rotation * n, w.transform_point(proj.point));
+            stuck |= f > 0.0 && gap < STUCK;
+            if f > 0.0 {
+                let (limit, stop) = approach(loads, (h, a, x), (p.body, b, y), n, gap, mag.a2, f);
+                pull(loads, (h, a, x), (p.body, b, y), n * if gap < 0.0001 { f } else { limit }, stop);
+                if gap < 0.0001 && a.is_dynamic() && b.is_dynamic() && !(a.is_sleeping() && b.is_sleeping()) {
+                    pressed.push(Contact { bodies: [h, p.body], was: [*a.position(), *b.position()], energy: relative(a, b).1, impulse: f * DT });
+                }
+            }
+        }
+        stuck
+    }
+    pub(super) fn magnetism(&mut self) {
+        if !self.magnets.permanent && !self.magnets.powered && self.magnets.last.is_empty() {
+            return;
+        }
+        // 断了电，吸着的都掉下去
+        if !self.magnets.powered && std::mem::take(&mut self.magnets.lifting) {
+            self.event("dropped");
+        }
+        if self.magnets.refresh || self.ticks % 8 == 0 {
+            self.magnets.ids = self.sources();
+            self.magnets.refresh = false;
+        }
+        for k in 0..self.magnets.ids.len() {
+            self.demagnetize(self.magnets.ids[k]);
+        }
+        let magnets: Vec<_> = self.magnets.ids.iter().filter_map(|i| self.magnet(*i)).take(MOST / 2).collect();
+        let mut loads = Map::default();
+        let mut pressed = std::mem::take(&mut self.magnets.pressed);
+        let pad = Vec3::splat(REACH);
+        let (mut stuck, mut lifting, mut shoved) = (false, false, false);
+        for (k, mag) in magnets.iter().enumerate() {
+            for other in &magnets[..k] {
+                shoved |= self.between(mag, other, &mut loads);
+            }
+            let [x, y] = mag.ends;
+            for j in self.magnetic_near(x.min(y) - pad, x.max(y) + pad) {
+                if self.attract(mag, j, &mut loads, &mut pressed) {
+                    if self.current_in(mag.i) != 0.0 { lifting = true } else { stuck = true }
+                }
+            }
+        }
+        for (on, name) in [(stuck, "attract"), (lifting, "lift"), (self.magnets.shoved && !shoved, "repel")] {
+            if on && !self.happened.contains(name) {
+                self.event(name);
+            }
+        }
+        self.magnets.lifting |= lifting;
+        // 顶着又分开了，才算推开
+        self.magnets.shoved = shoved;
+        self.magnets.fresh.clear();
+        self.magnets.pressed = pressed;
+        // 力消失也要比较。睡着的以上次醒着时为准，慢慢挪走也叫得醒
+        let old = &self.magnets.last;
+        let mut bodies: Vec<_> = loads.keys().chain(old.keys()).copied().collect();
+        bodies.sort_unstable_by_key(|h| h.into_raw_parts());
+        bodies.dedup();
+        for h in bodies {
+            let Some(b) = self.phys.bodies.get_mut(h) else { continue };
+            let load = loads.get(&h).copied().unwrap_or_default();
+            if b.is_sleeping() {
+                let was = old.get(&h).copied().unwrap_or_default();
+                if load.changed(was) {
+                    b.reset_forces(false);
+                    b.reset_torques(false);
+                    b.wake_up(true);
+                } else {
+                    if let Some(l) = loads.get_mut(&h) {
+                        *l = was;
+                    }
+                    // 浮力每三十步才清一次睡着的刚体的力
+                    if self.ticks % 30 != 0 {
+                        continue;
+                    }
+                }
+            }
+            b.add_force(load.force, false);
+            b.add_torque(load.torque, false);
+            b.apply_impulse(load.impulse, false);
+            b.apply_torque_impulse(load.spin, false);
+        }
+        self.magnets.last = loads;
+    }
+    /// 已经贴住，接触压强不能再做正功。只去掉求解多出的相对动能，保留总动量
+    pub(super) fn magnetic_contact(&mut self) {
+        for Contact { bodies: [h, k], was, energy, impulse } in self.magnets.pressed.drain(..) {
+            let (a, b) = (&self.phys.bodies[h], &self.phys.bodies[k]);
+            let (v, after) = relative(a, b);
+            if after <= energy || a.is_sleeping() || b.is_sleeping() {
+                continue;
+            }
+            // 外力仍然拉得开，校正的冲量不能大过磁力给的
+            let reduced = a.mass() * b.mass() / (a.mass() + b.mass());
+            let retain = (energy / after).sqrt().max(1.0 - impulse / (2.0 * reduced * after).sqrt());
+            // 转过头的角度和走过头的距离也一起收回，否则下一步又会被挤开
+            let drift = |b: &RigidBody, w: Pose| b.center_of_mass() - w.transform_point(b.local_center_of_mass());
+            let shift = (drift(a, was[0]) * a.mass() + drift(b, was[1]) * b.mass()) / (a.mass() + b.mass());
+            for (id, w) in [h, k].into_iter().zip(was) {
+                let body = &mut self.phys.bodies[id];
+                let rot = w.rotation.slerp(*body.rotation(), retain);
+                let c = w.transform_point(body.local_center_of_mass()) + shift.lerp(drift(body, w), retain);
+                body.set_position(Pose::from_parts(c - rot * body.local_center_of_mass(), rot), false);
+                body.set_linvel(v + (body.linvel() - v) * retain, false);
+                body.set_angvel(body.angvel() * retain, false);
+            }
+        }
+    }
+}

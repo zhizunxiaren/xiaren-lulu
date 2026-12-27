@@ -196,6 +196,11 @@ fn nothing_catches_on_seams() {
     let trips = |v: &[f32]| (5..v.len()).find(|k| v[k - 5] > 0.5 && v[*k] < v[k - 5] * 0.7);
     let put = |name: &str, x: f32, z: f32, back: Vec3, yaw: f32| {
         let mut g = Game::lab(false);
+        // 只查地面的接缝。玻璃罐一头撞上去，碎不碎差一点就变，磁铁、弹球那一片先搬走，免得它们左右结果
+        let near = |p: Vec3| p.x > 5.5 && p.z > 9.0;
+        for i in (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && near(g.sim.pos(*i))).collect::<Vec<_>>() {
+            g.sim.remove(i);
+        }
         let at = vec3(x, g.sim.ground(x, z) + 0.02, z);
         let e = g.sim.spawn_asset(name, at, yaw).unwrap();
         let i = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.parts[*i].ent == e).unwrap();

@@ -41,10 +41,10 @@ impl Sim {
             if p.alive && p.mix.is_none() && part > 0.0 {
                 let each = m.latent + m.cp * (m.melt - p.t).max(0.0);
                 let kg = self.melt(i, q * QUICK * part / each, spot);
-                return self.heat_all(i, q - kg * each, spot);
+                return self.heat_all(i, q - kg * each, spot, 0.0);
             }
         }
-        self.heat_all(i, q, spot);
+        self.heat_all(i, q, spot, 0.0);
     }
     /// 从 spot 那里化掉 kg 公斤，化出来的水流到脚下。返回真的化掉多少
     pub(super) fn melt(&mut self, i: usize, kg: f32, spot: Spot) -> f32 {
@@ -89,6 +89,7 @@ impl Sim {
     /// 从小格里去掉这么多
     fn wear(&mut self, i: usize, kg: f32, spot: Spot) -> f32 {
         if self.parts[i].lump.is_none() {
+            self.grown.remove(&i);
             let p = &self.parts[i];
             let l = Lump::of(&p.geo, p.size * p.scale, p.area * p.scale * p.scale);
             self.parts[i].lump = Some(Box::new(l));

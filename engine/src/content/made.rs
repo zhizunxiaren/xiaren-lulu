@@ -150,8 +150,15 @@ impl Made {
         Made { water: (self.water - x).max(0.0) * k, ..Made::of(self.list().map(|v| v * k)) }
     }
     /// 各样按占比平均
+    pub(super) fn mean_by(&self, f: impl Fn(usize) -> f32) -> f32 {
+        self.list().iter().enumerate().map(|(k, x)| x * f(k)).sum()
+    }
     fn mean(&self, f: impl Fn(&Trait) -> f32) -> f32 {
-        self.list().iter().zip(&TRAITS).map(|(x, t)| x * f(t)).sum()
+        self.mean_by(|k| f(&TRAITS[k]))
+    }
+    /// 孔隙占几成。成分按重量写，要把各样占的体积加起来
+    pub(super) fn pores(&self, density: f32) -> f32 {
+        (1.0 - density * self.mean(|t| 1.0 / t.density) / self.sum()).clamp(0.0, 1.0)
     }
 }
 /// 从 a 到 b 走了几成
@@ -387,6 +394,7 @@ impl Matter {
             }
             self.oxidize();
             self.age();
+            self.stiffen();
         }
         bad
     }
@@ -410,9 +418,6 @@ impl Matter {
         if !has("conducts") {
             m.conducts = made.metal >= 0.5 || m.phase == Phase::Liquid && made.water >= WATERY;
         }
-        if !has("bounce") && made.resin > 0.3 {
-            m.bounce = 0.5 * made.resin * (1.0 - m.hard);
-        }
         // 掺一两成胶粘起来的（软磁片）也是靠胶才软
         if !has("snap") && made.resin >= 0.15 {
             m.snap = -20.0;
@@ -421,10 +426,7 @@ impl Matter {
             m.cp = made.mean(|t| t.cp) / made.sum();
         }
         if !has("k") || !has("absorb") {
-            // 成分按重量写，算孔隙得把各样占的体积加起来
-            let sum = made.sum();
-            let volume = made.mean(|t| 1.0 / t.density) / sum;
-            let pores = (1.0 - m.density * volume).clamp(0.0, 1.0);
+            let (sum, pores) = (made.sum(), made.pores(m.density));
             if !has("k") {
                 m.k = made.mean(|t| t.k) / sum * (1.0 - 0.8 * pores);
             }

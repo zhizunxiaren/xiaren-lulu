@@ -55,6 +55,7 @@ material glass "玻璃" {
   color = [0.66, 0.84, 0.84]; density = 2500; cp = 0.84; k = 0.4; absorb = 0;
   tough = 1.2; hard = 0.55; friction = 0.4; break = shatter; look = glassy;
   melt = 1000; melts = molten_glass; latent = 120;
+  stiff = 44444; swell = 9; // 里外差一百度就裂，和原来一样
   rock = 1;
 }
 material ice "冰" {
@@ -64,14 +65,14 @@ material ice "冰" {
 }
 material iron "铁" {
   color = [0.42, 0.43, 0.46]; density = 7870; cp = 0.45; k = 3.0; absorb = 0;
-  tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1;
+  tough = 900; hard = 1; friction = 0.5; bounce = 0.1; break = ductile; look = metal; conducts = true; ohm = 0.1; swell = 12; magnetic = 1;
   melt = 1538; melts = molten_iron; latent = 247;
   metal = 1;
   active = 0.44; share = 28; grip = 137;
 }
 material copper "铜" {
   color = [0.80, 0.45, 0.27]; density = 8960; cp = 0.385; k = 4.0; absorb = 0;
-  tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085;
+  tough = 900; hard = 0.7; friction = 0.5; break = ductile; look = metal; conducts = true; ohm = 0.017; melt = 1085; swell = 17;
   metal = 1;
   active = -0.34; share = 32; grip = 79;
 }
@@ -237,3 +238,10 @@ material milk "牛奶" { color = [0.95, 0.94, 0.90]; density = 1030; k = 0.2; ab
 material wine "葡萄酒" { color = [0.35, 0.03, 0.08]; density = 990; k = 0.2; absorb = 0; phase = liquid; water = 0.83; spirit = 0.12; sugar = 0.05; }
 material petrol "汽油" { color = [0.85, 0.70, 0.35]; density = 740; k = 0.2; absorb = 0; phase = liquid; spirit = 1; boil = 90; }
 material soap "肥皂" { color = [0.90, 0.87, 0.74]; density = 1000; tough = 60; hard = 0.05; friction = 0.2; fat = 0.75; salt = 0.10; water = 0.15; dissolves = true; }
+
+// ── 物理实验摆的几样：弹、磁、冷热开裂，都只写特性 ──
+material black_magnet "强磁铁" { color = [0.16, 0.16, 0.18]; density = 7400; cp = 0.5; k = 1.5; absorb = 0; tough = 60; hard = 0.8; break = crumble; look = metal; rock = 1; magnet = 1; curie = 310; }
+material gum "乳胶" { color = [0.85, 0.42, 0.22]; density = 950; k = 0.2; absorb = 0; tough = 700; hard = 0.04; resin = 1; snap = -40; }
+material hard_steel "钢" { color = [0.62, 0.65, 0.70]; density = 7850; cp = 0.46; k = 8; absorb = 0; tough = 1200; hard = 1; break = ductile; look = metal; metal = 1; conducts = true; ohm = 0.15; magnetic = 0.9; melt = 1450; active = 0.44; share = 28; grip = 137; }
+material earthenware "陶" { color = [0.72, 0.40, 0.26]; density = 1900; cp = 0.84; k = 0.7; absorb = 0.05; tough = 18; hard = 0.38; break = crumble; look = stone_look; rock = 1; swell = 9; }
+material granite_rock "花岗岩" { color = [0.60, 0.55, 0.54]; density = 2700; cp = 0.82; k = 2.5; absorb = 0; tough = 35; hard = 0.75; break = crumble; look = stone_look; rock = 1; }

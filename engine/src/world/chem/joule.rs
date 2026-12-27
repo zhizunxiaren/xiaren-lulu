@@ -53,6 +53,9 @@ impl Sim {
         } else {
             SOGGY * m.absorb * p.mass / p.wet.max(1e-3)
         };
+        if p.turns > 0.0 {
+            return self.coil_ohms(i, rho);
+        }
         let far = at.distance(self.pos(i)).clamp(long * 0.05, long * 0.5);
         (rho * 1e-6 * far / thick.max(1e-7)) as f64
     }
@@ -66,6 +69,7 @@ impl Sim {
     }
     /// 电池带着的这些导体过了 dt 秒
     pub(super) fn joule(&mut self, live: &[usize], joints: &[Joint], dt: f32) {
+        self.magnets.disconnect();
         let live = &live[..live.len().min(MOST)];
         let poles: Vec<Option<bool>> = live.iter().map(|i| self.pole(*i)).collect();
         let load: Vec<bool> = live.iter().map(|i| self.parts[*i].lamp || self.has_motor(*i)).collect();
@@ -90,7 +94,7 @@ impl Sim {
             let (Some(a), Some(b)) = (live.iter().position(|i| *i == j.a), live.iter().position(|i| *i == j.b)) else { continue };
             let (ra, rb) = (self.ohms(j.a, j.at), self.ohms(j.b, j.at));
             wires.push((a, b, 1.0 / (ra + rb)));
-            legs.push((wires.len() - 1, ra, rb));
+            legs.push((wires.len() - 1, ra, rb, j.at));
         }
         // 每一点流进的和流出的一样多，解出各点的电压
         let n = live.len() + hubs.len();
@@ -123,9 +127,11 @@ impl Sim {
             v[k] = (m[k][n] - (k + 1..n).map(|c| m[k][c] * v[c]).sum::<f64>()) / m[k][k];
         }
         let mut heat = vec![0.0f64; live.len()];
-        for (w, ra, rb) in legs {
+        for (w, ra, rb, at) in legs {
             let (a, b, g) = wires[w];
             let amps = (v[a] - v[b]) * g;
+            self.current(live[a], at, amps as f32);
+            self.current(live[b], at, -amps as f32);
             heat[a] += amps * amps * ra;
             heat[b] += amps * amps * rb;
         }

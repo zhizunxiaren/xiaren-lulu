@@ -4,6 +4,7 @@ pub mod field;
 pub mod heft;
 pub mod legs;
 pub mod lump;
+mod magnet;
 pub mod nav;
 pub mod signs;
 pub mod sim;

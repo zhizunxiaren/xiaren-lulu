@@ -204,7 +204,9 @@ impl Sim {
             _ => 1.0,
         };
         let raw = h.blow();
-        let e = if flat { 0.0 } else { raw * bite * cut };
+        // 扁了弯了的，劲都用在变形上，不伤筋骨
+        let hit = raw * bite * cut;
+        let e = if flat { 0.0 } else { hit };
         self.fx.push(Fx::Hit { p: at, mat, e: raw * 0.46 });
         if !self.is_fixed(i) {
             let push = (self.body_mass(i) * 2.5).min(raw * 0.1);
@@ -213,6 +215,7 @@ impl Sim {
         self.chop = Some(self.pos(i) - self.focus);
         self.cleave = h.edge > 0.4;
         self.damage(i, e, at);
+        self.dent(i, dir, hit);
         self.rebuild();
         (self.chop, self.cleave) = (None, false);
         Struck { e, bite, broke: false }

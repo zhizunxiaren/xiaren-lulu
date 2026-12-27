@@ -4,16 +4,18 @@
 mod bench;
 use bench::*;
 use engine::world::heft::Heft;
-
+use rapier3d::prelude::RigidBodyType;
 
 /// 表头，依次是 expect.txt 里名字后面的几格
 const HOW: [&str; 8] = ["烧", "冻", "砸", "泡水", "泡酸", "通电", "磁铁靠近", "摔下来"];
 const MAGNET: usize = 6;
 const DROP: usize = 7;
-/// 格子里写了它就不算分：那条规律还没并进来。磁接上以后，还要在 seen 里写怎么看
+/// 格子里写了它就不算分：那条规律还没并进来
 const LATER: &str = "待物理";
 /// 从多高摔下来；弹起来过一成就算弹
 const FALL: f32 = 1.5;
+/// 摔在多厚的钢板上
+const SLAB: f32 = 0.2;
 /// 三公斤的铁锤。随身的旧锤头是软的，敲不动花岗岩
 const IRON: Heft = Heft { kg: 3.0, reach: 0.8, hard: 1.0, edge: 0.0 };
 /// 说得出原因的对不上，最多占几分之一
@@ -78,10 +80,30 @@ const WORDS: [&[&str]; 8] = [
 fn fits(want: &str, got: &[&str]) -> bool {
     want.split_whitespace().filter(|w| *w != LATER).all(|w| got.contains(&w) || w.strip_prefix('不').is_some_and(|w| !got.contains(&w)))
 }
+/// 地上固定一块钢板，给东西往上摔。钢板自己最不吃劲，弹不弹看摔下来的那样
+fn slab(s: &mut Sim) {
+    let steel = s.lib().find("hard_steel").unwrap();
+    let half = vec3(1.0, SLAB / 2.0, 1.0);
+    let at = vec3(0.0, s.ground(0.0, 0.0) + SLAB / 2.0, 0.0);
+    let i = s.spawn_piece(steel, Shape::Box, half, Pose::from_translation(at), s.lib().get(steel).density * 4.0 * SLAB, Vec3::ZERO, 18.0);
+    s.phys.bodies[s.parts[i].body].set_body_type(RigidBodyType::Fixed, true);
+}
+/// 一块钕磁铁靠到两厘米，受不受力。液体、气体现在没有磁力
+fn pulled(pg: &Arc<Program>, id: MatId, size: Vec3) -> bool {
+    let mut s = world(pg);
+    let Some(i) = put_block(&mut s, id, size, 18.0) else { return false };
+    let neo = pg.lib.find("nd_magnet").unwrap();
+    let half = vec3(0.025, 0.01, 0.025);
+    let at = s.pos(i) + Vec3::Y * (size.y / 2.0 + 0.02 + half.y);
+    let j = s.spawn_piece(neo, Shape::Box, half, Pose::from_translation(at), 0.375, Vec3::ZERO, 18.0);
+    s.phys.bodies[s.parts[j].body].set_body_type(RigidBodyType::Fixed, true);
+    s.step();
+    s.phys.bodies[s.parts[i].body].user_force().length() > 0.05
+}
 /// 对一样东西做一件事，看到了什么
 fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static str> {
     if how == MAGNET {
-        return vec![];
+        return vec![if pulled(pg, id, size) { "吸" } else { "不吸" }];
     }
     let m = pg.lib.get(id).clone();
     let mut s = world(pg);
@@ -98,7 +120,8 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     let (mut first, mut frozen, mut char) = (false, None, 0.0f32);
     if let Some(h) = i.filter(|_| how == DROP).map(|i| s.parts[i].body) {
         let at = s.pos(i.unwrap()) + Vec3::Y * FALL;
-        s.phys.bodies[h].set_translation(at, true);
+        s.phys.bodies[h].set_translation(at + Vec3::Y * SLAB, true);
+        slab(&mut s);
     }
     let mut most = vec![0.0f32; pg.lib.mats.len()];
     let mut cold = 99.0f32;

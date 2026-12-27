@@ -118,6 +118,7 @@ impl Sim {
     pub fn renew(&mut self, d: &mut Draft) -> Change {
         let mut out = Change::default();
         let old = std::mem::replace(&mut self.pg, d.sim.pg.clone());
+        self.shock.clone_from(&d.sim.shock);
         let hand = self.held;
         let fresh: Set<u64> = self.stream.src.iter().filter(|(_, e)| self.pristine(**e) && !self.ents[**e].parts.iter().any(|i| Some(self.parts[*i].body) == hand)).map(|x| *x.0).collect();
 

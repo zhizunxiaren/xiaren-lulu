@@ -1,19 +1,21 @@
-//! 玻璃怎么凉：里外凉得不一样快就有应力，越厚、凉得越快，应力越大，大到一定就裂。
+//! 表面先凉会被里头拉开，先热会被挤紧。越厚、导热越慢，里外越难匀开。
 //! 埋在土里、盖在沙里、关在炉子里的，热散得慢，应力来得及松开，整块留得住。
 use super::*;
 use rapier3d::prelude::{Ray, QueryFilter};
 use crate::content::geom;
 
-/// 比这还热就是软的，没有应力（度）
+/// 锅里的玻璃：比这还热就是软的，没有应力（度）
 const SOFT: f32 = 560.0;
 /// 里外差到这么多度就裂
 const LIMIT: f32 = 100.0;
+/// 从熔点的几成起，材料软得绷不住
+const RELAX: f32 = 0.56;
 /// 热在玻璃里传得多快（平方米每秒）。和散热用同一个加快的倍数
 const SPREAD: f32 = 5e-6 * SPEED;
 /// 盖着的东西散热剩几成
 pub(super) const SHELTER: f32 = 0.17;
 
-/// 会因为凉得急而裂的
+/// 沙土盖着、锅里凝住时按玻璃算
 pub(super) fn glassy(m: &Material) -> bool {
     m.brk == Break::Shatter && !icy(m)
 }
@@ -31,19 +33,40 @@ pub(super) const LOOSE: f32 = 0.02;
 pub(super) const COVERED: usize = 4;
 pub(super) const OVER: f32 = 0.4;
 
-/// 半边厚 thin 米的玻璃，里外的温差多久松开一大半（秒）：厚一倍，慢三倍
-fn slack(thin: f32) -> f32 {
-    (thin * thin / SPREAD).max(0.01)
+/// 半边厚 thin 米，里外的温差多久松开一大半（秒）
+fn slack(thin: f32, spread: f32) -> f32 {
+    (thin * thin / spread).max(0.01)
+}
+/// 脆的东西耐挤不耐拉
+fn splits(s: f32, limit: f32) -> bool {
+    s > limit || s < -6.0 * limit
+}
+/// 一块东西平均 t 度、里头比表面热 s 度，正中间多少度：从里到外按抛物线降下来，平均的比正中间低三分之一
+fn heart(t: f32, s: f32) -> f32 {
+    t + s / 3.0
+}
+/// 表面再冷也冷不过外头 floor 度，里外最多差这么多
+fn bounded(s: f32, t: f32, floor: f32) -> f32 {
+    s.min(1.5 * (t - floor).max(0.0))
 }
 impl Sim {
-    /// 正在凉的玻璃，里外差多少度；到一百度就裂
+    /// 里头比表面热多少度
     pub fn strained(&self, i: usize) -> f32 {
         self.strain.get(&i).map_or(0.0, |s| s.1)
     }
-    /// 部件 i 里外的温差多久松开一大半（秒）
-    pub(super) fn ease(&self, i: usize) -> f32 {
+    /// 会因温差开裂的部件，返回能承受的度数
+    fn cracks(&self, i: usize) -> Option<f32> {
         let p = &self.parts[i];
-        slack(geom::half_extents(&p.geo, p.size * p.scale).min_element())
+        let m = self.lib().get(p.mat);
+        let limit = self.shock[p.mat.0 as usize];
+        (p.mix.is_none() && m.phase == Phase::Solid && matches!(m.brk, Break::Shatter | Break::Crumble) && !icy(m) && limit.is_finite()).then_some(limit)
+    }
+    /// 部件 i 里外的温差多久松开一大半（秒）
+    fn ease(&self, i: usize) -> f32 {
+        let p = &self.parts[i];
+        let m = self.lib().get(p.mat);
+        let relative = (m.k / (m.cp * m.density)) / (0.4 / (0.84 * 2500.0));
+        slack(geom::half_extents(&p.geo, p.size * p.scale).min_element(), SPREAD * relative)
     }
     /// 锅里凝住的玻璃是不是碎的
     pub(super) fn broken(&self, i: usize) -> bool {
@@ -60,7 +83,7 @@ impl Sim {
         } else if t > SOFT {
             0.0
         } else {
-            ((s + was - t) * (-dt / slack(deep / 2.0)).exp()).max(0.0)
+            ((s + was - t) * (-dt / slack(deep / 2.0, SPREAD)).exp()).max(0.0)
         };
         if s > LIMIT && s < BROKEN {
             self.event("crack");
@@ -87,35 +110,100 @@ impl Sim {
     pub(super) fn shelter(&mut self, i: usize) -> f32 {
         if self.buried(i) || self.covered(i) || self.smothered(i) { SHELTER } else { 1.0 }
     }
-    /// 过了 dt 秒，看看玻璃有没有凉得太急。was 是上一次的温度和应力
-    pub(super) fn anneal(&mut self, i: usize, dt: f32) {
-        let t = self.parts[i].t;
-        if t > SOFT {
-            self.strain.insert(i, (t, 0.0));
+    pub(super) fn split_hot(&mut self, i: usize) {
+        self.strain.remove(&i);
+        self.fracture_at(i, self.pos(i), true);
+        self.event("crack");
+    }
+    /// 凉透以后不再走换热，别留下旧温差和尺寸
+    pub(super) fn settled_heat(&mut self, i: usize) {
+        if !self.strain.is_empty() {
+            self.strain.remove(&i);
+        }
+        if !self.grown.is_empty() && self.grown.contains_key(&i) {
+            self.swell(i);
+        }
+    }
+    /// 每次换热都算表面的变化，里外匀开只在轮到散热时算一次
+    pub(super) fn anneal(&mut self, i: usize, was: f32, dt: f32) {
+        let Some(limit) = self.cracks(i) else { return };
+        let p = &self.parts[i];
+        let m = self.lib().get(p.mat);
+        let (t, soft) = (p.t, m.melt * RELAX);
+        if t >= soft {
+            self.strain.remove(&i);
             return;
         }
-        let Some((was, s)) = self.strain.get(&i).copied() else { return };
-        let s = ((s + was - t) * (-dt / self.ease(i)).exp()).max(0.0);
-        if s > LIMIT {
-            self.strain.remove(&i);
-            let at = self.pos(i);
-            self.fracture(i, at);
-            self.event("crack");
-        } else if t < 60.0 && s < 20.0 {
+        let last = self.strain.get(&i).copied();
+        // 浇铸的玻璃从变硬那一刻开始退火。读档时已经凝好的，不从半截重算
+        if last.is_none() && dt > 0.0 && was < soft && p.lump.is_some() && glassy(m) {
+            return;
+        }
+        let (was, s) = last.unwrap_or((was, 0.0));
+        let change = was.min(soft) - t;
+        let relax = if dt > 0.0 { (-dt / self.ease(i)).exp() } else { 1.0 };
+        let s = bounded((s + change) * relax, t, AMBIENT.min(self.air(self.pos(i))));
+        // 一轮只凉一点也会攒起来。照这个速度连攒到门槛都不够，才略去
+        let small = limit * 0.05;
+        if splits(s, limit) {
+            self.split_hot(i);
+        } else if s.abs() < small && ((t - AMBIENT).abs() < small || change.abs() * relax <= small * (1.0 - relax)) {
             self.strain.remove(&i);
         } else {
             self.strain.insert(i, (t, s));
         }
     }
+    /// 骤冷、贴上热物时接触面先变温，整块仍按实际换热算。碎块不重复受同一次冲击
+    pub(super) fn contact_shock(&mut self, i: usize, skin: f32) {
+        if !self.parts[i].alive {
+            return;
+        }
+        let Some(limit) = self.cracks(i) else { return };
+        // 浸水和接触导热每四步才看一次，隔开一轮才算新的接触
+        if let Some(last) = self.shocked.get_mut(&i) {
+            if self.ticks <= *last + 4 {
+                *last = self.ticks;
+                return;
+            }
+            self.shocked.remove(&i);
+        }
+        let p = &self.parts[i];
+        let soft = self.lib().get(p.mat).melt * RELAX;
+        if skin < soft && splits(heart(p.t.min(soft), self.strained(i)) - skin, limit) {
+            self.split_hot(i);
+        }
+    }
+    /// 离开后一步可能跨过几十秒，按这段里匀速变温算。裂过就记住那一刻
+    pub(super) fn cooled(&self, i: usize, s: f32, was: f32, t: f32, dt: f32) -> f32 {
+        let Some(limit) = self.cracks(i) else { return 0.0 };
+        if splits(s, limit) {
+            return s;
+        }
+        let m = self.lib().get(self.parts[i].mat);
+        let soft = m.melt * RELAX;
+        if t >= soft || glassy(m) && m.melts.is_some() {
+            return 0.0;
+        }
+        let change = was.min(soft) - t;
+        let dt = if was > soft { dt * change / (was - t) } else { dt };
+        let x = dt / self.ease(i);
+        let s = if x == 0.0 { s + change } else { s * (-x).exp() - change * (-x).exp_m1() / x };
+        bounded(s, t, AMBIENT.min(self.air(self.pos(i))))
+    }
     /// 离开的时候在外面敞着凉，会不会裂
-    pub(super) fn would_crack(&self, i: usize, air: f32, shelter: f32) -> bool {
+    pub(super) fn would_crack(&self, i: usize, air: f32, shelter: f32, s: f32) -> bool {
+        let Some(limit) = self.cracks(i) else { return false };
         let p = &self.parts[i];
         let m = self.lib().get(p.mat);
-        if !glassy(m) || p.mix.is_some() || p.t < SOFT {
+        if !glassy(m) || m.melts.is_none() {
+            return splits(s, limit);
+        }
+        // 玻璃从刚变硬到可以挖开，仍按四百五十度时的散热估这三百度
+        if p.t < m.melt * RELAX {
             return false;
         }
         let fall = airing(m, 450.0, air) * p.area * p.scale * p.scale * SPEED * shelter / self.capacity(i);
         let ease = self.ease(i);
-        fall * ease * (1.0 - (-(300.0 / fall) / ease).exp()) > LIMIT
+        fall > 0.0 && fall * ease * (1.0 - (-(300.0 / fall) / ease).exp()) > limit
     }
 }

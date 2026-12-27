@@ -244,7 +244,36 @@ fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Na
     if b.write || b.more() {
         softs(b, s, if b.write { ids } else { &made }, loose, map);
     }
+    // 0.20.2 以前收起来的没有这一段
+    if b.write || b.more() {
+        poles(b, s, if b.write { ids } else { &made });
+    }
+    if b.write || b.more() {
+        s.keep_sizes(b, if b.write { ids } else { &made });
+    }
     made
+}
+/// 线圈绕了几圈、磁性丢了几成。多半都没有，只记有的
+fn poles(b: &mut Bin, s: &mut Sim, ids: &[usize]) {
+    let mut list: Vec<(usize, f32, f32)> = vec![];
+    if b.write {
+        let some = ids.iter().enumerate().map(|(k, i)| (k, s.parts[*i].turns, s.parts[*i].faded));
+        list.extend(some.filter(|x| x.1 != 0.0 || x.2 != 0.0));
+    }
+    let n = b.len(list.len());
+    list.resize(n, (0, 0.0, 0.0));
+    for (k, turns, faded) in &mut list {
+        b.n(k);
+        b.f(turns);
+        b.f(faded);
+        if b.write {
+            continue;
+        }
+        match ids.get(*k).filter(|_| turns.is_finite() && faded.is_finite()) {
+            Some(i) => (s.parts[*i].turns, s.parts[*i].faded) = (turns.max(0.0), faded.clamp(0.0, 1.0)),
+            None => b.bad = true,
+        }
+    }
 }
 /// 拴着这些部件的绳和布。loose 是没拴着任何部件、单独收起来的那一样
 fn softs(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Names) {
@@ -345,6 +374,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
         alive: true, ent: 0, body, col: None, geo, size: Vec3::ONE, local: Pose::IDENTITY, mat, mass: 1.0, mass0: 1.0,
         vol: 1.0, area: 1.0, scale: 1.0, t: 18.0, wet: 0.0, burning: false, char: 0.0, hp: 1.0, hp0: 1.0, bonds: vec![],
         anchor: false, mix: None, battery: false, lamp: false, power: 0.0, color: None, seed: 0.0, level: 0, age: 0.0, float: 0.0, lump: None,
+        turns: 0.0, faded: 0.0,
     };
     for i in ids {
         if b.bad {
