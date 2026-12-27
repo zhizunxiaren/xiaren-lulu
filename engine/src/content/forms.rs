@@ -18,6 +18,8 @@ const SHELLED: f32 = 1050.0;
 const SEALED: f32 = 170.0;
 /// 比这还活泼的（镁、钙）氧化物是松的，裹不住
 const BARE: f32 = 2.0;
+/// 裹着氧化物的一层层慢慢烧，一公斤每平方米每秒
+const CRUSTED: f32 = 0.003;
 /// 硫化开了才钻得进金属粉；化合放的热是抓一份氧的几成
 const BRIM: f32 = 200.0;
 const WEAKER: f32 = 0.4;
@@ -179,7 +181,7 @@ impl Matter {
         let m = &mut self.mats[id.0 as usize];
         (m.melts, m.latent) = (Some(k), latent);
     }
-    /// 细金属在空气里烧：一份换一份氧，热就是抓住那份氧放的
+    /// 细金属在空气里烧：一份换一份氧，热就是抓住那份氧放的。放热越多火越白：铁一千七百度，铝、镁三千度
     fn tinder(&mut self, id: MatId, ash: MatId) {
         let m = self.get(id).clone();
         let n = m.nature;
@@ -190,7 +192,7 @@ impl Matter {
         let to = self.oxide(id).unwrap_or(ash);
         let air = 8.0 / n.share;
         let at = if m.ignite.is_finite() { m.ignite } else if m.shelled() { SHELLED } else { TINDER };
-        self.react(Reaction { input: vec![(id, 1.0)], out: vec![(to, 1.0 + air)], air, at, heat, rate: 0.03, flame: 1400.0, ..plain(&format!("burn_{}", m.name), format!("{}燃烧", m.title)) });
+        self.react(Reaction { input: vec![(id, 1.0)], out: vec![(to, 1.0 + air)], air, at, heat, rate: if m.shelled() { CRUSTED } else { 0.03 }, flame: (1500.0 + 0.05 * heat).min(3000.0), ..plain(&format!("burn_{}", m.name), format!("{}燃烧", m.title)) });
     }
     /// 金属粉、水银碰上硫：水银在屋里就慢慢化合，别的要热到硫化开
     fn sulfurize(&mut self, id: MatId, sulfur: MatId, to: MatId) {

@@ -596,7 +596,8 @@ impl Sim {
         let c = self.capacity(i);
         let p = &mut self.parts[i];
         // 有机质烧掉，骨架还立着：先焦黑，外面一层烧透了，原地变白
-        let frame = rx.out.iter().find(|o| lib.get(o.0).phase == Phase::Solid).copied();
+        // 越烧越重的（铝）留下的是另一样东西，烧完才落下来
+        let frame = rx.out.iter().find(|o| lib.get(o.0).phase == Phase::Solid && o.1 < 1.0).copied();
         let kept = frame.map_or(0.0, |o| o.1);
         p.mass -= x * (1.0 - kept);
         p.char = (p.char + x / p.mass0 * if frame.is_some() { SCORCH } else { 2.5 }).min(1.0);
