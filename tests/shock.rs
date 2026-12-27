@@ -160,8 +160,14 @@ fn soft_then_rigid() {
     assert_eq!(s.strained(i), 0.0);
     s.heat_part(i, -500.0 * c);
     eprintln!("石头从八百度降到三百度，里外差 {:.2} 度", s.strained(i));
-    assert!(s.parts[i].alive && (s.strained(i) - 428.0).abs() < 0.01);
+    // 表面冷不过外头的十八度，平均三百度的里外最多差这么多
+    assert!(s.parts[i].alive && (s.strained(i) - 1.5 * (300.0 - 18.0)).abs() < 1.0);
     s.heat_part(i, -100.0 * c);
+    assert!(s.parts[i].alive, "平均两百度，里外差不出五百度");
+    let (mut s, i) = put("china", PLATE);
+    let c = s.parts[i].mass * s.lib().get(s.parts[i].mat).cp;
+    s.parts[i].t = 800.0;
+    s.heat_part(i, -500.0 * c);
     assert!(!s.parts[i].alive && s.happened.contains("crack"));
 }
 #[test]

@@ -638,7 +638,7 @@ impl Sim {
             Geo::Box => None,
             // 碎屑看不清棱角，用盒子碰撞，便宜得多
             _ if crumb => None,
-            Geo::Cyl(t) if s.x != s.z => hull(&squeeze::oval(*t, s)),
+            Geo::Cyl(t) if squeeze::uneven(s) => hull(&squeeze::oval(*t, s)),
             Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
             Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
             g => hull(&Hull::of(g, s)),

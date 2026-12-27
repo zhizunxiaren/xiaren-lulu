@@ -82,6 +82,10 @@ fn flat(axis: usize, left: f32) -> Vec3 {
     k[axis] = left;
     k
 }
+/// 圆柱压成了椭的。小数误差不算，不然圆轮子会变成多边的，滚不动
+pub(super) fn uneven(s: Vec3) -> bool {
+    (s.x - s.z).abs() > 0.005 * s.x.max(s.z)
+}
 pub(super) fn oval(t: f32, size: Vec3) -> Hull {
     let mut h = Hull::cylinder(1.0, 1.0, t, 12);
     h.verts.iter_mut().for_each(|v| *v *= size);
@@ -249,7 +253,7 @@ impl Sim {
         p.size *= flat(axis, left);
         let round = match p.geo {
             Geo::Sph => Some(Hull::sphere(Vec3::ONE)),
-            Geo::Cyl(t) if p.size.x != p.size.z => Some(oval(t, Vec3::ONE)),
+            Geo::Cyl(t) if uneven(p.size) => Some(oval(t, Vec3::ONE)),
             _ => None,
         };
         if let Some(mut h) = round {

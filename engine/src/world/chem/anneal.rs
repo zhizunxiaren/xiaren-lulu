@@ -41,6 +41,14 @@ fn slack(thin: f32, spread: f32) -> f32 {
 fn splits(s: f32, limit: f32) -> bool {
     s > limit || s < -6.0 * limit
 }
+/// 一块东西平均 t 度、里头比表面热 s 度，正中间多少度：从里到外按抛物线降下来，平均的比正中间低三分之一
+fn heart(t: f32, s: f32) -> f32 {
+    t + s / 3.0
+}
+/// 表面再冷也冷不过外头 floor 度，里外最多差这么多
+fn bounded(s: f32, t: f32, floor: f32) -> f32 {
+    s.min(1.5 * (t - floor).max(0.0))
+}
 impl Sim {
     /// 里头比表面热多少度
     pub fn strained(&self, i: usize) -> f32 {
@@ -134,7 +142,7 @@ impl Sim {
         let (was, s) = last.unwrap_or((was, 0.0));
         let change = was.min(soft) - t;
         let relax = if dt > 0.0 { (-dt / self.ease(i)).exp() } else { 1.0 };
-        let s = (s + change) * relax;
+        let s = bounded((s + change) * relax, t, AMBIENT.min(self.air(self.pos(i))));
         // 一轮只凉一点也会攒起来。照这个速度连攒到门槛都不够，才略去
         let small = limit * 0.05;
         if splits(s, limit) {
@@ -161,7 +169,7 @@ impl Sim {
         }
         let p = &self.parts[i];
         let soft = self.lib().get(p.mat).melt * RELAX;
-        if skin < soft && splits(self.strained(i) + p.t.min(soft) - skin, limit) {
+        if skin < soft && splits(heart(p.t.min(soft), self.strained(i)) - skin, limit) {
             self.split_hot(i);
         }
     }
@@ -179,7 +187,8 @@ impl Sim {
         let change = was.min(soft) - t;
         let dt = if was > soft { dt * change / (was - t) } else { dt };
         let x = dt / self.ease(i);
-        if x == 0.0 { s + change } else { s * (-x).exp() - change * (-x).exp_m1() / x }
+        let s = if x == 0.0 { s + change } else { s * (-x).exp() - change * (-x).exp_m1() / x };
+        bounded(s, t, AMBIENT.min(self.air(self.pos(i))))
     }
     /// 离开的时候在外面敞着凉，会不会裂
     pub(super) fn would_crack(&self, i: usize, air: f32, shelter: f32, s: f32) -> bool {
