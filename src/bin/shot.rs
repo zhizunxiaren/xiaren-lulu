@@ -210,8 +210,52 @@ fn wav(path: &str, v: &[[f32; 2]]) {
 }
 
 /// 按每秒 144 帧玩 frames 帧，只算处理器，不交给显卡。input 给出第几帧按什么
-fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input: &mut dyn FnMut(&mut Game, usize) -> Input) {
-    let t = r.dev.create_texture(&wgpu::TextureDescriptor {
+/// 像真的一样一帧帧玩：显卡也真的画。和真开窗口时一样两边同时干活，显卡最多欠一帧
+fn play(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, i: &Input) {
+    let t = screen(r, w, h);
+    (r.every, r.steady) = (1, g.settings.steady);
+    let (mut all, mut own) = (vec![], vec![]);
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut t0 = std::time::Instant::now();
+    for k in 0..frames + 144 {
+        g.update(i, 1.0 / 144.0);
+        let (view, l, fx) = g.render(r);
+        let mut u = std::mem::replace(&mut r.ui, engine::view::render::Ui::empty());
+        g.ui(&mut u, i);
+        r.ui = u;
+        r.draw(&g.sim, &view, &l, &fx, &t, w, h);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let d = done.clone();
+        r.queue.on_submitted_work_done(move || { d.fetch_add(1, std::sync::atomic::Ordering::Release); });
+        while done.load(std::sync::atomic::Ordering::Acquire) < k {
+            let _ = r.dev.poll(wgpu::PollType::Poll);
+            std::hint::spin_loop();
+        }
+        let whole = t0.elapsed().as_secs_f32() * 1000.0;
+        t0 = std::time::Instant::now();
+        // 头一秒还在传地形、树林
+        if k == 143 {
+            r.settle();
+            r.gpu = Default::default();
+            t0 = std::time::Instant::now();
+        } else if k > 143 {
+            own.push(ms);
+            all.push(whole);
+        }
+    }
+    meter::take();
+    r.every = 8;
+    for (name, v) in [("一帧", &mut all), ("其中处理器", &mut own)] {
+        v.sort_by(f32::total_cmp);
+        let n = v.len();
+        let slow = &v[n - (n / 100).max(1)..];
+        println!("{name}：平均 {:.2}　中位 {:.2}　99% {:.2}　最慢 1% 平均 {:.2}　最长 {:.1}　超过 6.9 毫秒 {} / {n}", v.iter().sum::<f32>() / n as f32, v[n / 2], v[n * 99 / 100], slow.iter().sum::<f32>() / slow.len() as f32, v[n - 1], v.iter().filter(|x| **x > 6.9).count());
+    }
+    println!("显卡平均 {:.2}：{}\n走到东 {:.0} 北 {:.0}", r.gpu.total(), r.gpu.report(), g.me.pos.x, -g.me.pos.z);
+}
+/// 一张画面大小的底，画上去不看
+fn screen(r: &Renderer, w: u32, h: u32) -> wgpu::TextureView {
+    r.dev.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -221,7 +265,10 @@ fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
-    }).create_view(&Default::default());
+    }).create_view(&Default::default())
+}
+fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input: &mut dyn FnMut(&mut Game, usize) -> Input) {
+    let t = screen(r, w, h);
     (r.dry, r.every) = (true, 0);
     let mut all = vec![];
     let mut cpu = Meter::default();
@@ -971,12 +1018,17 @@ fn main() {
                 r.shot(&g.sim, &v, &l, &fx, w, h);
                 println!("显卡 {}\n处理器 {}", if r.timed() { r.gpu.report() } else { "不支持计时".into() }, cpu.report());
             }
-            // 按每秒 144 帧玩 n 秒，只量处理器：pace 秒 键…（w a s d run jump lmb look）。look 是一直转镜头
-            "pace" => {
+            // 按每秒 144 帧玩 n 秒，只量处理器：pace 秒 键…（w a s d run jump lmb look）。look 是一直转镜头。
+            // play 一样，显卡也真的画，看一帧一共多久
+            "pace" | "play" => {
                 let k = |s: &str| v[2..].contains(&s);
                 let ax = |a, b| k(a) as i32 as f32 - k(b) as i32 as f32;
                 let i = Input { fwd: ax("w", "s"), side: ax("d", "a"), run: k("run"), jump: k("jump"), lmb: k("lmb"), look: vec2(k("look") as i32 as f32 * 0.01, 0.0), ..idle.clone() };
-                pace(&mut g, &mut r, (w, h), (n(1) * 144.0) as usize, &mut |_, _| i.clone());
+                if v[0] == "play" {
+                    play(&mut g, &mut r, (w, h), (n(1) * 144.0) as usize, &i);
+                } else {
+                    pace(&mut g, &mut r, (w, h), (n(1) * 144.0) as usize, &mut |_, _| i.clone());
+                }
             }
             // 贴着地面一路跑过去，看每一帧：trek 每秒几米 东 北 东 北 …
             "trek" => {
