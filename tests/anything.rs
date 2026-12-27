@@ -2,14 +2,10 @@
 //! 挨个烧、冻、泡水、砸、泡酸、化开再凝，不看它叫什么，只看常理和账：
 //! 分量不会凭空多出来，热给多少升多少，没有算坏的数，也不会越碎越多卡住。
 //! 哪一条不过，就是规则有洞；要改的是规则，不是给这一种材料开小灶。
-use engine::base::math::*;
-use engine::content::geom::Shape;
-use engine::content::lang::Program;
+#[path = "exam/bench.rs"]
+mod bench;
+use bench::*;
 use engine::content::made::Made;
-use engine::content::matter::*;
-use engine::world::sim::*;
-use rapier3d::prelude::Pose;
-use std::sync::Arc;
 
 /// 一共造多少种，几种放进一个世界的材料表里
 const ALL: usize = 288;
@@ -80,11 +76,6 @@ fn write(k: usize, d: &mut Dice) -> String {
     }
     s + "}\n"
 }
-fn compile(text: String) -> Arc<Program> {
-    let mut f = lulu::content::builtin();
-    f.push(("any.lulu".into(), text.clone()));
-    Arc::new(lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}\n{text}", e[0])))
-}
 /// 全部几百种，分好批
 fn books() -> Vec<(Arc<Program>, Vec<MatId>)> {
     // 平常就用这一套；换个数能再造几百种，查规则时用
@@ -96,54 +87,6 @@ fn books() -> Vec<(Arc<Program>, Vec<MatId>)> {
         (pg, ids)
     });
     v.collect()
-}
-/// 平地，没风没草，天不变
-fn world(pg: &Arc<Program>) -> Sim {
-    let mut s = Sim::empty(pg.clone());
-    s.field.grass.fill(0.0);
-    s.sky.hold = true;
-    s.field.wind = Vec2::ZERO;
-    s.focus = vec3(3.0, 1.0, 3.0);
-    s
-}
-/// 放一份：硬的一块，粉一堆，液体一滩，气一团。w 是边长
-fn put(s: &mut Sim, id: MatId, w: f32, t: f32) -> Option<usize> {
-    let (m, g) = (s.lib().get(id).clone(), s.ground(0.0, 0.0));
-    let kg = m.density * w * w * w;
-    match m.phase {
-        Phase::Liquid => {
-            let pg = s.pg.clone();
-            s.field.add_liquid(&pg.lib, vec3(0.0, g, 0.0), id, kg * 3.0, t);
-            None
-        }
-        Phase::Gas => {
-            s.emit(id, kg * 20.0, vec3(0.0, g + 1.0, 0.0), t);
-            None
-        }
-        Phase::Powder => Some(s.spawn_loose(id, kg, vec3(0.0, g + 0.02, 0.0), Vec3::ZERO, t)),
-        Phase::Solid => Some(s.spawn_piece(id, Shape::Box, Vec3::splat(w / 2.0), Pose::from_translation(vec3(0.0, g + w / 2.0 + 0.005, 0.0)), kg, Vec3::ZERO, t)),
-    }
-}
-/// 世界里每种材料有多少公斤：东西、地上的液体、结的冰、气团
-fn stock(s: &Sim) -> Vec<f32> {
-    let area = engine::world::field::CELL.powi(2);
-    let mut v = vec![0.0f32; s.lib().mats.len()];
-    s.parts.iter().filter(|p| p.alive).for_each(|p| v[p.mat.0 as usize] += p.mass);
-    s.grit().for_each(|(m, kg)| v[m.0 as usize] += kg);
-    for c in s.field.around(Vec2::ZERO, 8.0) {
-        for (k, l) in s.field.kinds.iter().zip(&s.field.liq) {
-            v[k.0 as usize] += l[c] * area * s.lib().get(*k).density;
-        }
-        if let Some(ice) = s.field.main_liquid(c).and_then(|m| s.lib().get(m).freezes) {
-            // 结成冰的那部分还记在液体的深浅里，别数两遍
-            let was = s.field.main_liquid(c).unwrap();
-            let kg = s.field.ice[c] * area * s.lib().get(was).density;
-            v[ice.0 as usize] += kg;
-            v[was.0 as usize] -= kg;
-        }
-    }
-    s.clouds.iter().for_each(|c| v[c.mat.0 as usize] += c.kg);
-    v
 }
 /// 除了气，一共多少公斤。实验场边上本来有一池水，不算
 fn solid(s: &Sim) -> f32 {
@@ -157,26 +100,6 @@ fn own(s: &Sim, id: MatId) -> f32 {
     let name = &s.lib().get(id).name;
     let tail = format!("{name}~");
     stock(s).iter().zip(&s.lib().mats).filter(|x| x.1.name == *name || x.1.name.starts_with(&tail)).map(|x| x.0).sum()
-}
-/// 有没有算坏的数，东西是不是碎得没完
-fn sane(s: &Sim) -> Option<String> {
-    for (i, p) in s.parts.iter().enumerate().filter(|x| x.1.alive) {
-        let q = s.pos(i);
-        if !(p.mass.is_finite() && p.mass >= 0.0 && p.t.is_finite() && (-274.0..4000.0).contains(&p.t) && p.wet.is_finite() && p.char.is_finite() && q.is_finite()) {
-            return Some(format!("部件坏了：{} 公斤 {} ℃ 湿 {} 焦 {} 在 {q}", p.mass, p.t, p.wet, p.char));
-        }
-    }
-    for c in s.field.around(Vec2::ZERO, 8.0) {
-        let (t, ice, h) = (s.field.t[c], s.field.ice[c], s.field.h[c]);
-        if !(t.is_finite() && ice.is_finite() && ice >= 0.0 && h.is_finite()) || s.field.liq.iter().any(|l| !l[c].is_finite() || l[c] < 0.0) {
-            return Some(format!("地面坏了：{t} ℃ 冰 {ice} 高 {h}"));
-        }
-    }
-    if let Some(c) = s.clouds.iter().find(|c| !(c.kg.is_finite() && c.t.is_finite() && c.p.is_finite())) {
-        return Some(format!("气团坏了：{} 公斤 {} ℃", c.kg, c.t));
-    }
-    let n = s.parts.iter().filter(|p| p.alive).count();
-    (n > 200).then(|| format!("碎成了 {n} 块"))
 }
 /// 怎么写的，出错时一眼看得出是哪种
 fn tell(lib: &Matter, id: MatId) -> String {
@@ -214,23 +137,6 @@ fn each(what: &str, ok: impl Fn(&Material) -> bool + Sync, f: impl Fn(&Arc<Progr
 }
 fn hard_stuff(m: &Material) -> bool {
     matches!(m.phase, Phase::Solid | Phase::Powder)
-}
-/// 对着东西（或者它原来那处）做一件事，做几秒。每半秒查一回数
-fn work(s: &mut Sim, i: Option<usize>, secs: f32, bad: &mut Vec<String>, mut f: impl FnMut(&mut Sim, Vec3)) {
-    let mut at = i.map_or(vec3(0.0, s.ground(0.0, 0.0), 0.0), |i| s.pos(i));
-    for k in 0..(secs / DT) as usize {
-        if let Some(i) = i.filter(|i| s.parts[*i].alive) {
-            at = s.pos(i);
-        }
-        f(s, at);
-        s.step();
-        if k % 30 == 29 {
-            if let Some(e) = sane(s) {
-                bad.push(e);
-                return;
-            }
-        }
-    }
 }
 
 // ───────────── 只看推出来的表 ─────────────
@@ -563,112 +469,4 @@ fn gases_burn_or_do_not() {
         }
         bad
     });
-}
-
-// ───────────── 考题 ─────────────
-
-/// 对一样东西做一件事，看到了什么
-fn seen(pg: &Arc<Program>, id: MatId, how: usize) -> Vec<&'static str> {
-    let m = pg.lib.get(id).clone();
-    let mut s = world(pg);
-    let mut bad = vec![];
-    let c = vec3(0.0, s.ground(0.0, 0.0), 0.0);
-    if how == 3 || how == 4 {
-        s.reshape(c, 1.4, -0.7);
-        let l = pg.lib.find(["water", "acid"][how - 3]).unwrap();
-        s.field.add_liquid(&pg.lib, c.with_y(s.ground(0.0, 0.0)), l, 900.0, 18.0);
-    }
-    let i = put(&mut s, id, if how == 4 { 0.12 } else { 0.2 }, 18.0f32.min(m.melt - 5.0));
-    let (was, mut wet) = (stock(&s)[id.0 as usize], 0.0f32);
-    let mut most = vec![0.0f32; pg.lib.mats.len()];
-    let mut cold = 99.0f32;
-    let secs = [30.0, 15.0, 5.0, 15.0, 20.0, 0.5][how];
-    work(&mut s, i, secs, &mut bad, |s, p| {
-        match how {
-            0 => s.tool_fire(p, DT),
-            1 => s.tool_cold(p, DT),
-            2 if s.ticks % 30 == 0 && i.is_some_and(|i| s.parts[i].alive) => {
-                s.wield(&engine::world::heft::Heft::HAMMER, i.unwrap(), p, -Vec3::Y);
-            }
-            5 if s.ticks == 1 => s.tool_zap(p + vec3(3.0, 1.0, 0.0), p, i),
-            _ => {}
-        }
-        if let Some(p) = i.map(|i| &s.parts[i]).filter(|p| p.alive) {
-            (wet, cold) = (wet.max(p.wet), cold.min(p.t));
-        } else if how == 1 {
-            cold = cold.min(s.field.t[s.field.cell(0.0, 0.0).unwrap()]);
-        }
-        if s.ticks % 15 == 0 {
-            most.iter_mut().zip(stock(s)).for_each(|(a, b)| *a = a.max(b));
-        }
-    });
-    let left = stock(&s)[id.0 as usize] / was.max(1e-6);
-    let got = |to: Option<MatId>| to.is_some_and(|t| most[t.0 as usize] > was * 0.01);
-    let made = |tail: &str| got(pg.lib.find(&format!("{}{tail}", m.name)));
-    let burnt = s.happened.iter().any(|h| h.starts_with(&format!("burn_{}", m.name)));
-    let boom = s.happened.contains("boom");
-    let whole = i.is_none_or(|i| s.parts[i].alive);
-    let bubbles = pg.lib.mats.iter().enumerate().any(|(k, g)| g.phase == Phase::Gas && g.name != "steam" && most[k] > 1e-4);
-    let all: [&[(&'static str, bool)]; 6] = [
-        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("爆炸", boom), ("没变", !burnt && !boom && left > 0.97)],
-        &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5)],
-        &[("碎", !whole), ("没碎", whole)],
-        &[("化进水", left < 0.98 && made("~sol")), ("吸水", wet > 0.01 * was), ("没变", left > 0.98)],
-        &[("冒泡", bubbles), ("蚀掉", left < 0.98), ("没变", left > 0.98)],
-        &[("带电", m.conducts), ("没带电", !m.conducts)],
-    ];
-    all[how].iter().filter(|x| x.1).map(|x| x.0).collect()
-}
-/// 两样挨着放在水里泡一会儿，或者一起拿火烧，看有没有哪条反应是两样一起出的
-fn meet(pg: &Arc<Program>, a: MatId, b: MatId, fire: bool) -> bool {
-    let mut s = world(pg);
-    let mut bad = vec![];
-    let i = put(&mut s, a, 0.15, 18.0);
-    let j = put(&mut s, b, 0.15, 18.0);
-    if let Some(j) = j {
-        let h = s.parts[j].body;
-        let at = s.pos(j) + vec3(0.155, 0.0, 0.0);
-        s.phys.bodies[h].set_translation(at, true);
-    }
-    work(&mut s, i.or(j), 15.0, &mut bad, |s, p| if fire { s.tool_fire(p, DT) });
-    let pair = pg.lib.pair.get(&(a, b)).or_else(|| pg.lib.pair.get(&(b, a)));
-    pair.is_some_and(|r| s.happened.contains(&pg.lib.reactions[*r].name))
-}
-/// 只写特性、不改程序：每样东西的表现都和预期表里写的一样
-#[test]
-fn new_things_behave_as_expected() {
-    let pg = compile(std::fs::read_to_string("tests/exam/things.lulu").unwrap());
-    let sheet = std::fs::read_to_string("tests/exam/expect.txt").unwrap();
-    let find = |n: &str| pg.lib.find(n.trim()).unwrap_or_else(|| panic!("没有材料 `{}`", n.trim()));
-    let how = ["烧", "冻", "砸", "泡水", "泡酸", "通电"];
-    let (mut bad, mut known, mut all) = (vec![], 0, 0);
-    for line in sheet.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
-        let (want, why) = line.split_once("# 原因：").map_or((line, None), |(a, b)| (a, Some(b)));
-        let mut wrong = vec![];
-        if let Some((pair, is)) = want.split_once('=') {
-            let v: Vec<&str> = pair.split('+').collect();
-            let got = if meet(&pg, find(v[0]), find(v[1]), v.get(2).is_some_and(|f| f.trim() == "火")) { "反应" } else { "没反应" };
-            if is.trim() != got {
-                wrong.push(format!("应该{}，实际{got}", is.trim()));
-            }
-        } else {
-            all += 1;
-            let v: Vec<&str> = want.split('|').collect();
-            assert_eq!(v.len(), 7, "这一行不是七格：{line}");
-            for (k, cell) in v[1..].iter().enumerate().filter(|c| !c.1.trim().is_empty()) {
-                let got = seen(&pg, find(v[0]), k);
-                let ok = |w: &str| got.contains(&w) || w.strip_prefix('不').is_some_and(|w| !got.contains(&w));
-                if !cell.split_whitespace().all(ok) {
-                    wrong.push(format!("{}：应该 {}，实际 {}", how[k], cell.trim(), got.join(" ")));
-                }
-            }
-            known += (why.is_some() && !wrong.is_empty()) as usize;
-        }
-        if !wrong.is_empty() && why.is_none() {
-            bad.push(format!("{}：{}", want.split('|').next().unwrap().trim(), wrong.join("；")));
-        }
-    }
-    eprintln!("考了 {all} 样，对不上但写了原因的 {known} 样");
-    assert!(bad.is_empty(), "{} 处对不上：\n{}", bad.len(), bad.join("\n"));
-    assert!(known * 15 <= all.max(15), "说得出原因的也太多了：{known}/{all}");
 }

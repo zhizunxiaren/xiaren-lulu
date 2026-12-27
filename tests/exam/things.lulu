@@ -1,5 +1,6 @@
 // 考题：游戏里没有的东西，只写它是什么做的、多硬、几度化，不改程序。每样在 expect.txt 里写一行该有的表现。
-// 正式的三十样由大家出题。下面三样是格式的例子，出题时换掉或者接着写。
+// 正式的三十样由大家出题。下面四样是格式的例子，出题时换掉或者接着写。
 material candle "蜡烛" { color = [0.95, 0.92, 0.80]; density = 900; tough = 30; hard = 0.05; fat = 1; melt = 60; }
 material shell "贝壳" { color = [0.92, 0.86, 0.78]; density = 2700; tough = 40; hard = 0.5; lime = 0.95; protein = 0.05; break = shatter; }
 material tin "锡" { color = [0.80, 0.81, 0.83]; density = 7300; cp = 0.23; k = 3; tough = 2500; hard = 0.3; metal = 1; melt = 232; break = ductile; look = metal; }
+material eraser "橡皮" { color = [0.75, 0.45, 0.40]; density = 1100; tough = 3000; hard = 0.1; resin = 1; break = ductile; }
