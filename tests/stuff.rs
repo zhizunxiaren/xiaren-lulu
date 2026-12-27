@@ -296,6 +296,14 @@ fn no_material_is_known_by_name() {
         ("salt", "酸和石灰质反应剩下的盐"),
         ("pulp", "有机质被酸泡烂剩下的软渣"),
         ("sand", "石头类被酸蚀散剩下的砂"),
+        ("oxygen", "带氧的东西分解冒的气，火遇着它更旺"),
+        ("ammonia", "铵盐遇碱、受热冒的气"),
+        ("sulfide_gas", "硫化物遇酸冒的气"),
+        ("nitrogen_dioxide", "硝酸蚀金属冒的气"),
+        ("white_lees", "换出来化不开的盐，多半是白的"),
+        ("blue_lees", "铜的氢氧化物、碳酸盐是蓝的"),
+        ("brown_lees", "三价铁的沉淀是红褐的"),
+        ("black_lees", "重金属的硫化物是黑的"),
     ];
     #[rustfmt::skip]
     let other = [

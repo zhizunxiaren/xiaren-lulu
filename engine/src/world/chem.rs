@@ -235,6 +235,7 @@ impl Sim {
         let m = self.lib().get(p.mat);
         let split = if p.level > 0 && p.char > 0.95 && !m.soft { 4.0 } else { 1.0 };
         // 炭火迎着风烧得旺
+        let split = split * if self.in_oxygen(self.pos(i)) { 3.0 } else { 1.0 };
         split * if m.phase == Phase::Powder { 1.0 + FAN * self.field.wind.length() } else { 1.0 }
     }
     /// 一堆火药整个炸开
@@ -347,7 +348,12 @@ impl Sim {
             if self.parts[i].mix.is_some() {
                 self.vessel(i, dt, ct);
             } else {
-                self.thermal(i, ct);
+                if !self.clouds.is_empty() && self.pg.lib.airs.contains(&self.parts[i].mat) {
+                    self.rob_gas(i, ct);
+                }
+                if self.parts[i].alive {
+                    self.thermal(i, ct);
+                }
             }
             self.note_warm(i);
             self.dust_step(i);
@@ -385,14 +391,14 @@ impl Sim {
                 }
             }
         }
-        // 烧起来的粉末会互相散进去，被产物隔开一点也接着反应
+        // 烧起来的粉末会互相散进去，被产物隔开一点也接着反应；凉着就能反应的，要倒在一堆
         for a in 0..self.parts.len() {
             let p = &self.parts[a];
-            if !p.alive || p.t < 500.0 || p.mix.is_some() || lib.get(p.mat).phase != Phase::Powder {
+            if !p.alive || p.t < 500.0 && !lib.eager.contains(&p.mat) || p.mix.is_some() || lib.get(p.mat).phase != Phase::Powder {
                 continue;
             }
             let (m, c) = (p.mat, self.pos(a));
-            let e = Vec3::splat(0.35);
+            let e = Vec3::splat(if p.t < 500.0 { 0.08 } else { 0.35 });
             for b in self.near(c - e, c + e) {
                 let q = &self.parts[b];
                 if q.mix.is_none() && lib.get(q.mat).phase == Phase::Powder && lib.pair.contains_key(&(m, q.mat)) && !pairs.contains(&(a, b)) && !pairs.contains(&(b, a)) {
@@ -534,12 +540,6 @@ impl Sim {
         if !self.parts[i].alive {
             return;
         }
-        if !self.clouds.is_empty() && lib.robbers.contains(&self.parts[i].mat) {
-            self.rob_gas(i, ct);
-            if !self.parts[i].alive {
-                return;
-            }
-        }
         let Some(&r) = lib.solo.get(&self.parts[i].mat) else { return };
         let rx = &lib.reactions[r];
         let at = self.pos(i);
@@ -570,6 +570,11 @@ impl Sim {
             return;
         }
         if !self.parts[i].burning {
+            if self.ember(i).is_some() && self.in_oxygen(at) {
+                // 带火星的木条伸进氧气里，又着起来
+                self.parts[i].t = rx.at + 20.0;
+                self.happened.insert("relit".into());
+            }
             if self.ember(i).is_some() && !self.under(at) && self.oxygen(at) && !self.smothered(i) {
                 self.glow(i, r, q.max(0.0), ct);
             }

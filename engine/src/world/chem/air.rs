@@ -9,6 +9,33 @@ impl Sim {
     pub(crate) fn oxygen(&self, p: Vec3) -> bool {
         !self.clouds.iter().any(|c| self.lib().get(c.mat).stifles && c.kg > 0.25 && c.t < 200.0 && c.p.distance(p) < c.r)
     }
+    /// 这里氧气很浓
+    pub(super) fn in_oxygen(&self, p: Vec3) -> bool {
+        let Some(o) = self.lib().oxygen else { return false };
+        self.clouds.iter().any(|c| c.mat == o && c.kg > 0.02 && c.p.distance(p) < c.r + 0.3)
+    }
+    /// 两团气碰上：氨气遇氯化氢冒白烟
+    fn mingle_gases(&mut self, k: usize, dt: f32) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        for j in 0..self.clouds.len() {
+            let (a, b) = (&self.clouds[k], &self.clouds[j]);
+            let Some(r) = lib.pair.get(&(a.mat, b.mat)).filter(|_| j != k && a.p.distance(b.p) < a.r + b.r) else { continue };
+            let rx = &lib.reactions[*r];
+            if a.t.max(b.t) < rx.at {
+                continue;
+            }
+            let ka = rx.input.iter().find(|x| x.0 == a.mat).unwrap().1;
+            let x = (a.kg / ka).min(b.kg / (1.0 - ka)) * (1.0 - (-rx.rate.max(1.0) * dt).exp());
+            let (at, t) = ((a.p + b.p) / 2.0, a.t.max(b.t));
+            self.clouds[k].kg -= x * ka;
+            self.clouds[j].kg -= x * (1.0 - ka);
+            for (o, w) in &rx.out {
+                self.emit(*o, x * w, at, t);
+            }
+            self.react_event(*r, at);
+        }
+    }
     pub(super) fn under(&self, p: Vec3) -> bool {
         self.field.level(p.x, p.z).is_some_and(|(l, c)| p.y < l && self.field.main_liquid(c).is_none_or(|m| self.lib().burns(m).is_none()) && !self.field.molten(c))
     }
@@ -179,6 +206,9 @@ impl Sim {
             }
             let (p, r, mat, kg, t, age) = (c.p, c.r, c.mat, c.kg, c.t, c.age);
             let mut dead = age > 14.0;
+            if lib.mingle.contains(&mat) {
+                self.mingle_gases(k, dt);
+            }
             if lib.soluble.contains(&mat) && self.soak_gas(k, dt) {
                 self.clouds.swap_remove(k);
                 continue;
@@ -270,7 +300,7 @@ impl Sim {
             }
             self.react_event(*ri, at);
         }
-        self.clouds[k].kg < 1e-3
+        self.clouds[k].kg < 1e-6
     }
 
     // ───────────── 电 ─────────────

@@ -45,5 +45,5 @@ material magnesium "镁块" { color = [0.80, 0.81, 0.82]; density = 1740; hard =
 material potassium "钾" { color = [0.75, 0.75, 0.80]; density = 860; hard = 0.05; tough = 40; look = metal; metal = 1; melt = 63; active = 2.93; share = 39.1; grip = 182; }
 material table_vinegar "白醋" { color = [0.95, 0.95, 0.90]; density = 1010; phase = liquid; water = 0.95; sour = 0.8; strong = 0.1; }
 material baking_soda "小苏打" { color = [0.97, 0.97, 0.98]; density = 1100; phase = powder; salt = 1; alkali = 11.9; strong = 0.2; fizz = 0.52; }
-material blue_vitriol "胆矾水" { color = [0.15, 0.45, 0.85]; density = 1150; phase = liquid; water = 0.8; salt = 0.2; salt_of = copper; held = 0.08; }
-material zinc_vitriol "皓矾水" { color = [0.85, 0.90, 0.92]; density = 1150; phase = liquid; water = 0.8; salt = 0.2; salt_of = zinc; held = 0.08; }
+material blue_vitriol "胆矾水" { color = [0.15, 0.45, 0.85]; density = 1150; phase = liquid; water = 0.8; salt = 0.2; salt_of = copper; held = 0.08; cation = "Cu"; anion = "SO4"; }
+material zinc_vitriol "皓矾水" { color = [0.85, 0.90, 0.92]; density = 1150; phase = liquid; water = 0.8; salt = 0.2; salt_of = zinc; held = 0.08; cation = "Zn"; anion = "SO4"; }

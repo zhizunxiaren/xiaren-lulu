@@ -3,7 +3,7 @@
 //! 一切按“份”算：各要多少克由性格定，热量由两边的差定，所以质量和能量都有来处。
 use super::matter::*;
 use super::nature::Nature;
-use super::made::{BREWED, CURD, SET};
+use super::made::{BREWED, CURD, GAS, SET};
 
 /// 一份活泼度（伏）值多少热（千焦）
 const VOLT: f32 = 96.5;
@@ -44,6 +44,8 @@ pub(super) const TIPPLE: f32 = 0.51;
 /// 一秒变掉几成：糖水发酵，奶自己酸了结块，生鲜烂掉（水占一半的）
 const BREW: f32 = 1.0 / 300.0;
 const TURN: f32 = 1.0 / 900.0;
+/// 樟脑、碘在屋里慢慢跑成气
+const AIRS: f32 = 1.0 / 1200.0;
 const ROT: f32 = 1.0 / 1500.0;
 
 /// 公共产物
@@ -57,6 +59,21 @@ struct Common {
     sand: MatId,
     soap: Option<MatId>,
     ash: MatId,
+    coal: MatId,
+    steam: MatId,
+    smoke: MatId,
+    /// 硝酸冒的气
+    brown: Option<MatId>,
+}
+/// 弱酸的盐里头那种酸有多强：碳酸、硫化氢、亚硫酸依次强起来
+fn driven(n: &super::nature::Nature) -> f32 {
+    match n.minus.map(|a| a.sign) {
+        // 光遇水就冒气的，什么酸都赶得动
+        _ if n.hydrolyzes => 0.0,
+        Some("SO3") => 0.2,
+        Some("S") => 0.05,
+        _ => 0.02,
+    }
 }
 impl Matter {
     /// 把规律推得出的反应都登记上
@@ -64,7 +81,7 @@ impl Matter {
         let find = |n: &str| self.find(n);
         let (Some(water), Some(salt), Some(co2)) = (find("water"), find("salt"), find("co2")) else { return };
         let (Some(pulp), Some(sand), Some(ash)) = (find("pulp"), find("sand"), find("ash")) else { return };
-        let c = Common { water, salt, co2, hydrogen: find("hydrogen"), pulp, sand, soap: find("soap"), ash };
+        let c = Common { water, salt, co2, hydrogen: find("hydrogen"), pulp, sand, soap: find("soap"), ash, coal: find("charcoal").unwrap_or(ash), steam: find("steam").unwrap_or(water), smoke: find("smoke").unwrap_or(ash), brown: find("nitrogen_dioxide") };
         let all: Vec<MatId> = (0..self.mats.len() as u16).map(MatId).filter(|m| self.get(*m).phase != Phase::Gas || self.get(*m).nature.sour + self.get(*m).nature.alkali > 0.0).collect();
         let pick = |s: &Matter, f: &dyn Fn(&Material) -> bool| -> Vec<MatId> { all.iter().copied().filter(|m| f(s.get(*m))).collect() };
         let acids = pick(self, &|m| m.nature.sour > 0.0);
@@ -94,12 +111,13 @@ impl Matter {
                 self.caustic(*b, *m, c);
             }
         }
+        self.swap_ions();
         for m in pick(self, &|m| m.nature.hydrolyzes) {
             self.wet_fizz(m, c);
         }
     }
     /// 登记两样东西的反应。各要多少克、出多少克；进出对不上的差额记在 rest 头上
-    fn meet(&mut self, [a, b]: [(MatId, f32); 2], out: Vec<(MatId, f32)>, rest: MatId, r: Reaction) {
+    pub(super) fn meet(&mut self, [a, b]: [(MatId, f32); 2], out: Vec<(MatId, f32)>, rest: MatId, r: Reaction) {
         if a.0 == b.0 || self.pair.contains_key(&(a.0, b.0)) || !(a.1 > 0.0 && b.1 > 0.0) {
             return;
         }
@@ -158,13 +176,31 @@ impl Matter {
         let wet = one * a.made.water;
         let rx = |name: String, title: String, heat: f32, rate: f32| Reaction { heat, rate: rate * s.max(0.1), ..plain(&name, title) };
         let eats = format!("{}蚀{}", a.title, m.title);
-        if acid == id || n.sour > 0.0 {
+        let gas = a.phase == Phase::Gas;
+        if acid == id || n.sour > 0.0 || gas && n.alkali <= 0.0 || n.fizz > 0.0 && s <= driven(&n) || a.nature.minus.is_some() && a.nature.minus == n.minus {
+            // 气只和碱中和；弱酸赶不走比它强的酸，也不和自己的盐反应
+        } else if a.nature.dehydrates && made.sugar + made.fiber >= 0.5 && m.phase != Phase::Liquid {
+            // 夺走里头的水，剩下炭
+            let dry = made.sugar + made.fiber;
+            let r = rx(format!("{}~blacken", m.name), format!("{}把{}变成了炭", a.title, m.title), 300.0, 0.2);
+            self.meet([(id, 1000.0), (acid, 500.0)], vec![(c.coal, 420.0 * dry), (c.steam, 100.0)], c.water, r);
+        } else if let (Some(v), Some(gas), true) = (n.active, c.brown, a.nature.minus.is_some_and(|x| x.sign == "NO3")) {
+            // 硝酸连铜、银也蚀得动，冒的是红棕色的气，不是氢
+            if v > -1.0 {
+                let r = rx(format!("acid_{}", m.name), eats, (v + 0.8).max(0.1) * VOLT, 0.3);
+                self.meet([(id, n.share), (acid, 2.0 * one)], vec![(gas, 46.0), (c.water, 2.0 * wet + 18.0)], c.salt, Reaction { flame: 100.0, ..r });
+            }
         } else if n.alkali > 0.0 {
             let need = 1000.0 / n.alkali;
             let gas = need * n.fizz;
             let heat = if n.fizz > 0.0 { CHALK } else { NEUTRAL * n.strong.max(0.5) };
-            let out = vec![(n.fizzes.unwrap_or(c.co2), gas), (c.water, wet + need * made.water + 18.0)];
-            self.meet([(id, need), (acid, one)], out, c.salt, rx("neutral".into(), format!("{}和{}中和", a.title, m.title), heat, 0.5 * n.strong.max(0.3)));
+            let mut out = vec![(n.fizzes.unwrap_or(c.co2), gas), (c.water, wet + need * made.water + 18.0)];
+            let mut rest = self.left_salt(acid, id, c.salt);
+            // 两种气碰上，结成的细末飘成白烟
+            if a.phase == Phase::Gas && m.phase == Phase::Gas {
+                (out, rest) = (vec![], c.smoke);
+            }
+            self.meet([(id, need), (acid, one)], out, rest, rx("neutral".into(), format!("{}和{}中和", a.title, m.title), heat, 0.5 * n.strong.max(0.3)));
         } else if let (Some(v), Some(h)) = (n.active, c.hydrogen) {
             if v > 0.0 {
                 // 比氢活泼得有限的，气冒不大出来：铅泡在酸里几乎不动
@@ -205,13 +241,13 @@ impl Matter {
         self.meet([(id, need), (c.water, 18.0)], vec![(gas, need * n.fizz)], c.ash, r);
     }
     /// 含蛋白的汤水能凝出什么块、每公斤凝出多少
-    fn curd(&self, id: MatId) -> Option<(MatId, f32)> {
+    pub(super) fn curd(&self, id: MatId) -> Option<(MatId, f32)> {
         let m = self.get(id);
         let curd = self.find(&(m.name.clone() + CURD))?;
         Some((curd, ((m.made.fat + m.made.protein) / (1.0 - MOISTURE)).min(m.made.water / MOISTURE).min(0.95)))
     }
     /// 一烫就凝住的（蛋液、血）遇酸也凝住
-    fn clot(&self, id: MatId) -> Option<(MatId, f32)> {
+    pub(super) fn clot(&self, id: MatId) -> Option<(MatId, f32)> {
         let m = self.get(id);
         let set = self.find(&(m.name.clone() + SET)).filter(|s| m.phase == Phase::Liquid && self.get(*s).phase == Phase::Solid)?;
         Some((set, m.leave))
@@ -222,6 +258,10 @@ impl Matter {
         for id in (0..self.mats.len() as u16).map(MatId) {
             let m = self.get(id).clone();
             let made = m.made;
+            if let Some(gas) = m.nature.sublimes.then(|| self.find(&(m.name.clone() + GAS))).flatten() {
+                self.slow.insert(id, Slow { name: format!("{}~sublime", m.name), out: vec![(gas, 1.0)], rate: AIRS, low: 5.0, high: 400.0 });
+                continue;
+            }
             let root = m.name.split('~').next().unwrap_or(&m.name);
             let slow = if let Some(wine) = self.find(&(root.to_owned() + BREWED)).filter(|w| *w != id && m.phase == Phase::Liquid && made.water >= 0.4) {
                 Slow { name: format!("{root}~ferment"), out: vec![(wine, 1.0 - made.sugar * (1.0 - TIPPLE)), (co2, made.sugar * (1.0 - TIPPLE))], rate: BREW, low: 12.0, high: 45.0 }
@@ -264,8 +304,13 @@ impl Matter {
     fn displace(&mut self, id: MatId, brine: MatId, c: Common) {
         let (m, l) = (self.get(id), self.get(brine));
         let (n, v) = (m.nature, m.nature.active.unwrap());
-        let Some(metal) = l.nature.salt_of else { return };
-        let other = self.get(metal).nature;
+        // 游戏里没有这种金属的，换出来的细末是黑灰色的一层
+        let ion = l.nature.plus.filter(|x| x.active.is_some() && x.sign != "Fe3");
+        let Some(metal) = l.nature.salt_of.or_else(|| self.find("black_lees").filter(|_| ion.is_some())) else { return };
+        let mut other = self.get(metal).nature;
+        if let (None, Some(x)) = (l.nature.salt_of, ion) {
+            (other.active, other.share) = (x.active, x.share);
+        }
         let Some(w) = other.active.filter(|w| v > w + 0.1 && v < WILD) else { return };
         let need = other.share / l.nature.held;
         let title = format!("{}换出{}", m.title, self.get(metal).title);
@@ -348,7 +393,7 @@ impl Matter {
     pub(super) fn oxidize(&mut self) {
         let Some(salt) = self.find("salt") else { return };
         let ids = || (0..self.mats.len() as u16).map(MatId).filter(|m| self.get(*m).phase != Phase::Gas);
-        let givers: Vec<MatId> = ids().filter(|m| self.get(*m).nature.gives > 0.0 && !self.solo.contains_key(m)).collect();
+        let givers: Vec<MatId> = ids().filter(|m| self.get(*m).nature.gives > 0.0 && self.solo.get(m).is_none_or(|r| !self.reactions[*r].blast)).collect();
         let fuels: Vec<(MatId, Reaction)> = ids().filter_map(|m| Some((m, self.burns(m)?.clone()))).collect();
         for g in givers {
             let (o, giver) = (self.get(g).nature.gives, self.get(g).clone());

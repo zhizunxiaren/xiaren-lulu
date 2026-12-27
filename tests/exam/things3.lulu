@@ -1,0 +1,65 @@
+// 第三份考题：题库（pool.txt）先写死，规律提交以后拿那次提交的编号 5901dc67c757729490634249ac8b78aba87f0555 抽出来的三十样。
+// 写法只照 docs/lulu.md 已有的特性，数照实物。答案在 expect3.txt，和这份一起先提交再跑。
+
+// ── 单样 ──
+material urea "尿素" { color = [0.96, 0.96, 0.94]; density = 750; phase = powder; salt = 1; melt = 133; solve = -240; }
+material balloon_gas "氢气球里的气" { color = [0.85, 0.90, 1.00]; density = 0.09; phase = gas; burns_to = steam; share = 1; grip = 120; ignite = 500; }
+material propane "丙烷" { color = [0.85, 0.88, 0.92]; density = 1.83; phase = gas; spirit = 1; }
+material match_head "火柴头" { color = [0.60, 0.15, 0.12]; density = 1700; hard = 0.2; tough = 5; break = crumble; protein = 0.12; salt = 0.5; rock = 0.33; sulfide = 0.05; gives = 0.2; ignite = 180; }
+material roof_tile "瓦片" { color = [0.40, 0.40, 0.42]; density = 1900; hard = 0.5; tough = 6; break = shatter; rock = 1; absorb = 0.1; }
+material plaster_bust "石膏像" { color = [0.95, 0.95, 0.93]; density = 1200; hard = 0.15; tough = 6; break = crumble; rock = 0.79; water = 0.21; cation = "Ca"; anion = "SO4"; }
+material coke "焦炭" { color = [0.22, 0.22, 0.23]; density = 1000; hard = 0.5; tough = 10; break = crumble; carbon = 0.88; rock = 0.12; ignite = 600; conducts = true; ohm = 100; }
+material diesel "柴油" { color = [0.85, 0.75, 0.40]; density = 840; phase = liquid; thick = 0.1; spirit = 1; ignite = 220; boil = 280; }
+material washing_soda "纯碱" { color = [0.96, 0.96, 0.97]; density = 1000; phase = powder; salt = 1; cation = "Na"; anion = "CO3"; melt = 851; solve = 250; }
+material table_salt "食盐" { color = [0.97, 0.97, 0.98]; density = 1200; phase = powder; salt = 1; cation = "Na"; anion = "Cl"; melt = 801; solve = -66; }
+material concrete "混凝土块" { color = [0.62, 0.61, 0.58]; density = 2400; hard = 0.6; tough = 20; break = crumble; rock = 0.85; lime = 0.15; }
+material limewater "石灰水" { color = [0.93, 0.95, 0.96]; density = 1000; phase = liquid; water = 0.998; salt = 0.002; alkali = 0.045; cation = "Ca"; anion = "OH"; }
+material engine_oil "机油" { color = [0.60, 0.42, 0.15]; density = 880; phase = liquid; thick = 0.4; spirit = 1; ignite = 220; boil = 350; }
+material tea_leaves "茶叶" { color = [0.22, 0.26, 0.14]; density = 250; hard = 0; tough = 15; break = splinter; fiber = 0.55; protein = 0.25; sugar = 0.08; rock = 0.05; water = 0.07; absorb = 2; }
+material oil_of_vitriol "浓硫酸" { color = [0.90, 0.90, 0.86]; density = 1840; phase = liquid; thick = 0.2; water = 0.02; salt = 0.98; sour = 20; anion = "SO4"; dehydrates = true; corrodes = true; boil = 337; }
+material peroxide_water "双氧水" { color = [0.92, 0.95, 0.98]; density = 1110; phase = liquid; water = 0.86; gives = 0.14; splits = 100; freeze = -26; }
+material red_phosphorus "红磷" { color = [0.50, 0.12, 0.12]; density = 1000; phase = powder; ignite = 260; burn = 0.3; burns_to = smoke; share = 6.2; grip = 147; flame = 1200; }
+material silicone_mat "硅胶垫" { color = [0.80, 0.82, 0.85]; density = 1150; hard = 0.04; tough = 400; resin = 0.6; rock = 0.4; ignite = 430; snap = -110; bounce = 0.5; }
+material biscuit "饼干" { color = [0.85, 0.65, 0.38]; density = 500; hard = 0.08; tough = 4; break = shatter; sugar = 0.70; fat = 0.15; protein = 0.08; fiber = 0.02; water = 0.04; salt = 0.01; dissolves = false; }
+material egg_white "蛋清" { color = [0.93, 0.93, 0.86]; density = 1040; phase = liquid; thick = 0.4; water = 0.88; protein = 0.11; salt = 0.01; }
+material kaolin "高岭土" { color = [0.94, 0.92, 0.88]; density = 800; phase = powder; rock = 0.98; water = 0.02; }
+material nichrome "镍铬电热丝" { color = [0.60, 0.60, 0.60]; density = 8400; hard = 0.6; tough = 900; break = ductile; look = metal; metal = 1; melt = 1400; ohm = 1.1; swell = 14; }
+material white_glue "胶水" { color = [0.95, 0.95, 0.93]; density = 1080; phase = liquid; thick = 0.6; water = 0.55; resin = 0.45; }
+material peanut_oil "花生油" { color = [0.90, 0.75, 0.30]; density = 915; phase = liquid; thick = 0.2; fat = 1; ignite = 340; freeze = 2; }
+material hydrogen_sulfide "硫化氢气" { color = [0.80, 0.82, 0.60]; density = 1.42; phase = gas; sour = 58; strong = 0.05; anion = "S"; burns_to = so2; share = 5.7; grip = 86; ignite = 260; chokes = 0.0005; }
+material paint "油漆" { color = [0.20, 0.35, 0.70]; density = 1200; phase = liquid; thick = 0.5; resin = 0.35; spirit = 0.4; rock = 0.25; ignite = 40; }
+material chili_powder "辣椒粉" { color = [0.75, 0.18, 0.08]; density = 450; phase = powder; fiber = 0.40; sugar = 0.25; protein = 0.12; fat = 0.12; water = 0.08; rock = 0.03; }
+material vaseline "凡士林" { color = [0.95, 0.92, 0.80]; density = 860; hard = 0; tough = 5; spirit = 1; soften = 38; melt = 50; ignite = 220; }
+material firework_powder "烟花药" { color = [0.30, 0.30, 0.30]; density = 1000; phase = powder; salt = 0.62; carbon = 0.14; metal = 0.12; rock = 0.12; sulfide = 0.1; gives = 0.28; }
+material soy_milk "豆浆" { color = [0.95, 0.92, 0.82]; density = 1030; phase = liquid; water = 0.90; protein = 0.035; fat = 0.02; sugar = 0.03; fiber = 0.01; salt = 0.005; }
+
+// ── 只在“两样放在一起”里用 ──
+material silver_nitrate "硝酸银溶液" { color = [0.92, 0.94, 0.95]; density = 1090; phase = liquid; water = 0.9; salt = 0.1; cation = "Ag"; anion = "NO3"; }
+material sodium_peroxide "过氧化钠" { color = [0.95, 0.93, 0.70]; density = 1500; phase = powder; rock = 1; alkali = 25.6; cation = "Na"; anion = "OH"; fizz = 0.205; fizzes = oxygen; hydrolyzes = true; }
+material copper_oxide "氧化铜" { color = [0.10, 0.10, 0.10]; density = 2500; phase = powder; ore_of = copper; bound = 0.2; }
+material permanganate "高锰酸钾" { color = [0.28, 0.05, 0.25]; density = 1500; phase = powder; salt = 1; cation = "K"; gives = 0.1; splits = 240; catalyzes = peroxide_water; }
+material weak_vitriol "稀硫酸" { color = [0.92, 0.94, 0.95]; density = 1070; phase = liquid; water = 0.9; sour = 2; anion = "SO4"; corrodes = true; }
+material zinc_powder "锌粉" { color = [0.55, 0.57, 0.60]; density = 2500; phase = powder; metal = 1; melt = 420; active = 0.76; share = 32.7; grip = 175; }
+material hartshorn "碳酸氢铵" { color = [0.96, 0.97, 0.97]; density = 900; phase = powder; salt = 1; cation = "NH4"; anion = "HCO3"; splits = 60; solve = -350; }
+material kerosene "煤油" { color = [0.88, 0.88, 0.80]; density = 800; phase = liquid; spirit = 1; ignite = 210; boil = 200; }
+material chlorate "氯酸钾" { color = [0.96, 0.96, 0.96]; density = 1300; phase = powder; salt = 1; cation = "K"; gives = 0.39; melt = 356; splits = 400; }
+material white_sugar "白糖" { color = [0.97, 0.97, 0.95]; density = 850; phase = powder; sugar = 1; }
+material cotton "棉花" { color = [0.96, 0.96, 0.94]; density = 60; hard = 0; tough = 60; break = splinter; fiber = 0.93; water = 0.07; }
+material iodine "碘" { color = [0.18, 0.12, 0.22]; density = 2500; phase = powder; takes = 127; sublimes = true; melt = 114; }
+material barium_water "氯化钡溶液" { color = [0.93, 0.94, 0.95]; density = 1090; phase = liquid; water = 0.9; salt = 0.1; cation = "Ba"; anion = "Cl"; }
+material sal_ammoniac "氯化铵" { color = [0.96, 0.96, 0.96]; density = 900; phase = powder; salt = 1; cation = "NH4"; anion = "Cl"; solve = -280; }
+
+// ── 加考的三十对：第一次两样放一起只对了 22 对，补完规律再从题库剩下的里抽，编号 fb6e7b1d1ac74b8d710610b59a5ebdab56b2c23f ──
+material soda_water "碳酸钠溶液" { color = [0.94, 0.95, 0.96]; density = 1100; phase = liquid; water = 0.9; salt = 0.1; cation = "Na"; anion = "CO3"; }
+material corn_starch "淀粉" { color = [0.97, 0.97, 0.95]; density = 600; phase = powder; sugar = 0.88; water = 0.12; dissolves = false; }
+material iodine_tincture "碘酒" { color = [0.45, 0.20, 0.05]; density = 900; phase = liquid; water = 0.45; spirit = 0.5; salt = 0.02; takes = 127; }
+material silver "银" { color = [0.88, 0.88, 0.86]; density = 10490; hard = 0.25; tough = 600; break = ductile; look = metal; metal = 1; melt = 962; active = -0.80; share = 107.9; grip = 15; ohm = 0.016; }
+material lithium "锂" { color = [0.75, 0.75, 0.77]; density = 534; hard = 0.05; tough = 60; look = metal; metal = 1; melt = 180; active = 3.04; share = 6.9; grip = 299; }
+material calcium "钙" { color = [0.70, 0.70, 0.70]; density = 1550; hard = 0.15; tough = 200; break = ductile; look = metal; metal = 1; melt = 842; active = 2.87; share = 20; grip = 317; }
+material ferric_water "氯化铁溶液" { color = [0.65, 0.40, 0.10]; density = 1100; phase = liquid; water = 0.88; salt = 0.12; cation = "Fe3"; anion = "Cl"; }
+material blue_crystal "胆矾" { color = [0.10, 0.35, 0.85]; density = 2280; hard = 0.25; tough = 5; break = shatter; salt = 0.64; water = 0.36; cation = "Cu"; anion = "SO4"; }
+material bittern "盐卤" { color = [0.85, 0.85, 0.78]; density = 1250; phase = liquid; water = 0.7; salt = 0.3; cation = "Mg"; anion = "Cl"; }
+material alcohol "酒精" { color = [0.92, 0.94, 0.96]; density = 810; phase = liquid; spirit = 0.95; water = 0.05; boil = 78; }
+material egg_shell "鸡蛋壳" { color = [0.90, 0.78, 0.68]; density = 2300; hard = 0.3; tough = 3; break = shatter; lime = 0.95; protein = 0.05; }
+material lard "猪油" { color = [0.97, 0.96, 0.92]; density = 900; hard = 0.02; tough = 20; fat = 1; soften = 28; melt = 40; }
+material platinum "铂" { color = [0.80, 0.80, 0.79]; density = 21450; hard = 0.4; tough = 900; break = ductile; look = metal; metal = 1; melt = 1768; active = -1.2; share = 48.8; grip = 0; ohm = 0.106; }

@@ -34,7 +34,8 @@ impl Sim {
         // 架子上、箱子里的放得住，掉在土里的才烂
         let (lo, hi) = self.part_aabb(i);
         let c = (lo + hi) / 2.0;
-        if lo.y > self.ground(c.x, c.z) + 0.02 {
+        let airy = pg.lib.get(s.out[0].0).phase == Phase::Gas && s.out.len() == 1;
+        if !airy && lo.y > self.ground(c.x, c.z) + 0.02 {
             return;
         }
         // 泡在酸、碱里的不生霉

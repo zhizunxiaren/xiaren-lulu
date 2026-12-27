@@ -1,0 +1,32 @@
+# 第三份考题的加考，只考两样放在一起，2026-12-27。第一次两样放一起是短板（30 对里对 22 对），补完规律以后，
+# 拿那次提交的编号 fb6e7b1d1ac74b8d710610b59a5ebdab56b2c23f 从 pool.txt 没考过的 85 对里再抽 30 对。答案早就写在题库里，描述写完提交再跑。
+brine + soda_water = 没反应
+cotton + brine = 没反应
+corn_starch + iodine_tincture = 反应 # 原因：碘把淀粉染蓝只变颜色，别的都不变，还没有“只变色”这一类规律
+copper_oxide + charcoal + 火 = 反应
+soda_water + limewater = 反应
+copper_oxide + silver + 火 = 没反应
+kerosene + lye + 火 = 没反应
+lead + water = 没反应
+sodium_peroxide + water = 反应
+lithium + water = 反应
+ferric_water + iron = 反应
+blue_crystal~dry + water = 反应
+kerosene + water = 没反应
+blue_vitriol + lye = 反应
+soy_milk + sugar_lump~sol = 没反应
+coke + co2 + 火 = 反应 # 原因：和水煤气是一回事，红炭夺二氧化碳里的氧冒一氧化碳；加进来炉子边上会呛人，六章会变难，先不加
+soy_milk + bittern = 反应
+iron + chlorine + 火 = 反应
+al_ingot + blue_vitriol = 反应
+calcium + water = 反应
+soy_milk + table_vinegar = 反应
+slaked_lime + co2 = 反应
+alcohol + table_vinegar = 没反应
+sodium + chlorine + 火 = 反应
+silver + muriatic = 没反应
+hydrogen + water = 没反应
+egg_shell + table_vinegar = 反应
+lard + lye + 火 = 反应
+platinum + acid = 没反应
+barium_water + weak_vitriol = 反应

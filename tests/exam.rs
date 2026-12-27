@@ -68,7 +68,7 @@ fn read(sheet: &str) -> Result<Vec<Line>, String> {
 }
 /// 每一格能写哪些
 const WORDS: [&[&str]; 9] = [
-    &["着火", "化开", "烤干", "变焦", "爆炸", "凝住", "没变"],
+    &["着火", "化开", "烤干", "变焦", "爆炸", "凝住", "冒气", "升华", "没变"],
     &["变冷", "结冰", "变硬", "变脆", "冻碎"],
     &["一下碎", "碎", "没碎"],
     &["化进水", "吸水", "浮", "沉", "凝住", "冒泡", "没变"],
@@ -148,7 +148,11 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     work(&mut s, i, secs, &mut bad, |s, p| {
         let at = p;
         match how {
-            0 => s.tool_fire(p, DT),
+            0 => {
+                // 气飘着，火跟着它
+                let p = s.clouds.iter().find(|c| c.mat == id).map_or(p, |c| c.p);
+                s.tool_fire(p, DT)
+            }
             // 冻到零下六十度，敲一锤
             1 if frozen.is_none() => {
                 s.tool_cold(p, DT);
@@ -211,7 +215,7 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     // 粉结成了硬块
     let solid = m.phase == Phase::Powder && most.iter().enumerate().any(|(k, kg)| pg.lib.mats[k].phase == Phase::Solid && *kg > was * 0.5);
     let all: [&[(&'static str, bool)]; 9] = [
-        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set") || made("~set")), ("没变", !burnt && !boom && left > 0.97)],
+        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set") || made("~set")), ("冒气", bubbles && !burnt), ("升华", made("~gas") && !got(m.melts)), ("没变", !burnt && !boom && left > 0.97)],
         &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5 || m.brk == Break::Ductile && temper(cold, m.hard) < 0.5), ("变硬", m.hard_at(cold) > m.hard_at(18.0) + 0.05), ("冻碎", frozen.is_some() && !whole)],
         &[("一下碎", first && !whole), ("碎", !whole), ("没碎", whole)],
         &[("化进水", left < 0.98 && made("~sol") || how == 3 && blent), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("凝住", solid), ("冒泡", bubbles), ("没变", left > 0.98)],
@@ -227,19 +231,33 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
 fn meet(pg: &Arc<Program>, a: MatId, b: MatId, fire: bool) -> bool {
     let mut s = world(pg);
     let mut bad = vec![];
+    let airy = |m: MatId| pg.lib.get(m).phase == Phase::Gas;
+    // 拿气去通烫着的固体：先把固体烧热十秒，再放气，和课本上的实验一样
+    let late = fire && airy(a) != airy(b);
+    let (a, b) = if airy(a) { (b, a) } else { (a, b) };
     let i = put(&mut s, a, 0.15, start(pg.lib.get(a)));
+    if late {
+        work(&mut s, i, 10.0, &mut bad, |s, p| s.tool_fire(p, DT));
+    }
     let j = put(&mut s, b, 0.15, start(pg.lib.get(b)));
     if let Some(j) = j {
         let h = s.parts[j].body;
-        let at = s.pos(j) + vec3(0.151, 0.0, 0.0);
+        // 两样粉倒在一堆
+        let both = [a, b].iter().all(|m| pg.lib.get(*m).phase == Phase::Powder);
+        let at = s.pos(j) + vec3(if both { 0.05 } else { 0.151 }, 0.0, 0.0);
         s.phys.bodies[h].set_translation(at, true);
     }
     // 气也要挨着，不能放在头顶上飘走
     let low = s.ground(0.0, 0.0) + 0.3;
     s.clouds.iter_mut().for_each(|c| c.p.y = low);
     work(&mut s, i.or(j), 15.0, &mut bad, |s, p| if fire { s.tool_fire(p, DT) });
-    // 化开了、跑成气了还是它
-    let forms = |x: MatId| [Some(x), pg.lib.get(x).melts, pg.lib.get(x).boils].into_iter().flatten();
+    // 化开了、跑成气了、烤焦了还是它
+    let coal = pg.lib.find("charcoal");
+    let forms = |x: MatId| {
+        let m = pg.lib.get(x);
+        let burnt = pg.lib.burns(x).and_then(|r| r.out.iter().map(|o| o.0).find(|o| Some(*o) == coal));
+        [Some(x), m.melts, m.boils, burnt].into_iter().flatten()
+    };
     forms(a).any(|a| forms(b).any(|b| pg.lib.pair.get(&(a, b)).is_some_and(|r| s.happened.contains(&pg.lib.reactions[*r].name))))
 }
 /// 考一行：对不上的几格，（哪一格，应该，实际）；不算分的有几格
@@ -267,9 +285,9 @@ fn pad(s: &str, w: usize) -> String {
     let n: usize = s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
     format!("{s}{}", " ".repeat(w.saturating_sub(n)))
 }
-/// 两份考题里的东西，一起编译
+/// 三份考题里的东西，一起编译
 fn things() -> Arc<Program> {
-    compile(["things", "things2"].map(|f| std::fs::read_to_string(format!("tests/exam/{f}.lulu")).unwrap()).join("\n"))
+    compile(["things", "things2", "things3"].map(|f| std::fs::read_to_string(format!("tests/exam/{f}.lulu")).unwrap()).join("\n"))
 }
 /// 只写特性、不改程序：每样东西的表现都和预期表里写的一样
 #[test]
@@ -280,6 +298,16 @@ fn new_things_behave_as_expected() {
 #[test]
 fn other_things_behave_as_expected() {
     sit("expect2.txt");
+}
+/// 题库先写死、规律提交以后才抽的三十样
+#[test]
+fn drawn_things_behave_as_expected() {
+    sit("expect3.txt");
+}
+/// 从剩下的题里再抽三十对，只考两样放在一起
+#[test]
+fn drawn_pairs_behave_as_expected() {
+    sit("expect4.txt");
 }
 fn sit(sheet: &str) {
     let pg = things();
