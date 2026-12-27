@@ -29,6 +29,8 @@ const TAP: f32 = 80.0;
 const BLAST: f32 = 12000.0;
 /// 前后隔不到这么多步的几下，算同一次塌落
 const HEAP: u64 = 120;
+/// 隔不到这么多步（六十步一秒）又炸一下，算同一声
+const ROLL: u64 = 15;
 
 /// 伤势以外，和歇息、昏倒有关的几个数
 #[derive(Default)]
@@ -45,6 +47,8 @@ pub struct Life {
     woke: f32,
     /// 这一阵塌落里最重的一下伤了多少，最近一下是哪一步
     struck: (f32, u64),
+    /// 一片气接连炸开时最重的一下伤了多少，最近一下是哪一步
+    blown: (f32, u64),
 }
 impl Game {
     /// 倒在地上，什么都做不了
@@ -59,7 +63,15 @@ impl Game {
         }
         let harm = self.me.harm;
         let t = self.me.felt;
-        self.me.state.blow((t.blast / BLAST).min(0.95) * harm);
+        if t.blast > 0.0 {
+            // 一片气接连炸开十几下是一回事，按其中最重的一下算
+            let now = self.sim.ticks;
+            let (had, at) = self.me.life.blown;
+            let had = if now < at + ROLL { had } else { 0.0 };
+            let hit = (t.blast / BLAST).min(0.95);
+            self.me.state.blow((hit - had).max(0.0) * harm);
+            self.me.life.blown = (hit.max(had), now);
+        }
         // 落在水里、草垛上轻得多，换算成硬地上的速度
         let e = self.sim.landing(self.me.pos - Vec3::Y * 0.87, v);
         let fall = ((2.0 * e / KG).sqrt() - LEAP) / 9.0;

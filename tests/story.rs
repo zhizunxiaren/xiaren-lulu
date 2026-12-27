@@ -2453,6 +2453,10 @@ impl Bot {
             if has("对准脚前的熔岩") || has("喷宽一点") {
                 return self.pave(4, &[-0.8, 0.8], 5.0);
             }
+            if has("往石台退两步") {
+                self.push(vec3(LAMP.0, 0.0, -LAMP.1), 1.0);
+                return Ok(());
+            }
             if has("对准圆点那里的熔岩") {
                 // 走到断口跟前，左右各喷一段
                 let d = vec2(p.x - me.x, p.z - me.z);

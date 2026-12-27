@@ -459,7 +459,8 @@ impl Sim {
             let w = b.angvel().clamp_length_max(12.0);
             b.set_angvel(w, true);
         }
-        if !late {
+        // 闷闷一推的气爆掀不动地皮，也掀不起粉堆
+        if digs && !late {
             self.whip_up(at, r);
         }
         // 贴着地面炸会留下坑
