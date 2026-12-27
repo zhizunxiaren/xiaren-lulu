@@ -91,7 +91,8 @@ impl Matter {
                 m.bounce = if !known {
                     0.05
                 } else if made.resin > 0.3 {
-                    gum * (1.0 - m.hard) * (0.5 + 0.4 * (1.0 - m.hard / RUBBERY).max(0.0))
+                    // 不热就快软了的（沥青）是黏的，力气都化在里头；离变软还远的、化不开的（橡胶）才弹
+                    gum * ((m.soften.min(m.melt) - 45.0) / 35.0).clamp(0.0, 1.0) * (1.0 - m.hard) * (0.5 + 0.4 * (1.0 - m.hard / RUBBERY).max(0.0))
                 } else {
                     0.05 + 0.45 * hard
                 };
