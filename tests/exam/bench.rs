@@ -25,8 +25,12 @@ pub fn world(pg: &Arc<Program>) -> Sim {
 }
 /// 放一份：硬的一块，粉一堆，液体一滩，气一团。w 是边长
 pub fn put(s: &mut Sim, id: MatId, w: f32, t: f32) -> Option<usize> {
+    put_block(s, id, Vec3::splat(w), t)
+}
+/// 同上，固体可以是长宽高不一样的一块
+pub fn put_block(s: &mut Sim, id: MatId, size: Vec3, t: f32) -> Option<usize> {
     let (m, g) = (s.lib().get(id).clone(), s.ground(0.0, 0.0));
-    let kg = m.density * w * w * w;
+    let kg = m.density * size.x * size.y * size.z;
     match m.phase {
         Phase::Liquid => {
             let pg = s.pg.clone();
@@ -38,7 +42,7 @@ pub fn put(s: &mut Sim, id: MatId, w: f32, t: f32) -> Option<usize> {
             None
         }
         Phase::Powder => Some(s.spawn_loose(id, kg, vec3(0.0, g + 0.02, 0.0), Vec3::ZERO, t)),
-        Phase::Solid => Some(s.spawn_piece(id, Shape::Box, Vec3::splat(w / 2.0), Pose::from_translation(vec3(0.0, g + w / 2.0 + 0.005, 0.0)), kg, Vec3::ZERO, t)),
+        Phase::Solid => Some(s.spawn_piece(id, Shape::Box, size / 2.0, Pose::from_translation(vec3(0.0, g + size.y / 2.0 + 0.005, 0.0)), kg, Vec3::ZERO, t)),
     }
 }
 /// 世界里每种材料有多少公斤：东西、地上的液体、结的冰、气团
