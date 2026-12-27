@@ -8,8 +8,11 @@ use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 mod layer;
+mod lift;
 mod magma;
 pub use layer::{Layer, Sheet};
+pub use lift::pole_mean;
+pub(super) use lift::MIN_LIFT;
 pub use magma::CRUST;
 
 /// 活动窗口：玩家周围这么多格是实时计算的，窗口跟着玩家走
@@ -102,6 +105,9 @@ pub struct Field {
     bases: Vec<MatId>,
     /// 稠的液体：第几种，和它的材料
     goo: Vec<(usize, Material)>,
+    /// 按世界格号记磁压除以重力加速度，挪窗口时跟着地面
+    lift: BTreeMap<u32, f32>,
+    pub(super) magnetic: Vec<(usize, Material)>,
     /// 从面上往下结冰的液体排第几、几度结
     icy: Vec<(usize, f32)>,
     /// 补流水时上一遍哪些块的水还在动；空的表示要重新找
@@ -224,6 +230,8 @@ impl Field {
             dregs: BTreeMap::new(),
             bases: vec![],
             goo: vec![],
+            lift: BTreeMap::new(),
+            magnetic: vec![],
             icy: vec![],
             hot: vec![],
             id: 0,
@@ -250,6 +258,7 @@ impl Field {
     }
     /// 认一认清水、地形里原有的液体、自带热源的液体各是第几种
     pub(crate) fn settle(&mut self, lib: &Matter, terrain: &Terrain) {
+        self.magnetic = self.kinds.iter().map(|m| lib.get(*m)).enumerate().filter(|(_, m)| m.magnetic > 0.0).map(|(k, m)| (k, m.clone())).collect();
         self.water = lib.find("water").and_then(|w| self.slot(w));
         self.pools = terrain.pools().iter().map(|p| if p.name.is_empty() { self.water } else { lib.find(&p.name).and_then(|m| self.slot(m)) }).collect();
         self.fed = self.kinds.iter().enumerate().filter_map(|(k, m)| Some((k, lib.skin(*m)?))).collect();
@@ -817,9 +826,7 @@ impl Field {
         }
         let (x, z) = (i % N, i / N);
         let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
-        !edge && !self.holds(i) && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| {
-            !self.holds(j) && self.h[i] + d - self.h[j] - self.depth(j) > 0.002
-        })
+        !edge && !self.holds(i) && self.downhill(i, d, 0.002)
     }
     /// 先挑出会变的格子。刚读档、刚走进一片新地方时十几万格都醒着，真有变化的没几格，几个核一起挑很快
     fn stirring(&self, cells: &[usize]) -> Vec<bool> {
@@ -913,14 +920,33 @@ impl Field {
         if self.depth(i) <= 0.005 || self.holds(i) {
             return gone;
         }
+        let drawn = self.drawn(i);
         for j in [i - 1, i + 1, i - N, i + N] {
             if self.holds(j) {
                 continue;
             }
             let (a, b) = (self.depth(i), self.depth(j));
             let diff = self.h[i] + a - self.h[j] - b;
-            if diff > 0.002 && a > 0.005 {
-                let mv = self.ooze(i, j, diff, (diff * 0.22).min((a - 0.004) * 0.25));
+            let pull = if drawn { self.pull(i, j) } else { 0.0 };
+            if a > 0.005 && (diff > 0.002 || pull != 0.0) {
+                let (mv, w, cb) = if pull != 0.0 {
+                    self.separate(lib, i, j, a, diff, pull)
+                } else {
+                    let mv = self.ooze(i, j, diff, (diff * 0.22).min((a - 0.004) * 0.25), false);
+                    if mv <= 0.0 {
+                        continue;
+                    }
+                    let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
+                    for k in 0..nk {
+                        if self.liq[k].is_dry() {
+                            continue;
+                        }
+                        let q = self.liq[k][i] / a * mv;
+                        self.liq[k][i] -= q;
+                        self.liq[k][j] += q;
+                    }
+                    (mv, mv / a * (ca - BED), cb)
+                };
                 if mv <= 0.0 {
                     continue;
                 }
@@ -930,17 +956,7 @@ impl Field {
                     // 这一面流过去的水，摊到整个截面上有多快
                     self.flow[i] += to * (mv * CELL / self.tempo / a) * (1.0 - (-self.tempo / FLOW_LAG).exp());
                 }
-                let (ca, cb) = (self.capacity(i, lib), self.capacity(j, lib));
-                for k in 0..nk {
-                    if self.liq[k].is_dry() {
-                        continue;
-                    }
-                    let q = self.liq[k][i] / a * mv;
-                    self.liq[k][i] -= q;
-                    self.liq[k][j] += q;
-                }
                 // 流走多少就带走多少热，地皮那份热留在原地
-                let w = mv / a * (ca - BED);
                 self.t[j] = (self.t[j] * cb + self.t[i] * w) / (cb + w);
                 self.damp[j] = 1.0;
                 // 自己低了，四邻可能流过来；流进去的那格也在四邻里
@@ -986,7 +1002,7 @@ impl Field {
             let d = self.depth(i);
             let (x, z) = (i % N, i / N);
             d > 0.02 && !self.holds(i) && x > 0 && z > 0 && x < N - 1 && z < N - 1
-                && [i - 1, i + 1, i - N, i + N].into_iter().any(|j| !self.holds(j) && self.h[i] + d - self.h[j] - self.depth(j) > 0.03)
+                && self.downhill(i, d, 0.03)
         })
     }
     /// 照顺序算挑出来的格子。算的时候波及的邻格也跟着挑进来，结果和每格都算一遍完全一样
