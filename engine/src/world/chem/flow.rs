@@ -90,6 +90,13 @@ impl Sim {
             }
         }
     }
+    /// 整个变没了的小东西，落在四周还没攒成一块的 m 就这么多了，也归成一块
+    pub(super) fn sweep_up(&mut self, m: MatId, at: Vec3) {
+        while let Some(k) = self.crumbs.iter().position(|c| c.0 == m && c.1.distance(at) < 0.6 && c.2 > 0.01) {
+            let (m, p, kg, t) = self.crumbs.swap_remove(k);
+            self.spawn_loose(m, kg, p + Vec3::Y * 0.05, Vec3::ZERO, t);
+        }
+    }
     /// 表面锈掉 kg 公斤：颜色渐渐变成锈色，也渐渐变脆，最脆剩四成
     pub(super) fn tarnish(&mut self, i: usize, rust: MatId, kg: f32) {
         let whole = self.toughness(i);
@@ -291,7 +298,10 @@ impl Sim {
             let m = lib.get(self.parts[i].mat);
             if liquid.is_some_and(|l| lib.aqueous(l)) {
                 let p = &mut self.parts[i];
-                let cap = (m.absorb * p.mass).min(p.area * 1.2);
+                // 通着孔的（海绵、钢丝绒）灌得透，别的只湿得了面上一层
+                let cap = (m.absorb * p.mass).min(if m.open() { f32::MAX } else { p.area * 1.2 });
+                // 细孔自己会把水往上吸，没泡着的地方也湿
+                let deep = if m.open() { 1.0 } else { deep };
                 if p.wet < cap * deep && (p.t < 90.0 || deep > 0.3) {
                     p.wet = (p.wet + cap * ct * 0.12).min(cap * deep);
                 }

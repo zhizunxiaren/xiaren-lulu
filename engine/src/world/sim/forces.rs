@@ -207,6 +207,10 @@ impl Sim {
                         // 叶丛里大半是空隙
                         v = v.min(p.mass * part * f / 600.0);
                     }
+                    if lib.get(p.mat).open() {
+                        // 孔里灌进去的水托不起它
+                        v = (v - p.wet * part / rho).max(0.0);
+                    }
                     let vel = rb.linvel() + rb.angvel().cross(c - com);
                     if p.float == 0.0 && vel.y < -1.5 {
                         splash.push(Fx::Splash { p: vec3(c.x, lv, c.z), v: -vel.y * (p.mass * part).sqrt() });

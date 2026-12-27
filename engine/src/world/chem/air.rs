@@ -179,6 +179,10 @@ impl Sim {
             }
             let (p, r, mat, kg, t, age) = (c.p, c.r, c.mat, c.kg, c.t, c.age);
             let mut dead = age > 14.0;
+            if lib.soluble.contains(&mat) && self.soak_gas(k, dt) {
+                self.clouds.swap_remove(k);
+                continue;
+            }
             if let Some(&ri) = lib.solo.get(&mat) {
                 let rx = &lib.reactions[ri];
                 // 可燃气体遇到明火或高温物体
@@ -207,11 +211,75 @@ impl Sim {
         }
     }
 
+    /// 烫着的金属 i 罩在二氧化碳里：镁照样烧，把里头的氧夺过来
+    pub(super) fn rob_gas(&mut self, i: usize, ct: f32) {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let (mat, at) = (self.parts[i].mat, self.pos(i));
+        for k in 0..self.clouds.len() {
+            let c = &self.clouds[k];
+            let Some(r) = lib.pair.get(&(mat, c.mat)).filter(|_| c.kg > 1e-3 && c.p.distance(at) < c.r + 0.2) else { continue };
+            let rx = &lib.reactions[*r];
+            if self.parts[i].t < rx.at {
+                continue;
+            }
+            let ka = rx.input.iter().find(|x| x.0 == mat).unwrap().1;
+            let x = (rx.rate * self.parts[i].area * ct).min(self.parts[i].mass / ka).min(c.kg / (1.0 - ka));
+            self.clouds[k].kg -= x * (1.0 - ka);
+            self.parts[i].mass -= x * ka;
+            let t = (self.parts[i].t + x * rx.heat * 0.35 / self.capacity(i)).min(rx.flame);
+            self.parts[i].t = t;
+            for (o, w) in &rx.out {
+                self.emit(*o, x * w, at, t);
+            }
+            self.react_event(*r, at);
+            self.shrunk(i);
+            return;
+        }
+    }
+    /// 贴着水面的这团气化进水里，或者和酸、碱中和。返回是不是化光了
+    fn soak_gas(&mut self, k: usize, dt: f32) -> bool {
+        let pg = self.pg.clone();
+        let lib = &pg.lib;
+        let c = &self.clouds[k];
+        let (p, r, mat, t) = (c.p, c.r, c.mat, c.t);
+        // 薄薄一层水也算
+        let Some(cell) = self.field.cell(p.x, p.z) else { return false };
+        let (deep, top) = (self.field.depth(cell), self.field.h[cell] + self.field.depth(cell));
+        if deep < 0.002 || p.y - r > top {
+            return false;
+        }
+        for n in 0..self.field.kinds.len() {
+            let l = self.field.kinds[n];
+            let deep = self.field.liq[n].at(cell);
+            let Some(ri) = lib.pair.get(&(mat, l)).filter(|_| deep > 0.0005) else { continue };
+            let rx = &lib.reactions[*ri];
+            let ka = rx.input.iter().find(|x| x.0 == mat).unwrap().1;
+            let each = lib.get(l).density * AREA;
+            let x = (self.clouds[k].kg / ka * (1.0 - (-rx.rate * dt).exp())).min(deep * each / (1.0 - ka));
+            self.clouds[k].kg -= x * ka;
+            self.field.liq[n][cell] = (deep - x * (1.0 - ka) / each).max(0.0);
+            self.field.heat(lib, cell, x * rx.heat);
+            let at = p.with_y(top + 0.05);
+            for (o, w) in &rx.out {
+                if lib.get(*o).phase == Phase::Liquid {
+                    self.field.blend(lib, cell, *o, x * w, t);
+                } else {
+                    self.emit(*o, x * w, at, t);
+                }
+            }
+            self.react_event(*ri, at);
+        }
+        self.clouds[k].kg < 1e-3
+    }
+
     // ───────────── 电 ─────────────
     pub(crate) fn conductive(&self, i: usize) -> bool {
         let p = &self.parts[i];
         match &p.mix {
             Some(x) => x.items.iter().any(|(m, k)| self.lib().get(*m).conducts && *k > 0.5),
+            // 土豆、鲜肉里头就是咸水
+            None if p.t > 0.0 && self.lib().get(p.mat).juicy() => true,
             None => self.lib().get(p.mat).conducts || p.wet > 0.05 * p.mass.min(8.0) && p.wet > 0.05,
         }
     }

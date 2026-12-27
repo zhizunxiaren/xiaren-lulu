@@ -2,15 +2,15 @@
 // 每样在 expect2.txt 里写一行该有的表现。和 things.lulu 一起编译，药品两边都用得上。
 
 // ── 粉 ──
-material cement "水泥" { color = [0.62, 0.62, 0.60]; density = 1400; phase = powder; rock = 1; alkali = 20; strong = 0.2; }
-material plaster "熟石膏粉" { color = [0.95, 0.95, 0.93]; density = 1000; phase = powder; rock = 0.94; water = 0.06; }
-material bleach "漂白粉" { color = [0.94, 0.95, 0.92]; density = 900; phase = powder; salt = 1; gives = 0.2; }
+material cement "水泥" { color = [0.62, 0.62, 0.60]; density = 1400; phase = powder; rock = 1; alkali = 20; strong = 0.2; sets = 0.35; }
+material plaster "熟石膏粉" { color = [0.95, 0.95, 0.93]; density = 1000; phase = powder; rock = 0.94; water = 0.06; hard = 0.2; tough = 10; sets = 0.6; }
+material bleach "漂白粉" { color = [0.94, 0.95, 0.92]; density = 900; phase = powder; salt = 1; gives = 0.2; alkali = 10; strong = 0.3; fizz = 0.35; fizzes = chlorine; }
 material charcoal_dust "木炭粉" { color = [0.08, 0.08, 0.08]; density = 400; phase = powder; carbon = 0.95; rock = 0.05; }
 material flour "面粉" { color = [0.96, 0.94, 0.88]; density = 600; phase = powder; sugar = 0.75; protein = 0.11; water = 0.13; fat = 0.01; }
-// ── 金属：钢丝绒、铜丝绒是一团细丝，中间全是空的 ──
+// ── 金属：钢丝绒、铜丝绒是一团细丝，中间全是空的。absorb 是把空的灌满要多少水：钢丝绒原来写 9，算错了，(1000 - 100/7.85) / 100 = 9.8 ──
 material tin_foil "锡箔" { color = [0.82, 0.83, 0.84]; density = 7300; hard = 0.1; tough = 500; break = ductile; look = metal; metal = 1; melt = 232; active = 0.14; share = 59.3; grip = 145; swell = 22; ohm = 0.11; }
 material copper_wool "铜丝绒" { color = [0.80, 0.45, 0.25]; density = 300; hard = 0.05; tough = 600; break = ductile; look = metal; metal = 1; melt = 1084; absorb = 3; active = -0.34; share = 31.8; grip = 79; }
-material steel_wool "钢丝绒" { color = [0.50, 0.51, 0.53]; density = 100; hard = 0.05; tough = 600; break = ductile; look = metal; metal = 1; melt = 1500; absorb = 9; active = 0.44; share = 28; grip = 137; magnetic = 1; }
+material steel_wool "钢丝绒" { color = [0.50, 0.51, 0.53]; density = 100; hard = 0.05; tough = 600; break = ductile; look = metal; metal = 1; melt = 1500; absorb = 9.8; active = 0.44; share = 28; grip = 137; magnetic = 1; }
 material mercury "水银" { color = [0.80, 0.81, 0.83]; density = 13550; phase = liquid; metal = 1; freeze = -39; boil = 357; active = -0.85; share = 100.3; grip = 45; conducts = true; ohm = 0.96; }
 // ── 炭的几个兄弟，和石头 ──
 material pencil_lead "铅笔芯" { color = [0.18, 0.18, 0.20]; density = 2100; hard = 0.2; tough = 5; carbon = 0.7; rock = 0.3; conducts = true; ohm = 30; }
@@ -32,14 +32,17 @@ material nitrogen "氮气" { color = [0.90, 0.92, 0.95]; density = 1.16; cp = 1.
 material dry_ice "干冰" { color = [0.94, 0.96, 0.98]; density = 1560; hard = 0.15; tough = 15; cp = 0.85; melt = -78; melts = co2; latent = 571; }
 material liquid_nitrogen "液氮" { color = [0.88, 0.92, 0.97]; density = 808; phase = liquid; cp = 2; boil = -196; boils = nitrogen; latent_boil = 199; }
 // ── 液体 ──
-material paraffin_oil "石蜡油" { color = [0.93, 0.93, 0.90]; density = 860; phase = liquid; thick = 0.3; fat = 1; }
+// 数写错了：石蜡油是石油里来的，和汽油一家，只是沉、难烧开。原来写成 fat = 1，那是能熬皂的油脂
+material paraffin_oil "石蜡油" { color = [0.93, 0.93, 0.90]; density = 860; phase = liquid; thick = 0.3; spirit = 1; ignite = 200; boil = 350; }
 material soap_water "肥皂水" { color = [0.88, 0.90, 0.92]; density = 1000; phase = liquid; water = 0.96; fat = 0.03; salt = 0.01; alkali = 0.1; strong = 0.1; }
 material ink "墨水" { color = [0.05, 0.06, 0.15]; density = 1040; phase = liquid; water = 0.90; carbon = 0.06; resin = 0.03; salt = 0.01; }
 material blood "血" { color = [0.50, 0.04, 0.04]; density = 1060; phase = liquid; water = 0.80; protein = 0.18; salt = 0.01; fat = 0.01; }
 material coffee "咖啡" { color = [0.20, 0.10, 0.05]; density = 1005; phase = liquid; water = 0.98; fiber = 0.01; sugar = 0.01; }
 material muriatic "盐酸" { color = [0.92, 0.94, 0.88]; density = 1050; phase = liquid; water = 0.90; sour = 2.7; corrodes = true; }
-// ── 气体。氨气每公斤该是 58.7 份碱，眼下最多只许写 50 ──
-material ammonia "氨气" { color = [0.90, 0.92, 0.90]; density = 0.72; cp = 2.1; phase = gas; alkali = 50; strong = 0.1; chokes = 0.001; }
+// ── 气体 ──
+material ammonia "氨气" { color = [0.90, 0.92, 0.90]; density = 0.72; cp = 2.1; phase = gas; alkali = 58.7; strong = 0.1; chokes = 0.001; }
 
 // ── 只在“两样放在一起”里用 ──
-material carbide "电石" { color = [0.45, 0.44, 0.42]; density = 2220; hard = 0.4; tough = 15; rock = 1; }
+material carbide "电石" { color = [0.45, 0.44, 0.42]; density = 2220; hard = 0.4; tough = 15; rock = 1; alkali = 31; fizz = 0.41; fizzes = acetylene; hydrolyzes = true; }
+material acetylene "乙炔" { color = [0.88, 0.90, 0.86]; density = 1.1; phase = gas; fat = 1; }
+material chlorine "氯气" { color = [0.75, 0.85, 0.35]; density = 2.95; cp = 0.48; phase = gas; chokes = 0.0005; }

@@ -3,7 +3,7 @@
 //! 一切按“份”算：各要多少克由性格定，热量由两边的差定，所以质量和能量都有来处。
 use super::matter::*;
 use super::nature::Nature;
-use super::made::{BREWED, CURD};
+use super::made::{BREWED, CURD, SET};
 
 /// 一份活泼度（伏）值多少热（千焦）
 const VOLT: f32 = 96.5;
@@ -65,7 +65,7 @@ impl Matter {
         let (Some(water), Some(salt), Some(co2)) = (find("water"), find("salt"), find("co2")) else { return };
         let (Some(pulp), Some(sand), Some(ash)) = (find("pulp"), find("sand"), find("ash")) else { return };
         let c = Common { water, salt, co2, hydrogen: find("hydrogen"), pulp, sand, soap: find("soap"), ash };
-        let all: Vec<MatId> = (0..self.mats.len() as u16).map(MatId).filter(|m| self.get(*m).phase != Phase::Gas).collect();
+        let all: Vec<MatId> = (0..self.mats.len() as u16).map(MatId).filter(|m| self.get(*m).phase != Phase::Gas || self.get(*m).nature.sour + self.get(*m).nature.alkali > 0.0).collect();
         let pick = |s: &Matter, f: &dyn Fn(&Material) -> bool| -> Vec<MatId> { all.iter().copied().filter(|m| f(s.get(*m))).collect() };
         let acids = pick(self, &|m| m.nature.sour > 0.0);
         let bases = pick(self, &|m| m.nature.alkali > 0.0);
@@ -93,6 +93,9 @@ impl Matter {
             for m in &all {
                 self.caustic(*b, *m, c);
             }
+        }
+        for m in pick(self, &|m| m.nature.hydrolyzes) {
+            self.wet_fizz(m, c);
         }
     }
     /// 登记两样东西的反应。各要多少克、出多少克；进出对不上的差额记在 rest 头上
@@ -160,7 +163,7 @@ impl Matter {
             let need = 1000.0 / n.alkali;
             let gas = need * n.fizz;
             let heat = if n.fizz > 0.0 { CHALK } else { NEUTRAL * n.strong.max(0.5) };
-            let out = vec![(c.co2, gas), (c.water, wet + need * made.water + 18.0)];
+            let out = vec![(n.fizzes.unwrap_or(c.co2), gas), (c.water, wet + need * made.water + 18.0)];
             self.meet([(id, need), (acid, one)], out, c.salt, rx("neutral".into(), format!("{}和{}中和", a.title, m.title), heat, 0.5 * n.strong.max(0.3)));
         } else if let (Some(v), Some(h)) = (n.active, c.hydrogen) {
             if v > 0.0 {
@@ -181,22 +184,37 @@ impl Matter {
             let rest = if made.fuel() > made.rock { c.pulp } else { c.sand };
             let out = vec![(c.co2, need * made.lime * LIME_GAS), (c.water, wet + 9.0), (rest, need * (1.0 - made.lime))];
             self.meet([(id, need), (acid, one)], out, c.salt, rx("acid_lime".into(), eats, CHALK, 0.35 * made.lime.max(0.3)));
-        } else if let Some((curd, k)) = self.curd(id) {
+        } else if let Some((curd, k)) = self.curd(id).or_else(|| self.clot(id)) {
             // 酸一点就结块，剩下清汤
             let milk = 1000.0;
             let sour = one * DROP;
             let r = Reaction { heat: 1.0, rate: 0.3, ..plain(&format!("{}~curdle", m.name), format!("{}遇{}结块", m.title, a.title)) };
-            let whey = milk * (made.water - k * MOISTURE) + wet * DROP;
+            let whey = milk * (made.water - k * self.get(curd).made.water) + wet * DROP;
             self.meet([(id, milk), (acid, sour)], vec![(curd, milk * k), (c.water, whey.max(0.0))], c.salt, r);
         } else if made.protein >= 0.1 && made.fat < 0.7 && s >= 0.5 && m.phase != Phase::Liquid {
             self.rot(id, acid, c, format!("{}泡烂了{}", a.title, m.title));
         }
+    }
+    /// 电石一类：抓着的那份酸比水还弱，见了水就放出来，变成气；剩下的是渣
+    fn wet_fizz(&mut self, id: MatId, c: Common) {
+        let m = self.get(id);
+        let (n, title) = (m.nature, format!("{}遇水冒气", m.title));
+        let gas = n.fizzes.unwrap_or(c.co2);
+        let need = 1000.0 / n.alkali.max(1.0);
+        let r = Reaction { heat: NEUTRAL, rate: 0.3, ..plain(&format!("{}_water", m.name), title) };
+        self.meet([(id, need), (c.water, 18.0)], vec![(gas, need * n.fizz)], c.ash, r);
     }
     /// 含蛋白的汤水能凝出什么块、每公斤凝出多少
     fn curd(&self, id: MatId) -> Option<(MatId, f32)> {
         let m = self.get(id);
         let curd = self.find(&(m.name.clone() + CURD))?;
         Some((curd, ((m.made.fat + m.made.protein) / (1.0 - MOISTURE)).min(m.made.water / MOISTURE).min(0.95)))
+    }
+    /// 一烫就凝住的（蛋液、血）遇酸也凝住
+    fn clot(&self, id: MatId) -> Option<(MatId, f32)> {
+        let m = self.get(id);
+        let set = self.find(&(m.name.clone() + SET)).filter(|s| m.phase == Phase::Liquid && self.get(*s).phase == Phase::Solid)?;
+        Some((set, m.leave))
     }
     /// 放久了自己变的：糖水成酒，奶酸了结块，沾了土的生鲜烂掉
     pub(super) fn age(&mut self) {
@@ -395,9 +413,9 @@ impl Matter {
         }
     }
 }
-fn plain(name: &str, title: String) -> Reaction {
+pub(super) fn plain(name: &str, title: String) -> Reaction {
     Reaction { name: name.into(), title, input: vec![], out: vec![], air: 0.0, at: -273.0, heat: 0.0, rate: 0.1, flame: 900.0, blast: false }
 }
-fn norm(v: Vec<(MatId, f32)>) -> Vec<(MatId, f32)> {
+pub(super) fn norm(v: Vec<(MatId, f32)>) -> Vec<(MatId, f32)> {
     v.into_iter().filter(|x| x.1 > 1e-4).collect()
 }

@@ -5,6 +5,7 @@ mod anneal;
 mod seep;
 mod season;
 mod cast;
+mod dust;
 pub(crate) mod flow;
 mod fuse;
 mod kiln;
@@ -468,10 +469,10 @@ impl Sim {
     }
     /// 紧挨着比燃点热得多的东西时，局部先着火，整体不必都到燃点
     pub(crate) fn ignite_near(&mut self, i: usize, source: f32) {
-        let p = &self.parts[i];
-        if !p.alive || p.burning || p.mix.is_some() || self.drenched(i) {
+        if self.parts[i].burning || !self.parts[i].alive || self.parts[i].mix.is_some() || self.drenched(i) || self.dust_off(i) {
             return;
         }
+        let p = &self.parts[i];
         let Some(&r) = self.lib().solo.get(&p.mat) else { return };
         let rx = &self.lib().reactions[r];
         let need = if source > rx.at + 150.0 { rx.at * 0.78 } else { rx.at };
@@ -532,6 +533,12 @@ impl Sim {
         if !self.parts[i].alive {
             return;
         }
+        if !self.clouds.is_empty() && lib.robbers.contains(&self.parts[i].mat) {
+            self.rob_gas(i, ct);
+            if !self.parts[i].alive {
+                return;
+            }
+        }
         let Some(&r) = lib.solo.get(&self.parts[i].mat) else { return };
         let rx = &lib.reactions[r];
         let at = self.pos(i);
@@ -555,6 +562,9 @@ impl Sim {
                 }
                 self.react_event(r, at);
                 self.shrunk(i);
+                if !self.parts[i].alive {
+                    rx.out.iter().filter(|o| lib.get(o.0).phase == Phase::Solid).for_each(|o| self.sweep_up(o.0, at));
+                }
             }
             return;
         }

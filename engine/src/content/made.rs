@@ -226,6 +226,14 @@ impl Material {
     pub fn airy(&self) -> bool {
         self.phase == Phase::Solid && self.made.fiber + self.made.protein > 0.5 && self.hard <= 0.05 && self.density <= 500.0
     }
+    /// 里头一多半是汁水的固体：土豆、鲜肉。汁水里总有些盐，通得了电
+    pub fn juicy(&self) -> bool {
+        self.phase == Phase::Solid && self.made.water >= 0.5 && self.made.fuel() >= LEAN && !self.name.ends_with(ICE)
+    }
+    /// 孔是通着的，水灌得进去：一公斤吸得下一公斤半以上。海绵、钢丝绒
+    pub fn open(&self) -> bool {
+        self.absorb >= 1.5 && self.phase == Phase::Solid
+    }
     /// 木料：硬实的纤维
     pub fn timber(&self) -> bool {
         self.made.fiber > 0.5 && self.hard > 0.2 && self.phase == Phase::Solid
@@ -278,7 +286,7 @@ const DRY: &str = "~dry";
 const SOL: &str = "~sol";
 /// 液体冻上的、烫熟凝住的、烧开跑掉的
 const ICE: &str = "~ice";
-const SET: &str = "~set";
+pub(super) const SET: &str = "~set";
 const GAS: &str = "~gas";
 /// 糖水放成的酒，汤水里凝出来的块
 pub(super) const BREWED: &str = "~wine";
@@ -387,8 +395,10 @@ impl Matter {
         self.mats.len() - was
     }
     /// 糖一类的东西化在酸液、碱液里的样子：酸和碱多半是水，水里化得掉的，它们也化得掉。
+    /// 从化学性格来的几种样子也在这里占名字，见 forms.rs。
     /// 盐不算：浓酸里化不开多少。r 是刚登记的那样在草稿 rough 里的编号，跟排在它前面的配对，后来添的不打乱前面的编号
     pub fn sprout_baths(&mut self, r: MatId, rough: &Matter) -> usize {
+        let forms = self.sprout_forms(r, rough);
         let was = self.mats.len();
         for o in (0..r.0).map(MatId) {
             let (a, b) = (rough.get(r), rough.get(o));
@@ -398,7 +408,7 @@ impl Matter {
                 }
             }
         }
-        self.mats.len() - was
+        self.mats.len() - was + forms
     }
     /// 填好化在酸碱里的样子：还是酸，只是淡了些；熬干了剩下化进去的
     fn solve_in_baths(&mut self) {
@@ -452,6 +462,7 @@ impl Matter {
             self.solve_in_baths();
             self.kindle();
             self.dissolve();
+            self.forms();
             self.laws();
             self.explode();
             for id in (0..self.mats.len() as u16).map(MatId).filter(|i| self.get(*i).made.known()).collect::<Vec<_>>() {
@@ -810,7 +821,7 @@ const CO_AIR: f32 = 0.571;
 const CO_HEAT: f32 = 10100.0;
 const BRIM: f32 = 9300.0;
 /// 溶到头，一公斤溶液里有多少
-const SOLVED: f32 = 0.3;
+pub(super) const SOLVED: f32 = 0.3;
 
 fn norm(v: Vec<(MatId, f32)>, k: f32) -> Vec<(MatId, f32)> {
     v.into_iter().filter(|x| x.1 > 1e-4).map(|(m, x)| (m, x / k)).collect()

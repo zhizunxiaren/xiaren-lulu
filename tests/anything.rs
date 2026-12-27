@@ -74,7 +74,29 @@ fn write(k: usize, d: &mut Dice) -> String {
             }
         }
     }
-    s + "}\n"
+    s + &temper(k, phase, parts[8] / sum) + "}\n"
+}
+/// 三种里有一种再带点化学性格。另用一副骰子，别的数不跟着变
+fn temper(k: usize, phase: &str, metal: f32) -> String {
+    let mut d = Dice(k as u64 * 7919 + 13);
+    let mut s = String::new();
+    if d.f() > 0.35 {
+        return s;
+    }
+    if metal > 0.5 {
+        s += &format!("active = {:.2}; share = {:.1}; grip = {:.0}; ", d.to(-1.5, 2.9), d.to(9.0, 105.0), d.to(5.0, 310.0));
+    } else if d.f() < 0.4 {
+        s += &format!("sour = {:.1}; strong = {:.2}; ", d.mag(0.5, 28.0), d.f());
+    } else if d.f() < 0.6 {
+        s += &format!("alkali = {:.1}; strong = {:.2}; fizz = {:.2}; ", d.mag(2.0, 55.0), d.f(), d.to(0.0, 0.5));
+        s += ["", "fizzes = hydrogen; ", "fizzes = so2; hydrolyzes = true; "][(d.f() * 2.99) as usize];
+    } else {
+        s += &format!("gives = {:.2}; ", d.to(0.05, 0.45));
+    }
+    if phase == "powder" && d.f() < 0.5 {
+        s += &format!("sets = {:.2}; ", d.to(0.1, 1.5));
+    }
+    s
 }
 /// 全部几百种，分好批
 fn books() -> Vec<(Arc<Program>, Vec<MatId>)> {
@@ -168,7 +190,9 @@ fn the_books_balance() {
             }
             // 能烧的才烧，烧一公斤不会比纯油还热
             if let Some(r) = lib.burns(id) {
-                if m.made.fuel() <= 0.05 || !(0.0..=45000.0).contains(&r.heat) {
+                // 细碎的金属烧的是自己
+                let metal = m.nature.active.is_some() && m.made.metal > 0.5;
+                if m.made.fuel() <= 0.05 && !metal || !(0.0..=45000.0).contains(&r.heat) {
                     bad.push(format!("不该烧成这样：{} {r:?}", tell(lib, id)));
                 }
             }
@@ -379,10 +403,16 @@ fn water_takes_only_what_dissolves() {
         work(&mut s, i, 12.0, &mut bad, |_, _| {});
         let left = stock(&s)[id.0 as usize] / m0;
         let melts = m.dissolves || m.made.sugar + m.made.salt >= 0.8;
-        if !melts && left < 0.99 {
+        // 写明了见水就变的：凝住的粉、遇水冒气的、太活泼的金属
+        let n = m.nature;
+        let turns = n.sets > 0.0 && m.phase == Phase::Powder || n.hydrolyzes || n.active.is_some_and(|v| v >= 2.5);
+        if turns && left > 0.985 {
+            bad.push(format!("该见水就变，泡了 12 秒还有 {left:.2}"));
+        }
+        if !melts && !turns && left < 0.99 {
             bad.push(format!("泡没了：只剩 {left:.2}"));
         }
-        if melts && left > 0.985 {
+        if melts && !turns && left > 0.985 {
             bad.push(format!("溶得进水，泡了 12 秒还有 {left:.2}"));
         }
         if left > 1.01 {
@@ -436,10 +466,16 @@ fn acid_eats_what_it_should() {
             bad.push(format!("越泡越重：{all:.1} -> {now:.1}"));
         }
         let Made { lime, protein, sugar, salt, .. } = m.made;
-        if lime < 0.05 && protein < 0.1 && sugar + salt < 0.8 && left < 0.99 {
+        // 酸泡酸不动；写明了是碱的、比氢活泼的，和酸一碰就用掉
+        let n = m.nature;
+        let base = n.sour <= 0.0 && (n.alkali > 0.0 || n.active.is_some_and(|v| v > 0.3));
+        if base && left > 0.985 && m0 < 60.0 {
+            bad.push(format!("碱、活泼金属泡了 12 秒没动：{left:.2}"));
+        }
+        if !base && lime < 0.05 && protein < 0.1 && sugar + salt < 0.8 && left < 0.99 {
             bad.push(format!("不怕酸的，只剩 {left:.2}"));
         }
-        if lime > 0.3 && left > 0.97 && m0 < 60.0 {
+        if lime > 0.3 && n.sour <= 0.0 && left > 0.97 && m0 < 60.0 {
             bad.push(format!("石灰质的泡了 12 秒没动：{left:.2}"));
         }
         bad

@@ -103,18 +103,15 @@ fn pulled(pg: &Arc<Program>, id: MatId, size: Vec3) -> bool {
     s.phys.bodies[s.parts[i].body].user_force().length() > 0.05
 }
 /// 放的时候多少度：室温；室温下就化了、开了的，放冷的
-fn start(m: &Matter) -> f32 {
+fn start(m: &Material) -> f32 {
     18.0f32.min(m.melt - 5.0).min(if m.phase == Phase::Liquid { m.boil - 5.0 } else { 18.0 })
 }
 /// 两公斤粉扬在半空，方圆一米多，中间点一把火，炸不炸
 fn dusty(pg: &Arc<Program>, id: MatId) -> bool {
     let mut s = world(pg);
     let g = s.ground(0.0, 0.0);
-    for k in 0..40 {
-        let a = k as f32 * 2.4;
-        let r = 1.2 * ((k as f32 + 0.5) / 40.0).sqrt();
-        s.spawn_loose(id, 0.05, vec3(a.cos() * r, g + 1.0 + (k % 5) as f32 * 0.3, a.sin() * r), Vec3::Y, 18.0);
-    }
+    let i = s.spawn_loose(id, 2.0, vec3(0.0, g + 1.0, 0.0), Vec3::ZERO, 18.0);
+    s.scatter(i, Vec3::Y);
     work(&mut s, None, 1.5, &mut vec![], |s, p| s.tool_fire(p + Vec3::Y * 1.2, DT));
     s.happened.contains("boom")
 }
@@ -137,6 +134,7 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     }
     let i = put_block(&mut s, id, size, start(&m));
     let (was, mut wet) = (stock(&s)[id.0 as usize], 0.0f32);
+    let mut sunk = None;
     let (mut live, mut low, mut up) = (false, f32::MAX, 0.0f32);
     let (mut first, mut frozen, mut char) = (false, None, 0.0f32);
     if let Some(h) = i.filter(|_| how == DROP).map(|i| s.parts[i].body) {
@@ -179,6 +177,9 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
             // 落到过最低处以后，又起来多高
             low = low.min(at.y);
             up = up.max(at.y - low);
+            // 泡着泡着化没了的，看没了以前是浮是沉
+            let (at, (lo, _)) = (s.pos(i.unwrap()), s.part_aabb(i.unwrap()));
+            sunk = Some(lo.y < s.ground(at.x, at.z) + 0.04);
         } else if how == 1 {
             cold = cold.min(s.field.t[s.field.cell(0.0, 0.0).unwrap()]);
         }
@@ -189,26 +190,31 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
         }
     });
     let left = stock(&s)[id.0 as usize] / was.max(1e-6);
+    // 多半是水的液体不另记一种“兑了水的”，看它是不是和水混在同样的地方
+    let water = pg.lib.find("water").unwrap();
+    let blent = |k: MatId| {
+        let (Some(a), Some(b), true) = (s.field.slot(k), s.field.slot(water), pg.lib.aqueous(k)) else { return false };
+        let cells = s.field.around(Vec2::ZERO, 8.0);
+        let all: f32 = cells.iter().map(|c| s.field.liq[a].at(*c)).sum();
+        all > 0.0 && cells.iter().filter(|c| s.field.liq[b].at(**c) > s.field.liq[a].at(**c)).map(|c| s.field.liq[a].at(*c)).sum::<f32>() > all * 0.8
+    };
+    let blent = blent(id) || m.melts.is_some_and(|k| most[k.0 as usize] > was * 0.5 && blent(k));
     let got = |to: Option<MatId>| to.is_some_and(|t| most[t.0 as usize] > was * 0.01);
     let made = |tail: &str| got(pg.lib.find(&format!("{}{tail}", m.name)));
     let burnt = s.happened.iter().any(|h| h.starts_with(&format!("burn_{}", m.name)));
     let boom = s.happened.contains("boom");
     let whole = i.is_none_or(|i| s.parts[i].alive);
-    let sunk = i.filter(|_| whole).map(|i| {
-        let (at, (lo, _)) = (s.pos(i), s.part_aabb(i));
-        lo.y < s.ground(at.x, at.z) + 0.04
-    });
     let burnt_black = char > 0.3 || made("~burnt") || got(pg.lib.find("charcoal"));
     let bubbles = pg.lib.mats.iter().enumerate().any(|(k, g)| k != id.0 as usize && g.phase == Phase::Gas && g.name != "steam" && most[k] > 1e-4);
     // 电不穿就碎了的、液体，看它是不是导电的
-    let live = if i.is_some() && whole { live } else { m.conducts };
+    let live = if i.is_some() && whole { live } else { m.conducts || m.juicy() };
     // 粉结成了硬块
     let solid = m.phase == Phase::Powder && most.iter().enumerate().any(|(k, kg)| pg.lib.mats[k].phase == Phase::Solid && *kg > was * 0.5);
     let all: [&[(&'static str, bool)]; 9] = [
-        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set")), ("没变", !burnt && !boom && left > 0.97)],
+        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set") || made("~set")), ("没变", !burnt && !boom && left > 0.97)],
         &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5 || m.brk == Break::Ductile && temper(cold, m.hard) < 0.5), ("变硬", m.hard_at(cold) > m.hard_at(18.0) + 0.05), ("冻碎", frozen.is_some() && !whole)],
         &[("一下碎", first && !whole), ("碎", !whole), ("没碎", whole)],
-        &[("化进水", left < 0.98 && made("~sol")), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("凝住", solid), ("冒泡", bubbles), ("没变", left > 0.98)],
+        &[("化进水", left < 0.98 && made("~sol") || how == 3 && blent), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("凝住", solid), ("冒泡", bubbles), ("没变", left > 0.98)],
         &[("冒泡", bubbles), ("蚀掉", left < 0.98), ("没变", left > 0.98)],
         &[("带电", live), ("没带电", !live), ("着火", burnt || boom)],
         &[],
@@ -225,12 +231,16 @@ fn meet(pg: &Arc<Program>, a: MatId, b: MatId, fire: bool) -> bool {
     let j = put(&mut s, b, 0.15, start(pg.lib.get(b)));
     if let Some(j) = j {
         let h = s.parts[j].body;
-        let at = s.pos(j) + vec3(0.155, 0.0, 0.0);
+        let at = s.pos(j) + vec3(0.151, 0.0, 0.0);
         s.phys.bodies[h].set_translation(at, true);
     }
+    // 气也要挨着，不能放在头顶上飘走
+    let low = s.ground(0.0, 0.0) + 0.3;
+    s.clouds.iter_mut().for_each(|c| c.p.y = low);
     work(&mut s, i.or(j), 15.0, &mut bad, |s, p| if fire { s.tool_fire(p, DT) });
-    let pair = pg.lib.pair.get(&(a, b)).or_else(|| pg.lib.pair.get(&(b, a)));
-    pair.is_some_and(|r| s.happened.contains(&pg.lib.reactions[*r].name))
+    // 化开了、跑成气了还是它
+    let forms = |x: MatId| [Some(x), pg.lib.get(x).melts, pg.lib.get(x).boils].into_iter().flatten();
+    forms(a).any(|a| forms(b).any(|b| pg.lib.pair.get(&(a, b)).is_some_and(|r| s.happened.contains(&pg.lib.reactions[*r].name))))
 }
 /// 考一行：对不上的几格，（哪一格，应该，实际）；不算分的有几格
 fn mark(pg: &Arc<Program>, ask: &Ask) -> (Vec<(&'static str, String, String)>, usize) {

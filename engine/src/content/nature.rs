@@ -22,6 +22,12 @@ pub struct Nature {
     pub strong: f32,
     /// 遇酸冒多少二氧化碳（每公斤）。石灰质不用写
     pub fizz: f32,
+    /// 冒的是哪种气，不写是二氧化碳：漂白粉冒氯气
+    pub fizzes: Option<MatId>,
+    /// 见了水就冒气，不用酸：电石
+    pub hydrolyzes: bool,
+    /// 粉和水调了会凝成块，一公斤粉要几公斤水：水泥、石膏
+    pub sets: f32,
     /// 自己带着多少氧（每公斤），挨着可燃的一烧就放出来：硝石
     pub gives: f32,
     /// 是哪种金属的盐，每公斤里有多少这种金属：蓝矾里的铜
@@ -38,13 +44,13 @@ pub struct Nature {
 }
 impl Default for Nature {
     fn default() -> Nature {
-        Nature { active: None, share: 28.0, grip: None, ore_of: None, bound: 0.3, sour: 0.0, alkali: 0.0, strong: 1.0, fizz: 0.0, gives: 0.0, salt_of: None, held: 0.25, solve: 0.0, burns_to: None, flame: 900.0, sulfide: 0.0 }
+        Nature { active: None, share: 28.0, grip: None, ore_of: None, bound: 0.3, sour: 0.0, alkali: 0.0, strong: 1.0, fizz: 0.0, fizzes: None, hydrolyzes: false, sets: 0.0, gives: 0.0, salt_of: None, held: 0.25, solve: 0.0, burns_to: None, flame: 900.0, sulfide: 0.0 }
     }
 }
 impl Nature {
     /// 化进水里，一公斤溶液里只有 k 公斤它：酸、碱、金属都跟着稀
     pub(super) fn thinned(&self, k: f32) -> Nature {
-        Nature { sour: self.sour * k, alkali: self.alkali * k, fizz: self.fizz * k, held: self.held * k, strong: self.strong, salt_of: self.salt_of, ..Nature::default() }
+        Nature { sour: self.sour * k, alkali: self.alkali * k, fizz: self.fizz * k, fizzes: self.fizzes, held: self.held * k, strong: self.strong, salt_of: self.salt_of, ..Nature::default() }
     }
     /// 抢氧的力气
     pub fn pull(&self) -> f32 {
@@ -65,14 +71,23 @@ impl Nature {
                 self.burns_to = target;
                 return Some(Ok(()));
             }
+            "fizzes" => {
+                self.fizzes = target;
+                return Some(Ok(()));
+            }
+            "hydrolyzes" => {
+                self.hydrolyzes = v.num().is_some_and(|x| x != 0.0);
+                return Some(Ok(()));
+            }
             "active" => (self.active.insert(0.0), -3.0, 3.5),
             "share" => (&mut self.share, 1.0, 200.0),
             "grip" => (self.grip.insert(0.0), 0.0, 400.0),
             "bound" => (&mut self.bound, 0.02, 0.9),
             "sour" => (&mut self.sour, 0.0, 30.0),
-            "alkali" => (&mut self.alkali, 0.0, 50.0),
+            "alkali" => (&mut self.alkali, 0.0, 60.0),
             "strong" => (&mut self.strong, 0.0, 1.0),
             "fizz" => (&mut self.fizz, 0.0, 0.6),
+            "sets" => (&mut self.sets, 0.05, 2.0),
             "gives" => (&mut self.gives, 0.0, 0.95),
             "held" => (&mut self.held, 0.01, 0.9),
             "sulfide" => (&mut self.sulfide, 0.0, 0.6),

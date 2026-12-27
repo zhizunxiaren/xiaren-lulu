@@ -51,7 +51,8 @@ impl Sim {
         let rho = if m.conducts {
             m.ohm * (1.0 + HOTTER * (p.t - AMBIENT).max(0.0))
         } else {
-            SOGGY * m.absorb * p.mass / p.wet.max(1e-3)
+            // 吸了几成满；自己里头就是汁水的，算吸满
+            if m.juicy() { SOGGY } else { SOGGY * m.absorb * p.mass / p.wet.max(1e-3) }
         };
         if p.turns > 0.0 {
             return self.coil_ohms(i, rho);

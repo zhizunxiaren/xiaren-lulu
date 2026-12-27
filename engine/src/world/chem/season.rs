@@ -37,6 +37,11 @@ impl Sim {
         if lo.y > self.ground(c.x, c.z) + 0.02 {
             return;
         }
+        // 泡在酸、碱里的不生霉
+        let sharp = |m: MatId| pg.lib.get(m).nature.sour + pg.lib.get(m).nature.alkali > 0.0;
+        if self.field.contact(lo, hi).is_some_and(|(_, k)| self.field.kinds.iter().zip(&self.field.liq).any(|(m, l)| l.at(k) > 5e-4 && sharp(*m))) {
+            return;
+        }
         let kg = self.parts[i].mass * (1.0 - (-s.rate * secs).exp());
         self.parts[i].mass -= kg;
         self.unburnt(i, kg);
