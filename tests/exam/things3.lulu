@@ -48,3 +48,18 @@ material cotton "棉花" { color = [0.96, 0.96, 0.94]; density = 60; hard = 0; t
 material iodine "碘" { color = [0.18, 0.12, 0.22]; density = 2500; phase = powder; takes = 127; sublimes = true; melt = 114; }
 material barium_water "氯化钡溶液" { color = [0.93, 0.94, 0.95]; density = 1090; phase = liquid; water = 0.9; salt = 0.1; cation = "Ba"; anion = "Cl"; }
 material sal_ammoniac "氯化铵" { color = [0.96, 0.96, 0.96]; density = 900; phase = powder; salt = 1; cation = "NH4"; anion = "Cl"; solve = -280; }
+
+// ── 加考的三十对：第一次两样放一起只对了 22 对，补完规律再从题库剩下的里抽，编号 fb6e7b1d1ac74b8d710610b59a5ebdab56b2c23f ──
+material soda_water "碳酸钠溶液" { color = [0.94, 0.95, 0.96]; density = 1100; phase = liquid; water = 0.9; salt = 0.1; cation = "Na"; anion = "CO3"; }
+material corn_starch "淀粉" { color = [0.97, 0.97, 0.95]; density = 600; phase = powder; sugar = 0.88; water = 0.12; dissolves = false; }
+material iodine_tincture "碘酒" { color = [0.45, 0.20, 0.05]; density = 900; phase = liquid; water = 0.45; spirit = 0.5; salt = 0.02; takes = 127; }
+material silver "银" { color = [0.88, 0.88, 0.86]; density = 10490; hard = 0.25; tough = 600; break = ductile; look = metal; metal = 1; melt = 962; active = -0.80; share = 107.9; grip = 15; ohm = 0.016; }
+material lithium "锂" { color = [0.75, 0.75, 0.77]; density = 534; hard = 0.05; tough = 60; look = metal; metal = 1; melt = 180; active = 3.04; share = 6.9; grip = 299; }
+material calcium "钙" { color = [0.70, 0.70, 0.70]; density = 1550; hard = 0.15; tough = 200; break = ductile; look = metal; metal = 1; melt = 842; active = 2.87; share = 20; grip = 317; }
+material ferric_water "氯化铁溶液" { color = [0.65, 0.40, 0.10]; density = 1100; phase = liquid; water = 0.88; salt = 0.12; cation = "Fe3"; anion = "Cl"; }
+material blue_crystal "胆矾" { color = [0.10, 0.35, 0.85]; density = 2280; hard = 0.25; tough = 5; break = shatter; salt = 0.64; water = 0.36; cation = "Cu"; anion = "SO4"; }
+material bittern "盐卤" { color = [0.85, 0.85, 0.78]; density = 1250; phase = liquid; water = 0.7; salt = 0.3; cation = "Mg"; anion = "Cl"; }
+material alcohol "酒精" { color = [0.92, 0.94, 0.96]; density = 810; phase = liquid; spirit = 0.95; water = 0.05; boil = 78; }
+material egg_shell "鸡蛋壳" { color = [0.90, 0.78, 0.68]; density = 2300; hard = 0.3; tough = 3; break = shatter; lime = 0.95; protein = 0.05; }
+material lard "猪油" { color = [0.97, 0.96, 0.92]; density = 900; hard = 0.02; tough = 20; fat = 1; soften = 28; melt = 40; }
+material platinum "铂" { color = [0.80, 0.80, 0.79]; density = 21450; hard = 0.4; tough = 900; break = ductile; look = metal; metal = 1; melt = 1768; active = -1.2; share = 48.8; grip = 0; ohm = 0.106; }

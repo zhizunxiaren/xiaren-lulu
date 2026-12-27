@@ -304,6 +304,11 @@ fn other_things_behave_as_expected() {
 fn drawn_things_behave_as_expected() {
     sit("expect3.txt");
 }
+/// 从剩下的题里再抽三十对，只考两样放在一起
+#[test]
+fn drawn_pairs_behave_as_expected() {
+    sit("expect4.txt");
+}
 fn sit(sheet: &str) {
     let pg = things();
     let asks = read(&std::fs::read_to_string(format!("tests/exam/{sheet}")).unwrap()).unwrap_or_else(|e| panic!("{e}"));
