@@ -247,6 +247,19 @@ impl Material {
         let hay = m.fiber > 0.8 && self.density < 200.0 && self.phase != Phase::Gas;
         hay || m.sugar > 0.8
     }
+    /// 一公斤烧出多少一氧化碳、里头有多少硫。塑料、橡胶、松脂烧不干净，总有一点碳没烧透
+    fn fouls(&self) -> (f32, f32) {
+        let m = &self.made;
+        (SOOTY * m.resin, self.nature.sulfide.min((1.0 - m.fuel() - m.water).max(0.0)))
+    }
+    /// 酸液、碱液：里头多半是水，本身又不是谁的溶液
+    fn bath(&self) -> bool {
+        self.phase == Phase::Liquid && self.nature.sour + self.nature.alkali > 0.0 && self.made.water < 0.5 && self.base.is_none()
+    }
+    /// 多半是糖的固体
+    fn sweet(&self) -> bool {
+        matches!(self.phase, Phase::Solid | Phase::Powder) && self.made.sugar >= 0.5 && !self.name.contains('~')
+    }
     /// 还是生的，要弄熟了吃：水多、蛋白也多，像肉、鱼、蛋
     pub fn raw(&self) -> bool {
         self.made.water >= 0.6 && self.made.protein >= 0.1
@@ -366,6 +379,57 @@ impl Matter {
         }
         self.mats.len() - was
     }
+    /// 糖一类的东西化在酸液、碱液里的样子：酸和碱多半是水，水里化得掉的，它们也化得掉。
+    /// 盐不算：浓酸里化不开多少。r 是刚登记的那样在草稿 rough 里的编号，跟排在它前面的配对，后来添的不打乱前面的编号
+    pub fn sprout_baths(&mut self, r: MatId, rough: &Matter) -> usize {
+        let was = self.mats.len();
+        for o in (0..r.0).map(MatId) {
+            let (a, b) = (rough.get(r), rough.get(o));
+            for (x, l) in [(a, b), (b, a)] {
+                if x.sweet() && l.bath() && self.find(&(x.name.clone() + SOL)).is_some() {
+                    self.add(&format!("{}~{}", x.name, l.name), &format!("化了{}的{}", x.title, l.title));
+                }
+            }
+        }
+        self.mats.len() - was
+    }
+    /// 填好化在酸碱里的样子：还是酸，只是淡了些；熬干了剩下化进去的
+    fn solve_in_baths(&mut self) {
+        let all = || (0..self.mats.len() as u16).map(MatId);
+        let sweets: Vec<MatId> = all().filter(|x| self.get(*x).sweet()).collect();
+        let baths: Vec<MatId> = all().filter(|l| self.get(*l).bath()).collect();
+        for (x, l) in sweets.iter().flat_map(|x| baths.iter().map(move |l| (*x, *l))) {
+            let (s, b) = (self.get(x).clone(), self.get(l).clone());
+            let name = format!("{}~{}", s.name, b.name);
+            let Some(k) = self.find(&name) else { continue };
+            let more = |a: f32, b: f32| a * (1.0 - SOLVED) + b * SOLVED;
+            self.mats[k.0 as usize] = Material {
+                name: name.clone(),
+                title: self.get(k).title.clone(),
+                color: std::array::from_fn(|i| more(b.color[i], s.color[i])),
+                density: 1.0 / more(1.0 / b.density, 1.0 / s.density),
+                cp: more(b.cp, s.cp),
+                latent_boil: b.latent_boil * (1.0 - SOLVED),
+                base: Some(l),
+                leaves: Some(x),
+                leave: SOLVED,
+                nature: b.nature.thinned(1.0 - SOLVED),
+                ..b.clone()
+            };
+            self.react(Reaction {
+                name,
+                title: format!("{}化进{}里", s.title, b.title),
+                input: vec![(x, SOLVED), (l, 1.0 - SOLVED)],
+                out: vec![(k, 1.0)],
+                air: 0.0,
+                at: 0.0,
+                heat: 0.0,
+                rate: 0.1,
+                flame: 900.0,
+                blast: false,
+            });
+        }
+    }
     /// 反应表读完以后，把没写的都推出来
     pub fn derive(&mut self) -> Vec<(MatId, String)> {
         let mut bad = vec![];
@@ -378,6 +442,7 @@ impl Matter {
             }
         }
         if bad.is_empty() {
+            self.solve_in_baths();
             self.kindle();
             self.dissolve();
             self.laws();
@@ -671,6 +736,7 @@ impl Matter {
         let m = self.get(id).clone();
         let find = |n: &str| self.find(n);
         let (Some(steam), Some(co2), Some(coal), Some(ash)) = (find("steam"), find("co2"), find("charcoal"), find("ash")) else { return };
+        let bad = [find("monoxide").unwrap_or(co2), find("so2").unwrap_or(co2)];
         let water = find("water");
         // 凝住的蛋接着烤，和蛋液熬干了是同一种东西
         let root = m.name.split('~').next().unwrap_or(&m.name);
@@ -679,7 +745,7 @@ impl Matter {
             if !self.solo.contains_key(&id) && made.fuel() > 0.2 {
                 // 遇到火从一头烧到另一头，和沼气一样
                 let rate = if m.burn_given { m.burn } else { 1.0 };
-                self.react(Reaction { rate, blast: true, ..burning(id, &m, [steam, co2, coal, ash]) });
+                self.react(Reaction { rate, blast: true, ..burning(id, &m, [steam, co2, coal, ash], bad) });
             }
             return;
         }
@@ -708,12 +774,12 @@ impl Matter {
                     let out = if made.water < SOGGY { 1.0 } else { 0.0 };
                     let airs = Made { fat: made.fat * out, resin: made.resin * out, spirit: made.spirit, ..Made::default() };
                     if airs.mean(|t| t.heat) - 2257.0 * made.water >= LIVELY {
-                        self.react(burning(id, &m, [steam, co2, coal, ash]));
+                        self.react(burning(id, &m, [steam, co2, coal, ash], bad));
                     }
                 }
                 _ if made.water < MOIST => match self.find(&(m.name.clone() + BONE)) {
-                    Some(white) => self.react(skeleton(&m, burning(id, &m, [steam, co2, coal, ash]), [white, steam, co2])),
-                    None => self.react(burning(id, &m, [steam, co2, coal, ash])),
+                    Some(white) => self.react(skeleton(&m, burning(id, &m, [steam, co2, coal, ash], bad), [white, steam, co2], bad)),
+                    None => self.react(burning(id, &m, [steam, co2, coal, ash], bad)),
                 },
                 _ => {}
             }
@@ -736,6 +802,11 @@ impl Matter {
         }
     }
 }
+/// 一公斤胶质冒出多少一氧化碳；每公斤一氧化碳比烧透了少用多少氧、少放多少热；硫一公斤放多少热
+const SOOTY: f32 = 0.08;
+const CO_AIR: f32 = 0.571;
+const CO_HEAT: f32 = 10100.0;
+const BRIM: f32 = 9300.0;
 /// 溶到头，一公斤溶液里有多少
 const SOLVED: f32 = 0.3;
 
@@ -743,11 +814,12 @@ fn norm(v: Vec<(MatId, f32)>, k: f32) -> Vec<(MatId, f32)> {
     v.into_iter().filter(|x| x.1 > 1e-4).map(|(m, x)| (m, x / k)).collect()
 }
 /// 有机质烧掉，骨架留着：先焦黑，烧透了变白，火小，也不那么烫
-fn skeleton(m: &Material, r: Reaction, [white, steam, co2]: [MatId; 3]) -> Reaction {
+fn skeleton(m: &Material, r: Reaction, [white, steam, co2]: [MatId; 3], bad: [MatId; 2]) -> Reaction {
     let made = m.made;
-    let (left, air) = (made.lime + made.rock + made.salt, made.mean(|t| t.air));
+    let (co, sulfur) = m.fouls();
+    let (left, air) = (made.lime + made.rock + made.salt, made.mean(|t| t.air) - CO_AIR * co + sulfur);
     let vapor = made.mean(|t| t.steam) + made.water;
-    Reaction { out: vec![(white, left), (co2, 1.0 + air - left - vapor), (steam, vapor)], air, rate: if m.burn > 0.0 { m.burn } else { 0.025 }, ..r }
+    Reaction { out: norm(vec![(white, left), (co2, 1.0 + air - left - vapor - co - 2.0 * sulfur), (steam, vapor), (bad[0], co), (bad[1], 2.0 * sulfur)], 1.0), air, rate: if m.burn > 0.0 { m.burn } else { 0.025 }, ..r }
 }
 /// 糖熬成的琥珀色
 fn caramel(c: [f32; 3]) -> [f32; 3] {
@@ -760,7 +832,7 @@ fn brown(c: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| c[i] * 0.45 + to[i] * 0.55)
 }
 /// 烧掉一公斤会怎样：各样成分烧的加起来，炭和灰留下
-fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4]) -> Reaction {
+fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4], bad: [MatId; 2]) -> Reaction {
     let made = m.made;
     // 松的不成炭
     let thick = ((m.density - LOOSE) / (DENSE - LOOSE)).clamp(0.0, 1.0);
@@ -770,10 +842,11 @@ fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4]) -> Reac
     let rich = ((fuel + made.water) / 0.9).min(1.0);
     let lost = made.fiber * SMOKE * (1.0 - thick);
     let burnt = |f: fn(&Trait) -> f32| made.mean(f) - left * f(&COAL) - lost * f(&TRAITS[3]);
-    let (air, vapor) = (burnt(|t| t.air).max(0.0), made.mean(|t| t.steam) + made.water);
+    let (co, sulfur) = m.fouls();
+    let (air, vapor) = ((burnt(|t| t.air) - CO_AIR * co + sulfur).max(0.0), made.mean(|t| t.steam) + made.water);
     // 没写明的那几成算杂质，和矿物一样留成灰
-    let dust = 1.0 - fuel - made.water;
-    let gas = 1.0 + air - left - vapor - dust;
+    let dust = 1.0 - fuel - made.water - sulfur;
+    let gas = 1.0 + air - left - vapor - dust - co - 2.0 * sulfur;
     let at = made.mean(|t| if t.heat > 0.0 { t.at } else { 0.0 }) / fuel - 80.0 * (1.0 - thick);
     // 会挥发的，快烧开时面上那层气先着
     let at = if m.boils.is_some() && made.water < WATERY.max(made.spirit) && m.phase == Phase::Liquid { at.min(m.boil - 10.0) } else { at };
@@ -781,10 +854,10 @@ fn burning(id: MatId, m: &Material, [steam, co2, coal, ash]: [MatId; 4]) -> Reac
         name: format!("burn_{}", m.name),
         title: format!("{}燃烧", m.title),
         input: vec![(id, 1.0)],
-        out: norm(vec![(coal, left), (ash, dust), (co2, gas), (steam, vapor)], 1.0),
+        out: norm(vec![(coal, left), (ash, dust), (co2, gas), (steam, vapor), (bad[0], co), (bad[1], 2.0 * sulfur)], 1.0),
         air,
         at: if m.ignite.is_finite() { m.ignite } else { at },
-        heat: (burnt(|t| t.heat) - 2257.0 * made.water).max(1000.0),
+        heat: (burnt(|t| t.heat) - 2257.0 * made.water - CO_HEAT * co + BRIM * sulfur).max(1000.0),
         rate: if m.burn > 0.0 { m.burn } else { rich * (0.018 + 0.002 * (1.0 - thick) + (0.012 * made.fat + 0.004 * made.resin + 0.006 * made.spirit) / fuel) },
         flame: (850.0 + 100.0 * thick + (100.0 * (made.fat + made.resin) + 287.0 * made.carbon) / fuel) * rich.powf(0.35),
         blast: false,

@@ -122,6 +122,8 @@ pub struct Slow {
     pub low: f32,
     pub high: f32,
 }
+/// 每立方米不到这么多公斤就呛死人的，才算毒气
+pub const TOXIC: f32 = 0.01;
 #[derive(Default)]
 pub struct Matter {
     pub mats: Vec<Material>,
@@ -150,6 +152,10 @@ impl Matter {
     /// 着得起来的：怎么烧。会爆的、不用气的分解不算
     pub fn burns(&self, m: MatId) -> Option<&Reaction> {
         self.solo.get(&m).map(|r| &self.reactions[*r]).filter(|r| r.air > 0.0 && !r.blast)
+    }
+    /// 烧掉一公斤 m，冒出来的毒气能把多少立方米空气弄得呛死人。烧得干净的只有水汽和二氧化碳，算 0
+    pub fn foul(&self, m: MatId) -> f32 {
+        self.burns(m).map_or(0.0, |r| r.out.iter().map(|o| (o.1, self.get(o.0).chokes)).filter(|o| o.1 < TOXIC).map(|o| o.0 / o.1).sum())
     }
     /// 溶液本来是哪种液体；别的就是它自己
     pub fn base(&self, m: MatId) -> MatId {

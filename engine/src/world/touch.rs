@@ -43,13 +43,15 @@ pub(crate) struct Warm {
     flux: f32,
     area: f32,
     fire: bool,
-    /// 烧出来的是毒气，不往上走，围着它漫开
-    reek: bool,
+    /// 每秒冒多少立方米毒气，不往上走，围着它漫开
+    reek: f32,
+    /// 缺氧闷着烧冒出来的，敞着就散了，只有头上有顶才积得起来
+    murk: f32,
 }
 impl Warm {
     /// 绳子、布上的一个火苗
     pub(crate) fn flame(lo: Vec3, hi: Vec3, flux: f32, area: f32) -> Warm {
-        Warm { tile: tile((lo + hi) / 2.0), part: usize::MAX, lo, hi, flux, area, fire: true, reek: false }
+        Warm { tile: tile((lo + hi) / 2.0), part: usize::MAX, lo, hi, flux, area, fire: true, reek: 0.0, murk: 0.0 }
     }
 }
 /// 一次通电：哪些部件、哪几格液体，到什么时候，碰到的人每步受多少 J
@@ -81,8 +83,11 @@ pub(crate) struct Aura {
 const TILE: f32 = 4.0;
 /// 电打在水面上传多远（米）
 const SPREAD: f32 = 6.0;
-/// 一立方米里这么一点（公斤）就受不了的气，烧出来的时候隔老远就闻得到
-const REEK: f32 = 0.01;
+/// 每秒冒出这么多立方米的毒气，站在跟前就满了
+const REEK: f32 = 1.0;
+/// 缺氧闷着烧的，一公斤弄坏多少立方米空气（多半是一氧化碳）；没有明火、只剩暗火的烧得慢多少
+const MURK: f32 = 75.0;
+const EMBER: f32 = 0.1;
 /// 从身体中轴到皮肤
 const GIRTH: f32 = 0.28;
 
@@ -111,9 +116,18 @@ impl Sim {
         let glow = 0.02 * (p.t - 20.0) + 5.1e-11 * ((p.t + 273.0).powi(4) - 7.4e9);
         let flux = if p.burning { glow.max(45.0) } else { glow };
         let (area, fire, (lo, hi)) = (p.area * p.scale * p.scale, p.burning, self.part_aabb(i));
-        let lib = self.lib();
-        let reek = fire && lib.burns(p.mat).is_some_and(|r| r.out.iter().any(|o| lib.get(o.0).chokes < REEK));
-        self.aura.next.push(Warm { tile: tile((lo + hi) / 2.0), part: i, lo, hi, flux, area, fire, reek });
+        let shut = fire && self.smothered(i);
+        let (lib, mat) = (self.lib(), self.parts[i].mat);
+        let speed = lib.burns(mat).map_or(0.0, |r| r.rate) * area;
+        let reek = if fire { speed * lib.foul(mat) } else { 0.0 };
+        let murk = if shut {
+            speed * MURK
+        } else if self.ember(i).is_some() {
+            speed * MURK * EMBER
+        } else {
+            0.0
+        };
+        self.aura.next.push(Warm { tile: tile((lo + hi) / 2.0), part: i, lo, hi, flux, area, fire, reek, murk });
     }
     pub(crate) fn warm_extra(&mut self, w: Warm) {
         self.aura.next.push(w);
@@ -258,6 +272,8 @@ impl Sim {
             (t.flame, t.heat) = (true, t.heat + 25.0 * f.fire[c].min(1.0));
         }
         // 四周一步远的草火、油火和铁水
+        // 地上烧着的一摊里有塑料、橡胶化出来的
+        let pools: Vec<(usize, f32)> = f.kinds.iter().enumerate().map(|(k, m)| (k, self.lib().foul(*m) * self.lib().burns(*m).map_or(0.0, |r| r.rate) * CELL * CELL)).filter(|p| p.1 > 0.0).collect();
         for (x, z) in [(1.0, 0.0), (0.7, 0.7), (0.0, 1.0), (-0.7, 0.7), (-1.0, 0.0), (-0.7, -0.7), (0.0, -1.0), (0.7, -0.7)] {
             let Some(c) = f.cell(feet.x + x * 0.9, feet.z + z * 0.9).filter(|c| low(*c)) else { continue };
             if (f.fire[c] > 0.05 || f.t[c] > 200.0) && !self.shines(vec3(feet.x + x * 0.9, f.h[c] + f.depth(c) + 0.3, feet.z + z * 0.9), usize::MAX, feet + Vec3::Y * tall * 0.45) {
@@ -266,6 +282,7 @@ impl Sim {
             if f.fire[c] > 0.05 {
                 t.heat += 1.5 * f.fire[c].min(1.0);
                 t.smoke += 0.03 * f.fire[c].min(1.0);
+                t.smoke += pools.iter().filter(|p| f.liq[p.0][c] > 4e-4).map(|p| (p.1 / REEK).min(1.0) * 0.4).sum::<f32>();
             } else if f.t[c] > 200.0 {
                 // 熔岩结了黑壳，烤人就差多了
                 t.heat += f.t[c] * 0.004 * f.glare(c);
@@ -282,7 +299,7 @@ impl Sim {
         let (head, wind) = (feet + Vec3::Y * tall * 0.92, self.field.wind);
         let (x, z) = tile(feet);
         // 近旁烧着多大一片，屋里会积多少烟
-        let mut burning = 0.0;
+        let (mut burning, mut foul) = (0.0, 0.0);
         // 端着的锅有把手隔着，伸直了手臂端，烤到身上的只剩一小半；抱着一块烧红的铁就没有这回事
         let pan = self.held.filter(|b| self.parts.iter().any(|p| p.alive && p.body == *b && p.mix.as_ref().is_some_and(|x| x.open)));
         // 传到身上的热，一件一件记：多少，从哪来，是哪个部件
@@ -308,13 +325,12 @@ impl Sim {
                 } else {
                     rays.push((heat, vec3((w.lo.x + w.hi.x) / 2.0, w.hi.y - (w.hi.y - w.lo.y).min(0.4) / 2.0, (w.lo.z + w.hi.z) / 2.0), w.part));
                 }
+                foul += w.reek + w.murk;
                 if !w.fire {
                     continue;
                 }
                 burning += w.area;
-                if w.reek {
-                    t.smoke += (1.2 * (1.0 - d / 3.0)).max(0.0);
-                }
+                t.smoke += (w.reek / REEK).min(1.0) * (1.2 * (1.0 - d / 3.0)).max(0.0);
                 // 火苗往上窜
                 let up = 0.2 + 0.5 * w.area.sqrt().min(1.2);
                 t.flame |= side < 0.1 && over < if feet.y > w.hi.y { up } else { 0.05 };
@@ -332,6 +348,9 @@ impl Sim {
         // 头上有顶，烟散不出去
         if burning > 0.2 && !self.open_sky(head + Vec3::Y * 0.1) {
             t.smoke += (burning * 0.15).min(0.6);
+        }
+        if foul > 0.0 && !self.open_sky(head + Vec3::Y * 0.1) {
+            t.smoke += (foul / REEK * 1.5).min(0.6);
         }
         if self.clouds.is_empty() {
             return;

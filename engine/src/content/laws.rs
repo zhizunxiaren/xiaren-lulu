@@ -105,8 +105,15 @@ impl Matter {
         if left < -1e-3 * sum {
             return;
         }
+        // 酸里化着的糖不参加，酸用掉了它就析出来
+        let held = |x: (MatId, f32)| {
+            let l = self.get(x.0);
+            l.leaves.filter(|_| l.nature.sour + l.nature.alkali > 0.0).map(|s| (s, (x.1 * l.leave).min(left.max(0.0) / 2.0)))
+        };
+        let solute: Vec<(MatId, f32)> = [a, b].into_iter().filter_map(held).collect();
+        let left = left - solute.iter().map(|o| o.1).sum::<f32>();
         let mut all: Vec<(MatId, f32)> = vec![];
-        for (m, g) in out.into_iter().chain([(rest, left)]).filter(|o| o.1 > 1e-4 * sum) {
+        for (m, g) in out.into_iter().chain(solute).chain([(rest, left)]).filter(|o| o.1 > 1e-4 * sum) {
             match all.iter_mut().find(|o| o.0 == m) {
                 Some(o) => o.1 += g / sum,
                 None => all.push((m, g / sum)),
