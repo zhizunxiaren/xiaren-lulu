@@ -1450,6 +1450,7 @@ impl Program {
             let keys = ["melt", "melts", "freeze", "freezes", "boil", "boils", "dissolves"];
             let nums: Vec<(&str, f32)> = crate::content::made::PARTS.into_iter().chain(keys).filter_map(|k| Some((k, num(k)?))).chain([("phase", phase)]).collect();
             let more = pg.lib.sprout(id, |k| nums.iter().find(|n| n.0 == k).map(|n| n.1));
+            let more = more + rough.find(&b.name).map_or(0, |r| pg.lib.sprout_baths(r, &rough));
             pg.mats_at.extend(std::iter::repeat_n((file.clone(), b.line), more));
             if rough.find(&b.name).is_some_and(|r| rough.wants_cord(r)) {
                 pg.lib.add_cord(id);

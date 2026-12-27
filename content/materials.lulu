@@ -157,6 +157,7 @@ material steam    "水蒸气"   { density = 0.6;   cp = 2.0;  phase = gas; color
 material co2      "二氧化碳" { density = 1.98;  cp = 0.84; phase = gas; color = [0.60, 0.62, 0.66]; chokes = 0.1; stifles = true; }
 material so2      "二氧化硫" { density = 2.6;   cp = 0.64; phase = gas; color = [0.80, 0.80, 0.50]; chokes = 0.002; }
 material hydrogen "氢气"     { density = 0.084; cp = 14.3; phase = gas; color = [0.80, 0.90, 1.00]; burns_to = steam; share = 1; grip = 120; ignite = 500; }
+material monoxide "一氧化碳" { density = 1.15;  cp = 1.04; phase = gas; color = [0.62, 0.62, 0.64]; chokes = 0.004; }
 material smoke    "硝烟"     { density = 1.0;   cp = 1.0;  phase = gas; color = [0.45, 0.44, 0.43]; chokes = 0.02; }
 
 // ── 吃的 ──

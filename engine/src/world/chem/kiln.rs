@@ -23,7 +23,7 @@ impl Sim {
         lib.get(p.mat).soft || p.wet < 0.05 * p.mass && lib.solo.get(&p.mat).is_some_and(|r| lib.reactions[*r].air > 0.0)
     }
     /// 部件 i 是不是被盖严了
-    pub(super) fn smothered(&mut self, i: usize) -> bool {
+    pub(crate) fn smothered(&mut self, i: usize) -> bool {
         let now = self.ticks;
         if let Some((shut, _)) = self.shut.get(&i).filter(|s| now < s.1 + AGAIN && now >= s.1) {
             return *shut;

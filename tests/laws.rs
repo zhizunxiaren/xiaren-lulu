@@ -367,3 +367,22 @@ fn what_changes_in_time() {
     eprintln!("{}", v.join("\n"));
     assert!(l.slow.values().all(|s| (s.out.iter().map(|o| o.1).sum::<f32>() - 1.0).abs() < 1e-3 && s.rate > 0.0));
 }
+/// 酸里多半是水：糖化得进去，化完淡了三成，还是酸，照样蚀铁；同样多的铁要多用些
+#[test]
+fn sugar_melts_into_acid() {
+    let l = &pg().lib;
+    let f = |n: &str| l.find(n).unwrap_or_else(|| panic!("没有 {n}"));
+    for bath in ["acid", "lye"] {
+        let mix = f(&format!("sugar_lump~{bath}"));
+        let r = &l.reactions[l.pair[&(f("sugar_lump"), f(bath))]];
+        assert!(r.out == [(mix, 1.0)] && l.get(mix).leaves == Some(f("sugar_lump")));
+        let (a, b) = (l.get(mix).nature, l.get(f(bath)).nature);
+        assert!(((a.sour + a.alkali) / (b.sour + b.alkali) - 0.7).abs() < 0.01);
+    }
+    let iron = |bath: &str| {
+        let r = &l.reactions[l.pair[&(f("iron"), f(bath))]];
+        (r.input.iter().find(|x| x.0 == f("iron")).unwrap().1, r.rate, r.out.iter().map(|o| o.1).sum::<f32>())
+    };
+    let (pure, thin) = (iron("acid"), iron("sugar_lump~acid"));
+    assert!(thin.0 < pure.0 && thin.1 == pure.1 && (thin.2 - 1.0).abs() < 1e-3, "{pure:?} {thin:?}");
+}

@@ -33,10 +33,12 @@ pub struct Nature {
     pub burns_to: Option<MatId>,
     /// 火焰有多烫
     pub flame: f32,
+    /// 掺着几成硫：烟煤、硫化过的橡胶。烧起来冒二氧化硫
+    pub sulfide: f32,
 }
 impl Default for Nature {
     fn default() -> Nature {
-        Nature { active: None, share: 28.0, grip: None, ore_of: None, bound: 0.3, sour: 0.0, alkali: 0.0, strong: 1.0, fizz: 0.0, gives: 0.0, salt_of: None, held: 0.25, solve: 0.0, burns_to: None, flame: 900.0 }
+        Nature { active: None, share: 28.0, grip: None, ore_of: None, bound: 0.3, sour: 0.0, alkali: 0.0, strong: 1.0, fizz: 0.0, gives: 0.0, salt_of: None, held: 0.25, solve: 0.0, burns_to: None, flame: 900.0, sulfide: 0.0 }
     }
 }
 impl Nature {
@@ -73,6 +75,7 @@ impl Nature {
             "fizz" => (&mut self.fizz, 0.0, 0.6),
             "gives" => (&mut self.gives, 0.0, 0.95),
             "held" => (&mut self.held, 0.01, 0.9),
+            "sulfide" => (&mut self.sulfide, 0.0, 0.6),
             "flame" => (&mut self.flame, 100.0, 4000.0),
             "solve" => (&mut self.solve, -1000.0, 1000.0),
             _ => return None,
