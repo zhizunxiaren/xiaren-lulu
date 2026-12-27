@@ -5,6 +5,7 @@ mod bench;
 use bench::*;
 use engine::world::heft::Heft;
 
+
 /// 表头，依次是 expect.txt 里名字后面的几格
 const HOW: [&str; 8] = ["烧", "冻", "砸", "泡水", "泡酸", "通电", "磁铁靠近", "摔下来"];
 const MAGNET: usize = 6;
@@ -13,6 +14,8 @@ const DROP: usize = 7;
 const LATER: &str = "待物理";
 /// 从多高摔下来；弹起来过一成就算弹
 const FALL: f32 = 1.5;
+/// 三公斤的铁锤。随身的旧锤头是软的，敲不动花岗岩
+const IRON: Heft = Heft { kg: 3.0, reach: 0.8, hard: 1.0, edge: 0.0 };
 /// 说得出原因的对不上，最多占几分之一
 const EXCUSED: usize = 15;
 
@@ -63,7 +66,7 @@ fn read(sheet: &str) -> Result<Vec<Line>, String> {
 /// 每一格能写哪些
 const WORDS: [&[&str]; 8] = [
     &["着火", "化开", "烤干", "变焦", "爆炸", "没变"],
-    &["变冷", "结冰", "变脆", "冻碎"],
+    &["变冷", "结冰", "变硬", "变脆", "冻碎"],
     &["一下碎", "碎", "没碎"],
     &["化进水", "吸水", "浮", "沉", "没变"],
     &["冒泡", "蚀掉", "没变"],
@@ -108,15 +111,19 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
             1 if frozen.is_none() => {
                 s.tool_cold(p, DT);
                 if let Some(i) = i.filter(|i| s.parts[*i].alive && s.parts[*i].t < -60.0) {
-                    s.wield(&Heft::HAMMER, i, p, -Vec3::Y);
+                    s.wield(&IRON, i, p, -Vec3::Y);
                     frozen = Some(s.ticks);
                 }
             }
             // 一秒一锤，一共五下
             2 if s.ticks % 60 == 30 && i.is_some_and(|i| s.parts[i].alive) => {
-                s.wield(&Heft::HAMMER, i.unwrap(), p, -Vec3::Y);
+                s.wield(&IRON, i.unwrap(), p, -Vec3::Y);
             }
-            5 if s.ticks == 1 => s.tool_zap(p + vec3(3.0, 1.0, 0.0), p, i),
+            5 if s.ticks == 1 => {
+                // 气飘在半空，对着它打
+                let p = s.clouds.first().map_or(p, |c| c.p);
+                s.tool_zap(p + vec3(3.0, 1.0, 0.0), p, i)
+            }
             _ => {}
         }
         if s.ticks == 80 {
@@ -124,7 +131,6 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
             first = i.is_some_and(|i| !s.parts[i].alive);
         }
         if let Some(p) = i.map(|i| &s.parts[i]).filter(|p| p.alive) {
-            char = char.max(p.char);
             (wet, cold, live) = (wet.max(p.wet), cold.min(p.t), live || p.power > 0.0);
             // 落到过最低处以后，又起来多高
             low = low.min(at.y);
@@ -133,6 +139,8 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
             cold = cold.min(s.field.t[s.field.cell(0.0, 0.0).unwrap()]);
         }
         if s.ticks % 15 == 0 {
+            // 熬干了落成渣的，看渣焦没焦
+            char = s.parts.iter().filter(|p| p.alive && pg.lib.get(p.mat).name.split('~').next() == Some(&m.name)).map(|p| p.char).fold(char, f32::max);
             most.iter_mut().zip(stock(s)).for_each(|(a, b)| *a = a.max(b));
         }
     });
@@ -147,12 +155,12 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
         lo.y < s.ground(at.x, at.z) + 0.04
     });
     let burnt_black = char > 0.3 || made("~burnt") || got(pg.lib.find("charcoal"));
-    let bubbles = pg.lib.mats.iter().enumerate().any(|(k, g)| g.phase == Phase::Gas && g.name != "steam" && most[k] > 1e-4);
+    let bubbles = pg.lib.mats.iter().enumerate().any(|(k, g)| k != id.0 as usize && g.phase == Phase::Gas && g.name != "steam" && most[k] > 1e-4);
     // 电不穿就碎了的、液体，看它是不是导电的
     let live = if i.is_some() && whole { live } else { m.conducts };
     let all: [&[(&'static str, bool)]; 8] = [
         &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("没变", !burnt && !boom && left > 0.97)],
-        &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5), ("冻碎", frozen.is_some() && !whole)],
+        &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5 || m.brk == Break::Ductile && temper(cold, m.hard) < 0.5), ("变硬", m.hard_at(cold) > m.hard_at(18.0) + 0.05), ("冻碎", frozen.is_some() && !whole)],
         &[("一下碎", first && !whole), ("碎", !whole), ("没碎", whole)],
         &[("化进水", left < 0.98 && made("~sol")), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("没变", left > 0.98)],
         &[("冒泡", bubbles), ("蚀掉", left < 0.98), ("没变", left > 0.98)],

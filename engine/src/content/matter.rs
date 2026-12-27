@@ -75,6 +75,8 @@ pub struct Material {
     pub(super) burn_given: bool,
     /// 塑料、橡胶几度开始冻脆
     pub snap: f32,
+    /// 写了多硬、没写怎么碎：软的就当挨打会扁
+    pub pliant: bool,
     /// 溶进水里。糖盐满八成默认溶
     pub dissolves: bool,
     /// 几度着火；没写的按成分算
@@ -200,6 +202,7 @@ impl Matter {
             nature: Default::default(),
             soften: f32::INFINITY,
             snap: f32::NEG_INFINITY,
+            pliant: false,
             thick: 0.0,
             thick_given: false,
             burn_given: false,

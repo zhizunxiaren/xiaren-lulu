@@ -37,6 +37,8 @@ const SEALED: f32 = 170.0;
 /// 凝出来的块里水占几成；点一公斤奶要多少份酸
 pub(super) const MOISTURE: f32 = 0.6;
 const DROP: f32 = 0.05;
+/// 冒氢气要多使的那点电势（伏）
+const SHY: f32 = 0.12;
 /// 糖变成酒的有几成，别的成了气跑掉
 pub(super) const TIPPLE: f32 = 0.51;
 /// 一秒变掉几成：糖水发酵，奶自己酸了结块，生鲜烂掉（水占一半的）
@@ -155,8 +157,9 @@ impl Matter {
             self.meet([(id, need), (acid, one)], out, c.salt, rx("neutral".into(), format!("{}和{}中和", a.title, m.title), heat, 0.5 * n.strong.max(0.3)));
         } else if let (Some(v), Some(h)) = (n.active, c.hydrogen) {
             if v > 0.0 {
+                // 比氢活泼得有限的，气冒不大出来：铅泡在酸里几乎不动
                 // 酸水最多烧开，冒的氢气带走热
-                let r = rx(format!("acid_{}", m.name), eats, v * VOLT, 0.18 * (v / 0.44).clamp(0.2, 4.0));
+                let r = rx(format!("acid_{}", m.name), eats, v * VOLT, 0.18 * ((v - SHY) / (0.44 - SHY)).clamp(0.02, 4.0));
                 self.meet([(id, n.share), (acid, one)], vec![(h, 1.0), (c.water, wet)], c.salt, Reaction { flame: 90.0, ..r });
             }
         } else if let Some(metal) = n.ore_of {

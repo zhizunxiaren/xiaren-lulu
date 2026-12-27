@@ -151,10 +151,23 @@ impl Sim {
         let m = |i: Option<usize>| i.map(|i| self.lib().get(self.parts[i].mat));
         let tough = |i| m(i).map_or(GROUND, |m| m.tough);
         let on = |i: Option<usize>, by: Option<usize>| {
+            if i.is_some_and(|i| self.dents(i)) {
+                return 0.0;
+            }
             let bite = i.zip(m(by)).map_or(1.0, |(i, by)| self.bite(by.hard, i));
             bite * tough(by) / (tough(i) + tough(by))
         };
         (on(a, b), on(b, a))
+    }
+    /// 软的韧的撞一下、敲一下只是扁了
+    fn dents(&self, i: usize) -> bool {
+        self.lib().get(self.parts[i].mat).dents(self.parts[i].t)
+    }
+    /// 散放着的金属挨锤子是扁了弯了；冻脆的、烧红的、细长条和连在别的东西上的才砸得断
+    fn bends(&self, i: usize) -> bool {
+        let (p, m) = (&self.parts[i], self.lib().get(self.parts[i].mat));
+        let bar = self.is_bar(i) && p.mass >= 0.3;
+        m.brk == Break::Ductile && m.made.metal >= 0.5 && p.bonds.is_empty() && !bar && temper(p.t, m.hard) >= 0.5 && p.t < 400.0
     }
     /// 拿着 with 这件东西打 i 的 at 处。软的头敲不动硬的东西，还会把自己磕碎；有刃的劈木头、割草格外快
     pub fn strike(&mut self, with: usize, i: usize, at: Vec3, dir: Vec3) -> Struck {
@@ -181,6 +194,8 @@ impl Sim {
         }
         let mat = self.parts[i].mat;
         let m = self.lib().get(mat);
+        // 刃还是割得开的
+        let flat = h.edge < 0.3 && (self.dents(i) || self.bends(i));
         let bite = self.bite(h.hard, i);
         let cut = match m.brk {
             Break::Splinter => 1.0 + 1.5 * h.edge,
@@ -189,7 +204,7 @@ impl Sim {
             _ => 1.0,
         };
         let raw = h.blow();
-        let e = raw * bite * cut;
+        let e = if flat { 0.0 } else { raw * bite * cut };
         self.fx.push(Fx::Hit { p: at, mat, e: raw * 0.46 });
         if !self.is_fixed(i) {
             let push = (self.body_mass(i) * 2.5).min(raw * 0.1);

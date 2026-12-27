@@ -5,6 +5,7 @@ mod bury;
 mod ground;
 pub(crate) mod forces;
 pub(crate) mod fracture;
+pub use fracture::temper;
 
 use rapier3d::parry::query::{DefaultQueryDispatcher, QueryDispatcher};
 use std::collections::{HashMap, HashSet};
