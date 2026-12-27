@@ -93,6 +93,11 @@ const TABLE: &[Row] = &[
     ("milk", [(Same, "没变化"), (Turns("steam"), "烧开；煮干了剩一层奶皮"), (Same, "混在一起"), (Turns("milk~ice"), "零下一度就结冰，厚了能站人"), (Conducts, "和水一样带电")]),
     ("wine", [(Same, "没变化"), (Turns("steam"), "烧开，点不着"), (Same, "混在一起"), (Turns("wine~ice"), "零下十一度才结冰，厚了能站人"), (Conducts, "和水一样带电")]),
     ("petrol", [(Same, "没变化"), (Burns, "一点就着，烧得很旺"), (Same, "着了火泼水浇不灭"), (Same, "变冷，不冻；薄薄一层自己会跑光"), (Burns, "着火")]),
+    ("black_magnet", [(Breaks, "碎成几块，每块还是磁铁"), (Heats, "变烫；过了三百一十度就没了磁性，凉了也不回来"), (Sheds, "没变化，照样吸铁"), (Chills, "变冷"), (Same, "没事")]),
+    ("gum", [(Same, "软韧，砸不坏，弹得很高；冻透了不弹，一敲就碎"), (Burns, "点得着，火很旺"), (Sheds, "不吸水"), (Chills, "变冷"), (Same, "不导电，电不到人")]),
+    ("hard_steel", [(Same, "很结实，砸很多下才断"), (Heats, "整块慢慢变烫；烧到七百多度磁铁就吸不动，凉了又吸得动"), (Sheds, "没变化"), (Chills, "整块变冷"), (Conducts, "带电，摸着会触电")]),
+    ("earthenware", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Soaks, "吸一点水；烧透了再泼会裂"), (Chills, "变冷，烧透了再冻会裂"), (Same, "没事")]),
+    ("granite_rock", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Sheds, "常温没变化，烧红了再泼会裂"), (Chills, "变冷，烧红了再冻会裂"), (Same, "没事")]),
 ];
 /// 拴着的绳子和张开的布，和成捆的不一样
 const SOFT: &[Row] = &[
