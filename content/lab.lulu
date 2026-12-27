@@ -50,7 +50,7 @@ asset granite_block "花岗岩" () { translate([-0.2, -0.16, 0]) granite_rock() 
 asset stone_table "石桌" () { translate([-0.6, -0.35, 0]) stone() anchor() cube([1.2, 0.7, 0.55]); }
 // 木架里两块磁铁红头对红头：下面的钉在底上，上面的顶着个木托，只能上下动，掉不了头
 asset magnet_stand "浮磁架" () {
-  anchor() wood() for (x = [-1, 1]) for (y = [-1, 1]) translate([x * 0.062 - 0.015, y * 0.062 - 0.015, 0]) cube([0.03, 0.03, 0.5]);
+  anchor() wood() for (x = [-1, 1]) for (y = [-1, 1]) translate([x * 0.0585 - 0.015, y * 0.0585 - 0.015, 0]) cube([0.03, 0.03, 0.5]);
   anchor() black_magnet() cylinder(h = 0.05, r = 0.06);
 }
 asset magnet_float "浮着的磁铁" () {

@@ -82,10 +82,12 @@ impl Magnet {
     fn poles(&self) -> [(Vec3, f32); 2] {
         [(self.ends[0], self.q), (self.ends[1], -self.q)]
     }
+    fn inset(&self) -> f32 {
+        (0.2 * self.a2.sqrt()).min(0.1 * self.ends[0].distance(self.ends[1]))
+    }
     /// 算力时极往里收一点：两头贴住了，仍分得清往哪边推
     fn inner(&self) -> [(Vec3, f32); 2] {
-        let long = self.ends[0] - self.ends[1];
-        let inset = long.normalize_or_zero() * (0.2 * self.a2.sqrt()).min(0.1 * long.length());
+        let inset = (self.ends[0] - self.ends[1]).normalize_or_zero() * self.inset();
         [(self.ends[0] - inset, self.q), (self.ends[1] + inset, -self.q)]
     }
 }
@@ -278,8 +280,8 @@ impl Sim {
         }
         self.sources().into_iter().filter_map(|i| self.magnet(i)).take(MOST / 2).flat_map(|m| m.poles()).collect()
     }
-    /// 两极之间的力是 μ₀ q₁q₂ / (4π (r² + s²))，s² 是极面积除以 2π：远处照平方反比，两面贴住时正好是 B²A/2μ₀。
-    /// 对应的势能 U = μ₀ q₁q₂ / (4π s) · (π/2 − atan(r/s))
+    /// 两个极面当作两片圆盘，力是 k/s² · (1 − r/√(r² + 2s²))，k = μ₀ q₁q₂ / 4π，s² 是极面积除以 2π：
+    /// 远处照平方反比，两面贴住时正好是 B²A/2μ₀，中间越远越小。对应的势能 U = k/s² · (√(r² + 2s²) − r)
     /// 返回是不是近近地顶着
     fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>) -> bool {
         let (ha, hb) = (self.parts[left.i].body, self.parts[right.i].body);
@@ -288,7 +290,12 @@ impl Sim {
         }
         let (a, b) = (&self.phys.bodies[ha], &self.phys.bodies[hb]);
         let soft = 0.5 * (left.a2 + right.a2);
-        let force = |k: f32, r: Vec3| r.normalize_or_zero() * (k / (r.length_squared() + soft));
+        let force = |k: f32, r: Vec3| {
+            let d = r.length();
+            let far = (d * d + 2.0 * soft).sqrt();
+            // 1 − d/far，远了直接减会丢精度
+            r.normalize_or_zero() * (2.0 * k / (far * (far + d)))
+        };
         let mut pairs = [(Vec3::ZERO, Vec3::ZERO, 0.0, Vec3::ZERO); 4];
         let mut count = 0;
         let mut closest = REACH;
@@ -303,7 +310,7 @@ impl Sim {
                 let k = MU / (4.0 * PI) * q * p;
                 if d < closest {
                     closest = d;
-                    stiffness = -k / ((d * d + soft) * d.max(1e-4));
+                    stiffness = -force(k, Vec3::X * d).x / d.max(1e-4);
                     near = Some(count);
                 }
                 pairs[count] = (x, y, k, Vec3::ZERO);
@@ -334,8 +341,12 @@ impl Sim {
             }
             let n = (y - x).normalize_or_zero();
             let f = total.dot(n);
-            let (limit, j) = approach(loads, (ha, a, x), (hb, b, y), n, closest, soft, f);
-            pairs[k].3 += n * (limit - f);
+            // 极收在里头，能走的间隙要从端面算起
+            let gap = (closest - left.inset() - right.inset()).max(0.0);
+            let (limit, j) = approach(loads, (ha, a, x), (hb, b, y), n, gap, soft, f);
+            if gap > 0.0001 {
+                pairs[k].3 += n * (limit - f);
+            }
             stop = j;
         }
         for (k, &(x, y, _, f)) in pairs.iter().enumerate() {

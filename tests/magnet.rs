@@ -177,7 +177,8 @@ fn potential(s: &Sim) -> f32 {
     let mut u = 0.0;
     for (x, q) in &poles[..2] {
         for (y, p) in &poles[2..] {
-            u += MU * q * p / (4.0 * PI * wide) * (PI / 2.0 - (x.distance(*y) / wide).atan());
+            let r = x.distance(*y);
+            u += MU * q * p / (4.0 * PI * wide * wide) * ((r * r + 2.0 * wide * wide).sqrt() - r);
         }
     }
     u
@@ -388,6 +389,9 @@ fn close_faces_push_and_pull() {
         let i = put(&mut s, name, AT, h);
         let area = 4.0 * h.element_product() / h[k];
         let ideal = field(&s, i).powi(2) * area / (2.0 * MU);
+        // 扁片背面的极离得近，抵掉一部分：两片圆盘隔 d 时剩 1 − d/√(d² + R²)
+        let left = |d: f32| 1.0 - d / (d * d + area / PI).sqrt();
+        let ideal = ideal * (1.0 - 2.0 * left(2.0 * h[k]) + left(4.0 * h[k]));
         let gaps = [0.001, 0.01, 0.03, 0.08, 0.2];
         let (push, pull) = (gaps.map(|g| force(true, g)), gaps.map(|g| force(false, g)));
         eprintln!("{name} {h:.3?}：同极 {push:.1?}，异极 {pull:.1?}，理论贴住 {ideal:.0} N");
