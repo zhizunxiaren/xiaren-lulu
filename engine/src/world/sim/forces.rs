@@ -459,6 +459,9 @@ impl Sim {
             let w = b.angvel().clamp_length_max(12.0);
             b.set_angvel(w, true);
         }
+        if !late {
+            self.whip_up(at, r);
+        }
         // 贴着地面炸会留下坑
         let depth = r - (at.y - self.ground(at.x, at.z)).max(0.0) * 1.5;
         if digs && depth > 0.8 {

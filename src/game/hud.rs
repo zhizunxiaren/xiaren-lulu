@@ -88,7 +88,8 @@ impl Game {
         }
         if self.me.held.is_some() {
             let full = self.me.held.as_ref().and_then(|h| self.pan(h.part)).is_some_and(|j| self.sim.parts[j].mix.as_ref().is_some_and(|x| x.mass() > 0.05));
-            tip = format!("左键放下　{}　F 收进背包　滚轮推远收近", if full { "右键倒出来" } else { "右键扔出" });
+            let dust = self.me.held.as_ref().is_some_and(|h| self.sim.powdery(h.part));
+            tip = format!("左键放下　{}　F 收进背包　滚轮推远收近", if full { "右键倒出来" } else if dust { "右键撒一把" } else { "右键扔出" });
         }
         if let Some(h) = self.me.held.as_ref().and_then(|h| h.wield) {
             tip = format!("左键挥动，按住连着挥　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));
@@ -726,7 +727,7 @@ impl Game {
             ("N", "打开见闻本，看见过的反应都记在里面"),
             ("G", "拿着一件、对准另一件，绑成一件。拿着干草或对着芦苇，搓成绳"),
             ("空手按 G", "系绳子，再到另一处按一下系上。按住左键拽着走，对着绳子按 G 解开"),
-            ("右键", "把手里的东西扔出去。拿锤子时挖地，按住 Shift 填土"),
+            ("右键", "把手里的东西扔出去，粉末是撒一把。拿锤子时挖地，按住 Shift 填土"),
             ("J", "手上有好几件事时，换一个看"),
             ("M", "看地图，回到走到过的路碑"),
             ("Tab", "打开物体清单"),

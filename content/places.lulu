@@ -143,6 +143,11 @@ asset sealed_box "蜡封的铁箱" (w = 0.7, d = 0.5, h = 0.34) {
 asset cheese_wheel "羊奶酪" () { cheese() cylinder(h = 0.09, r = 0.13); }
 asset chocolate_brick "巧克力" () { translate([-0.10, -0.07, 0]) chocolate() cube([0.20, 0.14, 0.05]); }
 asset sugar_brick "大块糖" () { translate([-0.08, -0.06, 0]) sugar_lump() cube([0.16, 0.12, 0.10]); }
+asset meal_barrel "面粉桶" (h = 0.7, r = 0.28) {
+  wood() tube(h = h, r = r, wall = 0.03, staves = 10);
+  for (z = [0.14, h - 0.14]) translate([0, 0, z]) iron() ring(r = r + 0.005, w = 0.05);
+  inside() fill(meal, kg = 12);
+}
 asset cheese_rack "晾奶酪的架子" () {
   wood() anchor() for (x = [-0.6, 0.54]) for (y = [-0.2, 0.14]) translate([x, y, -0.1]) cube([0.06, 0.06, 0.75]);
   wood() anchor() translate([-0.65, -0.25, 0.65]) cube([1.3, 0.5, 0.05]);
@@ -154,6 +159,8 @@ scene island {
   at([-12.18, 574], z = 0.03) cheese_wheel(); at([-11.88, 574.1], z = 0.03) chocolate_brick(); at([-11.88, 573.88], z = 0.03, rot = 8) chocolate_brick(); at([-12.0, 574], z = 0.13, rot = 20) iron_blade();
   // 小满晾的奶酪，喂羊的糖
   at([42.6, -4.6], rot = 90) cheese_rack(); at([42.6, -4.95], z = 0.71) cheese_wheel(); at([42.6, -4.6], z = 0.71) cheese_wheel(); at([42.6, -4.2], z = 0.71) sugar_brick();
+  // 村里的面粉，离火远远的
+  at([9.8, -13.6]) meal_barrel();
   // 一
   at([30, -62]) wreck_hold();
   at([28.9, -61.4]) powder_keg(); at([29.7, -61.3]) powder_keg();

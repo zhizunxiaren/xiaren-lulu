@@ -12,6 +12,8 @@ use super::player::Held;
 use super::{Game, Input};
 use crate::hero::Deed;
 
+/// 一把粉有多少公斤
+const HANDFUL: f32 = 1.5;
 /// 比这轻的端得起来（公斤），再重只能拖。木箱约 115
 pub(super) const LIGHT: f32 = 130.0;
 /// 一顿吃下多少千卡，吃饱了顶多少秒
@@ -249,6 +251,15 @@ impl Game {
             b.set_linvel(Vec3::ZERO, true);
         }
     }
+    /// 抱着一堆粉：抓一把往前撒，剩下的还抱着
+    fn sprinkle(&mut self, i: usize, dir: Vec3) {
+        let at = self.sim.pos(i) + dir * 0.5;
+        self.sim.fling(i, HANDFUL, at, dir * 6.0 + Vec3::Y * 1.5);
+        if !self.sim.parts[i].alive {
+            self.me.held = None;
+        }
+        self.me.hero.throw();
+    }
     pub(super) fn use_tool(&mut self, i: &Input) {
         let (eye, dir) = (self.cam.origin(&self.me), self.me.dir());
         match self.me.tool {
@@ -269,6 +280,9 @@ impl Game {
                     } else if h.tip.is_some() {
                     } else if i.rmb_down {
                         let p = h.part;
+                        if self.sim.powdery(p) {
+                            return self.sprinkle(p, dir);
+                        }
                         let m = self.sim.body_mass(p);
                         let v = (13.0 * (14.0 / m.max(1.0)).sqrt()).clamp(2.5, 13.0);
                         // 东西端在准星下面，出手时抬高一点，让它落在准星指着的地方；太远的就扔到哪算哪

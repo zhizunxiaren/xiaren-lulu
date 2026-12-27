@@ -350,6 +350,7 @@ impl Sim {
                 self.thermal(i, ct);
             }
             self.note_warm(i);
+            self.dust_step(i);
         }
         self.seasons();
         if turn == 3 {

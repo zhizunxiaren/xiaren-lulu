@@ -183,6 +183,9 @@ impl Sim {
             if self.lib().get(m).phase == Phase::Liquid {
                 k -= self.splash(m, k * 0.7, p, t);
             }
+            if !open {
+                k -= self.burst_dust(m, k, p, t);
+            }
             let r = self.rng.v() * vec3(0.3, 0.0, 0.3);
             // 粉末分成几堆，火药遇火才好连锁
             let n = if self.lib().get(m).phase == Phase::Powder && k > 8.0 { 3 } else { 1 };
