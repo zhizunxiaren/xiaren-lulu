@@ -88,15 +88,47 @@ fn slab(s: &mut Sim) {
     let i = s.spawn_piece(steel, Shape::Box, half, Pose::from_translation(at), s.lib().get(steel).density * 4.0 * SLAB, Vec3::ZERO, 18.0);
     s.phys.bodies[s.parts[i].body].set_body_type(RigidBodyType::Fixed, true);
 }
-/// 一块钕磁铁靠到两厘米，受不受力。液体、气体现在没有磁力
+/// 钕磁铁靠到两厘米。液体会自己摊开，和旁边没放磁铁时比。
 fn pulled(pg: &Arc<Program>, id: MatId, size: Vec3) -> bool {
-    let mut s = world(pg);
-    let Some(i) = put_block(&mut s, id, size, 18.0) else { return false };
     let neo = pg.lib.find("nd_magnet").unwrap();
     let half = vec3(0.025, 0.01, 0.025);
-    let at = s.pos(i) + Vec3::Y * (size.y / 2.0 + 0.02 + half.y);
-    let j = s.spawn_piece(neo, Shape::Box, half, Pose::from_translation(at), 0.375, Vec3::ZERO, 18.0);
-    s.phys.bodies[s.parts[j].body].set_body_type(RigidBodyType::Fixed, true);
+    let fix = |s: &mut Sim, top: Vec3| {
+        let at = top + Vec3::Y * (0.02 + half.y);
+        let j = s.spawn_piece(neo, Shape::Box, half, Pose::from_translation(at), 0.375, Vec3::ZERO, 18.0);
+        s.phys.bodies[s.parts[j].body].set_body_type(RigidBodyType::Fixed, true);
+    };
+    let phase = pg.lib.get(id).phase;
+    if matches!(phase, Phase::Liquid | Phase::Gas) {
+        let measure = |on| {
+            let mut s = world(pg);
+            put_block(&mut s, id, size, 18.0);
+            if phase == Phase::Gas {
+                // 轻气本来就往上飘，只比多升了多少
+                if on {
+                    let c = &s.clouds[0];
+                    let top = c.p + Vec3::Y * c.r;
+                    fix(&mut s, top);
+                }
+                s.run(0.25);
+                return s.clouds.iter().find(|c| c.mat == id).map_or(0.0, |c| c.p.y);
+            }
+            let x = engine::world::field::CELL;
+            let i = s.field.cell(x, 0.0).unwrap();
+            if on {
+                let top = s.field.h[i] + s.field.depth(i);
+                fix(&mut s, vec3(x, top, 0.0));
+            }
+            s.run(1.0);
+            s.field.liq[s.field.slot(id).unwrap()][i]
+        };
+        let (before, after) = (measure(false), measure(true));
+        eprintln!("{}：无磁铁 {before:.6} 米，有磁铁 {after:.6} 米", pg.lib.get(id).title);
+        return after > before + 0.001;
+    }
+    let mut s = world(pg);
+    let Some(i) = put_block(&mut s, id, size, 18.0) else { return false };
+    let top = s.pos(i) + Vec3::Y * (size.y / 2.0);
+    fix(&mut s, top);
     s.step();
     s.phys.bodies[s.parts[i].body].user_force().length() > 0.05
 }

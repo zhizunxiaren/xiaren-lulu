@@ -73,7 +73,7 @@ impl Field {
         RISE * (self.t[i] - feed) / (1.0 + self.crust(i) / 0.2) * AREA * 8.0
     }
     /// 这一步从 i 流到 j 多深：熔岩稠，慢
-    pub(super) fn ooze(&self, i: usize, j: usize, diff: f32, mv: f32) -> f32 {
+    pub(super) fn ooze(&self, i: usize, j: usize, diff: f32, mv: f32, drawn: bool) -> f32 {
         if !self.molten(i) && !self.molten(j) {
             let (g, sets) = self.stiff(i);
             // 越稠流得越慢，薄到一定、坡缓到一定就停住，不会一直摊下去。
@@ -83,7 +83,8 @@ impl Field {
                 0.0
             } else if g <= 0.05 {
                 mv
-            } else if diff < g * HEAP || self.depth(i) < g * LAYER {
+            // 极面局部的压差远大于整格均值，能拉开缓坡上堆住的稠液
+            } else if !drawn && diff < g * HEAP || self.depth(i) < g * LAYER {
                 0.0
             } else {
                 mv * (1.0 - g) * (1.0 - g)
