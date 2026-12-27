@@ -138,7 +138,8 @@ fn potential(s: &Sim) -> f32 {
 }
 #[test]
 fn porcelain_between_like_poles() {
-    for (axis, supported) in [(Vec3::Y, false), (Vec3::X, false), (Vec3::Y, true), (Vec3::X, true)] {
+    // 最后两种是使劲按到底，磁铁陷进碰撞体里一点，落回来翻身时最容易凭空多出能量
+    for (axis, supported, hard) in [(Vec3::Y, false, false), (Vec3::X, false, false), (Vec3::Y, true, false), (Vec3::X, true, false), (Vec3::Y, true, true), (Vec3::X, true, true)] {
         let mut s = setup();
         let at = Vec3::Y * (s.ground(0.0, 0.0) + 3.0);
         let size = |d| if axis == Vec3::Y { vec3(0.05, d, 0.05) } else { vec3(d, 0.05, 0.05) };
@@ -146,7 +147,7 @@ fn porcelain_between_like_poles() {
         // 薄片碰撞体比实物厚。手里压到实厚，台上按碰撞面贴紧。
         let chip = &s.phys.colliders[s.parts[i].col.unwrap()];
         let half = chip.shape().as_cuboid().unwrap().half_extents.dot(axis);
-        let offset = axis * (0.01 + if supported { half } else { 0.0025 });
+        let offset = axis * (0.01 + if supported && !hard { half } else { 0.0025 });
         let a = block(&mut s, "nd_magnet", size(0.02), at - offset);
         let b = block(&mut s, "nd_magnet", size(0.02), at + offset);
         s.phys.bodies[s.parts[b].body].set_rotation(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0), true);

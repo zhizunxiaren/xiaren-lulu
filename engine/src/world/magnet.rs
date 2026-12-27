@@ -162,6 +162,42 @@ fn relative(a: &RigidBody, b: &RigidBody) -> (Vec3, f32) {
     let v = (a.linvel() * a.mass() + b.linvel() * b.mass()) / kg;
     (v, (a.kinetic_energy() + b.kinetic_energy() - 0.5 * kg * v.length_squared()).max(0.0))
 }
+/// 这一步的力留几成，两边一共的能量才不会变多。pairs 是各对极的位置、强弱和力
+fn spend(a: &RigidBody, b: &RigidBody, pairs: &[(Vec3, Vec3, f32, Vec3)], soft: f32) -> f32 {
+    let sum = |b: &RigidBody, sign: f32, at: fn(&(Vec3, Vec3, f32, Vec3)) -> Vec3| {
+        pairs.iter().fold((Vec3::ZERO, Vec3::ZERO), |(f, t), p| (f + p.3 * sign, t + (at(p) - b.center_of_mass()).cross(p.3 * sign)))
+    };
+    let kicks = [(a, sum(a, 1.0, |p| p.0)), (b, sum(b, -1.0, |p| p.1))].map(|(b, (f, t))| {
+        let m = b.mass_properties();
+        (b, m.effective_inv_mass * f * DT, m.effective_world_inv_inertia * t * DT, f * DT, t * DT)
+    });
+    // 留 k 成时：这一步末尾的磁势能，加上多出来的动能
+    let energy = |k: f32| {
+        let gain: f32 = kicks.iter().map(|(b, v, w, j, l)| k * (j.dot(b.linvel() + 0.5 * k * *v) + l.dot(b.angvel() + 0.5 * k * *w))).sum();
+        let go = |i: usize, p: Vec3| {
+            let (b, v, w, ..) = &kicks[i];
+            let c = b.center_of_mass();
+            c + (b.linvel() + *v * k) * DT + Quat::from_scaled_axis((b.angvel() + *w * k) * DT) * (p - c)
+        };
+        gain + pairs.iter().map(|(x, y, q, _)| level(*q, go(0, *x).distance(go(1, *y)), soft)).sum::<f32>()
+    };
+    let now: f32 = pairs.iter().map(|(x, y, q, _)| level(*q, x.distance(*y), soft)).sum();
+    // 不使力也会变多的（自己冲过去的），减到零为止也够不着，就以不使力为准
+    let most = now.max(energy(0.0)) + 1e-5;
+    if energy(1.0) <= most {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..10 {
+        let k = 0.5 * (lo + hi);
+        if energy(k) <= most { lo = k } else { hi = k }
+    }
+    lo
+}
+/// 一对极相距 d 的磁势能，和 `between` 里的力是一套
+fn level(k: f32, d: f32, soft: f32) -> f32 {
+    2.0 * k / ((d * d + 2.0 * soft).sqrt() + d)
+}
 struct Contact {
     bodies: [RigidBodyHandle; 2],
     was: [Pose; 2],
@@ -379,8 +415,10 @@ impl Sim {
             }
             stop = j;
         }
+        // 磁铁小、极又近时，一步能把它拧出几百转，走过头的那段磁力其实已经反过来了。多出的动能不许超过少掉的磁势能。
+        let part = if closest * closest < 4.0 * soft { spend(a, b, pairs, soft) } else { 1.0 };
         for (k, &(x, y, _, f)) in pairs.iter().enumerate() {
-            pull(loads, (ha, a, x), (hb, b, y), f, if Some(k) == near { stop } else { Vec3::ZERO });
+            pull(loads, (ha, a, x), (hb, b, y), f * part, if Some(k) == near { stop } else { Vec3::ZERO });
         }
         stiffness < 0.0 && closest < SHOVE
     }
@@ -583,11 +621,15 @@ impl Sim {
             // 转过头的角度和走过头的距离也一起收回，否则下一步又会被挤开
             let drift = |b: &RigidBody, w: Pose| b.center_of_mass() - w.transform_point(b.local_center_of_mass());
             let shift = (drift(a, was[0]) * a.mass() + drift(b, was[1]) * b.mass()) / (a.mass() + b.mass());
+            // 挪一下位置，物理引擎就把挨着的全叫醒。几乎不动的只收速度，不然一堆磁铁永远睡不着
+            let moving = after > 0.5 * reduced * 0.02f32.powi(2);
             for (id, w) in [h, k].into_iter().zip(was) {
                 let body = &mut self.phys.bodies[id];
-                let rot = w.rotation.slerp(*body.rotation(), retain);
-                let c = w.transform_point(body.local_center_of_mass()) + shift.lerp(drift(body, w), retain);
-                body.set_position(Pose::from_parts(c - rot * body.local_center_of_mass(), rot), false);
+                if moving {
+                    let rot = w.rotation.slerp(*body.rotation(), retain);
+                    let c = w.transform_point(body.local_center_of_mass()) + shift.lerp(drift(body, w), retain);
+                    body.set_position(Pose::from_parts(c - rot * body.local_center_of_mass(), rot), false);
+                }
                 body.set_linvel(v + (body.linvel() - v) * retain, false);
                 body.set_angvel(body.angvel() * retain, false);
             }
