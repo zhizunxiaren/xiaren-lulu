@@ -1,0 +1,76 @@
+# 第二份考题，写法见 expect.txt 开头。答案先写死再跑，2026-12-27。
+# 比第一份多一格：扬起来点火（两公斤粉扬在半空，点一把火）：爆炸 不爆炸。
+# 多三个词：烧那格的 凝住（蛋清那样烫熟）；泡水那格的 凝住（粉结成硬块）、冒泡（冒出不是水汽的气）。
+# 名字 | 烧 | 冻 | 砸 | 泡水 | 泡酸 | 通电 | 磁铁靠近 | 摔下来 | 扬起来点火
+
+# ── 粉 ──
+cement | 不着火 不化开 | 变冷 | | 凝住 | 蚀掉 不冒泡 | 没带电 | 不吸 | | 不爆炸
+plaster | 不着火 不化开 | 变冷 | | 凝住 | 不冒泡 | 没带电 | 不吸 | | 不爆炸
+bleach | 不着火 | 变冷 | | 化进水 | 冒泡 蚀掉 | 没带电 | 不吸 | | 不爆炸
+charcoal_dust | 着火 不爆炸 | 变冷 | | 不化进水 | 不冒泡 | | 不吸 | | 爆炸
+flour | 着火 变焦 不爆炸 | 变冷 | | 不化进水 | 不冒泡 | 没带电 | 不吸 | | 爆炸
+# ── 金属 ──
+tin_foil @ 20x20x0.2 | 化开 不着火 | 变冷 | 没碎 | 沉 没变 | 冒泡 | 带电 | 不吸 |
+copper_wool | 化开 不着火 | 变冷 不变脆 | 没碎 | 沉 没变 | 没变 不冒泡 | 带电 | 不吸 |
+steel_wool | 着火 | 变冷 | 没碎 | 沉 | 冒泡 蚀掉 | 带电 | 吸 |
+mercury | 不着火 | 变冷 结冰 | | 不化进水 没变 | 没变 不冒泡 | 带电 | 不吸 |
+# ── 炭的几个兄弟，和石头 ──
+pencil_lead @ 18x1x1 | 不化开 不爆炸 | 变冷 | 碎 | 沉 没变 | 没变 | 带电 | 不吸 |
+diamond @ 1x1x1 | 着火 不化开 | 变冷 | 碎 | 沉 没变 | 没变 | 没带电 | 不吸 |
+pumice | 不着火 | 变冷 不变脆 | 碎 | 浮 不化进水 | 没变 | 没带电 | 不吸 | 不弹
+# ── 毛、纸、菜 ──
+wool | 着火 变焦 | 变冷 不变脆 不冻碎 | 没碎 | 吸水 | 蚀掉 | 没带电 | 不吸 | 不弹
+paper @ 30x20x5 | 着火 | 变冷 不冻碎 | 没碎 | 吸水 | 不冒泡 | 没带电 | 不吸 | 不弹
+potato @ 10x7x7 | 烤干 变焦 | 变冷 变硬 冻碎 | 碎 | 沉 不化进水 | 不冒泡 | 带电 | 不吸 | 不弹
+ice_cream | 化开 不着火 | 变冷 变硬 冻碎 | | 浮 化进水 | 不冒泡 | 不着火 | 不吸 | 不弹
+# ── 化得开、烧得着的块 ──
+rosin | 化开 着火 | 变冷 变脆 | 一下碎 | 沉 没变 | 没变 | 没带电 | 不吸 |
+asphalt | 化开 着火 | 变冷 变脆 冻碎 | | 沉 没变 | 没变 | 没带电 | 不吸 | 不弹
+camphor | 化开 着火 | 变冷 | 碎 | 浮 没变 | 没变 | 没带电 | 不吸 |
+phosphorus | 化开 着火 | 变冷 | | 沉 没变 | 没变 不冒泡 | 没带电 | 不吸 |
+caustic_soda | 化开 不着火 | 变冷 | 碎 | 化进水 | 蚀掉 不冒泡 | 没带电 | 不吸 | 不弹
+# ── 冷的 ──
+dry_ice | 化开 不着火 | 变冷 不结冰 | 碎 | 沉 冒泡 | 冒泡 | 没带电 | 不吸 | 不弹
+liquid_nitrogen | 不着火 不爆炸 | 变冷 不结冰 | | 冒泡 不化进水 | 冒泡 | 没带电 | 不吸 |
+# ── 液体 ──
+paraffin_oil | 着火 | 变冷 | | 不化进水 没变 | 没变 不冒泡 | 没带电 | 不吸 |
+soap_water | 不着火 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+ink | 不着火 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+blood | 凝住 不着火 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+coffee | 不着火 不变焦 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+muriatic | 不着火 | 变冷 结冰 | | 化进水 | 不冒泡 | 带电 | 不吸 |
+# ── 气体 ──
+ammonia | 不着火 不爆炸 | 变冷 | | 化进水 | 蚀掉 不冒泡 | | 不吸 |
+
+# ── 两样放在一起：该反应的十七对 ──
+muriatic + marble = 反应
+muriatic + rust = 反应
+tin_foil + blue_vitriol = 反应
+bleach + muriatic = 反应
+bleach + table_vinegar = 反应
+caustic_soda + muriatic = 反应
+rosin + lye + 火 = 反应
+blood + table_vinegar = 反应
+ammonia + muriatic = 反应
+carbide + water = 反应
+cement + water = 反应
+plaster + water = 反应
+charcoal_dust + rust + 火 = 反应
+charcoal_dust + saltpeter + 火 = 反应
+mercury + sulfur = 反应
+steel_wool + sulfur + 火 = 反应
+magnesium + dry_ice + 火 = 反应
+# ── 不该反应的十三对。石蜡油是矿物油，不是油脂，遇碱不成皂 ──
+mercury + muriatic = 没反应
+copper_wool + muriatic = 没反应
+wool + table_vinegar = 没反应
+paraffin_oil + water = 没反应
+paraffin_oil + lye + 火 = 没反应
+pumice + muriatic = 没反应
+diamond + lye = 没反应
+pencil_lead + muriatic = 没反应
+asphalt + acid = 没反应
+copper + dry_ice + 火 = 没反应
+coffee + soap_water = 没反应
+cement + paraffin_oil = 没反应
+tin_foil + zinc_vitriol = 没反应

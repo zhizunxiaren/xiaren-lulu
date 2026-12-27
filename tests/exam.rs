@@ -7,9 +7,10 @@ use engine::world::heft::Heft;
 use rapier3d::prelude::RigidBodyType;
 
 /// 表头，依次是 expect.txt 里名字后面的几格
-const HOW: [&str; 8] = ["烧", "冻", "砸", "泡水", "泡酸", "通电", "磁铁靠近", "摔下来"];
+const HOW: [&str; 9] = ["烧", "冻", "砸", "泡水", "泡酸", "通电", "磁铁靠近", "摔下来", "扬起来点火"];
 const MAGNET: usize = 6;
 const DROP: usize = 7;
+const DUST: usize = 8;
 /// 格子里写了它就不算分：那条规律还没并进来
 const LATER: &str = "待物理";
 /// 从多高摔下来；弹起来过一成就算弹
@@ -66,15 +67,16 @@ fn read(sheet: &str) -> Result<Vec<Line>, String> {
     Ok(v)
 }
 /// 每一格能写哪些
-const WORDS: [&[&str]; 8] = [
-    &["着火", "化开", "烤干", "变焦", "爆炸", "没变"],
+const WORDS: [&[&str]; 9] = [
+    &["着火", "化开", "烤干", "变焦", "爆炸", "凝住", "没变"],
     &["变冷", "结冰", "变硬", "变脆", "冻碎"],
     &["一下碎", "碎", "没碎"],
-    &["化进水", "吸水", "浮", "沉", "没变"],
+    &["化进水", "吸水", "浮", "沉", "凝住", "冒泡", "没变"],
     &["冒泡", "蚀掉", "没变"],
     &["带电", "没带电", "着火"],
     &["吸", "不吸"],
     &["弹", "不弹"],
+    &["爆炸"],
 ];
 /// 该看到的 want 和看到的 got 合不合
 fn fits(want: &str, got: &[&str]) -> bool {
@@ -100,10 +102,29 @@ fn pulled(pg: &Arc<Program>, id: MatId, size: Vec3) -> bool {
     s.step();
     s.phys.bodies[s.parts[i].body].user_force().length() > 0.05
 }
+/// 放的时候多少度：室温；室温下就化了、开了的，放冷的
+fn start(m: &Matter) -> f32 {
+    18.0f32.min(m.melt - 5.0).min(if m.phase == Phase::Liquid { m.boil - 5.0 } else { 18.0 })
+}
+/// 两公斤粉扬在半空，方圆一米多，中间点一把火，炸不炸
+fn dusty(pg: &Arc<Program>, id: MatId) -> bool {
+    let mut s = world(pg);
+    let g = s.ground(0.0, 0.0);
+    for k in 0..40 {
+        let a = k as f32 * 2.4;
+        let r = 1.2 * ((k as f32 + 0.5) / 40.0).sqrt();
+        s.spawn_loose(id, 0.05, vec3(a.cos() * r, g + 1.0 + (k % 5) as f32 * 0.3, a.sin() * r), Vec3::Y, 18.0);
+    }
+    work(&mut s, None, 1.5, &mut vec![], |s, p| s.tool_fire(p + Vec3::Y * 1.2, DT));
+    s.happened.contains("boom")
+}
 /// 对一样东西做一件事，看到了什么
 fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static str> {
     if how == MAGNET {
         return vec![if pulled(pg, id, size) { "吸" } else { "不吸" }];
+    }
+    if how == DUST {
+        return vec![if dusty(pg, id) { "爆炸" } else { "没变" }];
     }
     let m = pg.lib.get(id).clone();
     let mut s = world(pg);
@@ -114,7 +135,7 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
         let l = pg.lib.find(["water", "acid"][how - 3]).unwrap();
         s.field.add_liquid(&pg.lib, c.with_y(s.ground(0.0, 0.0)), l, [3000.0, 900.0][how - 3], 18.0);
     }
-    let i = put_block(&mut s, id, size, 18.0f32.min(m.melt - 5.0));
+    let i = put_block(&mut s, id, size, start(&m));
     let (was, mut wet) = (stock(&s)[id.0 as usize], 0.0f32);
     let (mut live, mut low, mut up) = (false, f32::MAX, 0.0f32);
     let (mut first, mut frozen, mut char) = (false, None, 0.0f32);
@@ -181,15 +202,18 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
     let bubbles = pg.lib.mats.iter().enumerate().any(|(k, g)| k != id.0 as usize && g.phase == Phase::Gas && g.name != "steam" && most[k] > 1e-4);
     // 电不穿就碎了的、液体，看它是不是导电的
     let live = if i.is_some() && whole { live } else { m.conducts };
-    let all: [&[(&'static str, bool)]; 8] = [
-        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("没变", !burnt && !boom && left > 0.97)],
+    // 粉结成了硬块
+    let solid = m.phase == Phase::Powder && most.iter().enumerate().any(|(k, kg)| pg.lib.mats[k].phase == Phase::Solid && *kg > was * 0.5);
+    let all: [&[(&'static str, bool)]; 9] = [
+        &[("着火", burnt), ("化开", got(m.melts) || s.happened.contains("set")), ("烤干", made("~dry")), ("变焦", burnt_black), ("爆炸", boom), ("凝住", s.happened.contains("set")), ("没变", !burnt && !boom && left > 0.97)],
         &[("变冷", cold < 0.0), ("结冰", got(m.freezes)), ("变脆", m.brittle(cold) > 0.5 || m.brk == Break::Ductile && temper(cold, m.hard) < 0.5), ("变硬", m.hard_at(cold) > m.hard_at(18.0) + 0.05), ("冻碎", frozen.is_some() && !whole)],
         &[("一下碎", first && !whole), ("碎", !whole), ("没碎", whole)],
-        &[("化进水", left < 0.98 && made("~sol")), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("没变", left > 0.98)],
+        &[("化进水", left < 0.98 && made("~sol")), ("吸水", wet > 0.01 * was), ("浮", sunk == Some(false)), ("沉", sunk == Some(true)), ("凝住", solid), ("冒泡", bubbles), ("没变", left > 0.98)],
         &[("冒泡", bubbles), ("蚀掉", left < 0.98), ("没变", left > 0.98)],
         &[("带电", live), ("没带电", !live), ("着火", burnt || boom)],
         &[],
         &[("弹", up > FALL * 0.1), ("不弹", up <= FALL * 0.1)],
+        &[],
     ];
     all[how].iter().filter(|x| x.1).map(|x| x.0).collect()
 }
@@ -197,8 +221,8 @@ fn seen(pg: &Arc<Program>, id: MatId, size: Vec3, how: usize) -> Vec<&'static st
 fn meet(pg: &Arc<Program>, a: MatId, b: MatId, fire: bool) -> bool {
     let mut s = world(pg);
     let mut bad = vec![];
-    let i = put(&mut s, a, 0.15, 18.0);
-    let j = put(&mut s, b, 0.15, 18.0);
+    let i = put(&mut s, a, 0.15, start(pg.lib.get(a)));
+    let j = put(&mut s, b, 0.15, start(pg.lib.get(b)));
     if let Some(j) = j {
         let h = s.parts[j].body;
         let at = s.pos(j) + vec3(0.155, 0.0, 0.0);
@@ -233,11 +257,23 @@ fn pad(s: &str, w: usize) -> String {
     let n: usize = s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
     format!("{s}{}", " ".repeat(w.saturating_sub(n)))
 }
+/// 两份考题里的东西，一起编译
+fn things() -> Arc<Program> {
+    compile(["things", "things2"].map(|f| std::fs::read_to_string(format!("tests/exam/{f}.lulu")).unwrap()).join("\n"))
+}
 /// 只写特性、不改程序：每样东西的表现都和预期表里写的一样
 #[test]
 fn new_things_behave_as_expected() {
-    let pg = compile(std::fs::read_to_string("tests/exam/things.lulu").unwrap());
-    let asks = read(&std::fs::read_to_string("tests/exam/expect.txt").unwrap()).unwrap_or_else(|e| panic!("{e}"));
+    sit("expect.txt");
+}
+/// 换三十样没见过的，看规律是不是只对第一份管用
+#[test]
+fn other_things_behave_as_expected() {
+    sit("expect2.txt");
+}
+fn sit(sheet: &str) {
+    let pg = things();
+    let asks = read(&std::fs::read_to_string(format!("tests/exam/{sheet}")).unwrap()).unwrap_or_else(|e| panic!("{e}"));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::Mutex::new(vec![]);
     std::thread::scope(|t| {
@@ -291,7 +327,7 @@ fn the_examiner_is_strict() {
     assert!(read("# 注\n\na | 不着火 | | | | | | 吸 | 弹\na + b + 火 = 没反应 # 原因：试试").is_ok_and(|v| v.len() == 2 && v[1].1.is_some()));
     assert!(fits("化开 不着火", &["化开"]) && !fits("化开", &[]) && !fits("不着火", &["着火"]) && fits("", &["碎"]));
     // 答案故意写反，要能考出来
-    let pg = compile(std::fs::read_to_string("tests/exam/things.lulu").unwrap());
+    let pg = things();
     let ask = read("copper | 着火 | 结冰 | 碎 | 化进水 浮 | 蚀掉 | 没带电 | 吸 待物理 | 弹 待物理").unwrap();
     let (wrong, later) = mark(&pg, &ask[0].0);
     assert!(wrong.len() == 6 && later == 2, "{wrong:?}");

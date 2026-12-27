@@ -1,0 +1,45 @@
+// 第二份考题：再来三十样，和第一份尽量不同类。写法只照 docs/lulu.md 已有的特性；说明里没有办法写的性格（遇水凝住、遇酸冒氯气……）就空着，考的正是这个。
+// 每样在 expect2.txt 里写一行该有的表现。和 things.lulu 一起编译，药品两边都用得上。
+
+// ── 粉 ──
+material cement "水泥" { color = [0.62, 0.62, 0.60]; density = 1400; phase = powder; rock = 1; alkali = 20; strong = 0.2; }
+material plaster "熟石膏粉" { color = [0.95, 0.95, 0.93]; density = 1000; phase = powder; rock = 0.94; water = 0.06; }
+material bleach "漂白粉" { color = [0.94, 0.95, 0.92]; density = 900; phase = powder; salt = 1; gives = 0.2; }
+material charcoal_dust "木炭粉" { color = [0.08, 0.08, 0.08]; density = 400; phase = powder; carbon = 0.95; rock = 0.05; }
+material flour "面粉" { color = [0.96, 0.94, 0.88]; density = 600; phase = powder; sugar = 0.75; protein = 0.11; water = 0.13; fat = 0.01; }
+// ── 金属：钢丝绒、铜丝绒是一团细丝，中间全是空的 ──
+material tin_foil "锡箔" { color = [0.82, 0.83, 0.84]; density = 7300; hard = 0.1; tough = 500; break = ductile; look = metal; metal = 1; melt = 232; active = 0.14; share = 59.3; grip = 145; swell = 22; ohm = 0.11; }
+material copper_wool "铜丝绒" { color = [0.80, 0.45, 0.25]; density = 300; hard = 0.05; tough = 600; break = ductile; look = metal; metal = 1; melt = 1084; absorb = 3; active = -0.34; share = 31.8; grip = 79; }
+material steel_wool "钢丝绒" { color = [0.50, 0.51, 0.53]; density = 100; hard = 0.05; tough = 600; break = ductile; look = metal; metal = 1; melt = 1500; absorb = 9; active = 0.44; share = 28; grip = 137; magnetic = 1; }
+material mercury "水银" { color = [0.80, 0.81, 0.83]; density = 13550; phase = liquid; metal = 1; freeze = -39; boil = 357; active = -0.85; share = 100.3; grip = 45; conducts = true; ohm = 0.96; }
+// ── 炭的几个兄弟，和石头 ──
+material pencil_lead "铅笔芯" { color = [0.18, 0.18, 0.20]; density = 2100; hard = 0.2; tough = 5; carbon = 0.7; rock = 0.3; conducts = true; ohm = 30; }
+material diamond "金刚石" { color = [0.92, 0.95, 0.98]; density = 3510; hard = 1; tough = 5; break = shatter; carbon = 1; ignite = 850; swell = 1; stiff = 1000000; }
+material pumice "浮石" { color = [0.72, 0.70, 0.66]; density = 600; hard = 0.35; tough = 10; rock = 1; absorb = 0.2; }
+// ── 毛、纸、菜 ──
+material wool "羊毛" { color = [0.92, 0.89, 0.80]; density = 100; hard = 0; tough = 400; break = splinter; protein = 0.87; fat = 0.03; water = 0.1; absorb = 3; }
+material paper "一摞纸" { color = [0.95, 0.94, 0.90]; density = 750; hard = 0.05; tough = 300; break = splinter; fiber = 0.85; rock = 0.1; water = 0.05; }
+material potato "土豆" { color = [0.78, 0.66, 0.42]; density = 1080; hard = 0.05; tough = 40; water = 0.79; sugar = 0.17; protein = 0.02; fiber = 0.02; }
+material ice_cream "冰淇淋" { color = [0.96, 0.90, 0.78]; density = 550; hard = 0.03; tough = 30; water = 0.62; sugar = 0.22; fat = 0.11; protein = 0.05; soften = -12; melt = -3; }
+// ── 化得开、烧得着的块 ──
+material rosin "松香" { color = [0.80, 0.50, 0.15]; density = 1070; hard = 0.2; tough = 4; break = shatter; resin = 1; soften = 70; melt = 100; sour = 3; strong = 0.02; }
+material asphalt "沥青" { color = [0.06, 0.06, 0.06]; density = 1050; hard = 0.05; tough = 100; resin = 0.95; rock = 0.05; soften = 45; melt = 90; }
+material camphor "樟脑" { color = [0.95, 0.96, 0.97]; density = 990; hard = 0.05; tough = 5; spirit = 1; melt = 175; }
+material phosphorus "白磷" { color = [0.95, 0.92, 0.75]; density = 1820; hard = 0.05; tough = 20; melt = 44; ignite = 40; burn = 1; burns_to = smoke; share = 6.2; grip = 150; flame = 1200; }
+material caustic_soda "火碱" { color = [0.96, 0.96, 0.96]; density = 2130; hard = 0.2; tough = 10; salt = 1; melt = 318; alkali = 25; solve = 1000; }
+// ── 冷的 ──
+material nitrogen "氮气" { color = [0.90, 0.92, 0.95]; density = 1.16; cp = 1.04; phase = gas; }
+material dry_ice "干冰" { color = [0.94, 0.96, 0.98]; density = 1560; hard = 0.15; tough = 15; cp = 0.85; melt = -78; melts = co2; latent = 571; }
+material liquid_nitrogen "液氮" { color = [0.88, 0.92, 0.97]; density = 808; phase = liquid; cp = 2; boil = -196; boils = nitrogen; latent_boil = 199; }
+// ── 液体 ──
+material paraffin_oil "石蜡油" { color = [0.93, 0.93, 0.90]; density = 860; phase = liquid; thick = 0.3; fat = 1; }
+material soap_water "肥皂水" { color = [0.88, 0.90, 0.92]; density = 1000; phase = liquid; water = 0.96; fat = 0.03; salt = 0.01; alkali = 0.1; strong = 0.1; }
+material ink "墨水" { color = [0.05, 0.06, 0.15]; density = 1040; phase = liquid; water = 0.90; carbon = 0.06; resin = 0.03; salt = 0.01; }
+material blood "血" { color = [0.50, 0.04, 0.04]; density = 1060; phase = liquid; water = 0.80; protein = 0.18; salt = 0.01; fat = 0.01; }
+material coffee "咖啡" { color = [0.20, 0.10, 0.05]; density = 1005; phase = liquid; water = 0.98; fiber = 0.01; sugar = 0.01; }
+material muriatic "盐酸" { color = [0.92, 0.94, 0.88]; density = 1050; phase = liquid; water = 0.90; sour = 2.7; corrodes = true; }
+// ── 气体。氨气每公斤该是 58.7 份碱，眼下最多只许写 50 ──
+material ammonia "氨气" { color = [0.90, 0.92, 0.90]; density = 0.72; cp = 2.1; phase = gas; alkali = 50; strong = 0.1; chokes = 0.001; }
+
+// ── 只在“两样放在一起”里用 ──
+material carbide "电石" { color = [0.45, 0.44, 0.42]; density = 2220; hard = 0.4; tough = 15; rock = 1; }
