@@ -172,10 +172,18 @@ impl Player {
             let to = if want.length() > 0.1 { (-want.x).atan2(-want.z) } else { self.yaw };
             s.yaw += (wrap(to - s.yaw)).clamp(-5.0 * dt, 5.0 * dt);
             let nose: f32 = if i.jump { 0.33 } else if self.pace > 3.0 { 0.19 } else { 0.03 };
-            // 坡上的风是斜着往上吹的，前沿压到正好兜得住
-            let nose = if go.length() > 3.0 { nose.min(path(s) + 0.33) } else { nose };
+            // 走在坡上时架子顺着坡摆，翼尖、前沿才不刮地
+            let up = |x: f32, z: f32| {
+                let p = self.pos + Quat::from_rotation_y(s.yaw) * vec3(x, 0.0, z);
+                (sim.ground(p.x, p.z) - self.pos.y).clamp(-3.0, 3.0)
+            };
+            let (across, along) = ((up(-3.2, 0.0) - up(3.2, 0.0)) / 6.4, (up(0.0, -2.2) - up(0.0, 1.6)) / 3.8);
+            let lay = if i.jump { nose } else { nose + along.atan().clamp(-0.2, 0.5) };
+            // 风大了就听风的：坡上的风斜着往上吹，前沿压到正好兜得住
+            let calm = 1.0 - ((go.length() - 3.0) / 4.0).clamp(0.0, 1.0);
+            let nose = lay.min(path(s) + nose.max(0.10) + calm);
             s.nose = swing(s.nose, nose, 1.6, dt);
-            s.bank = swing(s.bank, 0.0, 2.0, dt);
+            s.bank = swing(s.bank, across.atan().clamp(-0.6, 0.6) * calm, 2.0, dt);
         } else {
             s.aloft += dt;
             // 滑翔布一路按着前是寻常飞法，松开再按才是压低

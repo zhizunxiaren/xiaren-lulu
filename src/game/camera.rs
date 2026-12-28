@@ -344,7 +344,8 @@ impl Camera {
     /// 距离按角色的眼睛算，和镜头远近无关
     pub fn aim(&self, me: &Player, sim: &Sim, max: f32) -> Option<Aim> {
         let reach = max;
-        let max = if self.third { max + 1.5 } else { max };
+        // 镜头离人多远，视线就多看多远：人够得着的都要点得中，和画面上的提示一致
+        let max = if self.third { max + self.origin(me).distance(me.eye()).max(1.5) } else { max };
         self.look_at(me, sim, max).filter(|a| a.at.distance(me.eye()) <= reach + 0.2)
     }
     fn look_at(&self, me: &Player, sim: &Sim, max: f32) -> Option<Aim> {

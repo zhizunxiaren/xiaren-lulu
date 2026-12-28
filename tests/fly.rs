@@ -123,6 +123,8 @@ fn glides_and_turns() {
         assert!(turn * side > 0.5, "按{name}转了 {turn}");
         fly(&mut g, &Input::default(), 1.5, Vec2::ZERO, |_| false);
     }
+    // 刚转完弯还带着快劲，稳住了再比
+    fly(&mut g, &Input::default(), 4.0, Vec2::ZERO, |_| false);
     let cruise = g.me.vel.length();
     fly(&mut g, &key(1.0, 0.0, false), 2.0, Vec2::ZERO, |_| false);
     let fast = g.me.vel.length();
@@ -367,6 +369,10 @@ fn survey() {
     } }
     flat.sort_by(|a, b| a.0.total_cmp(&b.0));
     println!("平 {:?}", &flat[..24]);
+    for z in (270..=306).step_by(4) {
+        let l: String = (776..=850).step_by(4).map(|x| format!("{:>5.0}", g.sim.ground(x as f32, -(z as f32)))).collect();
+        println!("崖 北{z:>4} {l}");
+    }
     for z in (-320..=-215).step_by(7) {
         let l: String = (570..=665).step_by(7).map(|x| format!("{:>5.0}", g.sim.ground(x as f32, z as f32))).collect();
         println!("北{:>4} {l}", -z);
@@ -433,12 +439,26 @@ fn turned_back_at_the_rim() {
 #[test]
 fn soaring_over_the_sea_cliff() {
     let mut g = game("cliff");
-    g.sim.arrive(vec3(818.0, 0.0, -288.0));
-    g.me.pos = vec3(814.0, g.sim.ground(814.0, -288.0) + 0.95, -288.0);
+    g.sim.arrive(vec3(784.0, 0.0, -302.0));
+    g.me.pos = vec3(780.6, g.sim.ground(780.6, -302.0) + 0.95, -302.0);
     g.me.yaw = -std::f32::consts::FRAC_PI_2;
     g.sim.run(1.0);
     let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(g.me.pos) < 9.0).expect("崖上没有风筝");
     g.take_hold(p, g.sim.pos(p), 1.5);
+    println!("拿着 {:.1} {:?} 破 {} 近旁 {:?}", area(&g), g.sim.pos(p), g.sim.happened.contains("rip"), g.sim.parts.iter().enumerate().filter(|q| q.1.alive && g.sim.pos(q.0).distance(g.sim.pos(p)) < 6.0).map(|q| (g.sim.ents[q.1.ent].name.clone(), g.sim.pos(q.0) - g.sim.pos(p))).filter(|q| q.0 != "great_kite").collect::<Vec<_>>());
+    for _ in 0..6 { fly(&mut g, &Input::default(), 0.25, Vec2::ZERO, |_| false); println!("举着 {:.1} 破 {}", area(&g), g.sim.happened.contains("rip")); }
+    // 放在背风处的风筝不会自己跑；举着绕过坳口走到崖上
+    for to in [vec2(804.0, -298.0), vec2(814.0, -288.0)] {
+        for _ in 0..60 * 20 {
+            let d = to - vec2(g.me.pos.x, g.me.pos.z);
+            if d.length() < 1.5 { break; }
+            g.me.yaw = (-d.x).atan2(-d.y);
+            fly(&mut g, &Input { fwd: 1.0, ..Default::default() }, DT * 1.5, Vec2::ZERO, |_| false);
+        }
+        println!("走到 {:?} {}", g.me.pos, g.fly_note());
+    }
+    assert!(g.flying().is_some(), "半路脱了手");
+    g.me.yaw = -std::f32::consts::FRAC_PI_2;
     let top = g.me.pos.y;
     g.me.state = Default::default();
     fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
@@ -458,4 +478,70 @@ fn soaring_over_the_sea_cliff() {
     println!("崖顶 {top:.0}，最高 {most:.0}，离地 {on:.0} 秒，停在 {:?} 伤 {:.2}", g.me.pos, g.me.state.hurt);
     assert!(most > top + 10.0 && on > 25.0, "没托起来");
     assert!(g.me.state.hurt < 0.3, "落得太重 {}", g.me.state.hurt);
+}
+/// 摆着的风筝在背风处，平常天气、暴风雨里都不会自己被吹跑
+#[test]
+fn placed_kites_stay_put() {
+    for (x, y) in [(784.0, 302.0), (55.0, 17.0)] {
+        for storm in [None, Some(vec2(-6.0, 0.0)), Some(vec2(0.0, 6.0)), Some(vec2(4.3, -4.3)), Some(vec2(0.0, -6.0)), Some(vec2(6.0, 0.0))] {
+            let mut g = game("stays");
+            g.sim.arrive(vec3(x, 0.0, -y));
+            let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && (g.sim.pos(*i).x - x).abs() < 6.0).unwrap();
+            let at = g.sim.pos(p);
+            g.sim.sky.gale = storm;
+            g.sim.run(60.0);
+            let d = g.sim.pos(p).distance(at);
+            println!("{x} {storm:?} 挪了 {d:.2} 米");
+            // 石圈里最多滑到墙根
+            assert!(d < 6.0, "被吹跑了 {d}");
+        }
+    }
+}
+/// 地上的风筝朝哪边放着都一样：从哪边走过去拿起来，布都不破
+#[test]
+fn picked_up_from_any_side() {
+    for k in 0..8 {
+        let mut g = game("any side");
+        g.sim.arrive(vec3(55.0, 0.0, -17.0));
+        let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(vec3(55.0, 6.0, -17.0)) < 9.0).expect("坡脚没有风筝");
+        let a = k as f32 * std::f32::consts::FRAC_PI_4;
+        let d = vec2(a.sin(), a.cos());
+        let at = vec2(55.0, -17.0) + d * 3.0;
+        g.me.pos = vec3(at.x, g.sim.ground(at.x, at.y) + 0.95, at.y);
+        g.me.yaw = a;
+        g.sim.run(1.0);
+        let area = |g: &Game| g.sim.sail(p).iter().map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0).sum::<f32>();
+        let was = area(&g);
+        g.take_hold(p, g.sim.pos(p), 1.5);
+        // 拿起来就走，走两步再转身往回走
+        fly(&mut g, &Input { fwd: 1.0, ..Default::default() }, 1.2, Vec2::ZERO, |_| false);
+        g.me.yaw += std::f32::consts::PI;
+        fly(&mut g, &Input { fwd: 1.0, ..Default::default() }, 1.8, Vec2::ZERO, |_| false);
+        let now = area(&g);
+        println!("从 {k} 拿 {was:.1} 变 {now:.1} 还拿着 {}", g.flying().is_some());
+        assert!(g.flying().is_some() && now > was * 0.97, "从第 {k} 边拿起来扯破了：{was} 变 {now}");
+    }
+}
+/// 真的用准星点着布按一下左键：站近站远、哪边走过去都拿得起来
+#[test]
+fn clicked_from_where_you_stand() {
+    for k in 0..12 {
+        let mut g = game("click");
+        g.sim.arrive(vec3(784.0, 0.0, -302.0));
+        let a = k as f32 * std::f32::consts::FRAC_PI_6;
+        let at = vec2(784.0, -302.0) + vec2(a.sin(), a.cos()) * 3.6;
+        g.me.pos = vec3(at.x, g.sim.ground(at.x, at.y) + 1.4, at.y);
+        g.sim.run(1.0);
+        let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(g.me.pos) < 8.0).expect("石圈里没有风筝");
+        let mid = g.sim.sail(p).iter().flatten().sum::<Vec3>() / (g.sim.sail(p).len() * 3) as f32;
+        fly(&mut g, &Input::default(), 0.5, Vec2::ZERO, |_| false);
+        for _ in 0..8 {
+            g.aim_camera();
+            let d = mid - if g.cam.third { g.cam.at } else { g.me.eye() };
+            g.me.yaw = (-d.x).atan2(-d.z);
+            g.me.pitch = d.y.atan2(vec2(d.x, d.z).length());
+        }
+        g.update(&Input { lmb: true, lmb_down: true, ..Default::default() }, DT);
+        assert!(g.flying().is_some(), "第 {k} 处点着布拿不起来");
+    }
 }

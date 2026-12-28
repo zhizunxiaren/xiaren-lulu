@@ -217,7 +217,7 @@ impl Game {
         let at = b.position().transform_point(s.grip);
         let d = s.hands(self.me.pos) - at;
         s.snag = (d.length() > 0.5).then_some(at - (s.hands(self.me.pos) - self.me.pos));
-        h.stuck = if d.length() > 1.6 && h.age > 1.0 { h.stuck + DT } else { 0.0 };
+        h.stuck = if d.length() > 1.6 && h.age > 2.5 { h.stuck + DT } else { 0.0 };
         if h.stuck > 0.6 {
             self.me.held = None;
             return self.say("架子卡住了，脱了手");
@@ -226,9 +226,21 @@ impl Game {
         let ease = (h.age / 0.5).min(1.0);
         let turn = s.turn() * b.rotation().inverse();
         let turn = if turn.w < 0.0 { -turn } else { turn };
-        let w = (turn.xyz() * 2.0 * 18.0).clamp_length_max(3.0 + 9.0 * ease);
+        // 转得太急，翼尖甩出去的风会把布扯破
+        let fast = if h.age < 3.0 { 1.6 } else { 3.2 };
         let arm = at - b.center_of_mass();
-        let v = self.me.vel + (d * 18.0).clamp_length_max(3.0 + 9.0 * ease);
+        // 先往上提，离了地再挪过来，不贴着地拖
+        let lift = (1.0 - (d.y - 0.3).max(0.0) / 0.6).clamp(0.0, 1.0);
+        // 也是离了地再转身，翼尖不在地上扫
+        let w = (turn.xyz() * 2.0 * 18.0).clamp_length_max(fast * if h.age < 1.0 { lift } else { 1.0 });
+        let d = if h.age < 1.0 { vec3(d.x * lift, d.y, d.z * lift) } else { d };
+        let mut to = (d * 18.0).clamp_length_max(3.0 + 9.0 * ease);
+        if h.age < 2.5 {
+            // 挪过来也不能猛拽，迎面的风会把布扯破
+            let flat = vec2(to.x, to.z).clamp_length_max(3.0);
+            to = vec3(flat.x, to.y, flat.y);
+        }
+        let v = self.me.vel + to;
         // 绕着手转，不是绕着自己的重心转
         b.wake_up(true);
         // 手只有这么大的力气：撞上杆子、树枝时架子会让开，不会硬顶到折断
@@ -525,12 +537,14 @@ impl Game {
     }
     /// 准星指着什么。指在小东西旁边的地面上，也算指着它：薄石片、细木棍不用瞄得很准
     pub(super) fn pointed(&self, max: f32) -> Option<Aim> {
-        let a = self.aim(max)?;
-        // 指着绷在架子上的布，就是指着那件东西
+        // 指着绷在架子上的布，就是指着那件东西。布后面的地面可以够不着，布够得着就行
         let (o, d) = (self.cam.origin(&self.me), self.me.dir());
-        if let Some((i, far)) = self.sim.cloth_at(o, d, a.dist).filter(|c| !self.sim.is_fixed(c.0)) {
-            return Some(Aim { part: Some(i), at: o + d * far, n: a.n, dist: far });
+        let back = self.aim(max + 4.0);
+        let far = back.as_ref().map_or(max + o.distance(self.me.eye()), |a| a.dist);
+        if let Some((i, far)) = self.sim.cloth_at(o, d, far).filter(|c| !self.sim.is_fixed(c.0) && (o + d * c.1).distance(self.me.eye()) < max + 0.2) {
+            return Some(Aim { part: Some(i), at: o + d * far, n: back.map_or(-d, |a| a.n), dist: far });
         }
+        let a = self.aim(max)?;
         if a.part.is_some() {
             return Some(a);
         }

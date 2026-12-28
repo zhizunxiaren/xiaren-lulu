@@ -418,8 +418,10 @@ impl Sim {
         for (k, p) in &pins {
             s.pts[*k] = *p;
         }
+        // 整块绷在手里举着的架子上：碰地由架子去碰，布不跟着刮，免得走段坡路就磨破
+        let borne = s.frame.is_some_and(|f| Some(f.0) == self.held);
         for p in &mut s.pts {
-            if self.field.cell(p.x, p.z).is_some() {
+            if !borne && self.field.cell(p.x, p.z).is_some() {
                 p.y = p.y.max(self.field.ground(p.x, p.z) + r);
             }
         }
@@ -500,14 +502,15 @@ impl Sim {
         let bb = rapier3d::parry::bounding_volume::Aabb::new(lo, hi);
         let mut v: Vec<(u128, Block, bool)> = vec![];
         let mut seen: Vec<RigidBodyHandle> = vec![];
+        // 举在手里的布，人就在它底下撑着，不拿身子去顶
+        let borne = self.held.is_some() && s.pins.iter().any(|q| q.part.is_some_and(|q| Some(self.parts[q].body) == self.held));
         for (_, c) in self.phys.intersect_aabb_conservative(bb, QueryFilter::default()) {
             let u = c.user_data;
             if u == u128::MAX || u == NOT_PART {
                 continue;
             }
             if u >= AGENT {
-                // 举在手里的布，人就在它底下撑着，不拿身子去顶
-                if s.pins.iter().any(|q| q.part.is_some_and(|q| Some(self.parts[q].body) == self.held)) {
+                if borne {
                     continue;
                 }
                 // 人和动物：盒子近似
@@ -548,7 +551,7 @@ impl Sim {
         }
         // 玩家自己：在 focus 站着
         let me = self.focus;
-        if me.cmpgt(lo - 0.9).all() && me.cmplt(hi + 0.9).all() {
+        if !borne && me.cmpgt(lo - 0.9).all() && me.cmplt(hi + 0.9).all() {
             v.push((u128::MAX, Block { pose: Pose::from_translation(me), he: vec3(0.26, 0.85, 0.26), round: false, vel: Vec3::ZERO, body: None }, true));
         }
         v.sort_by_key(|x| x.0);

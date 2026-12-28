@@ -17,6 +17,10 @@ asset great_kite "大风筝" () {
     color([0.78, 0.68, 0.50]) cloth() translate([0, 1.0, 0.022]) drape(u = [-3.5, -1.302, 0], v = [0, -1.90, 0], step = 0.25, r = 0.0004);
   }
 }
+// 垒一圈石头挡风，里头搁得下一只大风筝。朝海那边留个口子好走出去
+asset stone_ring "挡风的石圈" (r = 5.2) {
+  color([0.62, 0.52, 0.40]) stone() for (k = [0:17]) if (k != 0) rotate([0, 0, k * 20]) translate([r - 0.25, -0.88, -0.3]) anchor() cube([0.5 + (k % 3) * 0.08, 1.76, 1.35 + (k * 7 % 5) * 0.07]);
+}
 asset small_kite "小风筝" () {
   wood() translate([-0.01, -0.65, 0]) cube([0.02, 1.25, 0.012]);
   wood() translate([-0.55, 0.14, 0.010]) cube([1.10, 0.016, 0.012]);
@@ -177,14 +181,14 @@ asset cheese_rack "晾奶酪的架子" () {
 // ───────── 十：东山和沙漠东头 借风飞 ─────────
 // 风从海上顺着坡往上吹。风筝搁在坡背后，风吹不走；举到坡顶迎着风跑
 place gale_hill "东山的风口" { at = [47, 41]; r = 7; lure = "坡顶几面小旗绷得笔直，南边坡脚搁着一只大风筝"; }
-place gale_cliff "沙漠东头的海崖" { at = [822, 288]; r = 9; lure = "海风撞在崖壁上往上翻，崖边的小旗绷得笔直。地上平放着一只大风筝"; }
+place gale_cliff "沙漠东头的海崖" { at = [798, 294]; r = 16; lure = "东边崖上的小旗绷得笔直，海风撞在崖壁上往上翻。西边背风的坡顶平放着一只大风筝"; }
 
 scene island {
   // 十
-  at([55, 17]) great_kite(); at([50.5, 14.5], rot = 40) small_kite();
+  at([55, 17], rot = 180) great_kite(); at([50.5, 14.5], rot = 40) small_kite();
   for (p = [[42, 48], [41, 33], [60, 51]]) at(p, rot = 180) flag();
-  at([818, 288], rot = 270) great_kite();
-  for (p = [[822, 298], [822, 278], [812, 298]]) at(p, rot = 180) flag();
+  at([784, 302]) stone_ring(); at([784, 302]) great_kite();
+  for (p = [[825, 276], [825, 301], [806, 307]]) at(p, rot = 180) flag();
   // 九
   at([-12, 574]) sealed_box();
   at([-12.18, 574], z = 0.03) cheese_wheel(); at([-11.88, 574.1], z = 0.03) chocolate_brick(); at([-11.88, 573.88], z = 0.03, rot = 8) chocolate_brick(); at([-12.0, 574], z = 0.13, rot = 20) iron_blade();
