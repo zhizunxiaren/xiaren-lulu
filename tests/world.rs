@@ -273,7 +273,8 @@ fn climb_and_glide() {
         let from = g.me.pos;
         let mut t = 0.0;
         while !g.me.grounded && t < 40.0 {
-            g.update(&Input { fwd: 1.0, jump: true, ..Default::default() }, 1.0 / 60.0);
+            // 掉下来一会儿，按一下空格
+            g.update(&Input { fwd: 1.0, jump: (0.3..0.33).contains(&t), ..Default::default() }, 1.0 / 60.0);
             t += 1.0 / 60.0;
         }
         (t, vec2(g.me.pos.x - from.x, g.me.pos.z - from.z).length())

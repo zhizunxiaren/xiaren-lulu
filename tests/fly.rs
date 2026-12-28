@@ -1,4 +1,4 @@
-//! 举着大风筝借风飞：起飞、滑翔、转弯、失速、降落。
+//! 举着大风筝、张开滑翔布飞：空格张开收起，按哪往哪飞，别的都自己来。
 use engine::base::math::*;
 use lulu::game::{Game, Input};
 
@@ -27,8 +27,17 @@ fn lift(g: &mut Game, kind: &str, x: f32, z: f32, yaw: f32) -> usize {
     }
     p
 }
-/// 连人带风筝搬到那么高，给个初速
+/// 连人带风筝搬到那么高，给个初速，再按一下空格张开
 fn toss(g: &mut Game, by: Vec3, v: Vec3) {
+    hoist(g, by, v);
+    let i = Input::default();
+    fly(g, &i, 0.2, Vec2::ZERO, |_| false);
+    if !g.flight().open {
+        tap(g, &i, Vec2::ZERO);
+    }
+    assert!(g.flight().open, "没张开");
+}
+fn hoist(g: &mut Game, by: Vec3, v: Vec3) {
     g.me.pos += by;
     g.me.vel = v;
     g.me.grounded = false;
@@ -78,111 +87,247 @@ fn a_kite_is_wood_and_cloth() {
         g.update(&Input::default(), DT);
     }
 }
-/// 没风站着、没风跑都离不了地；迎着大风站着就被托起来；背着风不行
+/// 按一下空格，松开
+fn tap(g: &mut Game, i: &Input, wind: Vec2) {
+    fly(g, &Input { jump: true, ..i.clone() }, DT * 1.5, wind, |_| false);
+    fly(g, i, DT * 1.5, wind, |_| false);
+}
+fn flat(v: Vec3) -> Vec2 {
+    vec2(v.x, v.z)
+}
+/// 背着滑翔布站在开阔地
+fn cloth(name: &str) -> Game {
+    let mut g = game(name);
+    g.sim.happened.insert(lulu::story::GLIDE.into());
+    g.sim.arrive(vec3(OPEN.0, 0.0, OPEN.1));
+    g.me.pos = vec3(OPEN.0, g.sim.ground(OPEN.0, OPEN.1) + 0.95, OPEN.1);
+    g.me.yaw = OPEN.2;
+    fly(&mut g, &Input::default(), 0.5, Vec2::ZERO, |_| false);
+    g.me.state = Default::default();
+    g
+}
+/// 到 up 米高的半空，按一下空格张开。kite 是手里举着大风筝，不然用背上的滑翔布
+fn soar(name: &str, kite: bool, up: f32, i: &Input) -> Game {
+    let mut g = if kite { open(name) } else { cloth(name) };
+    if kite {
+        hoist(&mut g, Vec3::Y * up, Vec3::ZERO);
+    } else {
+        (g.me.pos.y, g.me.grounded) = (g.me.pos.y + up, false);
+    }
+    fly(&mut g, i, 0.4, Vec2::ZERO, |_| false);
+    tap(&mut g, i, Vec2::ZERO);
+    assert!(g.flight().open, "{name}：按了空格没张开");
+    g
+}
+/// 一：按一下张开，再按一下或按 E 收起，不用按住。风筝收起来还在手里，再按 E 才松手
 #[test]
-fn wind_lifts_you() {
-    for (name, wind, i, up) in [
-        ("站着没风", 0.0, key(0.0, 0.0, true), false),
-        ("跑着没风", 0.0, key(1.0, 0.0, false), false),
-        ("微风里跑", 5.0, key(1.0, 0.0, true), true),
-        ("大风里站着", 14.0, key(0.0, 0.0, true), true),
-        ("大风里不抬前沿", 9.0, key(0.0, 0.0, false), false),
-        ("背着风", -9.0, key(0.0, 0.0, false), false),
-    ] {
-        let mut g = open(name);
-        let (mut most, mut on) = (0.0f32, 0.0);
-        fly(&mut g, &i, 6.0, vec2(wind, 0.0), |g| {
-            most = most.max(high(g));
-            on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT;
+fn one_press_opens_one_press_folds() {
+    for kite in [false, true] {
+        let mut g = soar(&format!("tap{kite}"), kite, 80.0, &Input::default());
+        fly(&mut g, &Input::default(), 2.0, Vec2::ZERO, |_| false);
+        assert!(g.flight().open && g.me.vel.y > -3.0, "松开空格就收起了");
+        for take in [false, true] {
+            if take {
+                g.update(&Input { take: true, ..Default::default() }, DT);
+            } else {
+                tap(&mut g, &Input::default(), Vec2::ZERO);
+            }
+            assert!(!g.flight().open && g.held_part().is_some() == kite, "没收起来，E {take}");
+            fly(&mut g, &Input::default(), 0.6, Vec2::ZERO, |_| false);
+            assert!(g.me.vel.y < -7.0, "收起来以后没往下掉 {}", g.me.vel.y);
+            tap(&mut g, &Input::default(), Vec2::ZERO);
+            fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
+            assert!(g.flight().open && g.me.vel.y > -3.0, "再张开没接住 {}", g.me.vel.y);
+        }
+        // 半空误点鼠标不脱手
+        fly(&mut g, &Input { lmb: true, lmb_down: true, rmb: true, rmb_down: true, ..Default::default() }, 0.2, Vec2::ZERO, |_| false);
+        assert!(g.flight().open);
+        if kite {
+            g.update(&Input { take: true, ..Default::default() }, DT);
+            g.update(&Input { take: true, ..Default::default() }, DT);
+            assert!(g.held_part().is_none(), "按两下 E 没松手");
+        }
+    }
+}
+/// 二：按镜头方向走，想去哪按哪，半秒内跟上；不按键慢慢往下飘；光转镜头不拐弯
+#[test]
+fn you_go_where_you_press() {
+    for kite in [false, true] {
+        let mut g = soar(&format!("steer{kite}"), kite, 110.0, &key(1.0, 0.0, false));
+        fly(&mut g, &key(1.0, 0.0, false), 3.0, Vec2::ZERO, |_| false);
+        for (fwd, side) in [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)] {
+            let i = key(fwd, side, false);
+            let yaw = g.me.yaw;
+            let to = vec2(-yaw.sin(), -yaw.cos()) * fwd + vec2(yaw.cos(), -yaw.sin()) * side;
+            let off = |g: &Game| flat(g.me.vel).angle_to(to).abs().to_degrees();
+            let mut t = 0.0;
+            fly(&mut g, &i, 3.0, Vec2::ZERO, |g| {
+                t += DT;
+                off(g) < 25.0
+            });
+            println!("风筝 {kite} 往 {fwd} {side}：{t:.2} 秒转过去");
+            assert!(t < 0.65, "转得太慢：{t}");
+            fly(&mut g, &i, 1.2, Vec2::ZERO, |_| false);
+            assert!(off(&g) < 6.0 && flat(g.me.vel).length() > 6.5, "偏 {} 度，{:?}", off(&g), g.me.vel);
+            assert!((g.me.yaw - yaw).abs() < 0.01, "飞着飞着镜头自己转了");
+        }
+        // 不按键：慢下来，慢慢往下
+        fly(&mut g, &Input::default(), 4.0, Vec2::ZERO, |_| false);
+        let was = flat(g.me.vel);
+        assert!(was.length() < 6.5 && (-2.0..-0.3).contains(&g.me.vel.y), "不按键 {:?}", g.me.vel);
+        // 光转镜头，人照旧往那边飘
+        for _ in 0..90 {
+            g.me.yaw += 0.03;
+            fly(&mut g, &Input::default(), DT * 1.5, Vec2::ZERO, |_| false);
+        }
+        assert!(was.angle_to(flat(g.me.vel)).abs() < 0.1, "转镜头把人带拐了");
+    }
+}
+/// 三：前沿、倾斜都不用管，怎么乱按都不失速，画面上也不教人压低抬起。直着飞每秒约八米，落一米半
+#[test]
+fn it_flies_itself() {
+    for kite in [false, true] {
+        let mut g = soar(&format!("self{kite}"), kite, 150.0, &key(1.0, 0.0, false));
+        fly(&mut g, &key(1.0, 0.0, false), 3.0, Vec2::ZERO, |_| false);
+        let from = g.me.pos;
+        fly(&mut g, &key(1.0, 0.0, false), 5.0, Vec2::ZERO, |_| false);
+        let d = (g.me.pos - from) / 5.0;
+        println!("风筝 {kite}：每秒 {:.1} 米，落 {:.1} 米", flat(d).length(), -d.y);
+        assert!((7.0..9.0).contains(&flat(d).length()) && (1.0..2.0).contains(&-d.y), "{d:?}");
+        let mut worst = 0.0f32;
+        for k in 0..60 {
+            let a = k as f32 * 2.4;
+            fly(&mut g, &key(a.cos(), a.sin(), false), 0.25, Vec2::ZERO, |g| {
+                worst = worst.min(g.me.vel.y);
+                false
+            });
+        }
+        println!("乱按十五秒，最快往下 {:.1}", -worst);
+        assert!(worst > -4.5, "乱按就往下栽 {worst}");
+        assert!(!kite || area(&g) > 10.0, "布破了");
+    }
+}
+/// 四：不用按什么，快落地自己减速，站稳自己收起，不受伤；按着往前的接着就跑
+#[test]
+fn it_lands_itself() {
+    for kite in [false, true] {
+        for run in [false, true] {
+            let i = key(run as u32 as f32, 0.0, false);
+            let mut g = soar(&format!("land{kite}{run}"), kite, 14.0, &i);
+            let mut hit = Vec3::ZERO;
+            fly(&mut g, &i, 20.0, Vec2::ZERO, |g| {
+                if !g.me.grounded { hit = g.me.vel; }
+                g.me.grounded
+            });
+            fly(&mut g, &i, 0.3, Vec2::ZERO, |_| false);
+            println!("风筝 {kite} 跑着 {run}：落地前 {hit:.1?}，之后 {:.1?}，伤 {:.2}", g.me.vel, g.me.state.hurt);
+            assert!(g.me.grounded && !g.flight().open && g.me.state.hurt < 0.01 && hit.y > -2.5, "落得不好 {hit:?}");
+            let v = flat(g.me.vel).length();
+            assert!(if run { v > 5.0 } else { v < 1.0 }, "落地以后 {v}");
+            assert_eq!(g.held_part().is_some(), kite);
+        }
+    }
+}
+/// 五：平地跳起来就能张开，不用迎风助跑；风大时顺势被托起来；光举着跑不会离地
+#[test]
+fn a_jump_is_enough() {
+    let hop = |kite: bool, wind: f32, press: bool| {
+        let mut g = if kite { open("hop") } else { cloth("hop") };
+        let i = key(1.0, 0.0, false);
+        let w = vec2(wind, 0.0);
+        fly(&mut g, &i, 0.8, w, |_| false);
+        let y = g.me.pos.y;
+        let (mut on, mut most) = (0.0, 0.0f32);
+        if press {
+            tap(&mut g, &i, w);
+            fly(&mut g, &i, 0.2, w, |_| false);
+            tap(&mut g, &i, w);
+            assert!(g.flight().open, "跳起来没张开");
+        }
+        fly(&mut g, &i, 6.0, w, |g| {
+            on += g.flight().open as u32 as f32 * DT;
+            most = most.max(g.me.pos.y - y);
+            press && g.me.grounded
+        });
+        println!("风筝 {kite} 风 {wind} 按 {press}：张开 {on:.1} 秒，最高 {most:.1} 米");
+        (on, most)
+    };
+    for kite in [false, true] {
+        let (a, b) = (hop(kite, 0.0, true), hop(kite, 13.0, true));
+        assert!(a.0 > 0.3 && b.0 > a.0 * 1.5 && b.1 > a.1 + 1.0, "风大没托起来 {a:?} {b:?}");
+        assert!(hop(kite, 13.0, false).0 == 0.0);
+    }
+}
+/// 六：慢慢耗体力，用完就掉；收起来往下落一段再张开，省下来的能多飞一阵
+#[test]
+fn it_tires_you() {
+    let mut g = soar("tire", false, 190.0, &key(1.0, 0.0, false));
+    let mut t = 0.0;
+    fly(&mut g, &key(1.0, 0.0, false), 80.0, Vec2::ZERO, |g| {
+        t += DT;
+        !g.flight().open
+    });
+    println!("一口气飞了 {t:.0} 秒，还有 {:.0} 米高", high(&g));
+    assert!((25.0..60.0).contains(&t) && high(&g) > 10.0 && g.me.breath < 0.05);
+    fly(&mut g, &Input::default(), 0.3, Vec2::ZERO, |_| false);
+    tap(&mut g, &Input::default(), Vec2::ZERO);
+    assert!(!g.flight().open, "没力气了还张得开");
+    let mut g = soar("save", false, 100.0, &Input::default());
+    fly(&mut g, &Input::default(), 3.0, Vec2::ZERO, |_| false);
+    tap(&mut g, &Input::default(), Vec2::ZERO);
+    let was = g.me.breath;
+    fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
+    assert!(g.me.breath >= was && was < 0.98, "收着也在耗体力");
+}
+/// 七：顺风快、逆风慢；底下的草烧起来，热气把人越托越高
+#[test]
+fn wind_and_fire_carry_you() {
+    let go = |wind: f32| {
+        let mut g = soar("blown", false, 60.0, &key(1.0, 0.0, false));
+        let w = vec2(wind, 0.0);
+        fly(&mut g, &key(1.0, 0.0, false), 4.0, w, |_| false);
+        let x = g.me.pos.x;
+        fly(&mut g, &key(1.0, 0.0, false), 4.0, w, |_| false);
+        (x - g.me.pos.x) / 4.0
+    };
+    // 面朝西：往西吹的是顺风
+    let (tail, calm, head) = (go(-6.0), go(0.0), go(6.0));
+    println!("顺风 {tail:.1}，没风 {calm:.1}，逆风 {head:.1}");
+    assert!(tail > calm + 3.0 && head < calm - 3.0 && head > 0.0);
+    let burn = |fire: bool| {
+        let mut g = game("grass");
+        g.sim.happened.insert(lulu::story::GLIDE.into());
+        let (x, z) = (14.0, -44.0);
+        g.sim.arrive(vec3(x, 0.0, z));
+        g.me.pos = vec3(x, g.sim.ground(x, z) + 0.95, z);
+        fly(&mut g, &Input::default(), 0.5, Vec2::ZERO, |_| false);
+        if fire {
+            for i in g.sim.field.around(vec2(x, z), 4.0) {
+                g.sim.field.ignite(i);
+            }
+            // 站远一点等它烧旺
+            g.me.pos = vec3(x + 14.0, g.sim.ground(x + 14.0, z) + 0.95, z);
+            fly(&mut g, &Input::default(), 1.5, Vec2::ZERO, |_| false);
+        }
+        // 从火上头七米张开
+        g.me.pos = vec3(x, g.sim.ground(x, z) + 7.0, z);
+        g.me.grounded = false;
+        g.me.vel = Vec3::ZERO;
+        g.me.state = Default::default();
+        fly(&mut g, &Input::default(), 0.2, Vec2::ZERO, |_| false);
+        tap(&mut g, &Input::default(), Vec2::ZERO);
+        assert!(g.flight().open);
+        let y = g.me.pos.y;
+        let (mut most, mut hot) = (0.0f32, 0.0f32);
+        fly(&mut g, &Input::default(), 8.0, Vec2::ZERO, |g| {
+            most = most.max(g.me.pos.y - y);
+            hot = hot.max(g.flight().rise);
             false
         });
-        println!("{name}：最高 {most:.1} 米，离地 {on:.1} 秒，移动 {:.0} 米 {}", OPEN.0 - g.me.pos.x, g.fly_note());
-        // 按空格本来就会跳起来一秒
-        assert_eq!(on > 2.0, up, "{name}：最高 {most:.1} 米，离地 {on:.1} 秒");
-    }
-}
-/// 高处放手飞：稳稳滑出去，不是掉下去；往哪边倾就往哪边转；压低快、抬头慢
-#[test]
-fn glides_and_turns() {
-    let mut g = open("glide");
-    toss(&mut g, Vec3::Y * 90.0, vec3(-10.0, 0.0, 0.0));
-    fly(&mut g, &Input::default(), 4.0, Vec2::ZERO, |_| false);
-    let from = g.me.pos;
-    fly(&mut g, &Input::default(), 5.0, Vec2::ZERO, |_| false);
-    let d = g.me.pos - from;
-    let run = vec2(d.x, d.z).length();
-    println!("五秒滑了 {run:.0} 米，落了 {:.1} 米 {}", -d.y, g.fly_note());
-    assert!(run / -d.y > 2.3 && d.y < 0.0, "滑了 {run} 米落了 {} 米", -d.y);
-    let v = |g: &Game| vec2(g.me.vel.x, g.me.vel.z);
-    for (side, name) in [(1.0, "右"), (-1.0, "左")] {
-        let was = v(&g);
-        fly(&mut g, &key(0.0, side, false), 2.5, Vec2::ZERO, |_| false);
-        // 世界里 x 向东、z 向南，从上往下看顺时针是右转
-        let turn = was.perp_dot(v(&g)).atan2(was.dot(v(&g)));
-        println!("按{name} 2.5 秒转了 {:.0} 度", turn.to_degrees());
-        assert!(turn * side > 0.5, "按{name}转了 {turn}");
-        fly(&mut g, &Input::default(), 1.5, Vec2::ZERO, |_| false);
-    }
-    // 刚转完弯还带着快劲，稳住了再比
-    fly(&mut g, &Input::default(), 4.0, Vec2::ZERO, |_| false);
-    let cruise = g.me.vel.length();
-    fly(&mut g, &key(1.0, 0.0, false), 2.0, Vec2::ZERO, |_| false);
-    let fast = g.me.vel.length();
-    assert!(fast > cruise + 1.0, "压低前沿没有变快：{cruise} {fast}");
-    assert!(area(&g) > 10.0, "飞着飞着布破了");
-}
-/// 一直抬着前沿会失速、往下沉，画面上有提醒；压低就缓过来
-#[test]
-fn stall_and_recover() {
-    let mut g = open("stall");
-    toss(&mut g, Vec3::Y * 90.0, vec3(-10.0, 0.0, 0.0));
-    fly(&mut g, &Input::default(), 3.0, Vec2::ZERO, |_| false);
-    let (mut told, mut sink) = (false, 0.0f32);
-    fly(&mut g, &key(-1.0, 0.0, false), 6.0, Vec2::ZERO, |g| {
-        told |= g.fly_note().contains("失速");
-        sink = sink.min(g.me.vel.y);
-        false
-    });
-    println!("抬着前沿：最快下沉 {:.1}，提醒 {told} {}", -sink, g.fly_note());
-    assert!(told, "没有提醒失速");
-    fly(&mut g, &key(1.0, 0.0, false), 1.5, Vec2::ZERO, |_| false);
-    fly(&mut g, &Input::default(), 3.0, Vec2::ZERO, |_| false);
-    println!("缓过来 {:.1} {}", g.me.vel.y, g.fly_note());
-    assert!(g.me.vel.y > -5.2 && !g.fly_note().contains("失速"), "没缓过来 {:?} {}", g.me.vel, g.fly_note());
-}
-/// 快落地时按住后：慢慢落下，不受伤，风筝还在手里，也没破
-#[test]
-fn flare_and_land() {
-    for flare in [true, false] {
-        let mut g = open(&format!("land{flare}"));
-        toss(&mut g, Vec3::Y * 15.0, vec3(-10.0, 0.0, 0.0));
-        let mut hit = Vec3::ZERO;
-        for _ in 0..1200 {
-            let low = high(&g) < 3.5 && flare;
-            let v = g.me.vel;
-            fly(&mut g, &key(if low { -1.0 } else { 0.0 }, 0.0, false), DT * 1.5, Vec2::ZERO, |_| false);
-            if g.me.grounded {
-                hit = v;
-                break;
-            }
-        }
-        println!("抬头落地 {flare}：落地前 {hit:.1?} 伤 {:.2} {}", g.me.state.hurt, g.fly_note());
-        assert!(g.me.grounded && g.me.state.hurt < 0.05 && g.held_part().is_some() && area(&g) > 10.0, "落得不好：{hit:?} 伤 {}", g.me.state.hurt);
-        assert!(!flare || hit.length() < 8.5, "抬头也没慢下来 {hit:?}");
-        fly(&mut g, &Input::default(), 3.0, Vec2::ZERO, |_| false);
-        assert!(g.me.vel.length() < 0.5, "落地收不住 {:?}", g.me.vel);
-    }
-}
-/// 半空里误点鼠标不会脱手，按 E 才松手，松开就往下掉
-#[test]
-fn only_take_lets_go() {
-    let mut g = open("let");
-    toss(&mut g, Vec3::Y * 40.0, vec3(-10.0, 0.0, 0.0));
-    fly(&mut g, &Input { lmb: true, lmb_down: true, rmb: true, rmb_down: true, ..Default::default() }, 0.2, Vec2::ZERO, |_| false);
-    assert!(g.flying().is_some(), "点一下鼠标就脱手了");
-    g.update(&Input { take: true, ..Default::default() }, DT);
-    fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
-    assert!(g.flying().is_none() && g.me.vel.y < -8.0, "按 E 没松手 {:?}", g.me.vel);
+        println!("着火 {fire}：最高又升了 {most:.1} 米，热气 {hot:.1}");
+        most
+    };
+    assert!(burn(false) < 1.0 && burn(true) > 4.0);
 }
 /// 迎面撞上石壁：停下来，不会穿过去；掉进水里就松开架子
 #[test]
@@ -206,7 +351,7 @@ fn walls_and_water() {
     let by = vec3(0.0, 14.0, 220.0) - g.me.pos;
     g.sim.arrive(vec3(0.0, 0.0, 220.0));
     toss(&mut g, by, vec3(-10.0, 0.0, 0.0));
-    fly(&mut g, &Input::default(), 14.0, Vec2::ZERO, |g| g.me.swim && g.flying().is_none());
+    fly(&mut g, &Input::default(), 30.0, Vec2::ZERO, |g| g.me.swim && g.flying().is_none());
     println!("落水 {:?} 游着 {} {}", g.me.pos, g.me.swim, g.fly_note());
     assert!(g.me.swim && g.flying().is_none() && g.me.state.hurt < 0.05);
 }
@@ -237,6 +382,8 @@ fn burning_cloth_drops_you() {
 fn far_and_fast() {
     let mut g = open("far");
     toss(&mut g, Vec3::Y * 200.0, vec3(-26.0, 0.0, 0.0));
+    // 只看远近，不看力气
+    g.me.tire = 0.0;
     let from = g.me.pos;
     let mut last = g.me.pos;
     fly(&mut g, &Input::default(), 60.0, vec2(-12.0, 0.0), |g| {
@@ -249,15 +396,13 @@ fn far_and_fast() {
     println!("飞了 {d:.0} 米，还有 {:.0} 米高", high(&g));
     assert!(d > 700.0, "只飞了 {d}");
 }
-/// 朝着 to 飞：偏了就倾着转，快到头顶就压低
-fn steer(g: &Game, to: Vec2, jump: bool) -> Input {
+/// 朝着 to 飞的真人会按什么：镜头对着它按前；还没张开就按空格；到了头顶还太高就收起来落一段
+fn steer(g: &mut Game, to: Vec2, k: usize) -> Input {
     let d = to - vec2(g.me.pos.x, g.me.pos.z);
-    let v = vec2(g.me.vel.x, g.me.vel.z);
-    let off = v.perp_dot(d).atan2(v.dot(d));
-    let steep = high(g) / d.length().max(1.0);
-    let low = high(g) < 4.0;
-    let fwd = if low { -1.0 } else if steep > 0.32 { 1.0 } else { 0.0 };
-    Input { fwd, side: (off * 2.0).clamp(-1.0, 1.0), jump, ..Default::default() }
+    g.me.yaw = (-d.x).atan2(-d.y);
+    let (open, up) = (g.flight().open, high(g));
+    let press = if g.me.grounded { k % 20 == 0 } else if open { d.length() < 3.0 && up > 6.0 } else { up > 1.0 && (d.length() > 3.0 || up < 5.0) && k % 2 == 0 && g.me.vel.y < 1.0 };
+    Input { fwd: (d.length() > 1.0) as u32 as f32, run: true, jump: press, ..Default::default() }
 }
 /// 剧情里靠滑翔布过的地方：从烬山高处跳下来，张开布越过熔岩，落在大灯的石台上，不受伤
 #[test]
@@ -278,11 +423,8 @@ fn cloth_crosses_the_lava() {
     println!("从 {from:?} 高出 {:.0} 米，离石台 {:.0} 米", g.me.pos.y - floor, d.length());
     let (mut open, mut burn) = (0.0, 0.0f32);
     for k in 0..60 * 30 {
-        let i = if g.me.glide { steer(&g, to, true) } else { Input { fwd: 1.0, run: true, jump: k % 40 > 20 || !g.me.grounded, ..Default::default() } };
-        if g.me.glide { open += DT } else {
-            let d = to - vec2(g.me.pos.x, g.me.pos.z);
-            g.me.yaw = (-d.x).atan2(-d.y);
-        }
+        let i = steer(&mut g, to, k);
+        open += g.flight().open as u32 as f32 * DT;
         fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
         burn = burn.max(g.me.state.burn);
         if g.me.grounded && vec2(g.me.pos.x, g.me.pos.z).distance(to) < 10.5 {
@@ -308,7 +450,8 @@ fn cloth_from_the_summit() {
         g.me.state = Default::default();
         let from = g.me.pos;
         for k in 0..60 * 60 {
-            let i = if g.me.glide { Input { jump: true, ..Default::default() } } else { Input { fwd: 1.0, run: true, jump: k % 40 > 20 || !g.me.grounded, ..Default::default() } };
+            // 跑下去，脚离了地、底下够深就张开
+            let i = Input { fwd: 1.0, run: true, jump: !g.flight().open && k % 2 == 0 && (g.me.grounded && k % 40 < 4 || high(&g) > 2.5), ..Default::default() };
             fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
             if g.me.glide { best.1 = f32::max(best.1, g.me.pos.distance(from)); }
         }
@@ -318,7 +461,7 @@ fn cloth_from_the_summit() {
     }
     assert!(best.1 > 250.0, "最远只飞了 {} 米", best.1);
 }
-/// 第一次起飞的地方：在东山坡脚拿起摆着的风筝，走上坡顶，迎着海风一抬前沿就离地，往上越飞越高
+/// 第一次起飞的地方：在东山坡脚拿起摆着的风筝，走上坡顶，迎着海风跳起来张开，往上越飞越高
 #[test]
 fn first_flight_on_the_hill() {
     let mut g = game("hill");
@@ -354,7 +497,7 @@ fn first_flight_on_the_hill() {
     fly(&mut g, &Input::default(), 1.0, sea, |_| false);
     let (mut most, mut on) = (0.0f32, 0.0);
     for k in 0..60 * 30 {
-        let i = if g.flying() < Some(1.0) { key(1.0, 0.0, true) } else { key(if g.me.pos.x < 65.5 { 1.0 } else if g.me.pos.x > 68.5 { -1.0 } else { 0.0 }, 0.0, false) };
+        let i = key((g.me.pos.x < 67.0) as u32 as f32, 0.0, leap(&g, k));
         fly(&mut g, &i, DT * 1.5, sea, |_| false);
         most = most.max(g.me.pos.y);
         on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT;
@@ -401,6 +544,10 @@ fn survey() {
         }
     }
 }
+/// 地上就跳，跳起来还没张开就再按一下
+fn leap(g: &Game, k: usize) -> bool {
+    !g.flight().open && k % 12 == 0
+}
 /// 实验场那只风筝也飞得起来；一直往外飞，到边上自己兜回来
 #[test]
 fn kite_in_the_lab() {
@@ -416,7 +563,7 @@ fn kite_in_the_lab() {
     fly(&mut g, &Input::default(), 1.0, wind, |_| false);
     let mut on = 0.0;
     for k in 0..60 * 40 {
-        let i = if g.flying() < Some(1.0) { key(0.0, 0.0, true) } else { key(if g.me.pos.x < -29.0 { 1.0 } else { 0.0 }, 0.0, false) };
+        let i = key((g.me.pos.x < -20.0) as u32 as f32, 0.0, leap(&g, k));
         fly(&mut g, &i, DT * 1.5, wind, |_| false);
         on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT;
         if k % 60 == 0 { println!("{} 秒 在 {:?} 速 {:.1?} 离地 {:.0} 伤 {:.2} {}", k / 60, g.me.pos, g.me.vel, high(&g), g.me.state.hurt, g.fly_note()); }
@@ -443,7 +590,7 @@ fn turned_back_at_the_rim() {
         assert!(g.me.pos.x.abs().max(g.me.pos.z.abs()) < far - 5.0, "还在边上打转");
     }
 }
-/// 沙漠东头的海崖：拿起摆着的风筝，迎着海风走到崖边一抬前沿就离地，被翻上来的风托到比崖顶高得多的地方，再落回崖上
+/// 沙漠东头的海崖：拿起摆着的风筝，迎着海风走到崖边跳起来张开，被翻上来的风托到比崖顶高得多的地方，再落回崖上
 #[test]
 fn soaring_over_the_sea_cliff() {
     let mut g = game("cliff");
@@ -472,11 +619,9 @@ fn soaring_over_the_sea_cliff() {
     fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
     let (mut most, mut on) = (0.0f32, 0.0);
     for k in 0..60 * 60 {
-        // 四十秒以前待在崖壁前面，之后任它带回崖上，快落地时抬前沿
+        // 四十秒以前待在崖壁前面，之后往回飞到崖上落下
         let x = g.me.pos.x;
-        let i = if g.flying() == Some(0.0) && k < 2400 { key(1.0, 0.0, g.me.pos.x > 820.0) } else if g.flying() < Some(1.0) { key(1.0, 0.0, true) }
-            else if k < 2400 { key(if x < 832.0 { 1.0 } else if x > 838.0 { -1.0 } else { 0.0 }, 0.0, false) }
-            else { key(if high(&g) < 5.0 { -1.0 } else { 0.0 }, 0.0, false) };
+        let i = if k < 2400 { key((x < 834.0) as u32 as f32, 0.0, leap(&g, k)) } else { key(-1.0, 0.0, false) };
         fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
         most = most.max(g.me.pos.y);
         on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT * 1.5;
