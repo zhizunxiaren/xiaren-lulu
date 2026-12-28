@@ -556,6 +556,7 @@ impl Renderer {
             strands: vec![],
             sheets: vec![],
             reveal: None,
+            wobble: Default::default(),
             dim: 0.0,
             air: [0.0; 4],
             scorch: 0.0,

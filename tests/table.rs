@@ -61,6 +61,7 @@ const TABLE: &[Row] = &[
     ("saltpeter", [(Same, "砸不散，还是一堆"), (Heats, "变烫，自己不会着"), (Turns("niter_water"), "化进水里；水晾干、烧干了又析出来"), (Chills, "变冷"), (Same, "没事")]),
     ("gunpowder", [(Same, "砸不响"), (Explodes, "爆炸"), (Soaks, "吸水，湿了要先烤干才会炸"), (Chills, "变冷"), (Explodes, "爆炸")]),
     ("rust", [(Same, "砸不散，还是一堆"), (Heats, "变烫；配上铝粉或木炭能炼出铁"), (Soaks, "吸一点水"), (Chills, "变冷"), (Same, "没事")]),
+    ("iron_filings", [(Same, "砸不散，还是一堆；磁铁一靠近就排成一串串"), (Burns, "细得烧得着，慢慢烧红"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
     ("aluminum", [(Same, "砸不散，还是一堆"), (Heats, "发红；配上铁锈会剧烈燃烧"), (Sheds, "没变化"), (Chills, "变冷"), (Conducts, "带电，摸着会触电")]),
     ("quicklime", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Turns("slaked_lime"), "猛烈发热，变成熟石灰"), (Chills, "变冷"), (Same, "没事")]),
     ("slaked_lime", [(Same, "砸不散，还是一堆"), (Heats, "变烫"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),

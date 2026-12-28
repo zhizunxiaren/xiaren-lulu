@@ -37,6 +37,7 @@ asset bar_magnet "磁铁" () {
   color([0.85, 0.12, 0.10]) plastic() translate([0.03, -0.03, 0.07]) cube([0.085, 0.06, 0.004]);
   color([0.12, 0.30, 0.85]) plastic() translate([-0.115, -0.03, 0.07]) cube([0.085, 0.06, 0.004]);
 }
+asset filings_pile "铁屑" () { iron_filings() cylinder(h = 0.03, r1 = 0.09, r2 = 0.03); }
 asset iron_nail "铁钉" () {
   iron() translate([-0.07, -0.008, 0.004]) cube([0.13, 0.016, 0.016]);
   iron() translate([0.06, -0.012, 0]) cube([0.012, 0.024, 0.024]);
@@ -145,6 +146,8 @@ scene lab {
 
   // 磁铁和铁，隔开些，各放各的
   at([6.2, -9.6], rot = 180) bar_magnet();
+  // 磁铁头上撒一把铁屑，自己排成一串串
+  at([6.55, -9.6]) filings_pile();
   at([7.0, -10.8]) stone_table();
   for (k = [0:3]) at([6.55 + k * 0.2, -10.7], z = 0.55, rot = 90) iron_nail();
   at([7.45, -10.95], z = 0.55) iron_cube();
