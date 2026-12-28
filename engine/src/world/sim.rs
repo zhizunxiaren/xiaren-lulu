@@ -917,7 +917,8 @@ impl Sim {
         // 大件被压进地里，抬回地面；小件每步都查，见 calm
         let mut sunk: Vec<_> = self.bodies.iter().filter(|b| !b.1.fixed).filter_map(|(h, _)| {
             // 刚体的原点可能离碎块很远，要看重心
-            let b = self.phys.bodies.get(*h)?;
+            // 填土埋住的本来就该在底下：抬上来也还算埋着，会悬在半空碰不到
+            let b = self.phys.bodies.get(*h).filter(|b| b.is_enabled())?;
             let p = b.center_of_mass();
             let g = self.field.cell(p.x, p.z).map(|_| self.field.ground(p.x, p.z))?;
             (p.y < g - 0.9).then_some((*h, b.translation() + Vec3::Y * (g + 0.3 - p.y)))

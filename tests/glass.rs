@@ -172,6 +172,28 @@ fn away_is_the_same() {
         assert!(!whole || (a.1 - b.1).abs() < 80.0);
     }
 }
+/// 土堆得再高，埋住的也留在底下，不会浮到坡顶悬着；挖开了还能动
+#[test]
+fn deep_under_stays_put() {
+    let mut s = desert();
+    let g = s.ground(HERE.x, HERE.z);
+    let i = s.spawn_asset("stone_weight", HERE.with_y(g + 0.1), 0.0).map(|_| *of(&s, "stone").last().unwrap()).unwrap();
+    s.run(3.0);
+    let y = s.pos(i).y;
+    let on = |s: &Sim| s.phys.bodies[s.parts[i].body].is_enabled();
+    for _ in 0..4 {
+        s.reshape(HERE.with_y(g), 2.5, 0.6);
+        s.run(0.5);
+    }
+    s.run(3.0);
+    assert!(!on(&s) && (s.pos(i).y - y).abs() < 0.05, "从 {y} 到了 {}", s.pos(i).y);
+    for _ in 0..4 {
+        s.reshape(HERE.with_y(g), 2.5, -0.6);
+        s.run(0.5);
+    }
+    s.run(1.0);
+    assert!(on(&s) && (s.pos(i).y - s.ground(HERE.x, HERE.z)).abs() < 0.8);
+}
 /// 埋着的时候存档，读回来还埋在原处，挖开照样是一整块
 #[test]
 fn saved_while_buried() {

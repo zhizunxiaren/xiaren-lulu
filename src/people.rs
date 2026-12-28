@@ -718,6 +718,7 @@ impl People {
             } else if l.next <= 0.0 && l.asked > 0.0 {
                 let (a, b) = (l.a.clone(), l.b.clone());
                 let me = a == "me";
+                let far = self.spot(&a).map(|s| s.r);
                 let Some(mut b) = self.spot(&b).map(|s| (s.at, s.r * 0.6)) else { continue };
                 let Some(mut a) = (if me { Some(vec2(w.focus.x, w.focus.z)) } else { self.spot(&a).map(|s| s.at) }) else { continue };
                 if me {
@@ -728,6 +729,16 @@ impl People {
                 if !w.awake_at(a) || !w.awake_at(b.0) {
                     self.links[k].next = 1.5;
                     continue;
+                }
+                // 地点正中被挖了坑、堆了土，从那儿出不来，不等于这一头不通：换到旁边平常高的地方出发
+                if let Some(r) = far.filter(|_| !me) {
+                    let ring: Vec<Vec2> = (0..8).map(|k| a + Vec2::from_angle(k as f32 * 0.785) * r * 0.8).collect();
+                    let mut hs: Vec<f32> = ring.iter().map(|p| w.field.ground(p.x, p.y)).collect();
+                    hs.sort_by(f32::total_cmp);
+                    let off = |p: &Vec2| (w.field.ground(p.x, p.y) - hs[4]).abs();
+                    if off(&a) > 0.9 {
+                        a = ring.into_iter().min_by(|p, q| off(p).total_cmp(&off(q))).unwrap_or(a);
+                    }
                 }
                 let y = w.field.ground(a.x, a.y);
                 let mut s = w.seek(vec3(a.x, y, a.y), b.0, b.1);

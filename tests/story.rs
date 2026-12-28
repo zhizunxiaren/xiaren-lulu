@@ -276,7 +276,11 @@ impl Bot {
     fn grab(&mut self, i: usize) -> R {
         for r in [1.7, 1.2, 2.2] {
             let p = self.g.sim.pos(i);
-            let _ = self.walk(p.x, -p.z, r);
+            // 隔着河没有干路，就和玩家一样朝它直着游过去
+            if self.walk(p.x, -p.z, r).is_err() && self.dist(p.x, -p.z) > 5.0 {
+                self.push(p, 25.0);
+                let _ = self.walk(p.x, -p.z, r);
+            }
             self.tool(0);
             // 东西就在脚底下，谁都瞄不着：像人一样先退两步
             for _ in 0..40 {

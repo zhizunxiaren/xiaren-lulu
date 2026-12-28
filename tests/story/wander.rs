@@ -434,6 +434,18 @@ fn wander_c6_sugar() {
 fn wander_c6_dug_in() {
     chapter_of("wander_c6_dug_in", &["a1", "a2", "a3"], "111-111");
 }
+/// 南岸正中挖了个大坑，桥照样修得通：路从坑边上算
+#[test]
+fn a_pit_at_the_near_end() {
+    let mut b = Bot::at("pit_near", "q2");
+    let at = b.g.people.spot("south").unwrap().at;
+    pit(&mut b, at.x, -at.y);
+    assert!(b.g.sim.ground(at.x, at.y) < b.g.sim.ground(at.x + 3.0, at.y) - 0.9);
+    b.talk("song").unwrap();
+    b.put(3.6, -49.0);
+    b.tool(4);
+    b.led("q2", 260).unwrap();
+}
 /// 带着伤从各个方向走到营火边：照提示几下就坐得下来，不会在“太近”和“过来”之间来回跳
 #[test]
 fn rest_by_the_fire() {
