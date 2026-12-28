@@ -260,6 +260,15 @@ impl Bot {
             let p = self.g.sim.pos(i);
             let _ = self.walk(p.x, -p.z, r);
             self.tool(0);
+            // 东西就在脚底下，谁都瞄不着：像人一样先退两步
+            for _ in 0..40 {
+                let p = self.g.sim.pos(i);
+                if vec2(p.x - self.g.me.pos.x, p.z - self.g.me.pos.z).length() > 0.5 {
+                    break;
+                }
+                self.face(p);
+                self.tick(&Input { fwd: -1.0, ..Default::default() });
+            }
             for o in [0.0, 0.08, -0.08, 0.2] {
                 let p = self.g.sim.pos(i);
                 self.face(p + Vec3::Y * o);

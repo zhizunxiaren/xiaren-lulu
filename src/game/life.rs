@@ -151,7 +151,10 @@ impl Game {
         }
         self.repose();
         let fed = if self.me.fed > 0.0 { 1.0 / 240.0 } else { 0.0 };
-        self.me.state.mend((self.me.life.ease + fed) * DT);
+        // 伤到撑不住了就先倒下，不会靠歇一口气缓过来
+        if self.me.state.hurt < 1.0 {
+            self.me.state.mend((self.me.life.ease + fed) * DT);
+        }
         if self.me.life.ease > 0.0 && self.me.deed.is_none_or(|d| d.0 == Deed::Rest) && self.tired() {
             let at = self.me.deed.map_or(0.0, |d| d.1);
             self.me.deed = Some((Deed::Rest, at, 1.5));

@@ -104,7 +104,7 @@ pub(crate) struct Soft {
     pub lo: Vec3,
     pub hi: Vec3,
     /// 布的系点全在同一件能动的东西上：哪件，上一步它在哪。点跟着它走，只算飘
-    frame: Option<(RigidBodyHandle, Pose)>,
+    pub(crate) frame: Option<(RigidBodyHandle, Pose)>,
     /// 手里那头绷紧了，这一步拉手多大劲（牛）
     tug: Vec3,
 }
