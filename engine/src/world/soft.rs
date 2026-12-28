@@ -355,6 +355,23 @@ impl Sim {
         })
         .collect()
     }
+    /// 系在这件东西上的布，切成三角形，烧掉、撕破的不算
+    pub fn sail(&self, part: usize) -> Vec<[Vec3; 3]> {
+        self.softs_on(self.siblings(part)).into_iter().filter(|k| self.softs[*k].w > 1).flat_map(|k| self.softs[k].faces().collect::<Vec<_>>()).collect()
+    }
+    /// 从 o 朝 d 看过去，max 以内先碰到哪块布：它系在哪个部件上，碰着的地方多远
+    pub fn cloth_at(&self, o: Vec3, d: Vec3, max: f32) -> Option<(usize, f32)> {
+        let hit = |s: &Soft| {
+            if s.w == 1 || s.lo.distance(o).min(s.hi.distance(o)) > max + s.lo.distance(s.hi) {
+                return None;
+            }
+            let far = s.faces().filter_map(|f| pierce(o, d, f)).min_by(f32::total_cmp).filter(|t| *t < max)?;
+            let at = o + d * far;
+            let near = s.pins.iter().filter(|p| p.part.is_some()).min_by(|a, b| s.pts[a.k].distance(at).total_cmp(&s.pts[b.k].distance(at)))?;
+            Some((near.part?, far))
+        };
+        self.softs.iter().filter_map(hit).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
     /// 头顶有没有布遮着
     pub(crate) fn canopy(&self, p: Vec3) -> bool {
         self.softs.iter().any(|s| {

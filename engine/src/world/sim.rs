@@ -222,6 +222,8 @@ pub struct Sim {
     pub held: Option<RigidBodyHandle>,
     /// 刚放下的刚体，和哪一步放的
     let_go: Option<(RigidBodyHandle, u64)>,
+    /// 这一步人踩在哪些东西上，压下去多大的冲量
+    pub(crate) trod: Vec<(RigidBodyHandle, f32)>,
     /// 手里的东西正握着当工具用
     pub wielded: bool,
     /// 画面上把这个刚体摆在别处：手里挥着的工具跟着手走。只给画面用，不进存档
@@ -345,6 +347,7 @@ impl Sim {
             focus: vec3(0.0, 1.0, 2.0),
             held: None,
             let_go: None,
+            trod: vec![],
             wielded: false,
             show: None,
             was: Map::default(),
