@@ -346,7 +346,6 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
     let new: HashMap<usize, usize> = ids.iter().enumerate().map(|(k, i)| (*i, k)).collect();
     let mut made: Vec<usize> = vec![];
     let mut hs: Vec<RigidBodyHandle> = vec![];
-    let steam = s.lib().find("water").and_then(|w| s.lib().get(w).boils);
     if b.write {
         for i in &ids {
             if !hs.contains(&s.parts[*i].body) {
@@ -506,9 +505,6 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
                     b.v3(&mut v.aim);
                     b.f(&mut v.r);
                 }
-            } else if m.gas > 0.0 {
-                // 以前的存档没记是什么气，多半是水蒸气
-                m.gases = steam.map(|s| (s, m.gas)).into_iter().collect();
             }
             p.mix = Some(m);
         }
@@ -576,6 +572,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
             (j.a, j.b) = (made[j.a], made[j.b]);
         }
         s.joints.extend(js);
+        made.iter().for_each(|i| s.recall_gas(*i));
     }
     made
 }
