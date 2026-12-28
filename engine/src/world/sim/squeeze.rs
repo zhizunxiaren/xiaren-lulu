@@ -13,6 +13,9 @@ const SLENDER: f32 = 2.0;
 /// 最薄压到原来的几成。往旁边最多也只摊开这么多
 const THIN: f32 = 0.15;
 const MPA: f32 = 1e6;
+/// `press` 用的记号：还没看过、压不扁
+pub(super) const UNSEEN: f32 = -1.0;
+const FIRM: f32 = -2.0;
 pub(super) type Loads = BTreeMap<usize, Vec3>;
 
 #[derive(Default)]
@@ -121,22 +124,56 @@ impl Sim {
         p.alive && p.bonds.is_empty() && p.mix.is_none() && p.lump.is_none() && self.held != Some(p.body)
             && self.pg.lib.get(p.mat).phase == Phase::Solid && self.bodies.get(&p.body).is_some_and(|b| !b.fixed && b.parts.len() == 1)
     }
-    /// 各接触面先各自投影取绝对值，两头相反的力才不会抵消
-    pub(super) fn load(&self, loads: &mut Loads, c: &ContactPair, pair: [Option<usize>; 2]) -> bool {
+    /// 先只记每件一共挨了多大的冲量。返回这一对里有没有压得扁的
+    pub(super) fn press(&self, weights: &mut [f32], pair: [Option<usize>; 2], j: f32) -> bool {
         let mut any = false;
         for i in pair.into_iter().flatten() {
-            let body = &self.phys.bodies[self.parts[i].body];
-            if body.is_sleeping() || !body.is_dynamic() || !self.squeezable(i) {
+            if weights[i] == UNSEEN {
+                let body = &self.phys.bodies[self.parts[i].body];
+                weights[i] = if body.is_sleeping() || !body.is_dynamic() || !self.squeezable(i) { FIRM } else { 0.0 };
+            }
+            if weights[i] != FIRM {
+                weights[i] += j;
+                any = true;
+            }
+        }
+        any
+    }
+    /// 一堆东西多半是石头和铁，压着也扁不了：全部冲量都朝最长的那边压还不到门槛的，就不用细算
+    pub(super) fn loads(&self, mut weights: Vec<f32>) -> Loads {
+        let mut some = false;
+        for (i, w) in weights.iter_mut().enumerate().filter(|(_, w)| **w > 0.0) {
+            let p = &self.parts[i];
+            let tall = 2.0 * geom::half_extents(&p.geo, self.girth(i)).max_element();
+            let most = *w / (2.0 * DT) * tall / self.bulk(i);
+            // 留一点余地给小数误差
+            if most < self.pg.lib.get(p.mat).stiff_at(p.t) * MPA * CHANGE * 0.99 && !self.squeeze.contains_key(&i) {
+                *w = FIRM;
+            } else {
+                some = true;
+            }
+        }
+        let mut loads = Loads::new();
+        if some {
+            for c in self.phys.contact_pairs().filter(|c| c.total_impulse_magnitude() > 0.0) {
+                self.load(&mut loads, c, &weights);
+            }
+        }
+        loads
+    }
+    /// 各接触面先各自投影取绝对值，两头相反的力才不会抵消
+    fn load(&self, loads: &mut Loads, c: &ContactPair, weights: &[f32]) {
+        for h in [c.collider1, c.collider2] {
+            let Some(i) = self.phys.colliders.get(h).map(|c| c.user_data).filter(|u| *u < NOT_PART).map(|u| u as usize) else { continue };
+            if weights[i] <= 0.0 {
                 continue;
             }
             let turn = self.pose(i).rotation.inverse();
-            any = true;
             let load = loads.entry(i).or_default();
             for m in c.solver_manifolds() {
                 *load += (turn * m.data.normal).abs() * m.points.iter().map(|p| p.data.impulse).sum::<f32>();
             }
         }
-        any
     }
     fn yield_stress(&self, i: usize) -> f32 {
         let p = &self.parts[i];

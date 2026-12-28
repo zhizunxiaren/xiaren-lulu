@@ -1,15 +1,18 @@
 //! 磁极、感应和线圈。只记通电的这一轮和睡着时受的力，退磁跟着部件走。
+use super::field::{pole_mean, AREA, CELL, MIN_LIFT};
 use super::sim::{Sim, DT};
 use crate::base::math::*;
 use crate::base::table::Map;
 use crate::content::geom::{half_extents, Shape};
 use crate::content::matter::{Material, Matter};
 use rapier3d::prelude::{Pose, RigidBody, RigidBodyHandle};
-use std::f32::consts::{PI, TAU};
+use std::collections::BTreeMap;
+use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 const MU: f32 = 4e-7 * PI;
 const REACH: f32 = 3.0;
 const MOST: usize = 64;
+const GRAVITY: f32 = 9.81;
 
 #[derive(Default)]
 pub(super) struct Magnets {
@@ -90,6 +93,15 @@ impl Magnet {
         let inset = (self.ends[0] - self.ends[1]).normalize_or_zero() * self.inset();
         [(self.ends[0] - inset, self.q), (self.ends[1] + inset, -self.q)]
     }
+    /// 近极按整格积分。无限平面上，一半磁压落在半径 √z 内，用这圈上的远极抵消量。
+    fn pressure(&self, p: Vec2, gap: f32, lateral: f32) -> f32 {
+        let z = gap * gap + self.a2;
+        let r = (gap * gap + z.max(lateral)).sqrt();
+        let far = r + self.ends[0].distance(self.ends[1]);
+        let net = 1.0 - (r * r + self.a2) / (far * far + self.a2);
+        let b = (self.field.abs() * net).min(2.1);
+        (b * self.a2).powi(2) * pole_mean(p, z) / (2.0 * MU)
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -103,6 +115,24 @@ impl Load {
     fn changed(&self, old: Self) -> bool {
         let different = |a: Vec3, b: Vec3| a.distance_squared(b) > 0.01 * b.length_squared().max(1e-8);
         different(self.force, old.force) || different(self.torque, old.torque)
+    }
+    /// 两极一起限速，不能用先到的刹车冲量去抵消这一步里才加上的力。
+    fn surface(&mut self, b: &RigidBody, x: Vec3, gap: f32, pressure: Self) {
+        let n = -Vec3::Y * gap.signum();
+        let arm = x - b.center_of_mass();
+        let mass = b.mass_properties();
+        let accel = mass.effective_inv_mass * pressure.force + (mass.effective_world_inv_inertia * pressure.torque).cross(arm);
+        // 留一点舍入余量，免得极刚好越过液面，下一步吸力反向
+        let room = (gap.abs() - 1e-5).max(0.0) / DT - n.dot(b.velocity_at_point(x));
+        let gain = n.dot(accel) * DT;
+        let scale = if gain > 0.0 { (room / gain).clamp(0.0, 1.0) } else { 1.0 };
+        self.force += pressure.force * scale;
+        self.torque += pressure.torque * scale;
+        if room < 0.0 && gain > 0.0 {
+            let stop = n * (room.max(-gain) / n.dot(response(b, x, n)).max(1e-9));
+            self.impulse += stop;
+            self.spin += arm.cross(stop);
+        }
     }
 }
 
@@ -131,6 +161,42 @@ fn relative(a: &RigidBody, b: &RigidBody) -> (Vec3, f32) {
     let kg = (a.mass() + b.mass()).max(1e-6);
     let v = (a.linvel() * a.mass() + b.linvel() * b.mass()) / kg;
     (v, (a.kinetic_energy() + b.kinetic_energy() - 0.5 * kg * v.length_squared()).max(0.0))
+}
+/// 这一步的力留几成，两边一共的能量才不会变多。pairs 是各对极的位置、强弱和力
+fn spend(a: &RigidBody, b: &RigidBody, pairs: &[(Vec3, Vec3, f32, Vec3)], soft: f32) -> f32 {
+    let sum = |b: &RigidBody, sign: f32, at: fn(&(Vec3, Vec3, f32, Vec3)) -> Vec3| {
+        pairs.iter().fold((Vec3::ZERO, Vec3::ZERO), |(f, t), p| (f + p.3 * sign, t + (at(p) - b.center_of_mass()).cross(p.3 * sign)))
+    };
+    let kicks = [(a, sum(a, 1.0, |p| p.0)), (b, sum(b, -1.0, |p| p.1))].map(|(b, (f, t))| {
+        let m = b.mass_properties();
+        (b, m.effective_inv_mass * f * DT, m.effective_world_inv_inertia * t * DT, f * DT, t * DT)
+    });
+    // 留 k 成时：这一步末尾的磁势能，加上多出来的动能
+    let energy = |k: f32| {
+        let gain: f32 = kicks.iter().map(|(b, v, w, j, l)| k * (j.dot(b.linvel() + 0.5 * k * *v) + l.dot(b.angvel() + 0.5 * k * *w))).sum();
+        let go = |i: usize, p: Vec3| {
+            let (b, v, w, ..) = &kicks[i];
+            let c = b.center_of_mass();
+            c + (b.linvel() + *v * k) * DT + Quat::from_scaled_axis((b.angvel() + *w * k) * DT) * (p - c)
+        };
+        gain + pairs.iter().map(|(x, y, q, _)| level(*q, go(0, *x).distance(go(1, *y)), soft)).sum::<f32>()
+    };
+    let now: f32 = pairs.iter().map(|(x, y, q, _)| level(*q, x.distance(*y), soft)).sum();
+    // 不使力也会变多的（自己冲过去的），减到零为止也够不着，就以不使力为准
+    let most = now.max(energy(0.0)) + 1e-5;
+    if energy(1.0) <= most {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..10 {
+        let k = 0.5 * (lo + hi);
+        if energy(k) <= most { lo = k } else { hi = k }
+    }
+    lo
+}
+/// 一对极相距 d 的磁势能，和 `between` 里的力是一套
+fn level(k: f32, d: f32, soft: f32) -> f32 {
+    2.0 * k / ((d * d + 2.0 * soft).sqrt() + d)
 }
 struct Contact {
     bodies: [RigidBodyHandle; 2],
@@ -349,8 +415,10 @@ impl Sim {
             }
             stop = j;
         }
+        // 磁铁小、极又近时，一步能把它拧出几百转，走过头的那段磁力其实已经反过来了。多出的动能不许超过少掉的磁势能。
+        let part = if closest * closest < 4.0 * soft { spend(a, b, pairs, soft) } else { 1.0 };
         for (k, &(x, y, _, f)) in pairs.iter().enumerate() {
-            pull(loads, (ha, a, x), (hb, b, y), f, if Some(k) == near { stop } else { Vec3::ZERO });
+            pull(loads, (ha, a, x), (hb, b, y), f * part, if Some(k) == near { stop } else { Vec3::ZERO });
         }
         stiffness < 0.0 && closest < SHOVE
     }
@@ -399,8 +467,73 @@ impl Sim {
         }
         stuck
     }
+    fn liquid_pull(&mut self, magnets: &[Magnet], loads: &mut Map<RigidBodyHandle, Load>) {
+        let update = self.ticks % 4 == 2;
+        let f = &self.field;
+        let best = if magnets.is_empty() { 0.0 } else {
+            f.magnetic.iter().filter(|(k, _)| !f.liq[*k].is_dry()).map(|(_, m)| m.magnetic / m.density).fold(0.0, f32::max)
+        };
+        if best == 0.0 {
+            if update && f.lifted() {
+                self.field.set_lift(BTreeMap::new());
+            }
+            return;
+        }
+        let mut heads = BTreeMap::new();
+        for mag in magnets {
+            let h = self.parts[mag.i].body;
+            let b = &self.phys.bodies[h];
+            if !update && !b.is_dynamic() {
+                continue;
+            }
+            // 忽略远极，按两端各出半毫米反解最远距离
+            let peak = mag.field.powi(2) * best / (MU * GRAVITY * MIN_LIFT);
+            let range = (mag.a2 * (peak.sqrt() - 1.0)).min(REACH * REACH);
+            if range <= 0.0 {
+                continue;
+            }
+            let (mut load, mut near, mut gap_at) = (Load::default(), Vec3::ZERO, REACH);
+            for x in mag.ends {
+                let at = vec2(x.x, x.z);
+                for i in f.around(at, range.sqrt() + CELL * FRAC_1_SQRT_2) {
+                    let p = f.pos(i) - at;
+                    let lateral = (p.abs() - Vec2::splat(CELL * 0.5)).max(Vec2::ZERO).length_squared();
+                    if lateral > range || !f.magnetic_near(i, update) || f.holds(i) {
+                        continue;
+                    }
+                    let depth = f.depth(i);
+                    let gap = x.y - (f.h[i] + depth);
+                    if gap * gap + lateral > range {
+                        continue;
+                    }
+                    let pressure = mag.pressure(p, gap, lateral);
+                    if update {
+                        *heads.entry(f.global(i)).or_default() += pressure / GRAVITY;
+                    }
+                    if !b.is_dynamic() || depth < 0.002 {
+                        continue;
+                    }
+                    // 各种液体按体积分摊受压的面积
+                    let strength: f32 = f.magnetic.iter().map(|(k, m)| f.liq[*k].at(i) * m.magnetic * m.lure(f.t[i])).sum();
+                    let force = pressure * AREA * strength / depth;
+                    let push = -Vec3::Y * (gap.signum() * force);
+                    load.force += push;
+                    load.torque += (x - b.center_of_mass()).cross(push);
+                    if force > 0.0 && gap.abs() < gap_at.abs() {
+                        (near, gap_at) = (x, gap);
+                    }
+                }
+            }
+            if gap_at.abs() < REACH {
+                loads.entry(h).or_default().surface(b, near, gap_at, load);
+            }
+        }
+        if update {
+            self.field.set_lift(heads);
+        }
+    }
     pub(super) fn magnetism(&mut self) {
-        if !self.magnets.permanent && !self.magnets.powered && self.magnets.last.is_empty() {
+        if !self.magnets.permanent && !self.magnets.powered && self.magnets.last.is_empty() && !self.field.lifted() {
             return;
         }
         // 断了电，吸着的都掉下去
@@ -429,6 +562,9 @@ impl Sim {
                     if self.current_in(mag.i) != 0.0 { lifting = true } else { stuck = true }
                 }
             }
+        }
+        if !magnets.is_empty() || self.field.lifted() {
+            self.liquid_pull(&magnets, &mut loads);
         }
         for (on, name) in [(stuck, "attract"), (lifting, "lift"), (self.magnets.shoved && !shoved, "repel")] {
             if on && !self.happened.contains(name) {
@@ -485,11 +621,15 @@ impl Sim {
             // 转过头的角度和走过头的距离也一起收回，否则下一步又会被挤开
             let drift = |b: &RigidBody, w: Pose| b.center_of_mass() - w.transform_point(b.local_center_of_mass());
             let shift = (drift(a, was[0]) * a.mass() + drift(b, was[1]) * b.mass()) / (a.mass() + b.mass());
+            // 挪一下位置，物理引擎就把挨着的全叫醒。几乎不动的只收速度，不然一堆磁铁永远睡不着
+            let moving = after > 0.5 * reduced * 0.02f32.powi(2);
             for (id, w) in [h, k].into_iter().zip(was) {
                 let body = &mut self.phys.bodies[id];
-                let rot = w.rotation.slerp(*body.rotation(), retain);
-                let c = w.transform_point(body.local_center_of_mass()) + shift.lerp(drift(body, w), retain);
-                body.set_position(Pose::from_parts(c - rot * body.local_center_of_mass(), rot), false);
+                if moving {
+                    let rot = w.rotation.slerp(*body.rotation(), retain);
+                    let c = w.transform_point(body.local_center_of_mass()) + shift.lerp(drift(body, w), retain);
+                    body.set_position(Pose::from_parts(c - rot * body.local_center_of_mass(), rot), false);
+                }
                 body.set_linvel(v + (body.linvel() - v) * retain, false);
                 body.set_angvel(body.angvel() * retain, false);
             }

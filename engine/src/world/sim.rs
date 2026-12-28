@@ -569,7 +569,7 @@ impl Sim {
         }
         self.ents[ent].parts = ids.concat();
         self.spawn_softs(ent, b, root);
-        self.rebuild();
+        time("·重建", || self.rebuild());
         ent
     }
     pub(crate) fn new_body(&mut self, pose: Pose, fixed: bool) -> RigidBodyHandle {
@@ -821,9 +821,9 @@ impl Sim {
         self.pace.clear();
         self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, (b.linvel(), b.angvel()))));
         time("·挪窗口", || self.follow());
-        self.crack_on();
-        self.buoyancy();
-        self.magnetism();
+        time("·旧裂", || self.crack_on());
+        time("·浮力", || self.buoyancy());
+        time("·磁", || self.magnetism());
         // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
         let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;
         self.settled = self.phys.colliders.len();
@@ -831,13 +831,13 @@ impl Sim {
         self.phys.set_thread_pool(Some(alone().filter(|_| few).unwrap_or_else(team)));
         self.sync_bounce();
         time("·物理", || self.phys.step_with_events(&Seams(&self.parts, &self.pg.lib), &()));
-        self.magnetic_contact();
+        time("·磁贴", || self.magnetic_contact());
         time("·绳布", || self.sway());
         time("·静下来", || self.calm());
         time("·断裂", || self.tear());
         // 刚摆好的世界先让物体落稳，不算撞击
         if self.ticks > 40 {
-            self.impacts();
+            time("·撞击", || self.impacts());
         }
         time("·化学", || self.chemistry(DT * 4.0));
         match self.ticks % 4 {
@@ -846,7 +846,7 @@ impl Sim {
             _ => {}
         }
         self.explode_pending();
-        self.rebuild();
+        time("·重建", || self.rebuild());
         if self.ticks % 60 == 0 {
             self.cleanup();
         }
@@ -879,7 +879,7 @@ impl Sim {
             b.set_translation(p, true);
             b.set_linvel(Vec3::ZERO, true);
         }
-        self.rebuild();
+        time("·重建", || self.rebuild());
     }
     /// 部件质量变化后更新几何大小
     pub(crate) fn resize(&mut self, i: usize) {
