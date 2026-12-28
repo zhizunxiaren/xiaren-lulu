@@ -275,6 +275,7 @@ impl super::Game {
                 air: s.blow.wind,
                 lift: s.blow.force.y / (kg * 9.81),
                 stall: if s.aloft > 0.0 { stall } else { 0.0 },
+                high: s.high,
             }
         };
         let to = me.wing().map(pose);

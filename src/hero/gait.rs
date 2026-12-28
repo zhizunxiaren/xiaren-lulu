@@ -38,6 +38,8 @@ pub(super) struct Move {
     pub swim: bool,
     pub climb: bool,
     pub glide: bool,
+    /// 吊在一面布底下：两只脚伸到哪，脚尖抬多少
+    pub hang: Option<[(Vec3, f32); 2]>,
     /// 胯的朝向
     pub yaw: f32,
     pub size: f32,
@@ -339,6 +341,8 @@ impl Gait {
                 (vec3(s * 0.12, 0.12 + 0.08 * w.sin(), 0.34 + 0.18 * w.cos()), -1.1, 10.0)
             } else if m.climb {
                 (vec3(s * 0.13, 0.22 + 0.20 * w.sin(), -0.27), -0.1, 14.0)
+            } else if let Some(h) = m.hang {
+                (h[k].0, h[k].1, 13.0)
             } else if m.glide {
                 (vec3(s * 0.09, 0.02 + 0.03 * w.sin(), 0.20 + 0.10 * s), -0.9, 6.0)
             } else {

@@ -893,8 +893,12 @@ impl Game {
         r.dim = if self.cine().is_some() || self.cam.shot.is_some() { 0.0 } else { self.me.hero.ail.dim() };
         r.strands.retain(|s| s.id != usize::MAX);
         r.strands.extend(self.scene.cord.clone());
+        r.sheets.retain(|s| s.id < usize::MAX - 16);
+        r.sheets.extend(self.me.hero.canopy());
         r.reveal = (self.cam.cuts() && self.cine().is_none() && self.cam.shot.is_none()).then_some(self.me.pos);
         let mut fx = self.fx.instances(&self.sim, v.eye, v.dir);
+        r.breeze.step(&self.sim, v.eye, v.dir, v.time);
+        r.breeze.motes(v.eye, &mut fx);
         self.rain(&mut fx);
         self.powder(v.eye, &mut fx);
         self.drift(v.eye, &mut fx);

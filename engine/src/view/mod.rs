@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod breeze;
 pub mod fx;
 pub mod guise;
 pub mod icon;

@@ -15,6 +15,7 @@
 //! `ail 状况 数 …` 主角身上的状况，如 `ail burn 1 wet 0.5`；`ail` 不带参数就还给玩法。`folk` 拍的人也跟着变，`ails 名字 状况 数 …` 是村民
 //! `wind 东 北` 定住风。`fire|wash|chill|rip 东 北 离地高 [秒]`：在一处点火、泼水、冰冻、砍断或撕开，看绳子和布
 //! `deed pick|bag|lash|eat|drink|rest 秒` 反复做一件事，每遍这么多秒；`deed` 不带参数就停
+//! `lift 物品` 在面前放一件，马上拿起来，如 `lift great_kite`
 //! `craft 材料 柄半长` 手里拿上一件绑好的锤子，`chop` 挥一下
 //! `pour 材料 东 北 公斤 温度` 在地上倒一摊，`heat 温度` 把身边锅里的东西一下子烧热
 //! `roll bridge|gate|cast|bolt|ashore|frame|axle` 放一段场面，`sting 名字` 只响那一句
@@ -768,6 +769,12 @@ fn main() {
                 g.take_hold(a, at, 1.2);
             }
             "chop" => g.me.swing = 0.0,
+            "lift" => {
+                let e = g.sim.spawn_asset(v[1], g.me.pos + Quat::from_rotation_y(g.me.yaw) * vec3(0.0, -0.4, -3.4), g.me.yaw).unwrap();
+                go(&mut g, &idle, 0.3);
+                let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.parts[*i].ent == e).unwrap();
+                g.take_hold(p, g.sim.pos(p), 1.5);
+            }
             // 倒一摊烫的液体；把锅里、堆里的东西一下子烧到多热
             "pour" => {
                 let m = g.sim.lib().find(v[1]).unwrap();

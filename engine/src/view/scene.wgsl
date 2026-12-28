@@ -21,6 +21,9 @@ struct Globals {
   was: mat4x4f,    // 这一帧画布上的点（带抖动）→ 上一帧画布上的点，只算镜头的移动
   old: mat4x4f,    // 上一帧的投影，不带抖动
   still: vec4f,    // 这一帧抖了多少（画布的几成），w 是有没有上一帧可用
+  gale: vec4f,     // 风表的左上角（第几格）, 格宽, 最大的风有几成硬
+  roll: vec4f,     // 阵风的波纹漂到哪
+  gust: array<vec4f, 64>, // 镜头周围每 14 米一格的风：xz, 往上
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var<storage, read> field: array<vec4f>; // 每格两项：高度 深度 温度 冰 | 草 焦 湿 火
@@ -43,6 +46,16 @@ fn at(x: i32, z: i32) -> i32 {
   return ((v / 16) * (N / 16) + u / 16) * 256 + (v % 16) * 16 + u % 16;
 }
 
+// 这一点的风：xz 和往上的，见 breeze.rs
+fn windy(p: vec2f) -> vec3f {
+  let q = clamp(p / G.gale.z, G.gale.xy, G.gale.xy + 6.999); let i = vec2i(floor(q)); let f = fract(q);
+  let a = i & vec2i(7); let b = (i + 1) & vec2i(7);
+  return mix(mix(G.gust[a.y * 8 + a.x].xyz, G.gust[a.y * 8 + b.x].xyz, f.x), mix(G.gust[b.y * 8 + a.x].xyz, G.gust[b.y * 8 + b.x].xyz, f.x), f.y);
+}
+// 风有多硬：平常的微风是 0
+fn stiff(v: f32) -> f32 { return smoothstep(3.5, 13.0, v); }
+// 一阵一阵的：0 是间歇，1 是最猛的时候，顺着风一道道扫过去
+fn gusty(p: vec2f) -> f32 { return smoothstep(0.28, 0.72, noise(vec3f((p - G.roll.xy) * vec2f(0.085, 0.085), 2.0))); }
 fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32); return fract((q.x + q.y) * q.z); }
 fn noise(p: vec3f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
@@ -275,6 +288,7 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
     l = vec3f(l.x * k, l.y, l.z * k);
     if (abs(n.y) < 0.5) { nn = normalize(vec3f(n.x / s.x, (1.0 - i.pt.w) * 0.5 / s.y, n.z / s.z)); }
   } else if (i.pt.w > 2.5) { nn = normalize(n / s * min(s.x, min(s.y, s.z))); }
+  var bent = vec3f(0.0);
   if (look == 5u) {
     // 叶丛：轮廓起伏并随风摆动
     let w = noise(l * 3.1 + i.st.z * 40.0) - 0.5;
@@ -293,6 +307,17 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
       } else { l.y += low * s.y * 0.6; }
     }
     let world = i.pt.xyz + qrot(i.q, l);
+    if (G.gale.w > 0.0) {
+      let w = windy(i.pt.xz); let hard = stiff(length(w.xy));
+      if (hard > 0.0) {
+        // 一层层枝叶的根不离树干，梢头往下风弯；阵风来时压一下，过了弹回来
+        let k = clamp((world.y - i.pt.y) / max(s.y, 0.05) * 0.5 + 0.5, 0.0, 1.0); let wide = min(s.x, 1.8);
+        let push = hard * wide * (0.08 + 0.46 * k * sqrt(k)) * (0.45 + 0.60 * gusty(world.xz) + 0.10 * sin(G.cam.w * 3.7 + i.st.z * 40.0));
+        let shiver = hard * 0.07 * min(wide, 1.0) * sin(G.cam.w * 13.0 + world.x * 3.1 + world.y * 4.7 + world.z * 2.3);
+        let dir = normalize(w.xy);
+        bent = vec3f(dir.x, 0.0, dir.y) * (push + shiver) - vec3f(0.0, push * push * 0.2, 0.0);
+      }
+    }
     l += vec3f(sin(G.cam.w * 1.3 + world.x * 0.7 + world.y), 0.0, cos(G.cam.w * 1.1 + world.z * 0.8)) * (0.012 + 0.012 * length(G.wind.xy)) * clamp(3.4 - i.pt.w, 0.0, 1.0);
     nn = normalize(nn + vec3f(noise(l * 5.0), noise(l * 5.0 + 9.0), noise(l * 5.0 + 17.0)) * 1.3 - 0.65);
   } else if (look == 8u) {
@@ -309,7 +334,7 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
     l = side * (1.0 + g * (0.34 * (1.0 - f) * (0.6 + 0.8 * run) - 0.24 * f * f)) + up * (f * 2.0 * tall * (1.0 - 0.42 * g) - tall);
     nn = normalize(nn + up * g * 0.5 * f);
   }
-  o.p = i.pt.xyz + qrot(i.q, l);
+  o.p = i.pt.xyz + qrot(i.q, l) + bent;
   o.n = qrot(i.q, nn);
   o.clip = G.vp * vec4f(o.p, 1.0);
   o.l = l + i.st.z * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = whole; o.ct = i.ct; o.st = i.st;
@@ -678,7 +703,13 @@ fn surface(o: VO, foot: f32) -> Skin {
   let hx = dpdx(k.h); let hy = dpdy(k.h);
   var n = normalize(o.n);
   if (G.mood.w > 1.5 && distance(o.p, G.cam.xyz) < 45.0) { n = dent(o.p, n, dx, dy, hx, hy); }
-  return vec4f(fog(light(o.p, n, k.s), o.p), 1.0);
+  var c = light(o.p, n, k.s);
+  if (plain(o.look) == 13u) {
+    // 布薄，太阳照着那一面时，背面整片透亮。影子从布的那一头去查，不然它自己就把自己遮了
+    let back = max(-dot(n, G.sun.xyz), 0.0);
+    if (back > 0.02) { c += k.s.alb * G.sunc.xyz * G.sun.w * back * k.s.trans * 0.85 * shade_shadow(o.p + G.sun.xyz * 0.35, -n); }
+  }
+  return vec4f(fog(c, o.p), 1.0);
 }
 @fragment fn fs_glass(o: VO) -> @location(0) vec4f {
   let n = normalize(o.n); let v = normalize(G.cam.xyz - o.p);
@@ -875,6 +906,11 @@ fn soil(p: vec3f, n0: vec3f, s0: vec4f, z: vec4f, t: f32, f: f32) -> array<vec3f
   let fringe = smoothstep(0.02, 0.22, ragged) * smoothstep(0.62, 0.30, ragged) * (1.0 - z.y) * (1.0 - ash);
   c = mix(c, mix(vec3f(0.150, 0.112, 0.066), vec3f(0.230, 0.205, 0.090), g) * (0.75 + 0.5 * a), fringe * 0.70);
   c = mix(c, grass, smoothstep(0.16, 0.48, ragged) * (1.0 - 0.85 * ash));
+  if (G.gale.w > 0.0) {
+    // 风从草坡上扫过：一道道明暗跟着跑，从高处也看得见风往哪边吹
+    let hard = stiff(length(windy(p.xz).xy));
+    if (hard > 0.0) { c *= 1.0 + 0.42 * hard * (gusty(p.xz) - 0.45) * smoothstep(0.16, 0.48, ragged) * smoothstep(0.80, 0.95, n0.y); }
+  }
   c = mix(c, mix(mix(rock, vec3f(0.400, 0.255, 0.155) * (0.72 + 0.36 * a + 0.20 * sin(p.y * 2.3 + a * 1.5)), z.y), vec3f(0.054, 0.049, 0.051) * (0.7 + 0.7 * b) * (0.6 + rock.x * 1.6), ash), steep);
   // 崖脚：崩下来的碎石
   let slope = smoothstep(0.93, 0.80, n0.y) * (1.0 - steep) * (1.0 - z.y) * smoothstep(40.0, 20.0, distance(p, G.cam.xyz)) * (1.0 - smoothstep(0.35, 0.8, s0.x)) * smoothstep(1.2, 1.6, p.y);
@@ -1008,7 +1044,7 @@ fn open_sea(p: vec3f, d: f32) -> vec3f {
 // ───────── 草 ─────────
 // 两层：近处一根根，25 米以外一丛丛，叶子宽一些。两层都偏在镜头前面，背后看不见的地方不浪费。
 // 交界处每根草按自己的号码一根根地少下去、矮下去，看不出一条线
-struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) k: f32, @location(2) r: vec2f };
+struct GO { @location(9) sw: f32, @location(3) lay: f32, @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) k: f32, @location(2) r: vec2f };
 @vertex fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> GO {
   var o: GO; o.clip = vec4f(0, 0, -9, 1);
   let tuft = ii >= 8100u;
@@ -1056,7 +1092,17 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
   var p = vec3f(xz.x, h, xz.y) + vec3f(dir.x, 0.0, dir.y) * select(0.03, 0.12, tuft);
   if (v == 2) {
     let wind = (1.0 - lie) * (sin(G.cam.w * 1.7 + xz.x * 0.6 + xz.y * 0.4) * 0.3 + sin(G.cam.w * 3.1 + r * 9.0) * 0.12 + G.wind.x * 0.05 + sin(G.cam.w * 4.0 + xz.x * 0.35) * length(G.wind.xy) * 0.04);
-    p += vec3f(dir.x * 0.35 + wind + fall.x * 1.0, 1.0 - 0.92 * lie, dir.y * 0.35 + wind * 0.4 + fall.y * 1.0) * hgt; o.k = 1.0;
+    var tip = vec3f(dir.x * 0.35 + wind + fall.x * 1.0, 1.0 - 0.92 * lie, dir.y * 0.35 + wind * 0.4 + fall.y * 1.0);
+    if (G.gale.w > 0.0) {
+      // 大风里整片往下风倒，阵风扫到哪，哪里伏得更低；草的长短不变
+      let w = windy(xz); let hard = stiff(length(w.xy)) * (1.0 - lie);
+      if (hard > 0.0) {
+        let g = gusty(xz); let a = min(hard * (0.55 + 0.75 * g + 0.25 * (r2 - 0.5)) + 0.10 * hard * sin(G.cam.w * 12.0 + r * 30.0 + xz.x), 1.38);
+        let d = normalize(w.xy) * sin(a); let low = vec3f(d.x + dir.x * 0.12, cos(a), d.y + dir.y * 0.12);
+        tip = mix(tip, low, min(hard * 1.6, 1.0)); o.lay = hard * g;
+      }
+    }
+    p += tip * hgt; o.k = 1.0;
   } else { let w = (f32(v) - 0.5) * select(0.032, 0.07 + 0.0026 * d, tuft); p += vec3f(side.x * w, -0.01, side.y * w); o.k = 0.0; }
   o.sw = unpack4x8unorm(zones[i0]).w;
   o.p = p; o.r = vec2f(r, s0.y); o.clip = G.vp * vec4f(p, 1.0);
@@ -1065,7 +1111,9 @@ struct GO { @location(9) sw: f32, @builtin(position) clip: vec4f, @location(0) p
 @fragment fn fs_grass(o: GO) -> @location(0) vec4f {
   var s: Surf;
   let c = mix(vec3f(0.050, 0.092, 0.022), mix(vec3f(0.165, 0.245, 0.062), vec3f(0.36, 0.34, 0.13), o.r.x * o.r.x), o.k);
-  s.alb = mix(mix(c, straw(c, o.r.x), golden(o.p.xz)) * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9)); s.rough = 0.8; s.trans = 0.6;
+  s.alb = mix(mix(c, straw(c, o.r.x), golden(o.p.xz)) * mix(vec3f(1.0), vec3f(0.66, 0.62, 0.66), o.sw), vec3f(0.03), clamp(o.r.y, 0.0, 0.9));
+  // 被风压弯的草叶背面朝上，颜色发白
+  s.alb *= 1.0 + 0.55 * o.lay * o.k; s.rough = 0.8; s.trans = 0.6;
   return vec4f(fog(light(o.p, vec3f(0.0, 1.0, 0.0), s), o.p), 1.0);
 }
 

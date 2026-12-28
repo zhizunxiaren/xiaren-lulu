@@ -201,6 +201,8 @@ pub struct Renderer {
     /// 不属于模拟的绳子和布
     pub strands: Vec<Strand>,
     pub sheets: Vec<Sheet>,
+    /// 镜头周围的风，草和树照着它倒
+    pub breeze: crate::view::breeze::Breeze,
     /// 这个人要看得见：镜头和人之间的部件只留影子，不画出来
     pub reveal: Option<Vec3>,
     /// 刚撞过、正一弹一弹的部件：往哪边扁、扁了几成。fx.rs 每帧给
@@ -280,6 +282,7 @@ impl Renderer {
         let step = self.trail.step(self.steady, fresh, view, sim.stream.uid, w, h);
         let (f, mut g) = frame(sim, view, lights, self.tier(), (self.air, self.scorch, self.fall), &step, w, h);
         g.up.w = self.dim.clamp(0.0, 1.0);
+        (g.gale, g.roll, g.gust) = self.breeze.sheet();
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         g.screen = vec4(ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32);
         self.queue.write_buffer(&self.hands.globals, 0, bytemuck::bytes_of(&g));
