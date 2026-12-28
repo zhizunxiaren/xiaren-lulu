@@ -31,13 +31,14 @@ impl Sim {
     pub(super) fn thrust(&mut self) {
         for k in 0..self.jets.len() {
             let j = self.jets[k];
+            self.jets[k].left -= DT;
             let Some(p) = self.parts.get(j.part).filter(|p| p.alive) else { continue };
             let (h, w) = (p.body, self.pose(j.part));
-            self.jets[k].left -= DT;
             let Some(b) = self.phys.bodies.get_mut(h).filter(|b| b.is_dynamic()) else { continue };
             b.apply_impulse_at_point(w.rotation * j.vent.aim * (-j.force * DT), w.transform_point(j.vent.at), true);
         }
-        self.jets.retain(|j| j.left > -DT * 0.5);
+        let parts = &self.parts;
+        self.jets.retain(|j| j.left > -DT * 0.5 && parts[j.part].alive);
     }
     /// 正在喷的各股，画面和声音用
     pub fn jets(&self) -> &[Jet] {

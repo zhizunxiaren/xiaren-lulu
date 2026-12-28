@@ -79,8 +79,9 @@ impl Mix {
         let all = std::f32::consts::PI * self.r * self.r * self.h;
         let room = (all - self.volume(lib)).max(all * SPARE);
         let (t, puff) = ((t + 273.0).max(50.0), lib.puff(&self.gases));
-        // 原来就有一个大气压的空气，也跟着变热
-        Head { p: ATM * t / ROOM + self.gas * puff.r * t / room, room, t, puff }
+        // 原来就有一个大气压的空气，也跟着变热；开着口子的，胀出来的早跑掉了
+        let air = if self.vents.is_empty() { ATM * t / ROOM } else { ATM };
+        Head { p: air + self.gas * puff.r * t / room, room, t, puff }
     }
     pub(crate) fn hold_gas(&mut self, m: MatId, kg: f32) {
         match self.gases.iter_mut().find(|g| g.0 == m) {
@@ -102,12 +103,12 @@ impl Mix {
 impl Sim {
     /// 容器 i 里憋着的气此刻怎么样
     pub fn cooped(&self, i: usize) -> Option<Head> {
-        self.parts[i].mix.as_ref().filter(|x| !x.open).map(|x| x.head(self.lib(), self.parts[i].t))
+        self.parts[i].mix.as_ref().filter(|x| !x.open && self.parts[i].alive).map(|x| x.head(self.lib(), self.parts[i].t))
     }
     /// 容器 i 里憋着多大的气（帕，没憋着是一个大气压），和壁最多撑得住多大。不是容器、敞着口的返回 None
     pub fn pressure(&self, i: usize) -> Option<(f32, f32)> {
-        let x = self.parts[i].mix.as_ref().filter(|x| !x.open)?;
-        Some((x.head(self.lib(), self.parts[i].t).p, ATM + self.stoutest(i, x.r).map_or(f32::MAX, |w| w.1)))
+        let r = self.parts[i].mix.as_ref()?.r;
+        Some((self.cooped(i)?.p, ATM + self.stoutest(i, r).map_or(f32::MAX, |w| w.1)))
     }
     /// 壁上最撑不住的一块，和它撑得住比外面大多少帕。筒越粗、壁越薄越撑不住；烫软了、烧焦了、砸过的更差
     pub(super) fn stoutest(&self, i: usize, r: f32) -> Option<(usize, f32)> {
@@ -159,7 +160,7 @@ impl Sim {
                     break;
                 }
                 // 口上走掉的混着原来的空气；空气不另外记，只算气的那一份
-                let own = 1.0 - (ATM * h.t / ROOM / h.p).min(1.0);
+                let own = 1.0 - ATM / h.p;
                 let kg = (h.puff.flow(h.p, h.t) * std::f32::consts::PI * v.r * v.r * NECK * own * step).min(x.gas);
                 let fast = h.puff.speed(h.p, h.t);
                 push[n] += kg * fast;

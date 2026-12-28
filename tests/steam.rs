@@ -9,6 +9,7 @@ asset t_boiler "铁罐" (w = 0.02, r = 0.3, h = 0.6, kg = 40) { iron() pot(h = h
 asset t_empty "空铁罐" (w = 0.02) { iron() pot(h = 0.6, r = 0.3, wall = w, staves = 12, lid = true); inside() fill(); }
 asset t_rocket "有口的铁罐" (hole = 0.02) { iron() pot(h = 0.4, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(); translate([0.15, 0, 0.2]) vent(r = hole, aim = [1, 0, 0]); }
 asset t_small "小铁罐" () { iron() pot(h = 0.3, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(water, kg = 5); }
+asset t_kettle "有嘴的水罐" () { iron() pot(h = 0.4, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(water, kg = 15); translate([0.15, 0, 0.35]) vent(r = 0.01, aim = [1, 0, 0]); }
 asset t_sheet "薄板" () { wood() cube([0.01, 0.6, 0.6]); }
 "#;
 fn world() -> Sim {
@@ -192,4 +193,26 @@ fn it_is_saved() {
     let was = b.gas;
     l.run(0.1);
     assert!(l.parts[k].mix.as_ref().unwrap().gas < was);
+}
+/// 开着口的水罐一直烧：压力涨到漏多少补多少就停住，不炸，一直有后劲；喷出去的动能远小于烧进去的热
+#[test]
+fn a_kettle_keeps_puffing() {
+    let mut s = world();
+    let i = put(&mut s, "t_kettle", vec3(0.0, 0.05, 0.0));
+    let (mut push, mut out, mut last) = (vec![], 0.0, 0.0);
+    let water = s.parts[i].mix.as_ref().unwrap().mass();
+    for n in 0..1800 {
+        for (j, _) in s.parts[i].bonds.clone() {
+            s.parts[j].t = (20.0 + n as f32 * 0.5).min(170.0);
+        }
+        s.step();
+        let f = s.jets().iter().map(|j| j.force).sum::<f32>();
+        out += s.jets().iter().map(|j| 0.5 * j.force * j.fast / 60.0).sum::<f32>();
+        last = s.pressure(i).unwrap().0;
+        push.push(f);
+    }
+    let gone = water - s.parts[i].mix.as_ref().unwrap().mass();
+    eprintln!("最后 {:.2} 个大气压，后劲 {:.1} 牛；烧掉 {gone:.2} 公斤水，喷出去的动能 {:.1} 千焦，烧开这些水要 {:.0} 千焦", last / ATM, push[1799], out / 1000.0, gone * 2590.0);
+    assert!(last > ATM * 1.02 && push[1799] > 1.0 && (push[1799] / push[1500] - 1.0).abs() < 0.5);
+    assert!(out / 1000.0 < gone * 2590.0 * 0.2);
 }
