@@ -114,6 +114,9 @@ impl Renderer {
                     turn = Quat::from_rotation_y((-f.z).atan2(f.x));
                 }
             }
+            if let Some(by) = self.nudge.get(&i) {
+                pos += *by;
+            }
             // 刚撞了一下，正一弹一弹的：顺着撞的方向扁，往旁边鼓
             if let Some((way, k)) = self.wobble.get(&i) {
                 let girth = size;

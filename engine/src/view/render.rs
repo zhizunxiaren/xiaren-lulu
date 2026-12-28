@@ -206,6 +206,8 @@ pub struct Renderer {
     /// 这个人要看得见：镜头和人之间的部件只留影子，不画出来
     pub reveal: Option<Vec3>,
     /// 刚撞过、正一弹一弹的部件：往哪边扁、扁了几成。fx.rs 每帧给
+    /// 哪些部件挪开一点画：壁被里头的气撑得往外鼓
+    pub nudge: std::collections::HashMap<usize, Vec3>,
     pub wobble: std::collections::HashMap<usize, (Vec3, f32)>,
     /// 眼前发黑几成，从画面边缘往里漫；1 是全黑。界面不受影响
     pub dim: f32,

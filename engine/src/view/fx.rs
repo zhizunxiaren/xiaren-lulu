@@ -4,6 +4,7 @@ use crate::base::math::*;
 use crate::view::guise;
 use crate::view::render::{FxInst, Light, WEAK};
 use crate::view::rubble::Rubble;
+use crate::view::spout::Spouts;
 use crate::view::veil;
 use crate::view::torrent::{Torrent, Wet};
 use crate::content::matter::{MatId, Phase};
@@ -54,6 +55,8 @@ enum Cry {
     Spit,
     /// 铁水、玻璃液凝住了：结壳，一路收缩着叮叮响
     Set(Stuff),
+    /// 憋着气的容器嘎吱一声：壁是什么声、多大一件、离撑破几成
+    Groan(Stuff, f32, f32),
 }
 #[derive(Clone, Copy)]
 struct Pool {
@@ -81,6 +84,8 @@ pub struct Effects {
     flashes: Vec<Flash>,
     /// 飞着的碎块和弹坑上的烟柱
     pub rubble: Rubble,
+    /// 喷着气的口子，快撑破的容器
+    pub spout: Spouts,
     /// 急水、落水和冒的汽
     pub torrent: Torrent,
     /// 刚才哪里有沼气在烧、过去多久了：那里的爆响是呼的一下，不是炸药
@@ -129,7 +134,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), torrent: Torrent::default(), gas: vec![], bobs: HashMap::new(), silt: HashMap::new(), rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), spout: Spouts::default(), torrent: Torrent::default(), gas: vec![], bobs: HashMap::new(), silt: HashMap::new(), rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -533,6 +538,11 @@ impl Effects {
                         late += 0.10 + 0.07 * n as f32 + self.rng.r(0.0, 0.05);
                     }
                 }
+                Cry::Groan(stuff, size, k) => {
+                    // 壁被撑得绷紧，闷闷地一拱，接着料里一串细碎的开裂声；越快到头越响越急
+                    knock(stuff, size * self.rng.r(0.85, 1.25), 0.25 + 0.5 * k, 0.10 + 0.24 * k);
+                    au.crunch(Crunch { freq: self.rng.r(380.0, 720.0) + 900.0 * k, grains: 40.0 + 110.0 * k, time: self.rng.r(0.12, 0.28), gain: (0.08 + 0.17 * k) * near, pan, far, wait });
+                }
                 Cry::Tick => knock(Stuff::Metal, self.rng.r(0.05, 0.12), 0.25, 0.05),
                 Cry::Zap => au.crunch(Crunch { freq: self.rng.r(3200.0, 6000.0), grains: 420.0, time: 0.05, gain: 0.22 * near, pan, far, wait }),
             }
@@ -828,7 +838,11 @@ impl Effects {
         let lib = sim.lib();
         (self.hum, self.fizz) = ((0.0, Vec3::ZERO), (0.0, Vec3::ZERO));
         self.trundle(sim, eye);
-        for w in self.torrent.update(sim, &mut self.rng, dt, eye, fast || self.tier == 0) {
+        for g in self.spout.update(sim, &mut self.rng, dt, eye, fast || self.tier == 0) {
+            self.cries.push((g.at, Cry::Groan(g.stuff, g.size, g.k)));
+        }
+        let spout = &self.spout;
+        for w in self.torrent.update(sim, &mut self.rng, dt, eye, fast || self.tier == 0, &|p| spout.covers(p)) {
             match w {
                 Wet::Fleck(p, v, s, a) => {
                     let seed = self.rng.f();
@@ -1134,6 +1148,10 @@ impl Effects {
         let lib = sim.lib();
         for (i, c) in sim.clouds.iter().enumerate() {
             let m = lib.get(c.mat);
+            // 刚从口子里出来的，喷着的那一股已经画了；飘开了才接着画
+            if c.age < 1.5 && self.spout.covers(c.p) {
+                continue;
+            }
             // 烧得着的气：比空气轻的往上散，重的贴着地面积成一片
             let fuel = lib.solo.get(&c.mat).is_some_and(|r| lib.reactions[*r].air > 0.0);
             if fuel && m.density > 1.0 {
@@ -1178,6 +1196,9 @@ impl Effects {
             put(FxInst { ps: [b.p.x, b.p.y + 0.6, b.p.z, b.r * 1.5], c: [1.6, 1.1, 0.6, w], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             put(FxInst { ps: [b.p.x, b.p.y + 0.4, b.p.z, b.r * 1.1], c: [1.5, 0.75, 0.25, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }
+        let mut jets = vec![];
+        self.spout.instances(&mut jets);
+        jets.into_iter().for_each(&mut put);
         blaze(sim, eye).into_iter().chain(veil::motes(sim, eye, &self.silt)).for_each(&mut put);
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()

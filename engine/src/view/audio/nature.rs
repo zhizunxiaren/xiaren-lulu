@@ -35,6 +35,9 @@ pub struct Ambient {
     /// 带电的东西嗡嗡响；热东西沾水、酸冒泡滋滋响
     pub buzz: Src,
     pub fizz: Src,
+    /// 气从口子里喷出来的嘶嘶声，和它中间那个音多高（赫兹）
+    pub spout: Src,
+    pub spout_hz: f32,
     /// 重东西在地上拖着走、滚着走
     pub drag: Src,
     pub roll: Src,
@@ -68,11 +71,11 @@ pub struct Ambient {
     pub gap: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 44] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud, blaze, blaze_far, wide, rapid, taut, flap, room, vale, gap } = self;
+    fn list(&mut self) -> [&mut f32; 47] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, spout, spout_hz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud, blaze, blaze_far, wide, rapid, taut, flap, room, vale, gap } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
-            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice, hawks, booms, mud,
+            crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut spout.gain, &mut spout.pan, spout_hz, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice, hawks, booms, mud,
             blaze, blaze_far, wide, rapid, taut, flap, room, vale, gap,
         ]
     }
@@ -212,6 +215,8 @@ pub(super) struct Nature {
     /// 电的嗡嗡声：相位和闷声滤波；滋滋声的滤波和起伏
     volt: (f32, Soft),
     fry: (Soft, f32),
+    /// 喷气：两道带通、底下的闷吼、细碎的抖
+    blow: ([Band; 2], Soft, Glide),
     /// 拖动：两道滤波，时紧时松；滚动：闷响和一下下的颠
     rub: ([Soft; 2], Glide),
     trundle: ([Soft; 2], Glide),
@@ -247,6 +252,7 @@ impl Nature {
             bugs: [[0.0, 0.0, 0.0], [0.0, 0.5, 0.3]],
             volt: (0.0, Soft::default()),
             fry: (Soft::default(), 0.0),
+            blow: ([Band::default(); 2], Soft::default(), Glide { now: 0.8, to: 0.8 }),
             rub: ([Soft::default(); 2], Glide { now: 0.5, to: 0.5 }),
             trundle: ([Soft::default(); 2], Glide { now: 0.5, to: 0.5 }),
             hum: Default::default(),
@@ -260,7 +266,7 @@ impl Nature {
         self.now.follow(to, (secs / 0.7).min(1.0));
         // 火和法杖要跟得快
         let k = (secs / 0.09).min(1.0);
-        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain), (&mut self.now.drag.gain, to.drag.gain), (&mut self.now.roll.gain, to.roll.gain), (&mut self.now.flap, to.flap)] {
+        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain), (&mut self.now.drag.gain, to.drag.gain), (&mut self.now.roll.gain, to.roll.gain), (&mut self.now.flap, to.flap), (&mut self.now.spout.gain, to.spout.gain), (&mut self.now.spout_hz, to.spout_hz)] {
             *a += (b - *a) * k;
         }
         for i in 0..3 {
@@ -481,6 +487,21 @@ impl Nature {
             let s = (n[1] - self.fry.0.go(n[1], 3400.0, dt)) * self.fry.1 * a.fizz.gain * 0.22;
             let p = spread(a.fizz.pan);
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+        }
+        // ── 喷气：一片嘶声，中间的音跟着口子和速度走；劲大了底下带一股吼 ──
+        if a.spout.gain > 1e-3 {
+            let (b, low, g) = &mut self.blow;
+            if rng.f() < 60.0 * dt {
+                g.to = rng.r(0.70, 1.0);
+            }
+            let hz = a.spout_hz.clamp(150.0, 6000.0);
+            // 声音太小的只剩嘶嘶，大的才听得出吼
+            let roar = low.go(n[1], (hz * 0.22).clamp(60.0, 900.0), dt) * (a.spout.gain * 1.2).min(1.0);
+            let x = b[0].go(n[1], hz, 1.0, dt) * 0.9 + b[1].go(n[0], hz * 1.7, 0.9, dt) * 0.18;
+            let s = (x * 0.30 + roar * 1.1) * g.go(0.02, dt) * a.spout.gain;
+            let p = spread(a.spout.pan);
+            (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
+            wet += s * 0.12;
         }
         // ── 拖着走：粗糙的摩擦，一会儿紧一会儿松 ──
         if a.drag.gain > 1e-3 {
