@@ -151,6 +151,7 @@ impl Sim {
     }
     /// 容器壁在 hole 处破了：内容物从破口淌到外面，留在原处又会被锅收回去
     pub(crate) fn leak(&mut self, i: usize, hole: Vec3) {
+        self.whoosh(i, hole);
         let p = self.pos(i);
         let side = (hole - p) * vec3(1.0, 0.0, 1.0);
         let d = side.length();
