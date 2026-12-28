@@ -133,12 +133,14 @@ impl Renderer {
             };
             // 碎块的外形写在顶点里，尺寸都是 1；它有多大另外告诉着色器：2.15 到 2.45 是半边长 0 到 1 米
             let girth = 2.15 + 0.3 * (p.area.max(0.0) / 24.0).sqrt().min(1.0);
+            // 没混匀的带花纹。漆过、锈了的看不出来
+            let veins = if m.veined && p.color.is_none() && p.mix.is_none() { guise::veins(lib, m) } else { 0.0 };
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { girth } else { taper }],
                 q: turn.to_array(),
                 sl: [size.x, size.y, size.z, mark(look, if rust > 0.0 { 0.0 } else { soft::etch(p, m) }, if p.lamp { 0.0 } else { p.power }) as f32],
                 ct: [color[0], color[1], color[2], p.t],
-                st: [guise::stamp((p.wet / (p.area * 0.5).max(0.05)).min(1.0), if look & 31 == 4 { 0.0 } else { split }, rust), worn, p.seed, glow],
+                st: [guise::stamp((p.wet / (p.area * 0.5).max(0.05)).min(1.0), if look & 31 == 4 { 0.0 } else { split }, rust), worn, p.seed.fract() + veins, glow],
             };
             let glass = look & 31 == 4;
             match &p.geo {

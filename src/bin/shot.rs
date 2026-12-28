@@ -808,6 +808,22 @@ fn main() {
                 let at = vec3(n(2), g.sim.ground(n(2), -n(3)) + 0.05, -n(3));
                 g.sim.emit(m, n(4), at, n(5));
             }
+            // 说说这里化着的、凝好的各是什么配方：recipe 东 北 半径
+            "recipe" => {
+                let (at, r, sim) = (vec2(n(1), -n(2)), n(3), &g.sim);
+                let tell = |v: &[(engine::content::matter::MatId, f32)]| v.iter().map(|x| format!("{} {:.2}", sim.lib().get(x.0).title, x.1)).collect::<Vec<_>>().join("，");
+                for i in 0..N * N {
+                    let p = sim.field.center(i);
+                    if vec2(p.x, p.z).distance(at) < r && !sim.recipe_at(i).0.is_empty() {
+                        let (mix, even) = sim.recipe_at(i);
+                        println!("格 {:.2} {:.2}：{}　匀 {even:.2}　{:.0} 度", p.x, -p.z, tell(&mix), sim.field.t[i]);
+                    }
+                }
+                for p in sim.parts.iter().filter(|p| p.alive && vec2(p.pos.x, p.pos.z).distance(at) < r) {
+                    let m = sim.lib().get(p.mat);
+                    println!("块 {} {:.2} 公斤 {:.0} 度 花纹 {}：{}", m.title, p.mass, p.temp, m.veined, tell(&m.blend));
+                }
+            }
             // 摆出采集来的东西：木棍、木柴、干草捆、绳卷
             "goods" => {
                 let (e, z) = (n(1), -n(2));
