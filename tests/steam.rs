@@ -8,6 +8,7 @@ const KIT: &str = r#"
 asset t_boiler "铁罐" (w = 0.02, r = 0.3, h = 0.6, kg = 40) { iron() pot(h = h, r = r, wall = w, staves = 12, lid = true); inside() fill(water, kg = kg); }
 asset t_empty "空铁罐" (w = 0.02) { iron() pot(h = 0.6, r = 0.3, wall = w, staves = 12, lid = true); inside() fill(); }
 asset t_rocket "有口的铁罐" (hole = 0.02) { iron() pot(h = 0.4, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(); translate([0.15, 0, 0.2]) vent(r = hole, aim = [1, 0, 0]); }
+asset t_small "小铁罐" () { iron() pot(h = 0.3, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(water, kg = 5); }
 asset t_sheet "薄板" () { wood() cube([0.01, 0.6, 0.6]); }
 "#;
 fn world() -> Sim {
@@ -108,6 +109,7 @@ fn a_vent_drives_it_the_other_way() {
     let b = s.parts[i].body;
     let kg = s.body_mass(i);
     let sheet = { let e = s.spawn_asset("t_sheet", vec3(1.2, 3.9, 0.3), 0.0).unwrap(); s.parts.iter().position(|p| p.ent == e).unwrap() };
+    let sheet_kg = s.body_mass(sheet);
     charge(&mut s, i, "steam", 0.06, 300.0);
     let h = s.cooped(i).unwrap();
     let have = h.puff.work(h.p, h.room);
@@ -120,7 +122,7 @@ fn a_vent_drives_it_the_other_way() {
     let left = s.parts[i].mix.as_ref().unwrap().gas;
     eprintln!("{kg:.1} 公斤的罐子，开头 {:.1} 个大气压、能放 {have:.0} 焦：往后最快 {fast:.2} 米/秒（{:.0} 焦），剩 {left:.4} 公斤气，薄板被吹到 {pushed:.2} 米/秒", h.p / ATM, 0.5 * kg * fast * fast);
     assert!(fast > 0.5 && 0.5 * kg * fast * fast < have * 0.5);
-    assert!(pushed > 0.5);
+    assert!(pushed > 0.5 && pushed * sheet_kg < fast * kg);
     s.run(3.0);
     assert!(s.jets().is_empty() && s.pressure(i).unwrap().0 < ATM * 1.6);
 }
@@ -144,4 +146,50 @@ fn any_gas_and_cooling() {
     let water = x.items.iter().map(|q| q.1).sum::<f32>();
     eprintln!("凉了以后剩 {:.3} 公斤气，{water:.3} 公斤水，{:.0} 度", x.gas, s.parts[i].t);
     assert!((x.gas + water - 0.1).abs() < 0.003 && water > 0.05);
+}
+
+/// 火大的先炸；同样的火、同样装满，小罐比大罐撑得住更大的气
+#[test]
+fn fire_and_size() {
+    let go = |name: &str, hot: f32| {
+        let mut s = world();
+        let i = put(&mut s, name, vec3(0.0, 0.05, 0.0));
+        let bar = s.pressure(i).unwrap().1;
+        for n in 0..3600 {
+            for (j, _) in s.parts[i].bonds.clone() {
+                s.parts[j].t = (20.0 + n as f32 * 0.5).min(hot);
+            }
+            s.step();
+            if !s.parts[i].alive || s.pressure(i).is_none() {
+                return (n, bar);
+            }
+        }
+        (9999, bar)
+    };
+    let (big, small, slow) = (go("t_small", 500.0), go("t_small", 200.0), go("t_small", 90.0));
+    let wide = go("t_boiler", 500.0);
+    eprintln!("小罐：大火 {} 步、小火 {} 步、温火 {} 步炸；撑得住 {:.1} 个大气压，粗的那只 {:.1}", big.0, small.0, slow.0, big.1 / ATM, wide.1 / ATM);
+    assert!(big.0 < small.0 && small.0 < 3600 && slow.0 == 9999);
+}
+/// 存下来再读，憋着的气和口子都还在，接着喷
+#[test]
+fn it_is_saved() {
+    let mut s = world();
+    let i = put(&mut s, "t_rocket", vec3(0.0, 1.0, 0.0));
+    charge(&mut s, i, "steam", 0.06, 300.0);
+    s.run(0.05);
+    let mut bin = engine::world::store::Bin::writer();
+    engine::world::store::world(&mut bin, &mut s, true);
+    let mut l = Sim::vacant(s.pg.clone(), "");
+    let mut read = engine::world::store::Bin::reader(bin.finish());
+    engine::world::store::world(&mut read, &mut l, true);
+    assert!(!read.bad);
+    l.arrive(vec3(0.0, 1.0, 0.0));
+    let k = l.parts.iter().position(|p| p.alive && p.mix.is_some()).unwrap();
+    let (a, b) = (s.parts[i].mix.as_ref().unwrap(), l.parts[k].mix.as_ref().unwrap());
+    eprintln!("存前 {:.4} 公斤 {} 个口，读回 {:.4} 公斤 {} 个口", a.gas, a.vents.len(), b.gas, b.vents.len());
+    assert!((a.gas - b.gas).abs() < 1e-4 && b.vents.len() == 1 && a.gases.len() == b.gases.len());
+    let was = b.gas;
+    l.run(0.1);
+    assert!(l.parts[k].mix.as_ref().unwrap().gas < was);
 }

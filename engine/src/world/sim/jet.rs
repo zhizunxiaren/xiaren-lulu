@@ -43,8 +43,9 @@ impl Sim {
     pub fn jets(&self) -> &[Jet] {
         &self.jets
     }
-    /// 喷流在 p 处吹出多大的风。own 说哪些刚体不吹自己
-    pub(super) fn blast_of_jets(&self, p: Vec3, own: &dyn Fn(RigidBodyHandle) -> bool) -> Vec3 {
+    /// 喷流在 p 处吹出多大的风。wide 是挨吹的东西多大（半径，米）：比喷流宽，就只有当中一块吃着劲，
+    /// 摊到整面上算，推它的劲不会比反推的还大。own 说哪些刚体不吹自己
+    pub(super) fn blast_of_jets(&self, p: Vec3, wide: f32, own: &dyn Fn(RigidBodyHandle) -> bool) -> Vec3 {
         let mut sum = Vec3::ZERO;
         for j in &self.jets {
             if !self.parts.get(j.part).is_some_and(|q| q.alive && !own(q.body)) {
@@ -59,8 +60,9 @@ impl Sim {
                 continue;
             }
             let side = (p - o - dir * far).length();
-            let wide = WIDEN * far + d * 0.5;
-            sum += dir * (j.fast * (CORE * d / far).min(1.0) * (-(side / wide).powi(2)).exp());
+            let w = (WIDEN * far + d * 0.5).powi(2);
+            let all = w + 2.0 * wide * wide;
+            sum += dir * (j.fast * (CORE * d / far).min(1.0) * (w / all).sqrt() * (-side * side / all).exp());
         }
         sum
     }

@@ -370,7 +370,7 @@ impl Sim {
             // 一阵一阵的小旋涡，布面才会起波纹
             let eddy = |p: Vec3| 1.0 + 0.35 * (t * 2.7 + p.x * 1.3 + p.z * 0.9).sin() + 0.2 * (t * 6.1 - p.x * 2.1 + p.y * 1.7).sin();
             let on = s.frame.and_then(|f| self.phys.bodies.get(f.0));
-            let air = self.wind_past(mid, &|b| s.pins.iter().any(|p| p.part.is_some_and(|i| self.parts[i].body == b)));
+            let air = self.wind_past(mid, s.lo.distance(s.hi) * 0.4, &|b| s.pins.iter().any(|p| p.part.is_some_and(|i| self.parts[i].body == b)));
             let flow = |c: usize, p: Vec3| {
                 let k = s.corners(c)[0];
                 air * eddy(s.pts[k]) - s.vel[k] - on.map_or(Vec3::ZERO, |b| b.velocity_at_point(p))

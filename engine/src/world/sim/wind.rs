@@ -48,13 +48,13 @@ fn plume(b: &Blaze, p: Vec3, wind: Vec2) -> f32 {
 impl Sim {
     /// p 处的风（米/秒，三维）：带阵风，按地点加大，迎风坡上往上走，背风处减弱，火和熔岩上方有上升的热气
     pub fn wind_at(&self, p: Vec3) -> Vec3 {
-        self.wind_past(p, &|_| false)
+        self.wind_past(p, 0.0, &|_| false)
     }
-    /// 同上，own 说哪些刚体是它自己的，不算挡风
-    pub(crate) fn wind_past(&self, p: Vec3, own: &dyn Fn(RigidBodyHandle) -> bool) -> Vec3 {
+    /// 同上，wide 是挨吹的东西有多大（半径，米），own 说哪些刚体是它自己的，不算挡风
+    pub(crate) fn wind_past(&self, p: Vec3, wide: f32, own: &dyn Fn(RigidBodyHandle) -> bool) -> Vec3 {
         let base = self.field.wind_on(vec2(p.x, p.z));
         let heat = self.updraft(p, base);
-        let jets = if self.jets.is_empty() { Vec3::ZERO } else { self.blast_of_jets(p, own) };
+        let jets = if self.jets.is_empty() { Vec3::ZERO } else { self.blast_of_jets(p, wide, own) };
         let Some(dir) = base.try_normalize() else { return jets + Vec3::Y * heat };
         let tall = (p.y - self.roof(p.x, p.z)).max(0.5);
         let (along, up) = self.over_hills(p, dir);
@@ -65,7 +65,7 @@ impl Sim {
     /// 那一带最大可能刮多大，只往多里估。算得快，用来先筛掉吹不动的
     pub(super) fn breath(&self, p: Vec3) -> f32 {
         let base = self.field.wind_on(vec2(p.x, p.z));
-        base.length() * 1.9 + if self.jets.is_empty() { 0.0 } else { self.blast_of_jets(p, &|_| false).length() } + if self.plumes.is_empty() { 0.0 } else { self.updraft(p, base) }
+        base.length() * 1.9 + if self.jets.is_empty() { 0.0 } else { self.blast_of_jets(p, 0.0, &|_| false).length() } + if self.plumes.is_empty() { 0.0 } else { self.updraft(p, base) }
     }
     fn updraft(&self, p: Vec3, wind: Vec2) -> f32 {
         // 几处火的热量加在一起，速度按立方根涨
