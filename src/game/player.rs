@@ -65,6 +65,8 @@ pub(crate) struct Held {
     pub age: f32,
     /// 正端着锅往外倒，倒了多久
     pub tip: Option<f32>,
+    /// 是一面大布：双手举过头顶，风大了会把人带起来
+    pub sail: Option<super::fly::Sail>,
 }
 pub struct Player {
     pub pos: Vec3,
@@ -94,6 +96,8 @@ pub struct Player {
     pub fed: f32,
     pub climb: bool,
     pub glide: bool,
+    /// 张开着的滑翔布
+    pub(crate) cloth: Option<super::fly::Sail>,
     /// 着火、湿透、发冷这些
     pub state: Body,
     /// 这一步身上受到了什么
@@ -167,6 +171,7 @@ impl Player {
             fed: 0.0,
             climb: false,
             glide: false,
+            cloth: None,
             state: Body::default(),
             felt: Touch::default(),
             fall: 0.0,
@@ -289,6 +294,7 @@ impl Player {
         let drop = self.pos.y - sim.ground(self.pos.x, self.pos.z).max(0.0);
         let can = i.jump && !self.grounded && !swim && !self.climb && self.held.is_none() && sim.happened.contains(GLIDE);
         self.glide = can && (self.glide && drop > 1.3 || self.vel.y < -1.5 && drop > 2.2);
+        self.unfurl(i);
         if self.climb {
             self.breath -= self.tire * (1.0 - self.bag.guard.climb) * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
         } else if (self.grounded || swim) && self.push.is_none() {
@@ -299,10 +305,15 @@ impl Player {
         if self.grounded || !steady {
             self.stride = (self.stride + if steady { dt / 2.5 } else { -dt * 3.0 }).clamp(0.0, 1.0);
         }
-        let sp = if self.glide { 8.0 } else if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace() * self.bag.pace();
+        let sail = !swim && self.wing().is_some();
+        // 被布带在半空时脚使不上劲，往哪走只看风和布的朝向
+        let aloft = sail && !self.grounded;
+        let sp = if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace() * self.bag.pace();
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
         let k = if !self.grounded && !swim { if want.length() > 0.1 { 4.5 } else { 1.5 } } else if want.length() > 0.1 { 11.0 } else { 16.0 };
+        // 落地时冲得快就小跑几步收住
+        let k = if aloft { 1e-3 } else if sail && vec2(self.vel.x, self.vel.z).length() > RUN + SPRINT + 0.5 { 2.5 } else { k };
         let (rate, k) = (k, 1.0 - (-dt * k).exp());
         let was = self.vel;
         // 刚离开边缘还能跳；落地前一瞬按跳也算数
@@ -360,7 +371,12 @@ impl Player {
         } else if self.grounded {
             self.vel.y = self.vel.y.max(-1.0);
         }
-        if !swim && !self.climb && !self.glide {
+        if sail {
+            if self.grounded {
+                self.vel.y = self.vel.y.max(0.0);
+            }
+            self.fly(sim, i, want, dt);
+        } else if !swim && !self.climb {
             // 下落比上升快，松开跳跃键就跳得矮
             let g = if self.vel.y < 0.0 { 18.0 } else if i.jump { 13.0 } else { 24.0 };
             self.vel.y -= g * dt;
@@ -375,11 +391,6 @@ impl Player {
             let v = to * if high.is_some() { 0.8 } else { 1.8 };
             self.vel.x += (v.x - self.vel.x) * k;
             self.vel.z += (v.z - self.vel.z) * k;
-        } else if self.glide {
-            // 火上方的热气会把人托起来
-            let lift = sim.nav.fires.iter().filter(|f| f.y < self.pos.y && self.pos.y - f.y < 26.0 && vec2(f.x - self.pos.x, f.z - self.pos.z).length() < 3.5).count();
-            let v = if lift > 0 { (1.5 + lift as f32).min(6.0) } else { -1.7 };
-            self.vel.y += (v - self.vel.y) * (1.0 - (-dt * if lift > 0 { 2.5 } else { 6.0 }).exp());
         }
         self.vel += shove;
         // 手里的东西不挡自己
@@ -387,15 +398,24 @@ impl Player {
         if let Some(h) = &self.held {
             q = q.exclude_rigid_body(sim.parts[h.part].body);
         }
-        let mv = HERO.step(sim, self.pos, self.vel * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide, dt, q);
+        let mv = HERO.step(sim, self.pos, self.vel * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide && !aloft, dt, q);
         // 正在推的那件有自己的推法，不再吃碰撞这一下
         legs::shove(sim, &mv.hits, self.pos, self.vel, dt, self.lean.body.filter(|_| self.push.is_some()));
         if mv.by.y.abs() < (self.vel.y * dt).abs() * 0.5 && self.vel.y > 0.0 {
             self.vel.y = 0.0;
         }
+        if aloft && dt > 0.0 {
+            // 飞着撞上墙、树、陡坡：撞掉多少速度，身上就挨多重，和摔下来一样算
+            let left = mv.by / dt;
+            let lost = vec2(self.vel.x - left.x, self.vel.z - left.z).length();
+            if lost > 1.0 {
+                self.fall = self.fall.max(if lost > 4.0 { lost } else { 0.0 });
+                (self.vel.x, self.vel.z) = (left.x, left.z);
+            }
+        }
         let landed = mv.grounded && !self.grounded && self.vel.y < -4.0;
         if landed {
-            self.fall = -self.vel.y;
+            self.fall = self.fall.max(-self.vel.y);
         }
         self.pos += mv.by;
         // 一步迈上台阶时身体慢慢跟上去；走斜坡和腾空时身体就在脚上面
@@ -608,7 +628,9 @@ impl Player {
     }
     /// 交给身体动画的姿态。target 是准星指着的点
     pub fn act(&self, sim: &Sim, target: Vec3) -> Act {
-        let held = self.held.as_ref().map(|h| sim.seen(h.part).transform_point(h.local));
+        // 举着大布时两只手握在哪，由 Hero::sail 说
+        let one = self.held.as_ref().filter(|h| h.sail.is_none());
+        let held = one.map(|h| sim.seen(h.part).transform_point(h.local));
         // 攥着绳子：手朝绳子那头伸，绷得越紧越吃力
         let rope = self.leash.map(|(from, len, kg)| {
             let d = from - self.pos;
@@ -630,10 +652,10 @@ impl Player {
             using: self.using > 0.0,
             swing: self.swing.min(1.0),
             held,
-            grip: self.held.as_ref().map(|h| girth(sim, h.part)),
+            grip: one.map(|h| girth(sim, h.part)),
             // 有柄、单手拿得动的
             wield: self.held.as_ref().is_some_and(|h| h.wield.is_some()),
-            load: self.held.as_ref().map_or(rope.map_or(0.0, |r| r.1), |h| sim.body_mass(h.part)),
+            load: one.map_or(rope.map_or(0.0, |r| r.1), |h| sim.body_mass(h.part)),
             target,
             glide: self.glide,
             climb: self.climb,

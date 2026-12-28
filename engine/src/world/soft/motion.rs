@@ -234,6 +234,13 @@ impl Sim {
             s.vel.fill(Vec3::ZERO);
             return false;
         }
+        // 整块布绷在一个会动的架子上：点先跟着架子挪、跟着转，再算它自己怎么飘，架子动得再快也扯不坏
+        let ride = if moved { self.frame(s, &pins) } else { None };
+        if let Some(by) = ride {
+            s.pts.iter_mut().for_each(|p| *p = by.transform_point(*p));
+            s.old.copy_from_slice(&s.pts);
+        }
+        let back = ride.map(|by| by.inverse());
         let wind = self.field.wind;
         if moved || s.w > 1 && s.calm.distance(wind) > 0.6 {
             s.still = 0;
@@ -255,7 +262,8 @@ impl Sim {
             for c in (0..s.gone.len()).filter(|c| !s.gone[*c]) {
                 let q = s.corners(c);
                 let n = (s.pts[q[3]] - s.pts[q[0]]).cross(s.pts[q[2]] - s.pts[q[1]]).normalize_or_zero();
-                let v = air * gust(s.pts[q[0]], t) - s.vel[q[0]];
+                let along = back.map_or(Vec3::ZERO, |b| (s.pts[q[0]] - b.transform_point(s.pts[q[0]])) / DT);
+                let v = air * gust(s.pts[q[0]], t) - s.vel[q[0]] - along;
                 // 正面顶着风的力大；顺着布面刮过去的也带着它走，旗子才飘得起来
                 let (over, kg) = (v.dot(n), density * s.r * 2.0 * soaked);
                 let f = (n * (over * over.abs() * 0.6) + (v - n * over) * v.length() * 0.35) / kg;
@@ -338,6 +346,26 @@ impl Sim {
         }
         rip
     }
+    /// 布系在同一件刚体上时，这件刚体从上一步到现在挪了多少、转了多少。pins 是各系点现在该在哪
+    fn frame(&self, s: &Soft, pins: &[(usize, Vec3)]) -> Option<Pose> {
+        if s.w == 1 || pins.len() < 3 {
+            return None;
+        }
+        let h = self.parts[s.pins[0].part?].body;
+        if s.pins.iter().any(|p| p.part.is_none_or(|i| self.parts[i].body != h)) {
+            return None;
+        }
+        // 挑三个不在一条线上的系点，比较它们上一步和现在的位置
+        let was = |n: usize| s.pts[pins[n].0];
+        let far = |f: &dyn Fn(usize) -> f32| (0..pins.len()).max_by(|a, b| f(*a).total_cmp(&f(*b))).unwrap_or(0);
+        let b = far(&|n| was(n).distance_squared(was(0)));
+        let c = far(&|n| (was(n) - was(0)).cross(was(b) - was(0)).length_squared());
+        let axes = |o: Vec3, x: Vec3, y: Vec3| {
+            let (x, z) = ((x - o).try_normalize()?, (x - o).cross(y - o).try_normalize()?);
+            Some(Pose::from_parts(o, Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z))))
+        };
+        Some(axes(pins[0].1, pins[b].1, pins[c].1)? * axes(was(0), was(b), was(c))?.inverse())
+    }
     /// 布兜着的东西：布绷长了多少，就往回弹多少
     fn cradle(&mut self, s: &Soft, blocks: &[(Block, bool)], r: f32) {
         for (b, _) in blocks {
@@ -387,6 +415,10 @@ impl Sim {
                 continue;
             }
             if u >= AGENT {
+                // 举在手里的布，人就在它底下撑着，不拿身子去顶
+                if s.pins.iter().any(|q| q.part.is_some_and(|q| Some(self.parts[q].body) == self.held)) {
+                    continue;
+                }
                 // 人和动物：盒子近似
                 let a = c.compute_aabb();
                 let half = (a.maxs - a.mins) / 2.0;

@@ -25,7 +25,7 @@ const GRID: (usize, usize) = (3, 13);
 const FLY: (f32, f32) = (14.0, 60.0);
 /// 一次最多放几件
 const MANY: usize = 20;
-const HELP: [(&str, &str); 16] = [
+const HELP: [(&str, &str); 17] = [
     ("done", "眼前的任务算做完，没接的也算"),
     ("quest d1", "跳到这个任务：前面都算做完，人站到地方"),
     ("tp snow", "传送。也可以写坐标：tp 60 384"),
@@ -36,6 +36,7 @@ const HELP: [(&str, &str); 16] = [
     ("heal", "伤、火、湿、冷全部恢复"),
     ("time 20", "改成晚上八点"),
     ("sky rain", "改天气：clear cloudy rain storm"),
+    ("wind 12", "迎面刮起每秒 12 米的风，0 是没风，不写数字就还给天气"),
     ("temp 800", "对准的东西变成 800 ℃，负数就是冻它"),
     ("wet 100", "对准的东西湿透，0 是干透"),
     ("fire", "点着对准的东西"),
@@ -158,6 +159,16 @@ impl Game {
                 let s = Sky::parse(a).ok_or("天气只有 clear、cloudy、rain、storm")?;
                 self.sim.set_sky(s, true);
                 format!("天气改成{}，一直保持", s.title())
+            }
+            "wind" => {
+                if a.is_empty() {
+                    self.sim.sky.gale = None;
+                    return Ok("风还给天气管".into());
+                }
+                let n = number(v.get(1), 0.0)?.clamp(0.0, 40.0);
+                let d = self.me.dir();
+                self.sim.sky.gale = Some(vec2(-d.x, -d.z).normalize_or_zero() * n);
+                format!("迎面的风每秒 {n:.0} 米，一直刮着")
             }
             "temp" => {
                 let t = number(v.get(1), 20.0)?.clamp(-200.0, 3000.0);

@@ -12,6 +12,7 @@ pub mod deed;
 pub mod gait;
 pub mod heft;
 pub mod mien;
+pub mod sail;
 use ail::Ail;
 use deed::Doing;
 pub use animal::{beast, Shape};
@@ -340,6 +341,8 @@ pub struct Hero {
     rate: f32,
     /// 手里那件自制工具的柄握在哪：+Y 指向头，-Z 是砸下去的方向。没握着就是 None
     pub hilt: Option<(Vec3, Quat)>,
+    /// 双手举着的大布，玩法在画人之前写
+    pub sail: Option<sail::Sail>,
     using: bool,
     /// 抡锤和扔东西之前右手在哪（视线坐标）
     grip: (Vec3, Vec3),
@@ -497,6 +500,7 @@ impl Hero {
             swing: 1.0,
             rate: 2.6,
             hilt: None,
+            sail: None,
             using: false,
             grip: arc(9.0),
             from: arc(9.0),
@@ -747,7 +751,7 @@ impl Hero {
             ground: a.grounded,
             swim: a.swim,
             climb: a.climb,
-            glide: a.glide,
+            glide: a.glide || self.sail.is_some() && !a.grounded,
             yaw: self.yaw + self.hips,
             size: self.look.size,
             brace: self.brace.max(self.stop * 0.8),
@@ -1155,6 +1159,9 @@ impl Hero {
                 hand = w(vec3(s * 0.40, 1.65, -0.08));
             } else if a.climb {
                 hand = w(vec3(s * 0.25, 1.35 - 0.22 * (ph + if s > 0.0 { 0.0 } else { TAU / 2.0 }).sin(), -0.36));
+            }
+            if let Some(l) = &self.sail {
+                hand = l.hold[k];
             }
             if tooled && s > 0.0 {
                 // 工具竖在身侧，跑动时跟着手晃
