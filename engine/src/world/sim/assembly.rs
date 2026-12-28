@@ -278,7 +278,10 @@ impl Sim {
                 let rel = a.local.rotation * j.ra * b.local.rotation.inverse();
                 let q2 = rel.inverse() * q1;
                 debug_assert!((q2 * Vec3::X - x2).length() < 0.05);
-                let mut r: GenericJoint = RevoluteJointBuilder::new(Vec3::X).limits([*min, *max]).into();
+                // 转得了整圈的是轮子，不设限位：限位按半角的正弦算，超过一圈就乱了，会把轮子卡住
+                let free = max - min >= std::f32::consts::TAU;
+                let hinge = RevoluteJointBuilder::new(Vec3::X);
+                let mut r: GenericJoint = if free { hinge } else { hinge.limits([*min, *max]) }.into();
                 r.local_frame1 = Pose::from_parts(p1, q1);
                 r.local_frame2 = Pose::from_parts(p2, q2);
                 if let (true, Some(t)) = (powered, tgt) {

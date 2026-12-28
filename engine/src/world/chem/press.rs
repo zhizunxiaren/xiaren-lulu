@@ -173,6 +173,9 @@ impl Sim {
             let (at, dir) = (pose.transform_point(v.at), pose.rotation * v.aim);
             let fast = lost.iter().filter(|l| l.0 == n).map(|l| l.2).fold(0.0, f32::max);
             self.jets.push(Jet { part: i, vent: *v, force: push[n] / dt, fast, left: dt });
+            if push[n] / dt > 5.0 {
+                self.event("jet");
+            }
             let mut out: Vec<(MatId, f32)> = vec![];
             for (m, k) in lost.iter().filter(|l| l.0 == n).flat_map(|l| &l.1) {
                 match out.iter_mut().find(|o| o.0 == *m) {

@@ -208,6 +208,7 @@ impl Sim {
             let p = pose.translation;
             if let Some((w, _)) = weak {
                 // 壁先裂开，气从裂口冲出去
+                self.event("burst");
                 let hole = self.pos(w);
                 self.whoosh(i, hole);
                 self.spill(i);

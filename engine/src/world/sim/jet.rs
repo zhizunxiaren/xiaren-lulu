@@ -29,6 +29,7 @@ const FADED: f32 = 1.0;
 impl Sim {
     /// 每步把反推力加到容器上
     pub(super) fn thrust(&mut self) {
+        let mut ran = false;
         for k in 0..self.jets.len() {
             let j = self.jets[k];
             self.jets[k].left -= DT;
@@ -36,6 +37,20 @@ impl Sim {
             let (h, w) = (p.body, self.pose(j.part));
             let Some(b) = self.phys.bodies.get_mut(h).filter(|b| b.is_dynamic()) else { continue };
             b.apply_impulse_at_point(w.rotation * j.vent.aim * (-j.force * DT), w.transform_point(j.vent.at), true);
+            // 有劲推着的，连同它的轮子，起步再慢也是真在走，不当成快停下的碎块按住
+            let heavy = b.mass();
+            if j.force > heavy * 0.5 {
+                ran |= b.linvel().with_y(0.0).length() > 1.0;
+                let mates: Vec<_> = self.phys.impulse_joints.attached_joints(h).flat_map(|(a, b, ..)| [a, b]).chain([h]).collect();
+                for m in mates {
+                    if let Some(b) = self.bodies.get_mut(&m) {
+                        (b.slow, b.stay, b.towed) = (0, 0, true);
+                    }
+                }
+            }
+        }
+        if ran {
+            self.event("jet_run");
         }
         let parts = &self.parts;
         self.jets.retain(|j| j.left > -DT * 0.5 && parts[j.part].alive);

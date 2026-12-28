@@ -164,3 +164,39 @@ asset seesaw "跷跷板" () {
   hinge(at = [0, 0, 0.52], axis = [0, 1, 0], min = -18, max = 18)
     wood() translate([-1.9, -0.25, 0.48]) cube([3.8, 0.5, 0.08]);
 }
+
+// ───────── 烧水：喷汽、反推、憋炸 ─────────
+// 石灶：三面石头架两根铁条，底下码着干柴，口子朝南，从那儿点火
+asset stove "石灶" (w = 0.62, h = 0.46) {
+  stone() anchor() translate([-w/2 - 0.14, -w/2, -0.1]) cube([0.14, w + 0.14, h + 0.1]);
+  stone() anchor() translate([w/2, -w/2, -0.1]) cube([0.14, w + 0.14, h + 0.1]);
+  stone() anchor() translate([-w/2, w/2, -0.1]) cube([w, 0.14, h + 0.1]);
+  iron() anchor() for (y = [-0.12, 0.12]) translate([-w/2 - 0.05, y - 0.015, h]) cube([w + 0.1, 0.03, 0.03]);
+  wood() for (k = [0:2]) for (s = [-1, 1]) rotate(k * 90) translate([-0.26, s * 0.1 - 0.04, 0.01 + k * 0.085]) cube([0.52, 0.08, 0.08]);
+}
+// 铁壶：盖子是焊死的，汽只能从嘴里出去
+asset steam_kettle "铁壶" () {
+  iron() pot(h = 0.28, r = 0.15, wall = 0.004, staves = 12, lid = true);
+  inside() fill(water, kg = 9);
+  translate([0.15, 0, 0.24]) vent(r = 0.01, aim = [1, 0, 1]);
+}
+// 没嘴的铁罐，刷了红漆：汽没处走，烧开几秒就憋炸
+asset sealed_can "没嘴的铁罐" () {
+  color([0.66, 0.12, 0.08]) iron() pot(h = 0.28, r = 0.15, wall = 0.004, staves = 12, lid = true);
+  inside() fill(water, kg = 9);
+}
+// 喷汽小车：铁盘里装着炭，炭上架着壶，嘴朝后。炭点着了，水一开就自己跑
+asset steam_cart "喷汽小车" () {
+  iron() translate([-0.5, -0.2, 0.15]) cube([1, 0.4, 0.012]);
+  iron() for (x = [-0.17, 0.15]) for (y = [-0.2, 0.18]) translate([x, y, 0.162]) cube([0.02, 0.02, 0.13]);
+  iron() for (x = [-0.17, 0.15]) translate([x, -0.2, 0.292]) cube([0.02, 0.4, 0.02]);
+  charcoal() for (x = [-0.15, 0.15]) translate([x - 0.13, -0.12, 0.162]) cube([0.26, 0.24, 0.05]);
+  translate([0, 0, 0.312]) {
+    iron() pot(h = 0.22, r = 0.15, wall = 0.004, staves = 12, lid = true);
+    inside() fill(water, kg = 5);
+    translate([-0.15, 0, 0.17]) vent(r = 0.009, aim = [-1, 0, 0]);
+  }
+  for (x = [-0.4, 0.4]) for (s = [-1, 1])
+    hinge(at = [x, s * 0.235, 0.14], axis = [0, 1, 0], min = -180, max = 180)
+      iron() translate([x, s * 0.235 + 0.008, 0.14]) rotate([90, 0, 0]) cylinder(h = 0.016, r = 0.14);
+}

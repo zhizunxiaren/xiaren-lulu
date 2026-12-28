@@ -168,6 +168,10 @@ scene lab {
   at([13.2, -13.6]) clay_pot();
   at([14.2, -13.6]) clay_pot();
   at([15.2, -13.6]) granite_block();
+  // 烧水：带嘴的壶、没嘴的罐，各架在一口石灶上；喷汽小车朝东，前面空出十来米
+  at([19, 3.4]) stove(); at([19, 3.4], z = 0.495) steam_kettle();
+  at([24, 3.4]) stove(); at([24, 3.4], z = 0.495) sealed_can();
+  at([16.2, -0.6]) steam_cart();
   // 南边常年刮东风：两面小旗，一只大风筝。迎着风往东跑
   at([-14, -20.5], rot = 90) great_kite(); at([-13, -27.5], rot = 180) flag(); at([-24, -27], rot = 180) flag();
 }
@@ -184,6 +188,9 @@ experiment freeze "在水面上走路" { hint = "对着水池用寒气，冻出�
 experiment milk "在牛奶上走路" { hint = "抱起牛奶罐，扔进旁边的浅坑里砸开，再对着那一池喷寒气，冻厚了走过去。换成葡萄酒，要冻得更久。"; when = "freeze_milk"; }
 experiment circuit "接通电路" { hint = "用铁条把电池和灯柱或铁门连起来。"; when = "circuit"; }
 experiment fuse "烧断铁丝" { hint = "把细铁丝横搭在电池两边的铜板上，人退开些。"; when = "fused"; }
+experiment jet "烧开的水会喷" { hint = "实验场东边有两口石灶。对着架铁壶的那口喷火，把灶里的柴点着，水开了，白汽就从壶嘴里喷出来。"; when = "jet"; }
+experiment jet_run "喷着汽自己跑" { hint = "石灶南边有辆喷汽小车。对着铁盘里的炭喷火，点着就让开，水一开它自己往前跑。"; when = "jet_run"; }
+experiment burst "没嘴的罐会憋炸" { hint = "红漆铁罐没有嘴，汽没处走。隔着几米朝它底下的柴喷火，着了马上退远。"; when = "burst"; }
 experiment soar "借风飞起来" { hint = "南边草坡下插着小旗、刮着东风。举起地上的大风筝，迎着风往前跑，按住空格抬起前沿。"; when = "soar"; }
 experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
 experiment haul "隔着老远拖过来" { hint = "对准木箱或空木桶按 G 系上绳子，退开几步，按住左键往外走。隔着火和水也能拖。"; when = "haul"; }
