@@ -106,6 +106,7 @@ impl Sim {
                     }
                 }
             }
+            self.phys.bodies[nh].recompute_mass_properties_from_colliders(&self.phys.colliders);
             if let (Some(d), true) = (self.chop, was_fixed && !fixed) {
                 let (lo, hi) = c.iter().map(|i| self.part_aabb(*i)).fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b.0.y), a.1.max(b.1.y)));
                 if hi - lo > 2.5 {
@@ -133,6 +134,13 @@ impl Sim {
         if !reused {
             self.bodies.remove(&h);
             self.phys.remove_body(h);
+            return;
+        }
+        // 别的都搬走了，剩下的轻了、重心也挪了：马上重新称，不等下一步。转着的时候，新重心本来就有自己的速度
+        let b = &mut self.phys.bodies[h];
+        b.recompute_mass_properties_from_colliders(&self.phys.colliders);
+        if b.is_dynamic() {
+            b.set_linvel(lin + ang.cross(b.center_of_mass() - com), true);
         }
     }
     /// 有没有一截像样的树干撑着枝叶

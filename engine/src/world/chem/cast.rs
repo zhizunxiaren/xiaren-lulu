@@ -128,6 +128,7 @@ impl Sim {
         let at = mid + heart + Vec3::Y * 0.004;
         let area = lump.area();
         let id = self.spawn_piece(solid, Geo::Hull(Arc::new(skin)), Vec3::ONE, Pose::from_translation(at), kg, Vec3::ZERO, t);
+        self.unaligned(id);
         let dense = self.lib().get(solid).density;
         let p = &mut self.parts[id];
         (p.lump, p.vol, p.area) = (Some(Box::new(lump)), kg / dense, area);
@@ -306,6 +307,7 @@ impl Sim {
         }
         let area = lump.area();
         let id = self.spawn_piece(solid, Geo::Hull(Arc::new(skin)), Vec3::ONE, Pose::from_translation(mid + off + Vec3::Y * 0.003), kg, Vec3::ZERO, t);
+        self.unaligned(id);
         let p = &mut self.parts[id];
         (p.lump, p.vol, p.area) = (Some(Box::new(lump)), kg / pg.lib.get(solid).density, area);
         self.collider(id);
@@ -336,6 +338,7 @@ impl Sim {
         let r = (kg / self.lib().get(solid).density / (3.14 * 2.0 * FLAT)).cbrt();
         let pose = Pose::from_translation(vec3(at.x, g + r * FLAT + 0.003, at.y));
         let id = self.spawn_piece(solid, Geo::Cyl(0.85), vec3(r, r * FLAT, r), pose, kg, Vec3::ZERO, t);
+        self.unaligned(id);
         self.parts[id].level = 1;
     }
 }

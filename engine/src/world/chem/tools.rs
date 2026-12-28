@@ -1,5 +1,6 @@
 //! 工具对世界的作用：火、水、寒气、电、锤子，以及“这是什么”的说明。
 use super::*;
+use crate::world::magnet::response;
 
 /// 闷着火的，寒气每秒只降得下着火点的几成
 const SOAK: f32 = 0.18;
@@ -15,6 +16,9 @@ const CRUST: f32 = 0.015;
 const FILM: f32 = 0.3;
 /// 水柱挪开以后，面上那层水还挡得住火多少步
 const SHEET: u64 = 20;
+/// 水枪一秒出多少公斤水、水冲出来多快（米每秒）：全打在东西上，推力是两样相乘
+const HOSE: f32 = 14.0;
+const JET: f32 = 60.0 / HOSE;
 
 impl Sim {
 
@@ -130,7 +134,7 @@ impl Sim {
         self.doused.retain(|_, t| now <= *t + SHEET);
         let pg = self.pg.clone();
         let Some(w) = pg.lib.find("water") else { return };
-        let (mut kg, mut warm) = (14.0 * dt, AMBIENT);
+        let (mut kg, mut warm) = (HOSE * dt, AMBIENT);
         for i in self.contents_at(at) {
             self.parts[i].mix.as_mut().unwrap().add(w, kg);
             kg = 0.0;
@@ -186,7 +190,10 @@ impl Sim {
             }
             if !self.is_fixed(i) {
                 let at = self.pos(i);
-                self.phys.bodies[self.parts[i].body].apply_impulse_at_point(dir * 60.0 * dt, at, true);
+                let b = &mut self.phys.bodies[self.parts[i].body];
+                // 轻的碎渣跟着水走，不会比水还快
+                let most = (JET - b.velocity_at_point(at).dot(dir)).max(0.0) / dir.dot(response(b, at, dir)).max(1e-9);
+                b.apply_impulse_at_point(dir * (JET * HOSE * dt).min(most), at, true);
             }
         }
         if kg > 0.0 {

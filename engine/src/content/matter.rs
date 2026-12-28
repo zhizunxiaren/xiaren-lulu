@@ -283,6 +283,7 @@ impl Matter {
         };
         let share = || num().and_then(|x| if (0.0..=1.0).contains(&x) { Ok(x) } else { Err(format!("`{key}` 是占几成，要在 0 到 1 之间")) });
         let above = || num().and_then(|x| if x > 0.0 { Ok(x) } else { Err(format!("`{key}` 必须大于 0")) });
+        let least = || num().and_then(|x| if x >= 0.0 { Ok(x) } else { Err(format!("`{key}` 不能小于 0")) });
         match key {
             "color" => {
                 let Val::List(l) = v else { return Err("color 要写 [r,g,b]".into()) };
@@ -302,15 +303,20 @@ impl Matter {
                     return Err("比热必须大于 0".into());
                 }
             }
-            "k" => m.k = num()?,
-            "absorb" => m.absorb = num()?,
-            "tough" => m.tough = num()?,
-            "hard" => m.hard = num()?,
-            "friction" => m.friction = num()?,
+            "k" => m.k = least()?,
+            "absorb" => m.absorb = least()?,
+            "tough" => m.tough = least()?,
+            "hard" => m.hard = least()?,
+            "friction" => m.friction = least()?,
             "bounce" => m.bounce = share()?,
             "stiff" => m.stiff = above()?,
             "yields" => m.yields = above()?,
-            "swell" => m.swell = num()?,
+            "swell" => {
+                m.swell = num()?;
+                if !(0.0..=1000.0).contains(&m.swell) {
+                    return Err("swell 是热一度长百万分之几，要在 0 到 1000 之间".into());
+                }
+            }
             "magnetic" => m.magnetic = share()?,
             "magnet" => {
                 m.magnet = num()?;

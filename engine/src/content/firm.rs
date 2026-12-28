@@ -1,4 +1,5 @@
-//! 软硬、弹性、热胀冷缩：没写的按成分推。磁性推不出来（成分只说“金属”），要写明。
+//! 软硬、弹性、热胀冷缩：没写的按成分推。磁性推不出来（成分只说“金属”），要写明；
+//! 写了剩磁的，失了磁照样是能磁化的料，这一样推得出来。
 //! 每一样大约多少，照实物的数量级定；这里不认任何一种材料的名字。
 use super::made::Made;
 use super::matter::*;
@@ -13,6 +14,8 @@ const FLUFF: f32 = 50.0;
 const SOGGY: f32 = 3.3;
 /// 冻透、脆透了和冰差不多硬挺（兆帕）
 const FROZEN: f32 = 5000.0;
+/// 铁最多磁化到这么强（特斯拉）
+const FULL: f32 = 2.1;
 /// 比这还软的胶质是橡胶一类，拉得很长也回得来
 const RUBBERY: f32 = 0.15;
 /// 绷着的能量是打碎所需的几倍才裂。按两厘米的玻璃里外差一百度就裂定的
@@ -63,6 +66,9 @@ impl Matter {
             let sum = made.sum();
             if !has("swell") {
                 m.swell = made.mean_by(|k| SWELL[k]) / sum;
+            }
+            if !has("magnetic") && m.magnet > 0.0 {
+                m.magnetic = (m.magnet / FULL).min(1.0);
             }
             if !matches!(m.phase, Phase::Solid | Phase::Powder) {
                 continue;
