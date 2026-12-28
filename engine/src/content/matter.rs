@@ -106,6 +106,12 @@ pub struct Material {
     pub corrodes: bool,
     /// 不参与碰撞（树叶）
     pub soft: bool,
+    /// 熔在一起的：原料各是什么，占几成。不是混合物的空着。见 blend.rs
+    pub blend: Vec<(MatId, f32)>,
+    /// 没混匀就凝住了，看得出一道道花纹
+    pub veined: bool,
+    /// 掺了不能吃的
+    pub barred: bool,
 }
 #[derive(Debug, Clone)]
 pub struct Reaction {
@@ -137,7 +143,7 @@ pub struct Slow {
 }
 /// 每立方米不到这么多公斤就呛死人的，才算毒气
 pub const TOXIC: f32 = 0.01;
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Matter {
     pub mats: Vec<Material>,
     pub reactions: Vec<Reaction>,
@@ -164,6 +170,8 @@ pub struct Matter {
     pub(super) many: Vec<usize>,
     /// 每种材料自己写明了哪几项
     pub(super) given: HashMap<MatId, Vec<String>>,
+    /// 还没往下推时的样子：玩到一半要添混合物，从这里接着写。见 blend.rs
+    pub(super) raw: Option<std::sync::Arc<Matter>>,
 }
 
 impl Matter {
@@ -198,11 +206,17 @@ impl Matter {
     pub fn add(&mut self, name: &str, title: &str) -> MatId {
         let id = MatId(self.mats.len() as u16);
         self.names.insert(name.into(), id);
-        self.mats.push(Material {
-            name: name.into(),
-            title: title.into(),
+        let own = Material { name: name.into(), title: title.into(), phase: if name == "air" { Phase::Gas } else { Phase::Solid }, ..self.blank() };
+        self.mats.push(own);
+        id
+    }
+    /// 什么都没写的材料
+    pub(super) fn blank(&self) -> Material {
+        Material {
+            name: String::new(),
+            title: String::new(),
             color: [0.6; 3],
-            phase: if name == "air" { Phase::Gas } else { Phase::Solid },
+            phase: Phase::Solid,
             density: 1000.0,
             cp: 1.0,
             k: 0.2,
@@ -250,8 +264,10 @@ impl Matter {
             stifles: false,
             corrodes: false,
             soft: false,
-        });
-        id
+            blend: vec![],
+            veined: false,
+            barred: false,
+        }
     }
     pub fn set(&mut self, id: MatId, key: &str, v: &Val) -> Result<(), String> {
         let refer = |v: &Val| match v {
