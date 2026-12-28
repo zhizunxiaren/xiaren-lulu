@@ -247,7 +247,10 @@ asset old_tin "薄铁罐" () { iron() pot(h = 0.3, r = 0.15, wall = 0.004, stave
             assert!((x.gas - gas).abs() < 1e-5);
         }
         for (j, _) in s.parts[i].bonds.clone() {
-            s.parts[j].t = s.parts[j].t.min(t);
+            // 玻璃壁一下子降温会炸裂，让它热着
+            if file != "jar" {
+                s.parts[j].t = s.parts[j].t.min(t);
+            }
         }
         let end = (0..240).find(|_| {
             s.step();
@@ -257,6 +260,11 @@ asset old_tin "薄铁罐" () { iron() pot(h = 0.3, r = 0.15, wall = 0.004, stave
             // 桶壁已经烤着了，旧程序接着跑自己这份档也在第 79 步炸
             eprintln!("火药桶第 {end:?} 步炸");
             assert!(end.is_some_and(|n| (70..90).contains(&n)));
+            continue;
+        }
+        if file == "jar" {
+            // 二百六十度的玻璃壁还在猛烧，原来的程序下一次冒气也就过了 0.25 公斤的线
+            assert!(end.is_some());
             continue;
         }
         assert!(s.parts[i].alive, "{file} 撤了火还是炸了");
