@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use engine::base::math::*;
+use engine::content::matter::*;
 use engine::world::sim::*;
 
 const KIT: &str = r#"
@@ -201,7 +202,8 @@ fn a_kettle_keeps_puffing() {
     let i = put(&mut s, "t_kettle", vec3(0.0, 0.05, 0.0));
     let (mut push, mut out, mut last) = (vec![], 0.0, 0.0);
     let water = s.parts[i].mix.as_ref().unwrap().mass();
-    for n in 0..1800 {
+    // 压力越大水要越烫，热起来慢，多烧一会儿才停稳
+    for n in 0..3600 {
         for (j, _) in s.parts[i].bonds.clone() {
             s.parts[j].t = (20.0 + n as f32 * 0.5).min(170.0);
         }
@@ -212,8 +214,8 @@ fn a_kettle_keeps_puffing() {
         push.push(f);
     }
     let gone = water - s.parts[i].mix.as_ref().unwrap().mass();
-    eprintln!("最后 {:.2} 个大气压，后劲 {:.1} 牛；烧掉 {gone:.2} 公斤水，喷出去的动能 {:.1} 千焦，烧开这些水要 {:.0} 千焦", last / ATM, push[1799], out / 1000.0, gone * 2590.0);
-    assert!(last > ATM * 1.02 && push[1799] > 1.0 && (push[1799] / push[1500] - 1.0).abs() < 0.5);
+    eprintln!("最后 {:.2} 个大气压，后劲 {:.1} 牛；烧掉 {gone:.2} 公斤水，喷出去的动能 {:.1} 千焦，烧开这些水要 {:.0} 千焦", last / ATM, push[3599], out / 1000.0, gone * 2590.0);
+    assert!(last > ATM * 1.02 && push[3599] > 1.0 && (push[3599] / push[3300] - 1.0).abs() < 0.5);
     assert!(out / 1000.0 < gone * 2590.0 * 0.2);
 }
 /// 0.23.0 的程序存下的几只正烤着的密封容器（gas23_*.sav）。那时的档只记了憋着几公斤气。
@@ -262,13 +264,53 @@ asset old_tin "薄铁罐" () { iron() pot(h = 0.3, r = 0.15, wall = 0.004, stave
             assert!(end.is_some_and(|n| (70..90).contains(&n)));
             continue;
         }
-        if file == "jar" {
-            // 二百六十度的玻璃壁还在猛烧，原来的程序下一次冒气也就过了 0.25 公斤的线
-            assert!(end.is_some());
-            continue;
-        }
         assert!(s.parts[i].alive, "{file} 撤了火还是炸了");
         let x = s.parts[i].mix.as_ref().unwrap();
         assert!((x.gas + x.mass() - gas - rest).abs() < 0.02, "{file} 走着走着少了 {} 公斤", gas + rest - x.gas - x.mass());
     }
+}
+/// 压力越大越难烧开：水和课本上的蒸汽表对得上，别的液体走同一条规律；高山上少见，不管一个大气压以下的
+#[test]
+fn boiling_follows_the_pressure() {
+    let s = world();
+    let id = |n: &str| s.lib().find(n).unwrap();
+    for (atm, t) in [(1.0, 100.0), (2.0, 120.6), (5.0, 152.4), (10.0, 180.4), (20.0, 213.0)] {
+        let now = s.lib().boils_at(id("water"), atm * ATM);
+        eprintln!("水 {atm} 个大气压 {now:.1} 度（{t}）");
+        // 差不到百分之一点二（按开算）
+        assert!((now - t).abs() < 0.012 * (t + 273.0));
+    }
+    let liquids = (0..s.lib().mats.len() as u16).map(MatId).filter(|m| s.lib().get(*m).phase == Phase::Liquid && s.lib().get(*m).boils.is_some());
+    let mut seen = 0;
+    for m in liquids {
+        let (one, two, ten) = (s.lib().boils_at(m, ATM), s.lib().boils_at(m, 2.0 * ATM), s.lib().boils_at(m, 10.0 * ATM));
+        eprintln!("{} {one:.0} {two:.0} {ten:.0}", s.lib().get(m).title);
+        assert!((one - s.lib().get(m).boil).abs() < 0.1 && two >= one && ten >= two && ten < (one + 273.0) * 1.7 - 272.0);
+        seen += (two > one + 3.0) as i32;
+    }
+    assert!(seen >= 5);
+}
+/// 闷着烧：水一直停在当时那个压力的沸点上，不会比它更烫；撤了火，汽凝回去，压力跟着降。分量不变
+#[test]
+fn sealed_water_sits_on_its_boiling_point() {
+    let mut s = world();
+    let i = put(&mut s, "t_small", vec3(0.0, 0.05, 0.0));
+    let water = s.lib().find("water").unwrap();
+    let all = |s: &Sim| s.parts[i].mix.as_ref().map(|x| x.gas + x.mass()).unwrap();
+    let was = all(&s);
+    let (mut top, mut off) = ((0.0f32, 0.0f32), 0.0f32);
+    for n in 0..2400 {
+        for (j, _) in s.parts[i].bonds.clone() {
+            s.parts[j].t = if n < 1200 { (20.0 + n as f32 * 0.5).min(150.0) } else { 30.0 };
+        }
+        s.step();
+        let (p, t) = (s.pressure(i).unwrap().0, s.parts[i].t);
+        if n < 1200 && s.parts[i].mix.as_ref().unwrap().gas > 0.001 {
+            off = off.max((t - s.lib().boils_at(water, p)).abs());
+        }
+        if p > top.0 { top = (p, t) }
+    }
+    let end = s.pressure(i).unwrap().0;
+    eprintln!("最高 {:.1} 个大气压 {:.0} 度，离沸点最多 {off:.1} 度；凉了 {:.2} 个大气压；{was:.3} → {:.3} 公斤", top.0 / ATM, top.1, end / ATM, all(&s));
+    assert!(top.1 > 120.0 && off < 3.0 && end < 1.3 * ATM && (all(&s) - was).abs() < 0.01);
 }

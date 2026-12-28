@@ -12,10 +12,12 @@ const ROOM: f32 = 291.0;
 const SPARE: f32 = 0.02;
 /// 壁是一块块拼起来的，拼缝只有材料本身几成结实
 const SEAM: f32 = 0.15;
+/// 临界温度（开）大约是沸点的几倍
+const CRITICAL: f32 = 1.7;
 /// 气流挤过口子时缩细一点，实际过得去的面积是几成
 const NECK: f32 = 0.8;
 /// 一次算多少小步
-const FINE: usize = 8;
+const FINE: usize = 24;
 /// 装着自己会烧的粉、又开了口子：一层层往里烧，每秒多深（米）
 const LAYER: f32 = 0.012;
 /// 里头的东西离多近的才算围着它的壁（米）
@@ -45,6 +47,29 @@ impl Puff {
         p * v / (self.k - 1.0) * (1.0 - (ATM / p.max(ATM)).powf(e))
     }
 }
+/// 一种液体怎么烧成气
+#[derive(Clone, Copy)]
+struct Still {
+    m: MatId,
+    gas: MatId,
+    /// 这种气每公斤的气体常数
+    r: f32,
+    boil: f32,
+    latent: f32,
+    leave: f32,
+    leaves: Option<MatId>,
+    /// 这种气凝成的液体平常几度烧开，和压力涨起来它跟着涨多少
+    pure: f32,
+    steep: f32,
+}
+impl Still {
+    /// p 帕下几度烧开：蒸汽压随温度涨多快，只看每公斤要多少热、蒸汽有多轻（克拉珀龙方程）。
+    /// 临界点以上就没有液体了。溶着东西的照样比纯的高那几度
+    fn at(&self, p: f32) -> f32 {
+        let t = self.pure + 273.0;
+        self.boil + 1.0 / (1.0 / t - self.steep * (p.max(ATM) / ATM).ln()).max(1.0 / (t * CRITICAL)) - t
+    }
+}
 /// 容器里的气此刻怎么样
 #[derive(Clone, Copy, Debug)]
 pub struct Head {
@@ -57,8 +82,21 @@ pub struct Head {
 impl Matter {
     /// 每公斤这种气的气体常数
     fn airy_r(&self, m: MatId) -> f32 {
-        let t = self.mats.iter().filter(|x| x.boils == Some(m)).map(|x| x.boil + 273.0).fold(f32::MAX, f32::min);
-        ATM / (self.get(m).density * if t == f32::MAX { ROOM } else { t.max(ROOM) })
+        let t = self.dew(m).map_or(ROOM, |d| (d.1 + 273.0).max(ROOM));
+        ATM / (self.get(m).density * t)
+    }
+    /// 液体 m 在 p 帕下几度烧开
+    pub fn boils_at(&self, m: MatId, p: f32) -> f32 {
+        self.still(m).map_or(self.get(m).boil, |s| s.at(p))
+    }
+    /// 液体 m 烧成气的脾气。不是烧成气的没有
+    fn still(&self, m: MatId) -> Option<Still> {
+        let l = self.get(m);
+        let gas = l.boils.filter(|g| self.get(*g).phase == Phase::Gas)?;
+        let r = self.airy_r(gas);
+        // 走掉就变不回来的（热分解冒的气）不跟着压力走
+        let (pure, steep) = self.dew(gas).map_or((0.0, 0.0), |d| (d.1, r / (d.2 * 1000.0)));
+        Some(Still { m, gas, r, boil: l.boil, latent: l.latent_boil, leave: l.leave, leaves: l.leaves, pure, steep })
     }
     /// 这种气凉到多少度以下变回哪种液体
     fn dew(&self, m: MatId) -> Option<(MatId, f32, f32)> {
@@ -82,8 +120,49 @@ impl Mix {
         let room = (all - self.volume(lib)).max(all * SPARE);
         let (t, puff) = ((t + 273.0).max(50.0), lib.puff(&self.gases));
         // 原来就有一个大气压的空气，也跟着变热；开着口子的、木头拼的，胀出来的早跑掉了
-        let air = if self.vents.is_empty() && !self.loose { ATM * t / ROOM } else { ATM };
-        Head { p: air + self.gas * puff.r * t / room, room, t, puff }
+        Head { p: self.air(t) + self.gas * puff.r * t / room, room, t, puff }
+    }
+    /// 里头原有的空气，t 开时多大压力
+    fn air(&self, t: f32) -> f32 {
+        if self.vents.is_empty() && !self.loose { ATM * t / ROOM } else { ATM }
+    }
+    /// 压着液体、不让它变成气 g 的有多大压力：空气，加上已经冒出来的这种气。more 是又添了几公斤，
+    /// r 是这种气的气体常数。别的气不拦着它
+    fn over(&self, g: MatId, r: f32, t: f32, room: f32, more: f32) -> f32 {
+        let t = (t + 273.0).max(50.0);
+        let kg = self.gases.iter().filter(|x| x.0 == g).map(|x| x.1).sum::<f32>() + more;
+        self.air(t) + kg.max(0.0) * r * t / room
+    }
+    /// 里头的液体最先几度烧开：闷得越紧越难开
+    pub(super) fn boils_at(&self, lib: &Matter, t: f32) -> f32 {
+        let room = self.head(lib, t).room;
+        self.items.iter().filter(|q| q.1 > 0.0).filter_map(|q| lib.still(q.0)).map(|s| s.at(self.over(s.gas, s.r, t, room, 0.0))).fold(f32::INFINITY, f32::min)
+    }
+    /// 闷着烧开：冒出来的气够多，剩下的液体正好停在那时的沸点上。冒得越多压力越大，后头的越难冒。返回变成多少度
+    fn boil(&mut self, all: &[Still], mut t: f32, room: f32, c: f32) -> f32 {
+        for s in all {
+            let kg = self.items.iter().find(|q| q.0 == s.m).map_or(0.0, |q| q.1);
+            let most = ((t - s.boil) * c / s.latent).min(kg);
+            if most <= 0.0 {
+                continue;
+            }
+            let n = halve(most, |n| {
+                let t = t - n * s.latent / c;
+                t > s.at(self.over(s.gas, s.r, t, room, n * (1.0 - s.leave)))
+            });
+            if n <= 0.0 {
+                continue;
+            }
+            t -= n * s.latent / c;
+            self.add(s.m, -n);
+            // 溶液烧开了走的是水，溶着的留在锅里
+            let kept = if s.leaves.is_some() { s.leave } else { 0.0 };
+            if let Some(l) = s.leaves.filter(|_| kept > 0.0) {
+                self.add(l, n * kept);
+            }
+            self.hold_gas(s.gas, n * (1.0 - kept));
+        }
+        t
     }
     pub(crate) fn hold_gas(&mut self, m: MatId, kg: f32) {
         match self.gases.iter_mut().find(|g| g.0 == m) {
@@ -101,6 +180,18 @@ impl Mix {
         self.gas = self.gases.iter().map(|g| g.1).sum();
         out
     }
+}
+/// 零到 most 之间，still 从真变假的那一点
+fn halve(most: f32, still: impl Fn(f32) -> bool) -> f32 {
+    if still(most) {
+        return most;
+    }
+    let (mut a, mut b) = (0.0, most);
+    for _ in 0..20 {
+        let mid = (a + b) / 2.0;
+        if still(mid) { a = mid } else { b = mid }
+    }
+    a
 }
 impl Sim {
     /// 0.23 以前的存档只记了憋着几公斤气，没记是什么气，也不管压力多大。按里头的东西认出是哪种；
@@ -160,6 +251,10 @@ impl Sim {
         let some: Vec<usize> = all().filter(near).collect();
         if some.is_empty() { all().collect() } else { some }
     }
+    /// j 是哪几个容器的壁
+    pub(super) fn walled(&self, j: usize) -> Vec<usize> {
+        self.parts[j].bonds.iter().map(|b| b.0).filter(|i| self.parts[*i].mix.is_some() && self.walls(*i).contains(&j)).collect()
+    }
     /// 容器 i 里憋着的气此刻怎么样
     pub fn cooped(&self, i: usize) -> Option<Head> {
         self.parts[i].mix.as_ref().filter(|x| !x.open && self.parts[i].alive).map(|x| x.head(self.lib(), self.parts[i].t))
@@ -188,15 +283,22 @@ impl Sim {
         let rho = x.mass() / x.volume(self.lib()).max(1e-6);
         (!x.open && !x.vents.is_empty()).then_some(std::f32::consts::PI * x.r * x.r * LAYER * rho * dt)
     }
-    /// 憋着的气过了 dt 秒：凉了的变回水，有口子的往外喷。t 是里头的温度，返回变成多少度
+    /// 憋着的气过了 dt 秒：凉了的变回水，烫的接着冒，有口子的往外喷。t 是里头的温度，返回变成多少度
     pub(super) fn vent(&mut self, i: usize, x: &mut Mix, mut t: f32, dt: f32) -> f32 {
         let pg = self.pg.clone();
         let lib = &pg.lib;
         let heat = |x: &Mix| (x.items.iter().chain(&x.gases).map(|(m, k)| k * lib.get(*m).cp).sum::<f32>()).max(0.05);
         for k in 0..x.gases.len() {
             let (m, kg) = x.gases[k];
-            let Some((to, at, latent)) = lib.dew(m).filter(|d| t < d.1 - 0.5) else { continue };
-            let n = ((at - t) * heat(x) / latent).min(kg);
+            let Some((to, _, latent)) = lib.dew(m) else { continue };
+            let Some(s) = lib.still(to) else { continue };
+            let (room, c) = (x.head(lib, t).room, heat(x));
+            let short = |n: f32| s.at(x.over(m, s.r, t + n * latent / c, room, -n)) - t - n * latent / c;
+            if short(0.0) < 0.5 {
+                continue;
+            }
+            // 凝一点就热一点、松一点，凝到正好在沸点上为止
+            let n = halve(kg, |n| short(n) > 0.0);
             x.gases[k].1 -= n;
             x.gas -= n;
             x.add(to, n);
@@ -204,6 +306,8 @@ impl Sim {
         }
         x.gases.retain(|g| g.1 > 1e-7);
         self.jets.retain(|j| j.part != i);
+        let stills: Vec<Still> = x.items.iter().filter(|q| q.1 > 0.0).filter_map(|q| lib.still(q.0)).collect();
+        t = x.boil(&stills, t, x.head(lib, t).room, heat(x));
         if x.vents.is_empty() || x.gas < 1e-6 {
             return t;
         }
@@ -213,6 +317,8 @@ impl Sim {
         let mut push = vec![0.0f32; vents.len()];
         let mut lost: Vec<(usize, Vec<(MatId, f32)>, f32)> = vec![];
         for _ in 0..FINE {
+            // 一边喷，压力一松，烫着的水又接着冒
+            t = x.boil(&stills, t, x.head(lib, t).room, heat(x));
             for (n, v) in vents.iter().enumerate() {
                 let h = x.head(lib, t);
                 if h.p <= ATM * 1.001 || x.gas < 1e-6 {

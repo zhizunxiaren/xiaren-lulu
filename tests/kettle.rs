@@ -178,7 +178,7 @@ fn too_much_fire_only_whistles() {
             let mut g = game(false);
             let i = stand(&mut g, at, 2.6);
             light(&mut g, at);
-            let mut near = 0.0f32;
+            let (mut near, mut hot, mut most_p) = (0.0f32, 0.0f32, 0.0f32);
             for k in 0..2400 {
                 let hold = k as f32 * DT < secs;
                 if hold {
@@ -187,8 +187,15 @@ fn too_much_fire_only_whistles() {
                 }
                 g.update(&Input { lmb: hold, ..Default::default() }, DT);
                 near = near.max(g.sim.pressure(i).map_or(0.0, |(p, most)| p / most));
+                // 烧干了就没有沸点这回事了
+                if g.sim.parts[i].mix.as_ref().is_some_and(|x| x.mass() > 0.05) {
+                    hot = hot.max(g.sim.parts[i].t);
+                }
+                most_p = most_p.max(g.sim.pressure(i).map_or(0.0, |p| p.0));
             }
-            println!("{name} 多喷 {secs} 秒：最憋的时候到撑破的 {near:.2}");
+            let boil = g.sim.lib().boils_at(g.sim.lib().find("water").unwrap(), most_p);
+            println!("{name} 多喷 {secs} 秒：最憋的时候到撑破的 {near:.2}，{:.1} 个大气压，水最烫 {hot:.0} 度，那时的沸点 {boil:.0} 度", most_p / 101325.0);
+            assert!(hot < boil + 5.0, "水比沸点还烫：{hot:.0} 度，{boil:.0} 度");
             assert!(g.sim.happened.contains("jet") && !g.sim.happened.contains("burst") && near < 0.9, "{near:.2}");
         }
     }

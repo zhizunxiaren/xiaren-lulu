@@ -5,8 +5,6 @@ use super::*;
 const SHARED: f32 = 0.2;
 /// 放出多少千焦以上才震得动四周（十克火药大约三十千焦）
 const POP: f32 = 20.0;
-/// 烧得再猛，沸腾的液体每平方米壁上一秒最多也只成这么多汽（千焦）：再热，壁上就隔着一层汽，热递不进来了
-const BOILING: f32 = 1800.0;
 
 impl Sim {
     /// 容器：吸收投入的原料、混合反应、沸腾、涨破
@@ -56,7 +54,7 @@ impl Sim {
             }
         }
         // 与容器壁换热
-        for (j, _) in self.parts[i].bonds.clone() {
+        for j in self.walls(i) {
             if (self.parts[j].t - self.parts[i].t).abs() > 1.0 {
                 self.conduct(i, j, ct);
             }
@@ -140,7 +138,9 @@ impl Sim {
                 continue;
             }
             let c = cap(&x);
-            let (to, limit, latent, up) = if let (Some(to), true) = (md.boils, t > md.boil) {
+            // 闷着的烧开归 press.rs 算：冒出来的气压着它，越来越难开
+            let shut = !open && md.boils.is_some_and(|g| lib.get(g).phase == Phase::Gas);
+            let (to, limit, latent, up) = if let (Some(to), true) = (md.boils, t > md.boil && !shut) {
                 (to, md.boil, md.latent_boil, true)
             } else if let (Some(to), true) = (md.melts, t > md.melt) {
                 (to, md.melt, md.latent, true)
@@ -149,11 +149,7 @@ impl Sim {
             } else {
                 continue;
             };
-            let mut n = ((t - limit).abs() * c / latent).min(kg);
-            // 闷着的来不及全变成汽，剩下的热留在液体里
-            if up && !open && lib.get(to).phase == Phase::Gas {
-                n = n.min(BOILING * std::f32::consts::PI * r * (r + 2.0 * h) * dt / latent);
-            }
+            let n = ((t - limit).abs() * c / latent).min(kg);
             x.items[k].1 -= n;
             t -= n * latent / c * if up { 1.0 } else { -1.0 };
             // 溶液烧开了走的是水，溶着的留在锅里
@@ -199,7 +195,7 @@ impl Sim {
             self.anneal_in(i, glass / (std::f32::consts::PI * r * r), dt);
         }
         // 铁水会烧穿容器底；耐火泥这样烧不化也烧不着的不会
-        let floor = self.parts[i].bonds.iter().map(|b| b.0).min_by(|a, b| self.pos(*a).y.total_cmp(&self.pos(*b).y));
+        let floor = walls.iter().copied().min_by(|a, b| self.pos(*a).y.total_cmp(&self.pos(*b).y));
         let yields = |j: &usize| {
             let m = self.parts[*j].mat;
             t > lib.get(m).melt || lib.burns(m).is_some()
@@ -211,7 +207,6 @@ impl Sim {
             }
         }
         if boom > 0.0 || weak.is_some() {
-            let walls: Vec<usize> = self.parts[i].bonds.iter().map(|b| b.0).collect();
             let e = boom + if weak.is_some() { head.puff.work(head.p, head.room) * 1e-3 } else { 0.0 };
             let p = pose.translation;
             if let Some((w, _)) = weak {

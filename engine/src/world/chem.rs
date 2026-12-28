@@ -28,6 +28,10 @@ use crate::base::math::*;
 use crate::content::matter::*;
 use crate::world::sim::*;
 
+/// 烧得再猛，沸腾的液体每平方米湿着的壁上一秒（化学钟）最多吃进这么多热（千焦）。水理想情形下约一兆瓦，锅壁不匀，算一半
+const BOILING: f32 = 500.0;
+/// 水浅到几米，就盖不满一片底了
+const PUDDLE: f32 = 0.01;
 pub const SPEED: f32 = 8.0;
 /// 草火烤旁边东西的火力（kW/平方米），和火苗的温度
 pub(crate) const GRASS_FIRE: f32 = 60.0;
@@ -467,6 +471,7 @@ impl Sim {
         let (ca, cb) = (self.capacity(a), self.capacity(b));
         let eq = d * ca * cb / (ca + cb);
         let q = (k * area * d * ct).abs().min(eq.abs() * 0.4) * d.signum();
+        let q = if q > 0.0 { q.min(self.film(b)) } else { -((-q).min(self.film(a))) };
         let skin = self.parts[b].t + eq / cb;
         let solid = ma.phase == Phase::Solid && mb.phase == Phase::Solid;
         let (on_a, on_b) = (self.beside(b, a), self.beside(a, b));
@@ -475,6 +480,18 @@ impl Sim {
         if solid && q != 0.0 {
             self.contact_shock(if d > 0.0 { b } else { a }, skin);
         }
+    }
+    /// 闷着的容器 i 里的液体还吃得进多少热。没开的随便给；开了以后壁上隔着一层汽，一轮里
+    /// 再热也只递得进这么多，多的留在壁上
+    fn film(&self, i: usize) -> f32 {
+        let p = &self.parts[i];
+        let Some(x) = p.mix.as_ref().filter(|x| !x.open) else { return f32::INFINITY };
+        let lib = self.lib();
+        let boil = x.boils_at(lib, p.t);
+        // 只有湿着的那片壁算数；快烧干了，底上也只剩几洼
+        let deep = x.volume(lib) / (std::f32::consts::PI * x.r * x.r);
+        let area = std::f32::consts::PI * x.r * (x.r * (deep / PUDDLE).min(1.0) + 2.0 * deep.min(x.h));
+        ((boil - p.t) * self.capacity(i) + BOILING * area * 4.0 * DT * SPEED).max(0.0)
     }
     pub fn ignite_part(&mut self, i: usize) {
         self.ignite_near(i, 0.0)
@@ -717,9 +734,7 @@ impl Sim {
             let near = self.beside(i, j);
             self.heat_at(j, q, near);
             // 容器壁受热，也让内容物受热
-            let inner: Vec<usize> =
-                self.parts[j].bonds.iter().map(|b| b.0).filter(|b| self.parts[*b].mix.is_some()).collect();
-            for v in inner {
+            for v in self.walled(j) {
                 self.conduct(j, v, 0.5);
             }
             let source = self.parts[i].t;

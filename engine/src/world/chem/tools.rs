@@ -35,9 +35,7 @@ impl Sim {
                 let kw = 5000.0 * a * (1.0 - shed) + FLAME * shed;
                 self.heat_at(i, kw * dt, Spot::Near(at, 0.16));
                 self.ignite_part(i);
-                let inner: Vec<usize> =
-                    self.parts[i].bonds.iter().map(|b| b.0).filter(|b| self.parts[*b].mix.is_some()).collect();
-                for v in inner {
+                for v in self.walled(i) {
                     self.conduct(i, v, dt * SPEED * 2.0);
                 }
             }
