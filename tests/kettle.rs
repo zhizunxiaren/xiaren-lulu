@@ -170,3 +170,26 @@ fn nothing_collapses_at_the_start() {
     let odd: Vec<_> = g.sim.happened.iter().filter(|h| h.as_str() != lulu::story::GLIDE).collect();
     assert!(odd.is_empty(), "{odd:?}");
 }
+/// 一直按着喷，喷过了头：有嘴的壶和小车只是喷得更猛，不会当面炸开。垫在底下的柴烧断了也不算壶裂了
+#[test]
+fn too_much_fire_only_whistles() {
+    for (at, name) in [(KETTLE[1].1, "壶"), (CART[1].1, "小车")] {
+        for secs in [2.0, 6.0] {
+            let mut g = game(false);
+            let i = stand(&mut g, at, 2.6);
+            light(&mut g, at);
+            let mut near = 0.0f32;
+            for k in 0..2400 {
+                let hold = k as f32 * DT < secs;
+                if hold {
+                    let to = vec3(at.x, g.sim.ground(at.x, -at.y) + 0.25, -at.y) - g.me.eye();
+                    (g.me.yaw, g.me.pitch) = ((-to.x).atan2(-to.z), (to.y / to.length()).asin());
+                }
+                g.update(&Input { lmb: hold, ..Default::default() }, DT);
+                near = near.max(g.sim.pressure(i).map_or(0.0, |(p, most)| p / most));
+            }
+            println!("{name} 多喷 {secs} 秒：最憋的时候到撑破的 {near:.2}");
+            assert!(g.sim.happened.contains("jet") && !g.sim.happened.contains("burst") && near < 0.9, "{near:.2}");
+        }
+    }
+}

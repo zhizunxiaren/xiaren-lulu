@@ -18,6 +18,8 @@ const NECK: f32 = 0.8;
 const FINE: usize = 8;
 /// 装着自己会烧的粉、又开了口子：一层层往里烧，每秒多深（米）
 const LAYER: f32 = 0.012;
+/// 里头的东西离多近的才算围着它的壁（米）
+const SNUG: f32 = 0.003;
 
 /// 一股气的脾气：每公斤的气体常数（焦/公斤/度）和绝热指数
 #[derive(Clone, Copy, Debug)]
@@ -106,7 +108,8 @@ impl Sim {
     pub(crate) fn recall_gas(&mut self, i: usize) {
         let pg = self.pg.clone();
         let (lib, t) = (&pg.lib, self.parts[i].t);
-        let loose = self.gappy(i);
+        let walls = self.walls(i);
+        let loose = self.gappy(&walls);
         if let Some(x) = &mut self.parts[i].mix {
             x.loose = loose;
         }
@@ -124,7 +127,7 @@ impl Sim {
         let water = || lib.find("water").and_then(|w| lib.get(w).boils);
         let Some(gas) = boils(true).or_else(made).or_else(|| boils(false)).or_else(water) else { return };
         x.gases = vec![(gas, x.gas)];
-        let most = ATM + self.stoutest(i, x.r).map_or(f32::MAX, |w| w.1 * 0.9);
+        let most = ATM + self.stoutest(&walls, x.r).map_or(f32::MAX, |w| w.1 * 0.9);
         let none = Mix { gas: 0.0, ..x.clone() }.head(lib, t);
         let h = x.head(lib, t);
         let over = ((h.p - most.max(none.p)) * h.room / (h.puff.r * h.t)).clamp(0.0, x.gas);
@@ -137,8 +140,25 @@ impl Sim {
         self.parts[i].mix = Some(x);
     }
     /// 木头拼的容器，缝里漏气
-    pub(super) fn gappy(&self, i: usize) -> bool {
-        self.parts[i].bonds.iter().any(|b| self.lib().get(self.parts[b.0].mat).brk == Break::Splinter)
+    pub(super) fn gappy(&self, walls: &[usize]) -> bool {
+        walls.iter().any(|j| self.lib().get(self.parts[*j].mat).brk == Break::Splinter)
+    }
+    /// 真正围着容器 i 里那些东西的壁。连着它的还有架子、提梁、垫在底下的柴，那些断了、烧了都不漏气
+    pub fn walls(&self, i: usize) -> Vec<usize> {
+        let all = || self.parts[i].bonds.iter().map(|b| b.0);
+        let Some(x) = &self.parts[i].mix else { return all().collect() };
+        let pose = self.pose(i);
+        let near = |j: &usize| {
+            let p = &self.parts[*j];
+            let to = pose.inverse() * self.pose(*j);
+            let turn = Mat3::from_quat(to.rotation);
+            let he = geom::half_extents(&p.geo, p.size * p.scale);
+            let he = turn.x_axis.abs() * he.x + turn.y_axis.abs() * he.y + turn.z_axis.abs() * he.z;
+            let gap = (to.translation.abs() - he).max(Vec3::ZERO);
+            gap.y - x.h / 2.0 < SNUG && vec2(gap.x, gap.z).length() - x.r < SNUG
+        };
+        let some: Vec<usize> = all().filter(near).collect();
+        if some.is_empty() { all().collect() } else { some }
     }
     /// 容器 i 里憋着的气此刻怎么样
     pub fn cooped(&self, i: usize) -> Option<Head> {
@@ -147,10 +167,10 @@ impl Sim {
     /// 容器 i 里憋着多大的气（帕，没憋着是一个大气压），和壁最多撑得住多大。不是容器、敞着口的返回 None
     pub fn pressure(&self, i: usize) -> Option<(f32, f32)> {
         let r = self.parts[i].mix.as_ref()?.r;
-        Some((self.cooped(i)?.p, ATM + self.stoutest(i, r).map_or(f32::MAX, |w| w.1)))
+        Some((self.cooped(i)?.p, ATM + self.stoutest(&self.walls(i), r).map_or(f32::MAX, |w| w.1)))
     }
     /// 壁上最撑不住的一块，和它撑得住比外面大多少帕。筒越粗、壁越薄越撑不住；烫软了、烧焦了、砸过的更差
-    pub(super) fn stoutest(&self, i: usize, r: f32) -> Option<(usize, f32)> {
+    pub(super) fn stoutest(&self, walls: &[usize], r: f32) -> Option<(usize, f32)> {
         let hold = |j: usize| {
             let p = &self.parts[j];
             let m = self.lib().get(p.mat);
@@ -161,7 +181,7 @@ impl Sim {
             let thick = 2.0 * geom::half_extents(&p.geo, p.size * p.scale).min_element();
             pull * SEAM * thick / r.max(0.01) * (1.0 - 0.9 * p.char) * (p.hp / p.hp0.max(1e-3)).clamp(0.05, 1.0)
         };
-        self.parts[i].bonds.iter().map(|b| (b.0, hold(b.0))).min_by(|a, b| a.1.total_cmp(&b.1))
+        walls.iter().map(|j| (*j, hold(*j))).min_by(|a, b| a.1.total_cmp(&b.1))
     }
     /// 开了口子、里头又装着自己会炸的粉：气有处可去，只从面上一层层烧，不会一下子全着。返回这一轮最多烧多少公斤
     pub(super) fn layer(&self, x: &Mix, dt: f32) -> Option<f32> {

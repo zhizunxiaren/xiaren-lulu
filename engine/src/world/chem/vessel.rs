@@ -5,6 +5,8 @@ use super::*;
 const SHARED: f32 = 0.2;
 /// 放出多少千焦以上才震得动四周（十克火药大约三十千焦）
 const POP: f32 = 20.0;
+/// 烧得再猛，沸腾的液体每平方米壁上一秒最多也只成这么多汽（千焦）：再热，壁上就隔着一层汽，热递不进来了
+const BOILING: f32 = 1800.0;
 
 impl Sim {
     /// 容器：吸收投入的原料、混合反应、沸腾、涨破
@@ -59,9 +61,10 @@ impl Sim {
                 self.conduct(i, j, ct);
             }
         }
+        let walls = self.walls(i);
         let mut x = self.parts[i].mix.take().unwrap();
         // 木头拼的不严实，慢慢胀出来的热空气从缝里走了；一下子冒出来的一大股气还是来不及走
-        x.loose = self.gappy(i);
+        x.loose = self.gappy(&walls);
         let mut t = self.parts[i].t;
         let cap = |x: &Mix| x.items.iter().map(|(m, k)| k * lib.get(*m).cp).sum::<f32>().max(0.05);
         let at = pose.translation + Vec3::Y * h * 0.5;
@@ -146,7 +149,11 @@ impl Sim {
             } else {
                 continue;
             };
-            let n = ((t - limit).abs() * c / latent).min(kg);
+            let mut n = ((t - limit).abs() * c / latent).min(kg);
+            // 闷着的来不及全变成汽，剩下的热留在液体里
+            if up && !open && lib.get(to).phase == Phase::Gas {
+                n = n.min(BOILING * std::f32::consts::PI * r * (r + 2.0 * h) * dt / latent);
+            }
             x.items[k].1 -= n;
             t -= n * latent / c * if up { 1.0 } else { -1.0 };
             // 溶液烧开了走的是水，溶着的留在锅里
@@ -173,7 +180,7 @@ impl Sim {
         let mass = x.mass();
         // 憋着的气撑破了最不结实的一块壁
         let head = x.head(lib, t);
-        let weak = if open || x.gas < 1e-5 && t < 200.0 { None } else { self.stoutest(i, r).filter(|w| head.p - press::ATM > w.1) };
+        let weak = if open || x.gas < 1e-5 && t < 200.0 { None } else { self.stoutest(&walls, r).filter(|w| head.p - press::ATM > w.1) };
         let c = cap(&x);
         let air = self.air(at);
         t -= (radiate(t, air) * 0.1 * r * r * ct / c).clamp(-20.0, 20.0);
