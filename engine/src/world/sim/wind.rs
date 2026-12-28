@@ -2,7 +2,6 @@
 //! 都是当场从地形、摆着的东西和火算出来的，不存档。
 use super::*;
 use crate::world::signs::Blaze;
-use crate::world::terrain::{FAR_N, FAR_STEP};
 
 /// 顺着风往前、往后看地面多高（米）
 const LOOK: [f32; 13] = [-80.0, -40.0, -20.0, -10.0, -5.0, -2.0, 0.0, 2.0, 5.0, 10.0, 20.0, 40.0, 80.0];
@@ -69,15 +68,10 @@ impl Sim {
         // 几处火的热量加在一起，速度按立方根涨
         self.plumes.iter().map(|b| plume(b, p, wind).powi(3)).sum::<f32>().cbrt()
     }
-    /// 地面（海面）多高
+    /// 地面（海面）多高。加载好的地方以外按边上的算
     fn roof(&self, x: f32, z: f32) -> f32 {
-        if self.field.cell(x, z).is_some() || self.stream.terrain.land.is_none() {
-            let h = self.field.ground(x, z);
-            return if self.sea { h.max(0.0) } else { h };
-        }
-        let far = &self.stream.terrain.wide().far;
-        let at = |v: f32| (v / FAR_STEP + FAR_N as f32 / 2.0).clamp(0.0, FAR_N as f32 - 1.0) as usize;
-        far.get(at(z) * FAR_N + at(x)).map_or(0.0, |f| f[0].max(0.0))
+        let h = self.field.ground(x, z);
+        if self.sea { h.max(0.0) } else { h }
     }
     /// 风翻山：地面在前面升起来，气流就提前往上走，山头上快、山脚下慢。返回顺风快几成、往上是风速的几成。
     /// 把地面每一段坡当作一排往外吹气的小口，加起来就是绕过缓坡的无旋气流

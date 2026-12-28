@@ -251,17 +251,16 @@ fn a_windy_slope_holds_a_man_up() {
     s.arrive(vec3(x0, 0.0, -n0));
     // 面朝东顶着风，前后倾着身子不让自己被吹走，别的都不管
     let (from, mut v) = (vec3(x0, s.ground(x0, -n0) + 4.0, -n0), Vec3::ZERO);
-    let (mut p, mut high) = (from, 0.0f32);
+    let mut p = from;
     for n in 0..1800 {
         let lean = ((from.x - p.x) * 0.06 - v.x * 0.08).clamp(-0.35, 0.35);
         let turn = Quat::from_rotation_z(-lean) * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
         v = s.ride_sheet(p, vec2(4.6, 2.2), turn, v, 90.0, DT).0;
         p += v * DT;
-        high = high.max(p.y - from.y);
         if n % 180 == 0 {
             eprintln!("{} 秒：东 {:.0}，离地 {:.1}，速度 {:.1?}", n / 60, p.x, p.y - s.ground(p.x, p.z), v.to_array());
         }
         assert!(p.y > s.ground(p.x, p.z), "第 {n} 步落地了");
     }
-    assert!(high > 5.0);
+    assert!(p.y - s.ground(p.x, p.z) > 3.0 && p.distance(from) < 6.0);
 }

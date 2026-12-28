@@ -442,7 +442,7 @@ impl Game {
         let birch = self.clime(eye)[0];
         let sim = &mut self.sim;
         let e = &mut self.scene.ears;
-        let gale = sim.field.wind.length();
+        let gale = sim.field.wind_on(vec2(eye.x, eye.z)).length();
         let flat = vec2(right.x, right.z).normalize_or(Vec2::X);
         // 自己或身边的人着着火，也听得见火声
         let own = self.scene.torches.iter().map(|(p, k)| k * 0.55 / (1.0 + p.distance_squared(eye) * 0.05)).sum::<f32>();
