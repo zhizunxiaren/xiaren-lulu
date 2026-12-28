@@ -1,4 +1,4 @@
-//! 八处不靠任务也值得去的地方：东西摆得稳，危险是真的，对付的办法管用，奖赏拿得到。
+//! 九处不靠任务也值得去的地方：东西摆得稳，危险是真的，对付的办法管用，奖赏拿得到。
 use engine::base::math::*;
 use engine::world::sim::DT;
 use lulu::game::{Game, Input};
@@ -39,6 +39,8 @@ fn nothing_falls_apart_by_itself() {
         ("kiln", vec!["kiln_house", "rubber_boots"]),
         ("crater", vec!["meteor"]),
         ("nest", vec!["nest_ring", "mask"]),
+        ("gale_hill", vec!["great_kite", "small_kite"]),
+        ("gale_pass", vec!["great_kite"]),
         ("sealed", vec!["sealed_box", "cheese_wheel", "chocolate_brick"]),
     ] {
         let mut g = at(name, 12.0, 0.0);

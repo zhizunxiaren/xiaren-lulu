@@ -158,7 +158,7 @@ fn journal_keeps_what_you_saw() {
     let pg = g.sim.pg.clone();
     assert!(pg.defs("note").count() >= 20);
     // 每条写的事情，世界里真有：是反应的名字，或者代码里会报的
-    let code = [include_str!("../src/game/craft.rs"), include_str!("../src/game/rope.rs"), include_str!("../engine/src/world/craft.rs"), include_str!("../engine/src/world/sim/fracture.rs"), include_str!("../engine/src/world/sim/forces.rs"), include_str!("../engine/src/world/chem.rs"), include_str!("../engine/src/world/chem/tools.rs"), include_str!("../engine/src/world/chem/cast.rs"), include_str!("../engine/src/world/chem/dust.rs"), include_str!("../engine/src/world/chem/air.rs"), include_str!("../engine/src/world/stream.rs"), include_str!("../engine/src/world/sim/assembly.rs")].concat();
+    let code = [include_str!("../src/game/craft.rs"), include_str!("../src/game/rope.rs"), include_str!("../src/game/fly.rs"), include_str!("../engine/src/world/craft.rs"), include_str!("../engine/src/world/sim/fracture.rs"), include_str!("../engine/src/world/sim/forces.rs"), include_str!("../engine/src/world/chem.rs"), include_str!("../engine/src/world/chem/tools.rs"), include_str!("../engine/src/world/chem/cast.rs"), include_str!("../engine/src/world/chem/dust.rs"), include_str!("../engine/src/world/chem/air.rs"), include_str!("../engine/src/world/stream.rs"), include_str!("../engine/src/world/sim/assembly.rs")].concat();
     for d in pg.defs("note") {
         for on in d.str("on").split(',') {
             let known = pg.lib.reactions.iter().any(|r| r.name == on) || code.contains(&format!("\"{on}\"")) || on.strip_prefix("mine_").is_some_and(|m| pg.lib.find(m).is_some());

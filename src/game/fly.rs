@@ -12,7 +12,7 @@ use crate::hero::sail as hero;
 const SAIL: f32 = 2.5;
 const HEAVY: f32 = 30.0;
 /// 手举在身体中心往上多高
-const REACH: f32 = 0.84;
+const REACH: f32 = 0.90;
 /// 平飞时前沿抬多高，按前、按后各压多少，收腿落地时抬多高（弧度）
 const LEVEL: f32 = 0.0;
 const DIVE: f32 = 0.27;
@@ -278,7 +278,12 @@ impl super::Game {
             }
         };
         let to = me.wing().map(pose);
+        // 真的飞起来了，不是蹦了一下
+        let soar = me.sail().is_some_and(|s| s.aloft > 2.5 && s.high > 3.0);
         self.me.hero.sail = to;
+        if soar {
+            self.sim.event("soar");
+        }
     }
     /// 举着大布时画面上的几行：风从哪来、飞多高，要紧的提醒
     pub(super) fn sail_note(&self) -> Option<(String, Option<&'static str>)> {
@@ -317,6 +322,10 @@ impl super::Game {
         } else {
             "迎着风往前跑，按住空格抬起前沿就能离地　左键放下"
         })
+    }
+    /// 正举着能带人的大布：离地多少秒了，站在地上是 0
+    pub fn flying(&self) -> Option<f32> {
+        self.me.sail().map(|s| s.aloft)
     }
     /// 检查用：手里那面布现在怎么样
     pub fn fly_note(&self) -> String {
