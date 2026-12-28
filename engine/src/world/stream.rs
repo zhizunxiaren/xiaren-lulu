@@ -898,8 +898,8 @@ impl Sim {
     /// 和刚摆好时一样，没有必要记住
     fn pristine(&self, e: usize) -> bool {
         let x = &self.ents[e];
-        // 吊着的东西被风吹着晃，不算动过
-        let slack = if self.softs.iter().any(|s| s.ent == Some(e)) { 0.25 } else { 0.06 };
+        // 吊着的东西被风吹着晃，不算动过。绷在自己架子上的（风筝）不晃，挪了就是挪了
+        let slack = if self.softs.iter().any(|s| s.ent == Some(e) && s.frame.is_none()) { 0.25 } else { 0.06 };
         x.src.is_some()
             && self.untouched_softs(e)
             && x.parts.iter().zip(&x.was).all(|(i, (at, bonds))| {

@@ -4,7 +4,8 @@ use engine::base::math::*;
 use engine::world::sim::Fx;
 
 use super::{Game, Mode};
-use crate::hero::{Deed, Mien, Plight};
+use crate::body::Body;
+use crate::hero::{Deed, Mien};
 use crate::people::{Mood, Npc};
 
 /// 一个人这一刻的样子
@@ -46,8 +47,13 @@ fn toward(from: Vec3, to: Vec3) -> f32 {
 fn flat(a: Vec3, b: Vec3) -> f32 {
     vec2(a.x - b.x, a.z - b.z).length()
 }
+/// 身上没什么要紧的。烟气、湿、冷都是慢慢散的，剩一丝丝不算，不然闻过一口烟的人半天不肯坐下
+fn well(b: &Body) -> bool {
+    let p = super::player::plight(b);
+    [p.burn, p.wet, p.cold, p.hot, p.shock, p.choke, p.hurt].iter().all(|v| *v < 0.01)
+}
 fn idle(n: &Npc) -> bool {
-    !n.beast && n.mood == Mood::Calm && vec2(n.vel.x, n.vel.z).length() < 0.08 && super::player::plight(&n.body) == Plight::default()
+    !n.beast && n.mood == Mood::Calm && vec2(n.vel.x, n.vel.z).length() < 0.08 && well(&n.body)
 }
 impl Game {
     /// 看看这一帧有没有惊动大家的事
@@ -164,7 +170,10 @@ impl Game {
         // 闲聊时看着对方，说到自己才打手势；自言自语的接着做手上的事
         let mate = self.people.chatting(k);
         if let Some(j) = mate.filter(|j| *j != k) {
-            return Manner { face: Some(toward(n.pos, self.people.npcs[j].pos)), deed: n.say.is_some().then(|| (Deed::Talk, beat(2.6))), listen: n.say.is_none(), ..m };
+            // 坐在凳上、火边歇脚的，听人说话时照样坐着
+            let sat = || self.people.doing(self.sim.hour, k).filter(|t| t.deed == "rest").and_then(|t| self.people.spot(&t.place)).is_some_and(|s| vec2(n.pos.x, n.pos.z).distance(s.at) < s.r + 0.8);
+            let deed = if n.say.is_some() { Some((Deed::Talk, beat(2.6))) } else { sat().then_some((Deed::Rest, 0.5)) };
+            return Manner { face: Some(toward(n.pos, self.people.npcs[j].pos)), deed, listen: n.say.is_none(), ..m };
         }
         if mate.is_none() && n.say.is_some() && far < 14.0 {
             return Manner { face: Some(toward(n.pos, me)), deed: Some((Deed::Talk, beat(2.6))), ..m };

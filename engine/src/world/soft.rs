@@ -104,7 +104,7 @@ pub(crate) struct Soft {
     pub lo: Vec3,
     pub hi: Vec3,
     /// 布的系点全在同一件能动的东西上：哪件，上一步它在哪。点跟着它走，只算飘
-    frame: Option<(RigidBodyHandle, Pose)>,
+    pub(crate) frame: Option<(RigidBodyHandle, Pose)>,
     /// 手里那头绷紧了，这一步拉手多大劲（牛）
     tug: Vec3,
 }
@@ -285,6 +285,69 @@ impl Sim {
             s.stir();
         }
         true
+    }
+    /// 绳子现在放出多长（米）
+    pub fn length(&self, id: usize) -> f32 {
+        self.softs.iter().find(|s| s.id == id && s.w == 1).map_or(0.0, |s| s.gaps.iter().sum())
+    }
+    /// 放线、收线：把绳子改成 len 长（0.3 到 30 米）。收得比两头的距离还短，就把两头往一起拉，所以要一点点收。
+    /// 中间还系着别的东西的绳子改不了。返回改没改成
+    pub fn pay(&mut self, id: usize, len: f32) -> bool {
+        let Some(s) = self.softs.iter_mut().find(|s| s.id == id && s.w == 1 && s.pins.len() == 2 && !s.wound()) else { return false };
+        if !(0.3..=30.0).contains(&len) || s.pins[0].k != 0 || s.pins[1].k != s.pts.len() - 1 {
+            return false;
+        }
+        let (was, n) = (s.pts.len(), ((len / SPAN).ceil() as usize).clamp(1, 260) + 1);
+        // 长短差得多了才重新分点，免得每步都换
+        if n > was + was / 8 + 1 || n + was / 8 + 1 < was {
+            let near = |k: usize| (k as f32 / (n - 1) as f32 * (was - 1) as f32).round() as usize;
+            let spread = |v: &[Vec3]| -> Vec<Vec3> {
+                let at = |k: usize| k as f32 / (n - 1) as f32 * (was - 1) as f32;
+                (0..n).map(|k| v[at(k) as usize].lerp(v[(at(k) as usize + 1).min(was - 1)], at(k).fract())).collect()
+            };
+            (s.pts, s.old, s.vel) = (spread(&s.pts), spread(&s.old), spread(&s.vel));
+            for v in [&mut s.t, &mut s.wet, &mut s.char] {
+                *v = (0..n).map(|k| v[near(k)]).collect();
+            }
+            s.lit = (0..n).map(|k| s.lit[near(k)]).collect();
+            s.pins[1].k = n - 1;
+        }
+        let gap = len / (s.pts.len() - 1) as f32;
+        (s.dv, s.du, s.gaps, s.whole) = (gap, gap, vec![gap; s.pts.len() - 1], false);
+        s.weave();
+        s.bound();
+        s.stir();
+        true
+    }
+    /// 一个 kg 公斤的人（连背包）吊在手里那些绳头上，人在 at、速度 vel。有 `haul` 过的绳头时每帧叫一次，
+    /// 接着走 `step`，再用 `hung` 取新的速度：重力、风和所有绳子的拉力都算进去了，绳子另一头也被他拖着。
+    /// 脚下的支撑和墙的阻挡由调用者管。手抓不抓得住也由调用者看拉力决定，绳子自己太重会断
+    pub fn hang(&mut self, at: Vec3, vel: Vec3, kg: f32) {
+        let ph = &mut self.phys;
+        let h = match self.hanger.map(|h| h.0).filter(|h| ph.bodies.contains(*h)) {
+            Some(h) => h,
+            None => ph.insert_body(rapier3d::prelude::RigidBodyBuilder::dynamic().lock_rotations().can_sleep(false)),
+        };
+        let b = &mut ph.bodies[h];
+        if (b.mass() - kg).abs() > 0.01 {
+            b.set_additional_mass_properties(rapier3d::prelude::MassProperties::new(Vec3::ZERO, kg, Vec3::splat(kg * 0.1)), true);
+            b.recompute_mass_properties_from_colliders(&ph.colliders);
+        }
+        b.set_translation(at, true);
+        b.set_linvel(vel, true);
+        self.hanger = Some((h, self.ticks, vel));
+    }
+    /// 吊在绳上的人这一步以后多快，所有绳子合起来拉他多大劲（牛）。没吊着返回 None
+    pub fn hung(&self) -> Option<(Vec3, Vec3)> {
+        let (h, _, free) = self.hanger?;
+        let b = self.phys.bodies.get(h)?;
+        Some((b.linvel(), (b.linvel() - free) * b.mass() / DT))
+    }
+    /// 松手，不吊了。绳头还拿在手里的话，照旧用手劲拉
+    pub fn let_down(&mut self) {
+        if let Some((h, ..)) = self.hanger.take() {
+            self.phys.remove_body(h);
+        }
     }
     /// 拿在手里的绳头这一步拉手多大劲（牛），没绷紧是零。最多就是手劲那么大，再大绳子从手里滑出去
     pub fn tug(&self, id: usize) -> Vec3 {

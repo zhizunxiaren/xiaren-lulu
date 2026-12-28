@@ -310,6 +310,18 @@ impl Sim {
         let f = on(r);
         (v, Blow::of(f, arm.cross(f), area, r, sin))
     }
+    /// 吊在绳头上的人自己也兜风
+    pub(super) fn hanger_drag(&mut self) {
+        let Some((p, v, kg)) = self.hanger.and_then(|h| self.phys.bodies.get(h.0)).map(|b| (b.translation(), b.linvel(), b.mass())) else { return };
+        let r = self.wind_past(p, 0.4, &|_| false) - v;
+        let push = r * (0.5 * RHO * MAN * r.length() * DT);
+        // 一步最多追上风
+        let push = push.clamp_length_max(r.length() * kg);
+        self.phys.bodies[self.hanger.unwrap().0].apply_impulse(push, true);
+        if let Some(h) = &mut self.hanger {
+            h.2 = v + push / kg + self.phys.gravity * DT;
+        }
+    }
     /// 每步在物理之前走一次：把风力加到能动的东西上
     pub(super) fn aerodynamics(&mut self) {
         self.heat_watch();
@@ -349,9 +361,13 @@ impl Sim {
             if s.force.length() < floor && kg == 0.0 || asleep && s.force.length() < floor {
                 continue;
             }
+            let line = self.tether(h);
             let rb = &mut self.phys.bodies[h];
             // 很轻的东西一步只追到和风一样快，不会来回抖；力臂让它转起来，实际挪得更动
-            let ease = (rb.mass() / (s.stiff * DT * 1.75).max(1e-6)).min(1.0);
+            let ease = |kg: f32| (kg / (s.stiff * DT * 1.75).max(1e-6)).min(1.0);
+            // 被绷紧的绳子拴着，往外的那份力推不动它，全由绳子接着，有多大给多大
+            let held = line.map_or(0.0, |l| l.0.dot(-s.force.normalize_or_zero()).max(0.0).powi(2));
+            let ease = ease(rb.mass()) * (1.0 - held) + ease(rb.mass() + line.map_or(0.0, |l| l.1)) * held;
             rb.apply_impulse(s.force * (DT * ease) - Vec3::Y * (kg * 9.81 * DT), true);
             let inertia = rb.mass_properties().local_mprops.principal_inertia().min_element().max(1e-6);
             let droop = if kg > 0.0 { (mid / kg - m.com).cross(Vec3::Y * (-kg * 9.81)) } else { Vec3::ZERO };
