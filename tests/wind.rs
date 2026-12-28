@@ -15,6 +15,11 @@ asset t_tailed "带尾翼的风筝" (w = 3, l = 1.6) {
   cloth() translate([-l/2, -w/2, 0.03]) drape(u = [l, 0, 0], v = [0, w, 0], step = 0.2, r = 0.0004);
   wood() translate([l/2 + 1.5, -0.005, -0.9]) cube([0.9, 0.01, 0.9]);
 }
+asset t_vee "两翼上翘的大风筝" (w = 5.6, l = 2.6, up = 0.7) {
+  wood() { translate([-l/2, -0.02, 0]) cube([l + 3.4, 0.04, 0.04]); for (x = [-l/2, l/2 - 0.03]) for (a = [-1, 1]) translate([x, 0, 0.04]) rotate([a * 14, 0, 0]) translate([0, a * w/4 - w/4, 0]) cube([0.03, w/2, 0.03]); translate([l/2 + 3.35, -0.02, -1.4]) cube([0.04, 0.04, 1.4]); }
+  cloth() for (a = [-1, 1]) translate([-l/2, 0, 0.06]) drape(u = [l, 0, 0], v = [0, a * w/2 * 0.97, w/2 * 0.242], step = 0.2, r = 0.0004);
+  wood() translate([l/2 + 2.0, -0.005, -1.4]) cube([1.4, 0.01, 1.4]);
+}
 asset t_sheet "薄板" (w = 1, l = 1, h = 0.01) { wood() translate([-l/2, -w/2, 0]) cube([l, w, h]); }
 asset t_stone "石头" () { stone() sphere(0.15); }
 asset t_wall "一堵墙" () { stone() anchor() translate([-0.2, -4, 0]) cube([0.4, 8, 4]); }
@@ -263,4 +268,115 @@ fn a_windy_slope_holds_a_man_up() {
         assert!(p.y > s.ground(p.x, p.z), "第 {n} 步落地了");
     }
     assert!(p.y - s.ground(p.x, p.z) > 3.0 && vec2(p.x - from.x, p.z - from.z).length() < 6.0);
+}
+/// 吊在线上的人：站着时脚蹬得住，离了地就跟着绳子走。返回每步的位置和绳子拉他的劲
+struct Man {
+    p: Vec3,
+    v: Vec3,
+    kg: f32,
+    lines: Vec<(usize, usize)>,
+    pull: f32,
+}
+impl Man {
+    fn step(&mut self, s: &mut Sim) {
+        for (id, end) in &self.lines {
+            s.haul(*id, *end, self.p);
+        }
+        s.hang(self.p, self.v, self.kg);
+        s.step();
+        let (v, f) = s.hung().unwrap();
+        (self.v, self.pull) = (v, f.length());
+        let floor = s.ground(self.p.x, self.p.z) + 1.0;
+        if self.p.y + self.v.y * DT <= floor {
+            // 脚底的摩擦力看压在地上多重
+            let load = -self.v.y.min(0.0) * self.kg;
+            let grip = (load * 0.8 / self.kg).max(0.0);
+            let slide = vec3(self.v.x, 0.0, self.v.z);
+            self.v = slide - slide.clamp_length_max(grip);
+            self.p.y = floor;
+        }
+        self.p += self.v * DT;
+    }
+}
+const DT: f32 = 1.0 / 60.0;
+/// 放出一只大风筝，四根提线汇到人手里。wind 是风速，stake 是要不要再拿一根绳子拴在地上
+fn aloft(wind: f32, stake: bool, kg: f32, tilt: f32) -> (Sim, usize, Man) {
+    let mut s = world();
+    let k = put(&mut s, "t_vee", vec3(-13.0, 14.0, 0.0));
+    let b = s.parts[k].body;
+    gale(&mut s, wind);
+    let p = *s.phys.bodies[b].position();
+    s.phys.bodies[b].set_position(rapier3d::prelude::Pose::from_parts(p.translation, nose_up(tilt)), true);
+    let hand = vec3(-25.0, 1.0 + s.ground(-25.0, 0.0), 0.0);
+    let mut lines = vec![];
+    for x in [-1.28, 1.28] {
+        for y in [-2.2, 2.2f32] {
+            // 头一个部件是龙骨，中心在 (1.7, 0, 0.02)
+            let q = s.pose(k).transform_point(vec3(x - 1.7, y.abs() * 0.25 + 0.03, -y));
+            let on = s.siblings(k).to_vec();
+            lines.push((on.iter().find_map(|i| s.tie(Knot { part: Some(*i), at: q }, Knot { part: None, at: hand }, q.distance(hand) + 0.01)).unwrap(), 1));
+        }
+    }
+    if stake {
+        let foot = vec3(-37.0, s.ground(-37.0, 0.0), 0.0);
+        let id = s.tie(Knot { part: None, at: foot }, Knot { part: None, at: hand }, 16.0).unwrap();
+        lines.push((id, 1));
+    }
+    (s, k, Man { p: hand, v: Vec3::ZERO, kg, lines, pull: 0.0 })
+}
+/// 风筝拉着线，线拉着人：再拿一根绳子拴在地上，人就吊在半空。不拴地的一路被带着往下风跑；太重的拉不动
+#[test]
+fn a_kite_lifts_a_man_on_its_line() {
+    let go = |stake: bool, kg: f32| {
+        let (mut s, k, mut m) = aloft(12.5, stake, kg, 14.0);
+        let (from, mut top, mut up, mut most) = (m.p.x, 0.0f32, 0, 0.0f32);
+        for n in 0..1200 {
+            m.step(&mut s);
+            let h = m.p.y - 1.0 - s.ground(m.p.x, m.p.z);
+            (top, most, up) = (top.max(h), most.max(m.pull), up + (h > 0.3) as i32);
+            if n % 120 == 119 {
+                eprintln!("  {:.0} 秒：人 {:.1?}，风筝 {:.1?}，拉 {:.0} 牛", n as f32 / 60.0, m.p.to_array(), s.pos(k).to_array(), m.pull);
+            }
+        }
+        eprintln!("拴地 {stake}，{kg} 公斤：最高离地 {top:.1} 米，{:.0}% 的时间在空中，往下风 {:.1} 米，最大拉力 {most:.0} 牛", up as f32 / 12.0, m.p.x - from);
+        (top, up, m.p.x - from)
+    };
+    let (tied, free, heavy) = (go(true, 75.0), go(false, 75.0), go(true, 400.0));
+    assert!(tied.0 > 3.0 && tied.1 > 600 && tied.2.abs() < 8.0);
+    assert!(free.2 > 12.0 && heavy.0 < 0.1);
+}
+/// 收线、放线：手往回收，风筝就近；没有风时人和风筝一起往下掉，谁也托不住谁，能量只会少
+#[test]
+fn reeling_and_calm() {
+    let (mut s, k, mut m) = aloft(9.0, true, 400.0, 6.0);
+    let far = |s: &Sim, m: &Man| s.pos(k).distance(m.p);
+    for _ in 0..180 {
+        m.step(&mut s);
+    }
+    let was = far(&s, &m);
+    let lens: Vec<f32> = m.lines[..4].iter().map(|l| s.taut(l.0)).collect();
+    let mut len: Vec<f32> = m.lines[..4].iter().map(|l| s.length(l.0)).collect();
+    for _ in 0..300 {
+        for (l, x) in m.lines[..4].iter().zip(&mut len) {
+            *x -= 1.5 / 60.0;
+            assert!(s.pay(l.0, *x));
+        }
+        m.step(&mut s);
+    }
+    let near = far(&s, &m);
+    eprintln!("收线五秒：风筝从 {was:.1} 米近到 {near:.1} 米；原来绷 {lens:.3?}，现在 {:.3?}，绳长 {len:.1?}", m.lines.iter().map(|l| s.taut(l.0)).collect::<Vec<_>>());
+    assert!((was - near - 7.5).abs() < 1.5);
+    let (mut s, k, mut m) = aloft(0.0, false, 75.0, 6.0);
+    m.p.y += 12.0;
+    let b = s.parts[k].body;
+    let kite = s.body_mass(k);
+    let energy = |s: &Sim, m: &Man| m.kg * (9.81 * m.p.y + 0.5 * m.v.length_squared()) + kite * (9.81 * s.pos(k).y + 0.5 * s.phys.bodies[b].linvel().length_squared());
+    let from = energy(&s, &m);
+    let mut worst = f32::MIN;
+    for _ in 0..90 {
+        m.step(&mut s);
+        worst = worst.max(energy(&s, &m) - from);
+    }
+    eprintln!("没有风：{from:.0} 焦，中途最多多出 {worst:.0} 焦，一秒半后人在 {:.1}", m.p.y);
+    assert!(worst < from * 0.01 && m.p.y < 3.0);
 }
