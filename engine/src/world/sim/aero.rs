@@ -299,7 +299,7 @@ impl Sim {
     /// at 处的风，part 那件东西自己不算挡风
     pub fn wind_round(&self, part: usize, at: Vec3) -> Vec3 {
         let h = self.parts[part].body;
-        self.wind_past(at, &|b| b == h)
+        self.wind_past(at, self.bodies.get(&h).map_or(0.0, |b| b.size * 0.8), &|b| b == h)
     }
     /// 同 `ride_sheet`，风已经量好了：一帧里要拿几十种摆法比一比的，不用每次重新量
     pub fn ride_in(wind: Vec3, size: Vec2, turn: Quat, vel: Vec3, kg: f32, dt: f32) -> (Vec3, Blow) {

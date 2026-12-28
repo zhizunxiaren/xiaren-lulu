@@ -735,6 +735,16 @@ impl Game {
                         self.grunt(135.0, 0.22, 0.75, 0.16);
                     }
                 }
+                // 布甩开：一阵风呼地鼓起来，到头“啪”地绷直。收回：风声往下掉，布卷闷闷地一裹
+                Beat::Unfurl => {
+                    self.audio.puff(Puff { from: 240.0, to: 1500.0, time: 0.30, peak: 0.72, gain: 0.46, ..rub });
+                    self.audio.puff(Puff { from: 1700.0, to: 420.0, time: 0.16, peak: 0.08, gain: 0.50, wait: 0.21, ..rub });
+                    self.audio.knock(Knock { stuff: Stuff::Grain, size: 0.75, hard: 0.5, gain: 0.20, pan: 0.0, far: 1.0, wait: 0.22 });
+                }
+                Beat::Fold => {
+                    self.audio.puff(Puff { from: 1300.0, to: 300.0, time: 0.28, peak: 0.25, gain: 0.48, ..rub });
+                    self.audio.puff(Puff { from: 620.0, to: 260.0, time: 0.12, peak: 0.12, gain: 0.40, wait: 0.24, ..rub });
+                }
                 Beat::Jump => {
                     self.audio.puff(Puff { gain: 0.10, ..rub });
                     self.grunt(185.0, 0.15, 0.15, 0.11);

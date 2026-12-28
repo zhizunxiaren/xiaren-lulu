@@ -721,6 +721,11 @@ fn main() {
                 g.sim.happened.insert(lulu::story::GLIDE.into());
                 g.me.pos.y += n(1);
             }
+            // 飞得怎么样
+            "flight" => {
+                let (f, p) = (g.flight(), g.me.pos);
+                println!("东 {:.0} 北 {:.0} 离地 {:.1} 速度 {:.1?} 朝 {:.2} 转 {:.2} 托 {:.2} 体力 {:.2}", p.x, -p.z, f.high, f.vel.to_array(), f.yaw, f.spin, f.rise, f.breath);
+            }
             "roll" => {
                 g.roll(lulu::game::film::Reel::of(v[1]).unwrap());
                 g.audio.sting(sting(if v[1] == "great" { "light" } else { v[1] }));
