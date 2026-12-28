@@ -137,10 +137,11 @@ impl Renderer {
             let girth = 2.15 + 0.3 * (p.area.max(0.0) / 24.0).sqrt().min(1.0);
             // 花纹钉在哪，写成两倍的整数加在颜色上，见 scene.wgsl 的 unpin
             let mut veins = 0.0;
-            if let Some((code, at)) = grain {
+            if let Some((code, (at, show))) = grain {
                 veins = code;
-                let step = vec3(at.x, at.y + 2.0, at.z) * 128.0;
-                color = std::array::from_fn(|k| step[k].round() * 2.0 + color[k].min(0.998));
+                // 高低那个数上面再摞三位：花纹有多清楚
+                let step = (at * 128.0).floor() + Vec3::Y * 512.0 * (show * 7.0).round();
+                color = std::array::from_fn(|k| step[k] * 2.0 + color[k].min(0.998));
             }
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { girth } else { taper }],

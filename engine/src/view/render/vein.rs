@@ -13,6 +13,10 @@ use std::collections::HashMap;
 const LOOP: f32 = 64.0;
 /// 一秒里把和邻格差出来的一半抹平：不然转着流的地方会越绞越细，细得看不清
 const EASE: f32 = 0.12;
+/// 凝住的花纹再淡也看得出来，不然和名字对不上
+const FAINT: f32 = 0.4;
+/// 高低这么多米一个来回
+const TALL: f32 = 4.0;
 /// 相邻两格差出这么多米，就不是流开的，是两摊各数各的
 const TORN: f32 = 2.0;
 /// 一格浆不见以后，花纹还记多少步，等着给凝出来的块用
@@ -42,6 +46,7 @@ struct Grain {
     pose: Pose,
     org: Option<Vec3>,
     base: Vec3,
+    show: f32,
     r: f32,
     seen: u64,
 }
@@ -105,6 +110,11 @@ pub fn swirl(lib: &Matter, mix: &[(MatId, f32)], even: f32) -> Option<Swirl> {
     };
     (how.one.distance(how.two) > 0.02).then_some(how)
 }
+/// 这种液体掺了别的会不会现出花纹：化开的浆，和化开的金属
+pub fn streaks(lib: &Matter, id: MatId) -> bool {
+    let m = lib.get(id);
+    guise::paste(lib, id) || m.made.metal > 0.5 && m.freezes.is_some() && m.base.is_none()
+}
 impl Veins {
     /// 每帧看一遍还在动的那些格
     pub fn watch(&mut self, sim: &Sim) {
@@ -114,7 +124,7 @@ impl Veins {
         }
         let dt = ((now - self.of.1) as f32 * DT).min(0.1);
         self.of.1 = now;
-        let pastes: Vec<usize> = (0..f.kinds.len()).filter(|k| !f.liq[*k].is_dry() && guise::paste(lib, f.kinds[*k])).collect();
+        let pastes: Vec<usize> = (0..f.kinds.len()).filter(|k| !f.liq[*k].is_dry() && streaks(lib, f.kinds[*k])).collect();
         if !pastes.is_empty() {
             self.stir(sim, &pastes, dt);
         }
@@ -173,47 +183,58 @@ impl Veins {
                     let even = round.iter().sum::<Vec2>() / round.len().max(1) as f32;
                     let go = back * CELL + ax * back.x.abs().min(1.0) + az * back.y.abs().min(1.0) + even * (EASE * dt).min(1.0);
                     // 清楚不清楚也慢慢变，不闪
-                    how.show = s.how.show + (how.show - s.how.show).clamp(-dt * 1.5, dt * 1.5);
+                    let want = if m.len() > 1 { how.show } else { s.how.show };
+                    how.show = s.how.show + (want - s.how.show).clamp(-dt * 1.5, dt * 1.5);
                     spin(join.unwrap_or(s.at + go))
                 }
                 // 新湿的一格：跟着旁边的；旁边没有就看是不是哪块带花纹的化出来的
-                None => near()
-                    .find_map(|(x, z)| new.get(&(at.0 + x, at.1 + z)).map(|n| n.at - vec2(x as f32, z as f32) * CELL))
-                    .or_else(|| self.under(vec3(here.x, f.h[*i], here.y)).map(|p| vec2(p.x, p.z)))
-                    .map_or_else(|| start(here), spin),
+                None => {
+                    let by = near().find_map(|(x, z)| new.get(&(at.0 + x, at.1 + z)).map(|n| (n.at - vec2(x as f32, z as f32) * CELL, n.how.show)));
+                    let from = by.or_else(|| self.under(vec3(here.x, f.h[*i], here.y), None).map(|(p, show)| (vec2(p.x, p.z), show)));
+                    if let ([_], Some((_, show))) = (&m[..], from) {
+                        how.show = show;
+                    }
+                    from.map_or_else(|| start(here), |x| spin(x.0))
+                }
             };
             new.insert(at, Spot { at: spot, how, seen: now });
         }
         self.spots = new;
     }
-    /// 这一点在哪块带花纹的里面（或者刚才还在），那里的花纹坐标
-    fn under(&self, p: Vec3) -> Option<Vec3> {
+    /// 这一点在哪块带花纹的里面（或者刚才还在），那里的花纹坐标，和花纹有多清楚
+    fn under(&self, p: Vec3, mat: Option<MatId>) -> Option<(Vec3, f32)> {
         let far = |g: &Grain| g.pose.translation.distance(p);
-        let g = self.grains.values().filter(|g| far(g) < g.r + 0.15).min_by(|a, b| far(a).total_cmp(&far(b)))?;
-        Some(g.pose.inverse().transform_point(p) + g.base)
+        let own = |g: &&Grain| mat.is_none_or(|m| m == g.mat) && far(g) < g.r + 0.15;
+        let g = self.grains.values().filter(own).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        Some((g.pose.inverse().transform_point(p) + g.base, g.show))
     }
-    /// 第 i 件带花纹，它的花纹坐标比自己的坐标多多少
-    pub(super) fn grain(&mut self, sim: &Sim, i: usize) -> Vec3 {
+    /// 第 i 件带花纹，它的花纹坐标比自己的坐标多多少，和花纹有多清楚
+    pub fn grain(&mut self, sim: &Sim, i: usize) -> (Vec3, f32) {
         let (p, pose, now) = (&sim.parts[i], sim.pose(i), sim.ticks);
         let org = p.lump.as_ref().map(|l| l.org);
-        let r = sim.girth(i).length();
-        let base = match self.grains.get(&i).filter(|g| g.seed == p.seed && g.mat == p.mat) {
+        let (base, show) = match self.grains.get(&i).filter(|g| g.seed == p.seed && g.mat == p.mat) {
             // 烤得缺了一边，重心挪了，花纹不跟着挪
-            Some(g) => g.base + g.org.zip(org).map_or(Vec3::ZERO, |(a, b)| a - b),
+            Some(g) => (g.base + g.org.zip(org).map_or(Vec3::ZERO, |(a, b)| a - b), g.show),
             None => {
                 let c = pose.translation;
                 let key = ((c.x / CELL).round() as i32, (c.z / CELL).round() as i32);
                 let pool = (0..9).map(|n| (key.0 + [0, 1, -1][n % 3], key.1 + [0, 1, -1][n / 3])).find_map(|k| Some((k, self.spots.get(&k)?)));
-                self.under(c).or_else(|| {
-                    // 面上那一层正好是化着时看到的样子
-                    pool.map(|(k, s)| s.at + vec2(c.x, c.z) - vec2(k.0 as f32, k.1 as f32) * CELL).map(|v| vec3(v.x, -sim.girth(i).y, v.y))
-                }).unwrap_or_else(|| { let s = start(vec2(c.x, c.z)); vec3(s.x, 0.0, s.y) })
+                // 从同样的一块上切下来的，或者一摊里刚凝出来的，都接着原来的数
+                self.under(c, Some(p.mat)).or_else(|| {
+                    let (k, s) = pool?;
+                    let v = s.at + vec2(c.x, c.z) - vec2(k.0 as f32, k.1 as f32) * CELL;
+                    let near: Vec<f32> = (0..9).filter_map(|n| self.spots.get(&(k.0 + n % 3 - 1, k.1 + n / 3 - 1))).map(|s| s.how.show).collect();
+                    Some((vec3(v.x, c.y, v.y), (near.iter().sum::<f32>() / near.len() as f32).max(FAINT)))
+                }).unwrap_or_else(|| {
+                    let s = start(vec2(c.x, c.z));
+                    (vec3(s.x, c.y, s.y), 1.0)
+                })
             }
         };
         let flat = spin(vec2(base.x, base.z));
-        let base = vec3(flat.x, base.y.clamp(-1.9, 1.9), flat.y);
-        self.grains.insert(i, Grain { seed: p.seed, mat: p.mat, pose, org, base, r, seen: now });
-        base
+        let base = vec3(flat.x, base.y.rem_euclid(TALL), flat.y);
+        self.grains.insert(i, Grain { seed: p.seed, mat: p.mat, pose, org, base, show, r: sim.girth(i).length(), seen: now });
+        (base, show)
     }
     /// 第 i 格的颜色，编成着色器认得的三个数，见 scene.wgsl 的 duo。没有花纹的没有
     fn code(&self, at: (i32, i32)) -> Option<Vec3> {

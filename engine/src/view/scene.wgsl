@@ -83,6 +83,8 @@ fn marble(p: vec3f, k: f32, soft: f32) -> f32 {
   let e = 0.05 + soft * 6.0;
   return smoothstep(-e, e, x - mix(0.70, 0.30, k));
 }
+// 高低来回折，一个来回 4 米：接头处不会有缝
+fn tall(p: vec3f) -> vec3f { return vec3f(p.x, abs(p.y - 4.0 * floor(p.y / 4.0) - 2.0), p.z); }
 // 12 位的颜色，每色 4 位，存的是开过方的
 fn dab(n: u32) -> vec3f { let c = vec3f(f32((n >> 8u) & 15u), f32((n >> 4u) & 15u), f32(n & 15u)) / 15.0; return c * c; }
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -275,7 +277,7 @@ struct VO {
   @location(4) @interpolate(flat) ct: vec4f,
   @location(5) @interpolate(flat) st: vec4f,
   @location(6) ln: vec3f,
-  @location(8) @interpolate(flat) pin: vec3f,  // 没混匀的花纹钉在哪
+  @location(8) @interpolate(flat) pin: vec4f,  // 没混匀的花纹钉在哪
   @location(7) @interpolate(flat) sz: vec4f,  // 半尺寸, 形状（圆柱小于 1.5，盒子 2，碎块 2.2，球 3）
 };
 // 外观编号后面还捎着两样：被酸蚀了几成（0..7）、有没有通电。见 render.rs 的 mark
@@ -357,11 +359,11 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   o.l = l + turn * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = whole; let u = unpin(i.ct, look != 12u && i.st.z >= 1.0); o.ct = vec4f(u.c, i.ct.w); o.pin = u.pin; o.st = i.st;
   return o;
 }
-// 带花纹的把花纹钉在哪藏在颜色里：两倍的整数，1/128 米一格。见 parts.rs
-struct Pin { c: vec3f, pin: vec3f };
+// 带花纹的把花纹钉在哪藏在颜色里：两倍的整数，1/128 米一格；w 是有多清楚。见 parts.rs
+struct Pin { c: vec3f, pin: vec4f };
 fn unpin(ct: vec4f, yes: bool) -> Pin {
-  var o: Pin; o.c = ct.xyz; o.pin = vec3f(0.0);
-  if (yes) { let n = floor(ct.xyz * 0.5); o.c = ct.xyz - n * 2.0; o.pin = n / 128.0 - vec3f(0.0, 2.0, 0.0); }
+  var o: Pin; o.c = ct.xyz; o.pin = vec4f(0.0);
+  if (yes) { let n = floor(ct.xyz * 0.5); o.c = ct.xyz - n * 2.0; let show = floor(n.y / 512.0); o.pin = vec4f(n.x, n.y - show * 512.0, n.z, show / 7.0 * 128.0) / 128.0; }
   return o;
 }
 @vertex fn vs_part(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> VO { return place(v, n, ins, i); }
@@ -421,7 +423,7 @@ fn surface(o: VO, foot: f32) -> Skin {
   if (veins > 0u) {
     // 颜色是两样平均的，去掉第二样剩下的就是第一样
     let two = dab(veins >> 3u); let k = f32(veins & 7u) / 8.0; let one = clamp((dye - two * k) / (1.0 - k), vec3f(0.0), vec3f(1.0));
-    dye = mix(dye, mix(one, two, marble(q0 + o.pin, k, foot)), 0.92);
+    dye = mix(dye, mix(one, two, marble(tall(q0 + o.pin.xyz), k, foot)), o.pin.w);
   }
   var c = pow(mix(vec3f(dot(dye, vec3f(0.3, 0.55, 0.15))), dye, 1.02), vec3f(1.75)) * (0.88 + 0.24 * seed);
   let ln = abs(o.ln);
@@ -1163,13 +1165,17 @@ fn unproject(uv: vec2f, z: f32) -> vec3f { let q = G.ivp * vec4f(uv.x * 2.0 - 1.
 }
 
 // ───────── 液面 ─────────
-struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32, @location(6) haze: f32, @location(7) one: vec4f, @location(8) two: vec4f, @location(9) at: vec3f };
+struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32, @location(6) haze: vec2f, @location(7) one: vec4f, @location(8) two: vec4f, @location(9) at: vec3f };
 // 颜色里藏着多浑，见 guise.rs 的 haze。返回颜色，和多浑
 fn tint(c: vec4f) -> vec4f {
   if (c.y >= 2.0) { let d = duo(c); return vec4f(mix(d.one.xyz, d.two.xyz, d.one.w), c.w); }
   return vec4f(c.x - 2.0 * floor(c.x * 0.5), c.yzw);
 }
-fn hazy(c: vec4f) -> f32 { return select(floor(c.x * 0.5), 0.0, c.y >= 2.0); }
+// 多浑，和是不是亮得照人的金属液。两样分开传：混着平均，金属边上会冒出一圈乳白
+fn hazy(c: vec4f) -> vec2f {
+  if (c.y >= 2.0) { let shiny = step(8192.0, c.y); return vec2f(shiny, shiny); }
+  let h = floor(c.x * 0.5); return select(vec2f(h, 0.0), vec2f(1.0), h > 500.0);
+}
 // 几种浆在一格里还没混匀：两边各是什么颜色，第二边占几成，花纹有多清楚；at 是花纹坐标，和是不是分层的（油浮在水上那样）。
 // 见 vein.rs 的 code。只有一样的两边都是它
 struct Duo { one: vec4f, two: vec4f, at: vec3f };
@@ -1257,6 +1263,12 @@ fn lava(p: vec3f, v: vec3f, t: f32, shell: f32, far: f32) -> vec4f {
 }
 // 材料表里的颜色是看上去的颜色。浅色的直接拿来受光，大太阳底下会顶到头，像自己在发光，先压一压
 fn matte(c: vec3f) -> vec3f { let y = dot(c, vec3f(0.35, 0.5, 0.15)); return mix(vec3f(y), c, 0.80) * vec3f(1.0, 0.95, 1.0) * (1.0 - 0.42 * smoothstep(0.12, 0.75, y)); }
+// 两样还没混匀：一缕缕地绞着，搅着搅着就淡了；混不开的一片片浮着
+fn streaked(o: WO, far: f32) -> vec3f {
+  let w = tall(vec3f(o.at.x, o.p.y, o.at.y)); let soft = far * 0.0012;
+  let k = select(marble(w, o.one.w, soft), oil(w, o.one.w, soft), o.at.z > 0.5);
+  return mix(o.c.xyz, mix(o.one.xyz, o.two.xyz, k), o.two.w);
+}
 // 化开的奶酪、巧克力、蜡：自己的颜色，稠稠一层。c.w 是负的，见 guise.rs 的 curd：到 1 是多不透，再往上是凝得多哑
 fn curd(o: WO, v: vec3f, thick: f32, far: f32, lip: vec4f) -> vec4f {
   let k = -o.c.w; let body = min(k, 1.0); let dull = clamp(k - 1.0, 0.0, 1.0);
@@ -1266,15 +1278,8 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32, lip: vec4f) -> vec4f {
   if (far < 25.0) { n += vec3f(noise(fine) - 0.5, 0.0, noise(fine + 9.0) - 0.5) * 0.16 * dull; }
   var s: Surf; s.metal = 0.0; s.emit = vec3f(0.0); s.trans = 0.35 * (1.0 - body);
   let a = fbm(o.p * 3.1);
-  // 两样还没混匀：一团团、一丝丝地绕着，搅着搅着就淡了
-  var own = o.c.xyz;
-  if (o.two.w > 0.01) {
-    let w = vec3f(o.at.x, 0.0, o.at.y); let soft = far * 0.0012;
-    let k = select(marble(w, o.one.w, soft), oil(w, o.one.w, soft), o.at.z > 0.5);
-    own = mix(own, mix(o.one.xyz, o.two.xyz, k), o.two.w);
-  }
   // 半透的凝住就发白，和它冷着的时候一样
-  s.alb = matte(own) * (0.80 + 0.40 * a) * mix(mix(0.80, 0.92, body), 1.02, dull);
+  s.alb = matte(o.c.xyz) * (0.80 + 0.40 * a) * mix(mix(0.80, 0.92, body), 1.02, dull);
   s.rough = mix(0.16, 0.80, dull);
   let rim = smoothstep(0.0, 0.004, thick);
   let cover = mix(1.0 - exp(-thick * 13.0), 1.0 - exp(-thick * 420.0), smoothstep(0.5, 1.0, body));
@@ -1327,13 +1332,15 @@ fn soft_land(p: vec3f) -> f32 {
   let u = (p.xz - G.org.xy) / CELL; let c = vec2i(floor(u)); let t = fract(u);
   return mix(h, mix(mix(cellh(c.x, c.y), cellh(c.x + 1, c.y), t.x), mix(cellh(c.x, c.y + 1), cellh(c.x + 1, c.y + 1), t.x), t.y), 0.45);
 }
-@fragment fn fs_water(o: WO) -> @location(0) vec4f {
+@fragment fn fs_water(io: WO) -> @location(0) vec4f {
+  var o = io;
   let side = cross(dpdx(o.p), dpdy(o.p)); let slope = side / max(length(side), 1e-9);
   let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
   let zs = eye(textureLoad(depth_tex, vec2i(o.clip.xy), 0)); let zw = eye(o.clip.z);
   let thick = max(zs - zw, 0.0) * 0.8;
   if (o.near < 0.5 || (o.d < 0.0015 && thick < 0.002 && o.c.w > -0.05)) { discard; }
   let glow = clamp(o.c.w, 0.0, 1.0);
+  if (o.two.w > 0.01) { o.c = vec4f(streaked(o, far), o.c.w); }
   // 海和池子的岸线由地形收，洒出来的一摊自己收边
   // 最外一圈的数是往没有那边渐变的，除回来才是液体自己的
   let kind = o.c.w / max(o.near, 0.5);
@@ -1365,7 +1372,7 @@ fn soft_land(p: vec3f) -> f32 {
   // 水的蓝远多于红；油、酸、铁水都不是
   var clear = smoothstep(1.2, 2.5, o.c.z / (o.c.x + 0.002)) * (1.0 - glow);
   // 别的液体照特性来：made 是归不归这里管，murk 是有多浑
-  let haze = o.haze / max(o.near, 0.5); let made = clamp(haze, 0.0, 1.0); let steel = smoothstep(300.0, 500.0, haze); let murk = min(max(haze - 1.0, 0.0) / 254.0, 1.0);
+  let haze = o.haze.x / max(o.near, 0.5); let made = clamp(haze, 0.0, 1.0); let steel = smoothstep(0.55, 0.95, o.haze.y / max(o.near, 0.5)); let murk = min(max(haze - 1.0, 0.0) / 254.0, 1.0);
   clear *= 1.0 - smoothstep(0.0, 0.05, murk);
   // 浅处透着青绿，深处沉成墨蓝
   let deep = 1.0 - exp(-thick * 0.55);

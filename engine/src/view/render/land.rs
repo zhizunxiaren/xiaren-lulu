@@ -54,7 +54,7 @@ impl Renderer {
             m if m.freeze < 400.0 || !m.freeze.is_finite() => 0.0,
             m if m.freezes.is_none_or(|k| lib.get(k).brk == Break::Crumble) => 2.0,
             _ => 1.0,
-        }, guise::paste(lib, *m).then(|| lib.get(*m)), guise::haze(lib, *m))).collect();
+        }, guise::paste(lib, *m).then(|| lib.get(*m)), guise::haze(lib, *m), vein::streaks(lib, *m))).collect();
         let basin = self.sort_water(sim);
         self.veins.watch(sim);
         let veins = self.veins.codes();
@@ -69,14 +69,16 @@ impl Renderer {
                 let (mut heat, mut haze) = ([0.0; B], [0.0; B]);
                 // 这一格里有没有浆
                 let mut pastes = [false; B];
-                for ((col, m, paste, murky), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
+                // 亮得照人的金属液占多少：和别的分开记，平均了就成了浑汤
+                let mut steel = [0.0; B];
+                for ((col, m, paste, murky, streaks), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
                     let l = &l[from..from + B];
                     if l.iter().any(|d| *d != 0.0) {
                         for (k, d) in l.iter().enumerate().filter(|(_, d)| **d != 0.0) {
                             pools[k].0 += *col * *d;
                             pools[k].1 += *d;
-                            haze[k] += *murky * *d;
-                            pastes[k] |= paste.is_some();
+                            *(if *murky >= guise::MIRROR { &mut steel[k] } else { &mut haze[k] }) += *murky * *d;
+                            pastes[k] |= *streaks;
                             // 浆写成负的，和烧红的分开
                             heat[k] += paste.map_or(*m, |p| -guise::curd(p, f.t[from + k], sim.set_share(from + k))) * *d;
                         }
@@ -94,10 +96,12 @@ impl Renderer {
                     // 洒在地上的一摊记成一点点负数，着色器另外给它收边
                     let loose = if heat[k] == 0.0 && !basin[i] { -0.02 } else { 0.0 };
                     // 颜色不到 1，多浑写成两倍的整数加在红上，着色器先拆开再用
-                    let mut c = c / s.max(1e-9) + Vec3::X * 2.0 * (haze[k] / s.max(1e-9)).ceil();
+                    let shiny = steel[k] > 0.5 * guise::MIRROR * s;
+                    let murk = if shiny { guise::MIRROR } else { (haze[k] / s.max(1e-9)).ceil() };
+                    let mut c = c / s.max(1e-9) + Vec3::X * 2.0 * murk;
                     // 几种浆没混匀的，见 vein.rs
                     if pastes[k] {
-                        c = veins.get(&(f.at.0 + (i % N) as i32, f.at.1 + (i / N) as i32)).copied().unwrap_or(c);
+                        c = veins.get(&(f.at.0 + (i % N) as i32, f.at.1 + (i / N) as i32)).map_or(c, |v| *v + Vec3::Y * if shiny { 8192.0 } else { 0.0 });
                     }
                     pool[to] = if s > 0.0 { c.extend(heat[k] / s + loose) } else { Vec4::ZERO };
                 }
