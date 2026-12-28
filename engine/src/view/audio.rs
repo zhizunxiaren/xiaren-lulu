@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn never_clips() {
         let a = Audio::new(false);
-        a.around(Ambient { wind: 14.0, leaves: 1.0, rain: 1.0, fire: Src { gain: 1.2, pan: 0.0 }, sea: Src { gain: 1.0, pan: 0.5 }, jet: 1.0, ..Default::default() });
+        a.around(Ambient { wind: 14.0, taut: 1.0, flap: 1.0, leaves: 1.0, rain: 1.0, fire: Src { gain: 1.2, pan: 0.0 }, sea: Src { gain: 1.0, pan: 0.5 }, jet: 1.0, ..Default::default() });
         a.music(Tune::Danger);
         let mut t = a.tape();
         let mut worst = 0.0f32;
@@ -584,6 +584,24 @@ mod tests {
         println!("安静 {none:.5}，嗡嗡 {hum:.4} 音高 {low:.0}，滋滋 {sizzle:.4} 音高 {high:.0}");
         assert!(none < 1e-4 && (0.01..0.2).contains(&hum) && (0.005..0.2).contains(&sizzle));
         assert!(low < 900.0 && high > 3000.0);
+    }
+    /// 布绷紧了只是低低地嗡，失速时一下下拍，比绷着响；没有布就没有声
+    #[test]
+    fn cloth_hums_then_flaps() {
+        let one = |taut: f32, flap: f32| {
+            let a = Audio::new(false);
+            a.around(Ambient { taut, flap, ..Default::default() });
+            let v = hear(&a, 4.0).split_off(48000);
+            // 每二十毫秒量一次响度，看它是一直响还是一下一下
+            let e: Vec<f32> = v.chunks(960).map(loud).collect();
+            let mean = e.iter().sum::<f32>() / e.len() as f32;
+            let beats = e.windows(3).filter(|w| w[1] > w[0] * 1.3 && w[1] >= w[2] && w[1] > mean).count() as f32 / 3.0;
+            (loud(&v), beats)
+        };
+        let ((none, _), (hum, still), (slap, beats)) = (one(0.0, 0.0), one(1.0, 0.0), one(0.2, 1.0));
+        println!("安静 {none:.5}，绷紧 {hum:.4} 每秒 {still:.1} 下，拍打 {slap:.4} 每秒 {beats:.1} 下");
+        assert!(none < 1e-4 && (0.003..0.1).contains(&hum) && slap > hum * 1.5 && slap < 0.25);
+        assert!((5.0..16.0).contains(&beats) && beats > still * 1.5);
     }
     /// 滚动是低低的隆隆声，拖动是粗粗的摩擦声；停下来就没有
     #[test]

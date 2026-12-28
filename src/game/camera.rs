@@ -150,9 +150,14 @@ impl Camera {
         let step = me.pos - self.last;
         self.last = me.pos;
         let snap = dt <= 0.0 || step.length() > 3.0;
-        // 举着一面大布时退远，布和前面的路都看得见；飞起来退得更远
-        let sail = me.wing().is_some();
-        let zoom = self.zoom * if me.aloft() { if me.cloth.is_some() { 1.7 } else { 2.1 } } else if sail { 1.5 } else { 1.0 };
+        // 举着一面大布时退远，布和前面的路都看得见；飞起来越高越快退得越远，快落地时又收回来
+        let sail = me.wing();
+        let far = sail.map_or(1.0, |w| if w.aloft > 0.0 {
+            let v = me.vel.length();
+            1.75 + 0.55 * (w.high / 30.0).clamp(0.0, 1.0) + 0.25 * ((v - 8.0) / 12.0).clamp(0.0, 1.0)
+        } else { 1.45 });
+        let sail = sail.is_some();
+        let zoom = self.zoom * far;
         self.idle = if me.held.is_some() && !sail || me.using > 0.0 { 0.0 } else { self.idle + dt };
         // 停手一会儿再退回去，连着敲几下锤子时镜头不来回动
         let close = if self.idle < 0.9 || talk { 1.0 } else { 0.0 };

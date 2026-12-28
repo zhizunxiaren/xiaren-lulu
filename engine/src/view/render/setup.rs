@@ -555,6 +555,7 @@ impl Renderer {
             extra: vec![],
             strands: vec![],
             sheets: vec![],
+            breeze: Default::default(),
             reveal: None,
             wobble: Default::default(),
             dim: 0.0,

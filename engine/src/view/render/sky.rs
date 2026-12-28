@@ -41,6 +41,10 @@ pub(super) struct Globals {
     pub was: Mat4,
     pub old: Mat4,
     pub still: Vec4,
+    /// 镜头周围的风，见 breeze.rs
+    pub gale: Vec4,
+    pub roll: Vec4,
+    pub gust: [Vec4; 64],
 }
 /// 一个时刻的天光。画面的气氛全在这张表里调
 struct Mood {
@@ -334,6 +338,9 @@ pub(super) fn frame(sim: &Sim, view: &View, lights: &[Light], tier: u8, (air, sc
         ),
         lp: [Vec4::ZERO; 16],
         lc: [Vec4::ZERO; 16],
+        gale: vec4(0.0, 0.0, 1.0, 0.0),
+        roll: Vec4::ZERO,
+        gust: [Vec4::ZERO; 64],
     };
     for (i, l) in lights.iter().take(16).enumerate() {
         g.lp[i] = l.p.extend(l.r);
