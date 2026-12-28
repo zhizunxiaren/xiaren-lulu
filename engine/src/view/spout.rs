@@ -346,7 +346,7 @@ impl Spouts {
         t.since += dt;
         t.next -= dt * (0.5 + 7.0 * k * k);
         let (pose, now) = (sim.seen(i), self.clock);
-        let walls: Vec<usize> = sim.parts[i].bonds.iter().map(|b| b.0).filter(|j| sim.parts[*j].alive).collect();
+        let walls: Vec<usize> = sim.walls(i).into_iter().filter(|j| sim.parts[*j].alive).collect();
         let side = |j: usize| {
             let l = pose.inverse_transform_point(sim.seen(j).translation);
             (vec2(l.x, l.z).length() > x.r * 0.5).then_some(l)
