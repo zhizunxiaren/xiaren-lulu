@@ -35,7 +35,7 @@ impl Sim {
                 let kw = 5000.0 * a * (1.0 - shed) + FLAME * shed;
                 self.heat_at(i, kw * dt, Spot::Near(at, 0.16));
                 self.ignite_part(i);
-                for v in self.walled(i) {
+                for v in self.pots_on(i) {
                     self.conduct(i, v, dt * SPEED * 2.0);
                 }
             }

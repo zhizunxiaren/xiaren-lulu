@@ -738,7 +738,7 @@ impl Sim {
             let near = self.beside(i, j);
             self.heat_at(j, q, near);
             // 容器壁受热，也让内容物受热
-            for v in self.walled(j) {
+            for v in self.pots_on(j) {
                 self.conduct(j, v, 0.5);
             }
             let source = self.parts[i].t;

@@ -251,9 +251,9 @@ impl Sim {
         let some: Vec<usize> = all().filter(near).collect();
         if some.is_empty() { all().collect() } else { some }
     }
-    /// j 是哪几个容器的壁
-    pub(super) fn walled(&self, j: usize) -> Vec<usize> {
-        self.parts[j].bonds.iter().map(|b| b.0).filter(|i| self.parts[*i].mix.is_some() && self.walls(*i).contains(&j)).collect()
+    /// 和 j 连着的容器：j 受热，里头的东西也跟着热。锅脚、架子也传得进去
+    pub(super) fn pots_on(&self, j: usize) -> Vec<usize> {
+        self.parts[j].bonds.iter().map(|b| b.0).filter(|i| self.parts[*i].mix.is_some()).collect()
     }
     /// 容器 i 里憋着的气此刻怎么样
     pub fn cooped(&self, i: usize) -> Option<Head> {
