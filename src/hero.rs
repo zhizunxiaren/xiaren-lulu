@@ -1143,6 +1143,13 @@ impl Hero {
         let fore = if first && up.tooled { look * vec3(-0.08, 0.13, -0.30) } else { Vec3::ZERO };
         let near = near + fore * (1.0 - job.on.max(shove).max(self.carry).min(1.0));
         let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y + breath * 0.005 * still, SHOULDER.z)) + if up.tooled && s > 0.0 { fore } else { near };
+        // 吊着时胳膊够不着，整个人就被提上去一点，手不离握把
+        let hoist = self.sail.as_ref().map_or(Vec3::ZERO, |l| {
+            [-1.0f32, 1.0].iter().zip(l.hold).map(|(s, p)| {
+                let d = grip + tilt.inverse() * (p - grip) - shoulder(*s);
+                d * (1.0 - 0.545 / d.length().max(0.545))
+            }).sum::<Vec3>() * 0.75 * self.rig.fly
+        });
         let Upper { work, two, tooled, blow, .. } = up;
         let fast = (sp / 6.0).min(1.0);
         // 两肩中间，不跟着拧腰晃，抡锤和举法杖都从这里量
@@ -1281,7 +1288,9 @@ impl Hero {
             }
             if let Some(l) = &self.sail {
                 // 握把在世界里不动，身子绕着它荡，所以先往回转
-                hand = hand.lerp(grip + tilt.inverse() * (l.hold[k] - grip), smooth(0.0, 0.9, self.rig.on));
+                let bar = grip + tilt.inverse() * (l.hold[k] - grip) - hoist;
+                // 掌心比手腕往前四厘米，杆要落在掌心里
+                hand = hand.lerp(bar - (bar - shoulder(s)).normalize_or(Vec3::Y) * 0.042, smooth(0.0, 0.9, self.rig.on));
             }
             let sh = shoulder(s);
             let elbow = joint(sh, &mut hand, 0.27, 0.25, base * vec3(s * 0.55, -0.7, 0.55).lerp(vec3(s * 0.7, 0.8, 0.5), lie));
@@ -1355,9 +1364,9 @@ impl Hero {
         }
         if let Some(s) = &self.sail {
             for e in &mut b.out {
-                (e.pos, e.rot) = (grip + tilt * (e.pos - grip), tilt * e.rot);
+                (e.pos, e.rot) = (grip + tilt * (e.pos + hoist - grip), tilt * e.rot);
             }
-            self.mouth = (grip + tilt * (self.mouth.0 - grip), tilt * self.mouth.1);
+            self.mouth = (grip + tilt * (self.mouth.0 + hoist - grip), tilt * self.mouth.1);
             if self.rig.open > 0.02 {
                 for (p, q, r) in sail::struts(s, self.rig.open, self.time) {
                     b.limb(p, q, r, r, LEATHER, 0);

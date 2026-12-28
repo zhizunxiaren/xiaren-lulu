@@ -58,6 +58,9 @@ pub struct Ambient {
     /// 水有多宽、多急：0 是平平的小溪，宽了声音沉，急了哗哗响
     pub wide: f32,
     pub rapid: f32,
+    /// 头上的布：绷得多紧，和没了劲、噗噗地拍得多厉害
+    pub taut: f32,
+    pub flap: f32,
     /// 四周的墙围得多严实，屋里近处的回声
     pub room: f32,
     /// 四周的山壁围得多严实，喊声来回要多少秒
@@ -65,12 +68,12 @@ pub struct Ambient {
     pub gap: f32,
 }
 impl Ambient {
-    fn list(&mut self) -> [&mut f32; 42] {
-        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud, blaze, blaze_far, wide, rapid, room, vale, gap } = self;
+    fn list(&mut self) -> [&mut f32; 44] {
+        let Ambient { wind, leaves, grass, snow, sand, ash, sea, brook, rain, roof, fire, jet, hiss, buzz, fizz, drag, roll, birds, gulls, crickets, owls, frogs, pecks, ravens, ice, hawks, booms, mud, blaze, blaze_far, wide, rapid, taut, flap, room, vale, gap } = self;
         [
             wind, leaves, grass, snow, sand, ash, &mut sea.gain, &mut sea.pan, &mut brook.gain, &mut brook.pan, rain, roof, &mut fire.gain, &mut fire.pan, jet, hiss, birds, gulls,
             crickets, owls, frogs, &mut buzz.gain, &mut buzz.pan, &mut fizz.gain, &mut fizz.pan, &mut drag.gain, &mut drag.pan, &mut roll.gain, &mut roll.pan, pecks, ravens, ice, hawks, booms, mud,
-            blaze, blaze_far, wide, rapid, room, vale, gap,
+            blaze, blaze_far, wide, rapid, taut, flap, room, vale, gap,
         ]
     }
     /// 朝目标走一小步
@@ -212,6 +215,11 @@ pub(super) struct Nature {
     /// 拖动：两道滤波，时紧时松；滚动：闷响和一下下的颠
     rub: ([Soft; 2], Glide),
     trundle: ([Soft; 2], Glide),
+    /// 布：绷着时的嗡声和细碎的抖；拍一下的时刻、轻重、离下一下多久，和拍打声的滤波
+    hum: [Band; 2],
+    clap: (f32, f32, f32),
+    cloth: [Soft; 2],
+    shiver: f32,
 }
 impl Nature {
     pub fn new() -> Nature {
@@ -241,6 +249,10 @@ impl Nature {
             fry: (Soft::default(), 0.0),
             rub: ([Soft::default(); 2], Glide { now: 0.5, to: 0.5 }),
             trundle: ([Soft::default(); 2], Glide { now: 0.5, to: 0.5 }),
+            hum: Default::default(),
+            clap: (9.0, 0.0, 0.0),
+            cloth: Default::default(),
+            shiver: 0.0,
         }
     }
     /// 每 256 个采样调用一次：跟上周围的变化，决定谁该叫了
@@ -248,7 +260,7 @@ impl Nature {
         self.now.follow(to, (secs / 0.7).min(1.0));
         // 火和法杖要跟得快
         let k = (secs / 0.09).min(1.0);
-        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain), (&mut self.now.drag.gain, to.drag.gain), (&mut self.now.roll.gain, to.roll.gain)] {
+        for (a, b) in [(&mut self.now.fire.gain, to.fire.gain), (&mut self.now.jet, to.jet), (&mut self.now.hiss, to.hiss), (&mut self.now.buzz.gain, to.buzz.gain), (&mut self.now.fizz.gain, to.fizz.gain), (&mut self.now.drag.gain, to.drag.gain), (&mut self.now.roll.gain, to.roll.gain), (&mut self.now.flap, to.flap)] {
             *a += (b - *a) * k;
         }
         for i in 0..3 {
@@ -345,6 +357,29 @@ impl Nature {
             if rustle > 1e-4 {
                 self.leaf[i].go(n[i], if a.sand > 0.5 { 2700.0 } else { 3600.0 }, 1.1, dt);
                 o[i] += self.leaf[i].bp * rustle * 0.42 * inside;
+            }
+        }
+        // ── 头上的布 ──
+        if a.taut > 1e-3 || a.flap > 1e-3 {
+            // 绷紧：低低的一声嗡，风越快越高；布边细碎地抖，像一面拉紧的旗
+            self.shiver = (self.shiver + (17.0 + a.wind * 0.9) * dt).fract();
+            let edge = (0.5 + 0.5 * (TAU * self.shiver).sin()).powi(3) * (0.35 + 0.65 * gust[0]);
+            for i in 0..2 {
+                let x = self.hum[i].go(n[i], 95.0 + 9.0 * a.wind, 0.16, dt);
+                o[i] += (x * 0.090 + (n[i] - x).clamp(-1.0, 1.0) * 0.028 * edge) * a.taut * (0.35 + a.wind * 0.055);
+            }
+            // 没了劲：整片布一下一下拍，时快时慢，每一下闷闷的“噗”
+            if a.flap > 1e-3 {
+                self.clap.0 += dt;
+                if self.clap.0 > self.clap.2 {
+                    self.clap = (0.0, rng.r(0.45, 1.0), rng.r(0.065, 0.150) * (1.25 - 0.35 * a.flap));
+                }
+                let t = self.clap.0;
+                let e = (t * 420.0).min(1.0) * (-t * 34.0).exp() * self.clap.1;
+                let x = self.cloth[0].go(n[0], 330.0 + 900.0 * (-t * 60.0).exp(), dt);
+                let s = (self.cloth[1].go(x, 700.0, dt) * 2.6 + (TAU * 74.0 * t).sin() * 0.30) * e * a.flap;
+                let p = spread((self.clap.1 - 0.72) * 1.4);
+                (o[0], o[1]) = (o[0] + s * 0.42 * p[0], o[1] + s * 0.42 * p[1]);
             }
         }
         // ── 海浪 ──

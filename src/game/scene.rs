@@ -442,7 +442,11 @@ impl Game {
         let birch = self.clime(eye)[0];
         let sim = &mut self.sim;
         let e = &mut self.scene.ears;
-        let gale = sim.field.wind.length();
+        // 耳边的风：这一处的风；被布带着飞时，听的是风迎着自己跑的那个速度
+        let sail = self.me.hero.sail;
+        let gale = sail.map_or_else(|| engine::view::breeze::wind(sim, eye).length(), |s| s.air.length()).min(24.0);
+        let taut = sail.map_or(0.0, |s| (s.lift * 0.8).clamp(0.0, 1.0) * (1.0 - 0.8 * smooth(0.8, 1.0, s.stall)) * (gale / 9.0).min(1.0));
+        let flap = sail.map_or(0.0, |s| smooth(0.62, 1.0, s.stall) * (gale / 8.0).min(1.0));
         let flat = vec2(right.x, right.z).normalize_or(Vec2::X);
         // 自己或身边的人着着火，也听得见火声
         let own = self.scene.torches.iter().map(|(p, k)| k * 0.55 / (1.0 + p.distance_squared(eye) * 0.05)).sum::<f32>();
@@ -455,7 +459,7 @@ impl Game {
         // 室内实验场没有野外
         if !sim.sea {
             let fire = Src { gain: fire, pan: 0.0 };
-            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, drag, roll, blaze: big, blaze_far: self.fx.pyre.1, room: 0.6, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
+            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, drag, roll, blaze: big, blaze_far: self.fx.pyre.1, room: 0.6, taut, flap, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
             return;
         }
         let way = |k: usize| Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
@@ -547,7 +551,7 @@ impl Game {
         let dawn = 1.0 + 0.9 * smooth(4.8, 5.6, h) * (1.0 - smooth(7.0, 9.0, h));
         let night = 1.0 - smooth(4.2, 5.4, h) * (1.0 - smooth(18.8, 20.2, h));
         // 站得越高风越大
-        let high = 1.0 + ((eye.y - 12.0) / 40.0).clamp(0.0, 0.8);
+        let high = if sail.is_some() { 1.0 } else { 1.0 + ((eye.y - 12.0) / 40.0).clamp(0.0, 0.8) };
         let blaze = self.fx.blaze - eye;
         let green = (0.25 + trees * 1.6 + s.grass * 0.35).min(1.0);
         self.audio.around(Ambient {
@@ -583,6 +587,8 @@ impl Game {
             blaze_far: self.fx.pyre.1,
             wide,
             rapid: rapid.min(1.0),
+            taut,
+            flap,
             room,
             vale,
             gap,

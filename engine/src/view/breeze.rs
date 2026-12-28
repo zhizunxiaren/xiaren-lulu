@@ -203,7 +203,7 @@ impl Breeze {
             Kind::Chaff => {
                 let grass = sim.field.cell(p.x, p.z).map_or(0.0, |c| sim.field.grass[c]);
                 // 往上的风把草屑带起来；平着的大风里也有几片
-                let rise = ((w.y - 0.4) / 2.5).clamp(0.0, 1.0);
+                let rise = ((w.y - 0.8) / 2.2).clamp(0.0, 1.0);
                 if pick > (rise + hard * 0.22) * grass.min(1.0) {
                     return false;
                 }

@@ -144,7 +144,7 @@ fn skin(s: &Sail, x: f32, y: f32, open: f32, time: f32) -> Vec3 {
 }
 /// 翼展的几段，每段一种颜色
 const PANELS: [(f32, f32, [f32; 3]); 3] = [(-1.0, -0.334, CREAM), (-0.334, 0.334, super::SCARF), (0.334, 1.0, CREAM)];
-const CREAM: [f32; 3] = [0.88, 0.80, 0.62];
+const CREAM: [f32; 3] = [0.72, 0.64, 0.48];
 /// 张开的滑翔布，交给画布的那一套去画，和世界里别的布一样有正反面、有影子
 pub(super) fn canopy(s: &Sail, open: f32, time: f32) -> Vec<Sheet> {
     const W: usize = 9;
