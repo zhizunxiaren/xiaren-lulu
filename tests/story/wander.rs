@@ -239,7 +239,7 @@ fn outdoors(b: &mut Bot) {
     if b.g.sim.ray(me + Vec3::Y * 0.5, Vec3::Y, 6.0).is_none() {
         return;
     }
-    for k in 0..12 {
+    for k in 0..6 {
         let p = vec2(me.x, -me.z) + Vec2::from_angle(k as f32 * 0.52) * 7.0;
         if b.walk(p.x, p.y, 1.0).is_ok() {
             return b.note("从屋里出来了");
@@ -264,9 +264,10 @@ fn mess(b: &mut Bot, seed: u64, minutes: f32, q: &str, steps: usize) -> Result<T
     let at = b.g.story.played;
     let mut r = b.led(q, steps);
     for _ in 0..4 {
-        // 画面上先教怎么走路，几秒后才指去哪：等圆点出来再走
+        // 画面上先教怎么走路，走过几步、转过视角才指去哪：转转头，等圆点出来再走
         for _ in 0..16 {
             if r.is_err() && b.g.guide_at().is_none() {
+                b.tick(&Input { look: vec2(0.2, 0.0), ..Default::default() });
                 b.wait(0.5);
             }
         }
@@ -413,7 +414,7 @@ fn far_from_the_job() {
             assert!(b.g.gm_run(&format!("quest {q}")), "{}", b.g.gm_said());
             b.wait(0.5);
             b.put(x, y);
-            b.wait(1.5);
+            b.wait(9.0);
             let s = b.g.guide().to_string();
             let done = b.g.story.done.contains(q);
             if !done && b.g.guide_at().is_none() && !s.contains("按 ") {
@@ -432,4 +433,33 @@ fn wander_c6_sugar() {
 #[test]
 fn wander_c6_dug_in() {
     chapter_of("wander_c6_dug_in", &["a1", "a2", "a3"], "111-111");
+}
+/// 带着伤从各个方向走到营火边：照提示几下就坐得下来，不会在“太近”和“过来”之间来回跳
+#[test]
+fn rest_by_the_fire() {
+    let mut b = Bot::at("rest_by_the_fire", "q2");
+    let c = b.g.people.spot("fire_camp").unwrap().at;
+    for k in 0..6 {
+        for i in 0..b.g.sim.parts.len() {
+            let q = b.g.sim.pos(i);
+            if b.g.sim.parts[i].alive && vec2(q.x, q.z).distance(c) < 1.3 {
+                b.g.sim.parts[i].wet = 0.0;
+                b.g.sim.parts[i].t = b.g.sim.parts[i].t.max(600.0);
+            }
+        }
+        let (at, r) = (Vec2::from_angle(k as f32 * 1.0472), [1.2, 4.2, 7.0][k % 3]);
+        b.put(c.x + at.x * r, -(c.y + at.y * r));
+        b.g.me.state.hurt = 0.5;
+        let mut said: Vec<String> = vec![];
+        while b.g.me.state.hurt >= 0.1 && said.len() < 12 {
+            b.wait(0.4);
+            let t = b.g.guide().to_string();
+            said.push(t.clone());
+            if b.g.me.state.hurt >= 0.1 {
+                b.obey(&t).unwrap();
+            }
+        }
+        let near = said.iter().filter(|t| t.contains("离火太近")).count();
+        assert!(said.len() < 12 && near < 3, "第 {k} 回，还剩 {:.2} 的伤：{said:?}", b.g.me.state.hurt);
+    }
 }

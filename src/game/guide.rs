@@ -9,6 +9,8 @@
 //!   swim()          正在水里
 //!   其余的和任务的 when 一样，例如 burning(地点)
 //!   any(名字)       有这样东西
+//!   full(名字)      有这样一件，里头还盛着东西或者正烧着
+//!   heat(多烫)      火烤在身上有这么厉害，12 往上歇不成
 //!   water(公斤)     任务地点的锅里有这么多水
 //!   has(工具)       法杖的这件本事已经醒了
 //!   high(地点, 米)  人在这个地点上方这么高
@@ -140,7 +142,8 @@ impl Game {
             }
             for (k, l) in q.lines("before").iter().enumerate() {
                 let Some((cond, say)) = l.split_once("=>") else { continue };
-                let old = self.guide.stay.get(&(q.name.clone(), 100 + k)).is_some_and(|t| *t > LESSON * self.settings.ease.patience());
+                // 养伤的话要说到伤好：说一阵就换别的，会变成“坐下歇着”和“到营火边来”轮着说
+                let old = !cond.contains("hurt(") && self.guide.stay.get(&(q.name.clone(), 100 + k)).is_some_and(|t| *t > LESSON * self.settings.ease.patience());
                 if !old && cond.split('&').all(|c| self.fits_step(q, c.trim())) {
                     let say = self.tier(q, 100 + k, say);
                     return self.fill(q, &say);
@@ -222,6 +225,8 @@ impl Game {
             "swim" => self.me.swim,
             "lamp" => self.sim.parts.iter().any(|p| p.alive && p.lamp && p.power > 0.0),
             "hurt" => self.me.state.hurt >= num(0),
+            // 身上烤得有多厉害，12 往上就歇不成
+            "heat" => self.me.felt.heat >= num(0),
             "cord" => self.me.bag.items.iter().any(|p| p.title == "绳子"),
             "pack" => self.me.bag.items.iter().any(|p| p.title == first),
             "tall" => (0..self.sim.parts.len()).any(|i| {

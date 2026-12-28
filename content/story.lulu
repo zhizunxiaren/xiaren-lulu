@@ -79,7 +79,8 @@ quest q1 "湿柴" { who = "ahe"; at = "fire_camp";
 quest q2 "断桥" { who = "song"; after = "q1"; at = "south";
   say = ["风暴把桥冲断了，我回不了村，阿禾也回不了家。", "木板堆在路边，岸边也有几棵大树。你有什么办法，随便用。", "只要人能走过去就行，桥长什么样我不挑。"];
   stock = ["plank -3.6 -47", "plank -3.6 -46.4"];
-  before = ["hurt(0.1) & burning(fire_camp) & near(fire_camp, 2.1) => 离火太近会烫伤，先退开一两步{@fire_camp}",
+  before = ["hurt(0.1) & burning(fire_camp) & near(fire_camp, 1.4) => 离火太近会烫伤，先退开一两步{@fire_camp}",
+    "hurt(0.1) & burning(fire_camp) & near(fire_camp, 5) & heat(12) => 离火太近会烫伤，先退开一两步{@fire_camp}",
     "hurt(0.1) & burning(fire_camp) & near(fire_camp, 3.4) => 就在这儿，松开所有按键坐下歇着，身上的伤慢慢就好{@fire_camp}",
     "hurt(0.1) & burning(fire_camp) & near(fire_camp, 10) => 身上还有伤。到营火边歇一会儿，离火三步远正好：{fire_camp}",
     "pack(旧外套) & !worn(旧外套) => 按 B 打开背包，点一下旧外套，穿到身上",
