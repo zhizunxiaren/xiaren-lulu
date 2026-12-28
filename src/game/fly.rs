@@ -338,9 +338,14 @@ impl Player {
         let (v, blow) = Sim::ride_in(wind, size, lay(best.1, best.2), vel, kg, step);
         s.blow = blow;
         // 画面上的架子慢半拍跟过去，不一抖一抖
+        // 侧风一阵大一阵小，只差一点时身子就朝着要去的方向，不跟着晃
+        let aim = (-to.x).atan2(-to.z);
+        let off = wrap(yaw - aim);
+        let swerve = if steer { ((off.abs() - 0.2) / 0.4).clamp(0.0, 1.0) } else { 1.0 };
+        let yaw = if steer { aim + off * swerve } else { yaw };
         s.yaw += wrap(yaw - s.yaw) * (1.0 - (-dt * 9.0).exp());
         s.nose = swing(s.nose, (path + best.1).clamp(-0.5, 0.9), 3.0, dt);
-        s.bank = swing(s.bank, best.2.clamp(-0.6, 0.6), 4.0, dt);
+        s.bank = swing(s.bank, best.2.clamp(-0.6, 0.6) * (0.3 + 0.7 * swerve), 4.0, dt);
         if dt > 0.0 {
             self.vel = v;
         }
