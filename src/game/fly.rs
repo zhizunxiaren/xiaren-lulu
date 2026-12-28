@@ -45,6 +45,8 @@ pub(crate) struct Sail {
     pub aloft: f32,
     pub high: f32,
     pub blow: Blow,
+    /// 架子挂在树枝、杆子上了：人站在哪里手才够得着它
+    pub snag: Option<Vec3>,
 }
 /// 这一步风给了多大的力
 #[derive(Clone, Copy, Debug, Default)]
@@ -106,6 +108,7 @@ impl Sail {
             aloft: 0.0,
             high: 0.0,
             blow: Blow::default(),
+            snag: None,
         })
     }
     /// 刚体此刻该是什么朝向
@@ -149,7 +152,7 @@ impl Player {
         } else if self.cloth.is_none() {
             let v = vec2(self.vel.x, self.vel.z);
             let yaw = if v.length() > 1.0 { (-v.x).atan2(-v.y) } else { self.yaw };
-            self.cloth = Some(Sail { frame: Quat::IDENTITY, grip: Vec3::ZERO, yaw, nose: 0.0, bank: 0.0, run: i.fwd > 0.0, hop: true, aloft: 0.0, high: 0.0, blow: Blow::default() });
+            self.cloth = Some(Sail { frame: Quat::IDENTITY, grip: Vec3::ZERO, yaw, nose: 0.0, bank: 0.0, run: i.fwd > 0.0, hop: true, aloft: 0.0, high: 0.0, blow: Blow::default(), snag: None });
         }
     }
     /// 举着大布过一帧：手把布摆成什么朝向，风和重量把人带成什么速度

@@ -344,7 +344,9 @@ impl Player {
         // 这一帧实际走过的路按速度变化的过程算，不按最后的速度算，所以每秒多少帧走出来都一样
         let mut slip = slid + want * sp * rest + (slow - want * sp) * (k / rate) - go * dt;
         slip.y = 0.0;
-        if let Some((from, len, _)) = self.leash {
+        // 架子挂住了：站在地上就走不开，退回来绕过去
+        let snag = self.sail().filter(|_| self.grounded).and_then(|s| Some((s.snag?, 0.5, 0.0)));
+        if let Some((from, len, _)) = self.leash.or(snag) {
             let out = self.pos - from;
             let u = vec3(out.x, 0.0, out.z).normalize_or_zero();
             let tight = ((out.length() - len) / 0.4).clamp(0.0, 1.0);

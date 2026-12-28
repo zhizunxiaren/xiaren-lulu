@@ -182,7 +182,7 @@ place gale_pass "山口的风道" { at = [612, 236]; r = 7; lure = "风从南边
 scene island {
   // 十
   at([49, 14]) great_kite(); at([44.5, 14.5], rot = 40) small_kite();
-  for (p = [[52, 45], [54, 40], [52, 35]]) at(p, rot = 180) flag();
+  for (p = [[54, 47], [54, 33], [45, 47]]) at(p, rot = 180) flag();
   at([606, 230]) great_kite();
   for (p = [[618, 246], [624, 254], [620, 262]]) at(p, rot = 90) flag();
   // 九

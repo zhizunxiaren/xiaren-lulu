@@ -31,6 +31,8 @@ const GAP: f32 = 0.42;
 
 /// 端着东西时手上有多大的力气（牛）
 const ARM: f32 = 2500.0;
+/// 双手举着大布时的力气（牛）
+const HOIST: f32 = 700.0;
 /// 快碰到别的东西时收多快（米/秒²），贴上去时还剩多快（米/秒）
 const BRAKE: f32 = 12.0;
 const GENTLE: f32 = 0.3;
@@ -209,11 +211,12 @@ impl Game {
             return self.say("掉进水里，松开了架子");
         }
         let Some(h) = &mut self.me.held else { return };
-        let Some(s) = &h.sail else { return };
+        let Some(s) = &mut h.sail else { return };
         h.age += DT;
         let b = &mut self.sim.phys.bodies[self.sim.parts[h.part].body];
         let at = b.position().transform_point(s.grip);
         let d = s.hands(self.me.pos) - at;
+        s.snag = (d.length() > 0.5).then_some(at - (s.hands(self.me.pos) - self.me.pos));
         h.stuck = if d.length() > 1.6 && h.age > 1.0 { h.stuck + DT } else { 0.0 };
         if h.stuck > 0.6 {
             self.me.held = None;
@@ -228,8 +231,10 @@ impl Game {
         let v = self.me.vel + (d * 18.0).clamp_length_max(3.0 + 9.0 * ease);
         // 绕着手转，不是绕着自己的重心转
         b.wake_up(true);
-        b.set_linvel(v - w.cross(arm), true);
-        b.set_angvel(w, true);
+        // 手只有这么大的力气：撞上杆子、树枝时架子会让开，不会硬顶到折断
+        let (was, spin) = (b.linvel(), b.angvel());
+        b.set_linvel(was + (v - w.cross(arm) - was).clamp_length_max(HOIST / b.mass() * DT), true);
+        b.set_angvel(spin + (w - spin).clamp_length_max(1.5), true);
         if self.me.aloft() && d.length() > 0.35 {
             // 翼尖挂住了：人吊在架子上，被它拽住
             self.me.vel += (-d * 6.0 - self.me.vel * 1.5) * DT;

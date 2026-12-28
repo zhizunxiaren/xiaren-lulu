@@ -35,6 +35,7 @@ fn toss(g: &mut Game, by: Vec3, v: Vec3) {
     let h = g.sim.parts[g.held_part().unwrap()].body;
     let b = &mut g.sim.phys.bodies[h];
     b.set_translation(b.translation() + by, true);
+    b.set_linvel(v, true);
 }
 /// 按着 i 飞 secs 秒，每帧看一眼；look 返回 true 就停
 fn fly(g: &mut Game, i: &Input, secs: f32, wind: Vec2, mut look: impl FnMut(&Game) -> bool) {
@@ -314,6 +315,43 @@ fn cloth_from_the_summit() {
         best.0 = best.0.max(d);
     }
     assert!(best.1 > 250.0, "最远只飞了 {} 米", best.1);
+}
+/// 第一次起飞的地方：在东山坡脚拿起摆着的风筝，走上坡顶，迎着海风一抬前沿就离地，往上越飞越高
+#[test]
+fn first_flight_on_the_hill() {
+    let mut g = game("hill");
+    g.sim.arrive(vec3(49.0, 0.0, -14.0));
+    g.me.pos = vec3(49.0, g.sim.ground(49.0, -10.0) + 0.95, -10.0);
+    g.me.yaw = 0.0;
+    g.sim.run(1.0);
+    let near = |g: &Game| (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(g.me.pos) < 9.0);
+    let p = near(&g).expect("坡脚没有风筝");
+    g.take_hold(p, g.sim.pos(p), 1.5);
+    let sea = vec2(-12.0, 0.0);
+    // 举着走上坡顶
+    for _ in 0..60 * 25 {
+        let d = vec2(52.0, -40.0) - vec2(g.me.pos.x, g.me.pos.z);
+        if d.length() < 1.5 {
+            break;
+        }
+        g.me.yaw = (-d.x).atan2(-d.y);
+        fly(&mut g, &Input { fwd: 1.0, ..Default::default() }, DT * 1.5, sea * 0.3, |_| false);
+    }
+    println!("到了 {:?} {}", g.me.pos, g.fly_note());
+    assert!(g.flying() == Some(0.0) && vec2(g.me.pos.x, g.me.pos.z).distance(vec2(52.0, -40.0)) < 2.0, "没举着走到坡顶 {:?}", g.me.pos);
+    g.me.yaw = -std::f32::consts::FRAC_PI_2;
+    fly(&mut g, &Input::default(), 1.0, sea, |_| false);
+    let (mut most, mut on) = (0.0f32, 0.0);
+    for k in 0..60 * 30 {
+        let i = if g.flying() < Some(1.5) { key(0.0, 0.0, true) } else { key((g.me.pos.x < 50.0) as u32 as f32, 0.0, false) };
+        fly(&mut g, &i, DT * 1.5, sea, |_| false);
+        most = most.max(g.me.pos.y);
+        on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT;
+        if k % 180 == 0 { println!("{} 秒 在 {:?} 离地 {:.0} {}", k / 60, g.me.pos, high(&g), g.fly_note()); }
+    }
+    println!("最高 {most:.0} 米，离地 {on:.0} 秒");
+    assert!(on > 15.0 && most > 18.0, "没有飞起来：最高 {most} 离地 {on}");
+    assert!(g.sim.happened.contains("soar"), "见闻没有记");
 }
 #[test]
 #[ignore]
