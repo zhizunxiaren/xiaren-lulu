@@ -322,8 +322,8 @@ fn cloth_from_the_summit() {
 #[test]
 fn first_flight_on_the_hill() {
     let mut g = game("hill");
-    g.sim.arrive(vec3(55.0, 0.0, -17.0));
-    g.me.pos = vec3(55.0, g.sim.ground(55.0, -13.0) + 0.95, -13.0);
+    g.sim.arrive(vec3(49.0, 0.0, -9.0));
+    g.me.pos = vec3(49.0, g.sim.ground(49.0, -5.0) + 0.95, -5.0);
     g.me.yaw = 0.0;
     g.sim.run(1.0);
     let near = |g: &Game| (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(g.me.pos) < 9.0);
@@ -331,7 +331,15 @@ fn first_flight_on_the_hill() {
     g.take_hold(p, g.sim.pos(p), 1.5);
     // 不另外定风，吹的就是这山头上的风
     let sea = Vec2::ZERO;
-    // 举着走上坡顶
+    // 从石圈的口子出来，举着走上坡顶
+    for _ in 0..60 * 5 {
+        let d = vec2(49.0, -16.0) - vec2(g.me.pos.x, g.me.pos.z);
+        if d.length() < 0.5 {
+            break;
+        }
+        g.me.yaw = (-d.x).atan2(-d.y);
+        fly(&mut g, &Input { fwd: 1.0, ..Default::default() }, DT * 1.5, Vec2::ZERO, |_| false);
+    }
     for _ in 0..60 * 25 {
         let d = vec2(54.0, -40.0) - vec2(g.me.pos.x, g.me.pos.z);
         if d.length() < 1.5 {
@@ -482,7 +490,7 @@ fn soaring_over_the_sea_cliff() {
 /// 摆着的风筝在背风处，平常天气、暴风雨里都不会自己被吹跑
 #[test]
 fn placed_kites_stay_put() {
-    for (x, y) in [(784.0, 302.0), (55.0, 17.0)] {
+    for (x, y) in [(784.0, 302.0), (49.0, 9.0)] {
         for storm in [None, Some(vec2(-6.0, 0.0)), Some(vec2(0.0, 6.0)), Some(vec2(4.3, -4.3)), Some(vec2(0.0, -6.0)), Some(vec2(6.0, 0.0))] {
             let mut g = game("stays");
             g.sim.arrive(vec3(x, 0.0, -y));
@@ -502,11 +510,11 @@ fn placed_kites_stay_put() {
 fn picked_up_from_any_side() {
     for k in 0..8 {
         let mut g = game("any side");
-        g.sim.arrive(vec3(55.0, 0.0, -17.0));
-        let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(vec3(55.0, 6.0, -17.0)) < 9.0).expect("坡脚没有风筝");
+        g.sim.arrive(vec3(49.0, 0.0, -9.0));
+        let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(vec3(49.0, 6.0, -9.0)) < 9.0).expect("坡脚没有风筝");
         let a = k as f32 * std::f32::consts::FRAC_PI_4;
         let d = vec2(a.sin(), a.cos());
-        let at = vec2(55.0, -17.0) + d * 3.0;
+        let at = vec2(49.0, -9.0) + d * 3.0;
         g.me.pos = vec3(at.x, g.sim.ground(at.x, at.y) + 0.95, at.y);
         g.me.yaw = a;
         g.sim.run(1.0);
