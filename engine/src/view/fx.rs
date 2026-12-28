@@ -4,9 +4,11 @@ use crate::base::math::*;
 use crate::view::guise;
 use crate::view::render::{FxInst, Light, WEAK};
 use crate::view::rubble::Rubble;
+use crate::view::veil;
 use crate::view::torrent::{Torrent, Wet};
-use crate::content::matter::MatId;
+use crate::content::matter::{MatId, Phase};
 use crate::world::field;
+use crate::world::signs::Strike;
 use crate::world::sim::{Cloud, Fx, Part, Sim};
 use std::collections::{HashMap, HashSet};
 
@@ -60,6 +62,14 @@ struct Pool {
     freeze: f32,
     to: Stuff,
 }
+#[derive(Clone, Copy)]
+struct Bob {
+    way: Vec3,
+    amp: f32,
+    age: f32,
+    rate: f32,
+    stop: f32,
+}
 struct Flash {
     p: Vec3,
     age: f32,
@@ -74,7 +84,10 @@ pub struct Effects {
     /// 急水、落水和冒的汽
     pub torrent: Torrent,
     /// 刚才哪里有沼气在烧、过去多久了：那里的爆响是呼的一下，不是炸药
-    gas: Vec<(Vec3, f32)>,
+    /// 第三项是火有多猛：沼气 1，扬着的粉 2
+    gas: Vec<(Vec3, f32, f32)>,
+    /// 撞过还在一弹一弹的部件：往哪边扁、起先扁了几成、过去多久、每秒弹几下、多快停
+    bobs: HashMap<usize, Bob>,
     rng: Rng,
     /// 爆炸带来的镜头震动
     pub shake: f32,
@@ -101,11 +114,20 @@ pub struct Effects {
     /// 上一帧还是化开的东西：地上的一格或一口锅，在哪、多热、凉到多少会凝住、凝成什么。没了又够凉，就是刚凝住
     pools: HashMap<(bool, usize), Pool>,
 }
+/// 落地的变形放大几倍，看得见才算
+const EAGER: f32 = 4.5;
+impl Bob {
+    fn now(&self) -> f32 {
+        // 头一下就扁到底，不从零慢慢来
+        let k = (self.age * self.rate * 4.0).min(1.0);
+        self.amp * k * (-self.age * self.stop).exp() * (self.age * self.rate * std::f32::consts::TAU).cos()
+    }
+}
 const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), torrent: Torrent::default(), gas: vec![], rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), torrent: Torrent::default(), gas: vec![], bobs: HashMap::new(), rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -206,7 +228,8 @@ impl Effects {
             let weak = p.power <= WEAK;
             let close = (1.0 - d / if weak { 5.0 } else { 14.0 }).max(0.0);
             to(&mut self.hum, close * close * k * if weak { 0.22 } else { 1.0 });
-            if !weak && roll(&mut self.rng, 7.0 * k) {
+            // 线圈包着漆，只嗡嗡响，不打火花
+            if !weak && p.turns <= 0.0 && roll(&mut self.rng, 7.0 * k) {
                 let (a, b) = (skin(&mut self.rng), skin(&mut self.rng));
                 let l = (0.35 / a.distance(b).max(0.01)).min(1.0);
                 self.arc(a, a.lerp(b, l) + (a - c) * 0.12);
@@ -443,9 +466,40 @@ impl Effects {
             au.play(Voice { freq, noise, decay, gain: gain.min(1.4), pan: d.dot(right) / (l + 1.0) });
         }
     }
+    /// 刚落地、挨了一下的软东西：先扁下去再弹回来。变形多大是 v·√(密度/模量)，看着明显，放大几倍
+    fn squash(&mut self, sim: &Sim, hits: &[Strike]) {
+        for s in hits {
+            for i in s.parts.iter().flatten().copied() {
+                let p = &sim.parts[i];
+                if !p.alive || p.mix.is_some() || sim.is_fixed(i) || sim.siblings(i).len() > 1 {
+                    continue;
+                }
+                let m = sim.lib().get(p.mat);
+                let stiff = m.stiff_at(p.t) * 1e6;
+                if m.phase != Phase::Solid || stiff <= 0.0 {
+                    continue;
+                }
+                let amp = (EAGER * s.speed * (m.density / stiff).sqrt()).min(0.32);
+                if amp < 0.02 || self.bobs.get(&i).is_some_and(|b| b.now().abs() > amp) {
+                    continue;
+                }
+                let way = (sim.pos(i) - s.at).normalize_or(Vec3::Y);
+                // 越软越大弹得越慢，越没弹性停得越快
+                let size = (p.mass / m.density).cbrt().max(0.02);
+                let rate = ((stiff / m.density).sqrt() / size * 0.10).clamp(2.5, 9.0);
+                self.bobs.insert(i, Bob { way, amp, age: 0.0, rate, stop: 14.0 - 8.0 * m.bounce_at(p.t).min(1.0) });
+            }
+        }
+    }
+    /// 此刻哪些部件往哪边扁了几成，交给渲染
+    pub fn wobble(&self) -> HashMap<usize, (Vec3, f32)> {
+        self.bobs.iter().map(|(i, b)| (*i, (b.way, b.now()))).collect()
+    }
     /// 吃掉模拟产生的一次性事件
     pub fn consume(&mut self, sim: &mut Sim, au: &Audio, eye: Vec3, right: Vec3) {
         let pg = sim.pg.clone();
+        let hits = sim.signs.take_strikes();
+        self.squash(sim, &hits);
         let mut room = 5;
         for (p, c) in std::mem::take(&mut self.cries) {
             let (near, pan, far, wait) = Self::ear(eye, right, p);
@@ -493,9 +547,12 @@ impl Effects {
                     let t = Self::warmth(sim, mat, p);
                     let look = guise::like(m, t);
                     if k * near > 0.01 {
-                        // 撞得越重，多半东西越大
-                        let size = 0.14 + 0.40 * k * self.rng.r(0.8, 1.2);
-                        au.knock(Knock { stuff: guise::stuff(m, t, 0.0), size, hard: k * 0.8, gain: k * 0.62 * near, pan, far, wait });
+                        // 找得到是哪一件，就按它多大、是不是空的；找不到的，撞得越重多半越大
+                        let near_it = hits.iter().filter(|s| s.at.distance_squared(p) < 0.12).flat_map(|s| s.parts).flatten();
+                        let one = near_it.filter(|i| sim.parts[*i].alive && sim.parts[*i].mat == mat).max_by(|a, b| sim.parts[*a].mass.total_cmp(&sim.parts[*b].mass));
+                        let (build, wet) = one.map_or(Default::default(), |i| (guise::Build::of(sim, i), sim.wetness(i)));
+                        let size = one.map_or(0.14 + 0.40 * k, |i| (sim.girth(i).max_element() * 1.3).clamp(0.05, 1.6)) * self.rng.r(0.9, 1.1);
+                        au.knock(Knock { stuff: guise::voice(m, t, wet, build), size, hard: k * 0.8, gain: k * 0.62 * near, pan, far, wait });
                     }
                     // 人手边的敲打才崩得出碎屑，滚过去的石头不算
                     let struck = k > 0.35 && p.distance(eye) < 3.6;
@@ -588,19 +645,23 @@ impl Effects {
                     }
                 }
                 Fx::Boom { p, r } if self.gas.iter().any(|g| g.0.distance(p) < 2.6) => {
-                    // 沼气烧过去：一团团火往上翻，声音闷，没有白光、土块和尘圈
+                    // 沼气、扬着的粉烧过去：一团团火往上翻，声音闷，没有白光、土块和尘圈。粉的火更大更猛
+                    let fierce = self.gas.iter().filter(|g| g.0.distance(p) < 2.6).fold(1.0f32, |k, g| k.max(g.2));
                     let (_, pan, far, wait) = Self::ear(eye, right, p);
                     au.rumble(Rumble { gain: 0.55 * (r / 2.5).clamp(0.4, 1.4) / (1.0 + far * 0.05), pan, far, time: 0.7, crack: 0.12, wait });
                     let near = (r / ((eye - p).length() + 1.0)).min(1.0);
                     self.shake = self.shake.max(near * 0.18);
-                    let k = (r / 5.0).clamp(0.2, 0.6);
-                    for _ in 0..if self.ps.len() > 1800 { 3 } else { 7 } {
+                    let k = (r / 5.0).clamp(0.2, 0.6) * fierce;
+                    if fierce > 1.0 {
+                        self.flashes.push(Flash { p, age: 0.05, r: r * 0.7 });
+                    }
+                    for _ in 0..(if self.ps.len() > 1800 { 3 } else { 7 }) * fierce as usize * fierce as usize {
                         let u = self.rng.v();
                         let (s, life) = (self.rng.r(0.7, 1.3) * k, self.rng.r(0.7, 1.3));
                         self.blast(p + vec3(u.x, u.y.abs() * 0.4, u.z) * 1.6 * k, vec3(u.x * 1.6, 2.2 + 2.0 * u.y.abs(), u.z * 1.6) * (0.5 + k), s, life);
                     }
-                    for _ in 0..8 {
-                        let v = (self.rng.v() + Vec3::Y * 0.9) * 3.0;
+                    for _ in 0..8 * fierce as usize {
+                        let v = (self.rng.v() + Vec3::Y * 0.9) * 3.0 * fierce;
                         self.spark(p, v, vec3(8.0, 3.2, 0.7), 0.8);
                     }
                 }
@@ -775,11 +836,15 @@ impl Effects {
                 Wet::Mist(p, s, v, a, life) => self.smoke(p, s, v, Vec3::splat(0.95), a, life),
             }
         }
+        self.bobs.retain(|i, b| {
+            b.age += dt;
+            b.age * b.stop < 5.0 && sim.parts.get(*i).is_some_and(|p| p.alive)
+        });
         self.gas.iter_mut().for_each(|g| g.1 += dt);
         self.gas.retain(|g| g.1 < 0.35);
         // 正在烧的沼气：记下在哪，照亮四周
         for c in sim.clouds.iter().filter(|c| c.age < 0.0) {
-            self.gas.push((c.p, 0.0));
+            self.gas.push((c.p, 0.0, 1.0));
             fires.push((c.p, 1.5, vec3(1.7, 0.75, 0.26)));
         }
         self.froth.0 *= (1.0 - 3.0 * dt).max(0.0);
@@ -790,6 +855,18 @@ impl Effects {
             let p = &sim.parts[i];
             if !p.alive {
                 continue;
+            }
+            // 扬着的粉：身后拖一缕，烧得着的记下来，一会儿响了好认
+            if p.level > 1 && p.mass < 0.11 && guise::aloft(sim, i).is_some() {
+                let at = sim.seen(i).translation;
+                if lib.burns(p.mat).is_some() || p.burning {
+                    self.gas.push((at, 0.0, 2.0));
+                }
+                if !fast && at.distance(eye) < 40.0 && self.rng.f() < 5.0 * dt {
+                    let (seed, life, j) = (self.rng.f(), self.rng.r(1.4, 2.6), self.rng.v());
+                    let c = Vec3::from_array(p.color.unwrap_or(lib.get(p.mat).color)) * self.rng.r(0.82, 1.0);
+                    self.add(P { kind: 1.0, p: at + j * 0.12, v: j * 0.25, age: 0.0, life, s0: 0.20, s1: 0.75, c, a: 0.20, grav: 0.06, drag: 1.0, seed, stretch: 0.0, solid: 0.0 });
+                }
             }
             if p.power > 0.0 || p.t > 85.0 || p.t < -8.0 {
                 self.mood(sim, i, p, dt, eye, &mut left);
@@ -1056,7 +1133,7 @@ impl Effects {
             }
             // 吸一点就呛得受不了的
             if m.chokes < 0.01 {
-                fumes(c, i, c.p.distance(eye)).into_iter().for_each(&mut put);
+                veil::fume(c, i, c.p.distance(eye), m.color, m.density).into_iter().for_each(&mut put);
                 continue;
             }
             // 视觉浓度取自单位截面上的气体质量
@@ -1090,34 +1167,18 @@ impl Effects {
             put(FxInst { ps: [b.p.x, b.p.y + 0.6, b.p.z, b.r * 1.5], c: [1.6, 1.1, 0.6, w], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             put(FxInst { ps: [b.p.x, b.p.y + 0.4, b.p.z, b.r * 1.1], c: [1.5, 0.75, 0.25, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }
-        for i in blaze(sim, eye) {
-            put(i);
-        }
+        blaze(sim, eye).into_iter().chain(veil::motes(sim, eye)).for_each(&mut put);
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()
     }
 }
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
+pub(super) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
 }
-/// 毒烟（二氧化硫）：比空气重，黄绿发脏的一层贴着地淌，边上卷起一缕缕；和白烟、黑烟一眼分得开
+/// 不知道是哪种气时的毒烟：比空气重，黄绿发脏。知道的用 veil::fume，颜色和轻重都是它自己的
 pub fn fumes(c: &Cloud, i: usize, far: f32) -> Vec<FxInst> {
-    let a = (c.kg / (c.r * c.r) * 1.5).min(0.55) * (c.age * 2.0).min(1.0);
-    if a < 0.010 {
-        return vec![];
-    }
-    let puff = |j: usize| {
-        let s = i as f32 * 0.37 + j as f32 * 1.257;
-        let turn = s + c.age * 0.12;
-        // 五团铺在底下，两团是卷起来的边
-        let curl = j >= 5;
-        let o = vec3(turn.cos() * 0.75, if curl { 0.10 + 0.18 * (s * 3.1 + c.age * 0.6).sin() } else { -0.38 }, turn.sin() * 0.75) * c.r;
-        let (p, k) = (c.p + o, if curl { 0.6 } else { 1.0 });
-        let col = vec3(0.62, 0.52, 0.15).lerp(vec3(0.42, 0.40, 0.17), (s * 1.9).sin() * 0.5 + 0.5);
-        FxInst { ps: [p.x, p.y, p.z, c.r * if curl { 0.45 } else { 0.72 }], c: [col.x, col.y, col.z, a * k], k: [1.0, s + c.age * 0.10, (s * 0.71).fract(), c.age * 0.8], vel: [0.0, 0.0, 0.0, 0.35] }
-    };
-    (0..7).step_by(if far > 25.0 { 2 } else { 1 }).map(puff).collect()
+    veil::fume(c, i, far, [0.80, 0.80, 0.50], 2.6)
 }
 /// 沼气：贴着地和水面摊开的一层黄绿，边上化成一缕缕；烧着的时候先蓝后黄，火从里往外滚。远处的少画几团
 pub fn marsh(c: &Cloud, i: usize, color: [f32; 3], far: f32) -> Vec<FxInst> {

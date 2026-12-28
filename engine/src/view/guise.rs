@@ -1,6 +1,8 @@
 //! 材料没指定外观时，它的样子和声音由特性推出来：由什么构成、多硬、多重、含多少水、现在多软多脆。
 //! 指定了外观的照旧。没写成分的不知道是什么，也照旧。
 use crate::content::matter::{Break, MatId, Material, Matter, Phase};
+use crate::base::math::*;
+use crate::world::sim::Sim;
 use crate::view::audio::{Ring, Stuff};
 
 /// 由特性画出来的外观编号，见 scene.wgsl
@@ -44,11 +46,16 @@ pub fn paste(lib: &Matter, m: MatId) -> bool {
     let m = lib.get(m);
     m.congeals() && m.freezes.is_some_and(|k| !unknown(lib.get(k)))
 }
-/// 倒成一池时有多浑，0 到 255，藏进颜色里一起传给着色器。只管样子由特性推出来、里头有水或酒精的：
-/// 1 是清的，只有自己的颜色；越大越像牛奶，浅浅一层就看不见底。0 是各有画法的水、油、酸和烧化的东西
+pub const MIRROR: f32 = 512.0;
+/// 倒成一池时有多浑，0 到 255，藏进颜色里一起传给着色器。只管样子由特性推出来、里头有水或酒精的，和掺着碎末的：
+/// 1 是清的，只有自己的颜色；越大越像牛奶，浅浅一层就看不见底。0 是各有画法的水、油、酸和烧化的东西。
+/// 不烫就是液态的金属（水银、化开的锡）是 MIRROR，亮得照人
 pub fn haze(lib: &Matter, id: MatId) -> f32 {
     let m = lib.get(id);
-    let thin = m.made.water + m.made.spirit > 0.0;
+    if m.made.metal > 0.5 && !(m.freeze >= 400.0 && m.freeze.is_finite()) {
+        return MIRROR;
+    }
+    let thin = m.made.water + m.made.spirit > 0.0 || m.made.fuel() < 1.0 && murk(m) > 0.9;
     if unknown(m) || m.congeals() || !thin { 0.0 } else { 1.0 + (murk(m) * 254.0).round() }
 }
 /// 一摊化开的浆在 t 度时怎么画，一个数带两件事：0 到 1 是有多不透，1 到 2 是表面凝得多哑。
@@ -58,6 +65,44 @@ pub fn curd(m: &Material, t: f32, share: f32) -> f32 {
     let set = cool + (1.0 - cool) * share.clamp(0.0, 1.0);
     let thick = 0.5 + 0.5 * murk(m);
     thick + (2.0 - thick) * set
+}
+/// 裂成片的东西里，没掺蛋白、纤维，又化得开的（石英、有机玻璃、松香、糖块），和极硬的炭（金刚石），是透明的。
+/// 瓷不化，里头全是小晶粒，不透
+pub fn clear(m: &Material) -> bool {
+    let d = m.made;
+    let milky = d.protein + d.fiber + d.metal + d.lime + d.fat.min(d.water + d.sugar) * 2.0;
+    let gem = d.carbon > 0.9 && m.hard > 0.95;
+    !unknown(m) && m.phase == Phase::Solid && m.brk == Break::Shatter && milky < 0.05 && (gem || d.carbon < 0.02 && m.melt.is_finite())
+}
+/// 这块金属锈了几成，锈是什么颜色、本来是什么颜色。锈一层，部件的颜色就往锈色挪一点，倒着算回来；
+/// 涂了别的颜色的不在这条线上，不算
+pub fn rust(lib: &Matter, id: MatId, now: [f32; 3]) -> Option<(f32, [f32; 3], [f32; 3])> {
+    let m = lib.get(id);
+    m.nature.active?;
+    let own = Vec3::from_array(m.color);
+    let gone = Vec3::from_array(now) - own;
+    let ores = lib.mats.iter().filter(|o| o.nature.ore_of == Some(id));
+    let best = ores.map(|o| {
+        let way = Vec3::from_array(o.color) - own;
+        let k = (gone.dot(way) / way.length_squared().max(1e-4)).clamp(0.0, 1.0);
+        ((gone - way * k).length(), k, o.color)
+    });
+    best.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|b| b.0 < 0.02 && b.1 > 0.02).map(|b| (b.1, b.2, m.color))
+}
+/// 湿了几成、绷了几成、锈了几成挤在一个数里：不到 2 的是湿，往上每 2 一格是绷（8 格），每 16 一格是锈（8 格）
+pub fn stamp(wet: f32, tense: f32, rust: f32) -> f32 {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 7.0).ceil();
+    wet.clamp(0.0, 1.0) + 2.0 * q(tense) + 16.0 * q(rust)
+}
+/// 一撮扬在空中的粉：小、散、离地一截，没落在水里。返回离地多高
+pub fn aloft(sim: &Sim, i: usize) -> Option<f32> {
+    let p = &sim.parts[i];
+    if !p.alive || p.mass > 0.11 || p.level < 2 || p.mix.is_some() || sim.lib().get(p.mat).phase != Phase::Powder {
+        return None;
+    }
+    let at = sim.seen(i).translation;
+    let h = at.y - sim.field.level(at.x, at.z).map_or(sim.ground(at.x, at.z), |l| l.0);
+    (h > 0.25).then_some(h)
 }
 /// 烧焦以后往哪变：石灰质多的先黑后白，糖多的熬成焦糖，别的成炭。加在焦了几成上，着色器里拆开
 pub fn scorch(m: &Material) -> f32 {
@@ -147,6 +192,63 @@ impl Guise {
 /// 这种材料在这个温度敲上去什么声
 pub fn stuff(m: &Material, t: f32, wet: f32) -> Stuff {
     if unknown(m) { Stuff::of(m.look) } else { Guise::of(m, t, wet).stuff(m.density) }
+}
+/// 一件东西的身板：扁薄几成（0 是一整块，1 是薄片），空心几成，肚子里装了几成满
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Build {
+    pub thin: f32,
+    pub hollow: f32,
+    pub full: f32,
+}
+impl Build {
+    pub fn of(sim: &Sim, i: usize) -> Build {
+        let p = &sim.parts[i];
+        let h = sim.girth(i);
+        let flat = |h: Vec3| 1.0 - smooth(0.04, 0.35, h.min_element() / h.max_element().max(1e-4));
+        // 锅碗瓶罐本来就是空的，装着多少看里头的东西
+        if let Some(x) = &p.mix {
+            return Build { thin: 0.8, hollow: 1.0, full: x.level(sim.lib()) };
+        }
+        // 几块板拼成的箱子、桶：合起来占的地方比料多得多，就是空的
+        let all = sim.siblings(i);
+        if !(4..=40).contains(&all.len()) || sim.is_fixed(i) {
+            return Build { thin: flat(h), ..Default::default() };
+        }
+        let (mut lo, mut hi, mut solid) = (Vec3::MAX, Vec3::MIN, 0.0);
+        for j in all {
+            let (a, b) = sim.part_aabb(*j);
+            (lo, hi) = (lo.min(a), hi.max(b));
+            solid += sim.parts[*j].mass / sim.lib().get(sim.parts[*j].mat).density.max(1.0);
+        }
+        let room = (hi - lo).element_product().max(1e-6);
+        Build { thin: flat(h), hollow: 1.0 - smooth(0.10, 0.50, solid / room), full: 0.0 }
+    }
+}
+/// 敲这一件是什么声：材料定底子，软硬和密度定金属的高低长短，薄的、空的响得低而长，装满了就闷
+pub fn voice(m: &Material, t: f32, wet: f32, b: Build) -> Stuff {
+    let s = stuff(m, t, wet);
+    let (pitch, last, firm) = match s {
+        Stuff::Made(r) => (r.pitch(), r.last(), r.firm()),
+        Stuff::Metal => (520.0, 0.75, 0.95),
+        Stuff::Stone => (410.0, 0.030, 0.62),
+        Stuff::Wood => (235.0, 0.070, 0.40),
+        Stuff::Glass => (1750.0, 0.26, 0.85),
+        _ => return s,
+    };
+    // 声音在里头跑得越快越高（钢约五千米每秒，铅只有一千多）；越硬越不吃声音
+    let (k, stay) = if m.made.metal > 0.5 {
+        (((m.stiff_at(t) * 1e6 / m.density).sqrt() / 5000.0).clamp(0.22, 1.25).powf(0.7), m.hard.clamp(0.03, 1.0).powf(0.8))
+    } else {
+        (1.0, 1.0)
+    };
+    let (k, stay) = if matches!(s, Stuff::Metal) { (k, stay) } else { (1.0, stay.max(0.3)) };
+    let open = b.thin.max(b.hollow);
+    if open < 0.05 && (k - 1.0).abs() < 0.08 && stay > 0.9 {
+        return s;
+    }
+    let pitch = pitch * k * (1.0 - 0.22 * b.thin) * (1.0 - 0.35 * b.hollow);
+    let ring = (1.0 + 4.5 * open * firm) * (1.0 - 0.85 * b.full.min(1.0));
+    Stuff::Made(Ring::of(pitch, (last * stay * ring).min(1.3), firm * (1.0 - 0.3 * b.full)))
 }
 /// 碎屑和火星按哪种样子出
 pub fn like(m: &Material, t: f32) -> u32 {

@@ -353,7 +353,9 @@ struct Skin { s: Surf, h: f32 };
 // foot：一个像素盖住多宽的表面（米）。比它还细的纹理画出来只会闪，要收掉
 fn surface(o: VO, foot: f32) -> Skin {
   var s: Surf; var h = 0.0;
-  let look = plain(o.look); var wet = o.st.x; var ch = o.st.y; var seed = o.st.z;
+  let look = plain(o.look); var ch = o.st.y; var seed = o.st.z;
+  // 湿、绷、锈挤在一个数里，见 guise.rs 的 stamp
+  let pack = floor(o.st.x * 0.5 + 0.005); var wet = min(o.st.x - pack * 2.0, 1.0); let rust = floor(pack / 8.0) / 7.0; let tense = (pack - floor(pack / 8.0) * 8.0) / 7.0;
   // 由特性推出来的：焦了几成后面还带着石灰质、糖各占多少，见 guise.rs 的 scorch
   var chalk = 0.0; var candy = 0.0;
   if (look == 14u && ch > 1.5) { let q = floor(ch * 0.5 + 0.01); ch = clamp(ch - q * 2.0, 0.0, 1.0); candy = floor(q / 8.0) / 7.0; chalk = (q - floor(q / 8.0) * 8.0) / 7.0; }
@@ -442,12 +444,24 @@ fn surface(o: VO, foot: f32) -> Skin {
       c *= 1.0 + 0.5 * gem; s.rough = mix(0.90, 0.22, gem);
     }
     case 3u: {
-      // 金属：拉丝、暗斑，棱上磨得发亮
+      // 金属：拉丝、暗斑，棱上磨得发亮。锈了的，颜色一格里放的是锈色
+      let ore = c;
+      if (rust > 0.0) { c = pow(vec3f(f32((o.look >> 10u) & 15u), f32((o.look >> 14u) & 15u), f32((o.look >> 18u) & 15u)) / 15.0, vec3f(1.75)) * (0.88 + 0.24 * seed); }
       let t = noise(l * vec3f(6.0, 90.0, 6.0)); let b = fbm(l * 4.0);
       c = c * (0.78 + 0.34 * b) * (0.94 + 0.12 * t) + vec3f(0.03);
       let wear = smoothstep(0.030, 0.0, edge) * smoothstep(0.25, 0.7, noise(l * 7.0) + 0.2);
       c = mix(c, c * 1.9 + 0.06, wear);
       s.metal = 0.92; s.rough = mix(0.26 + 0.34 * b, 0.20, wear); h = (b * 0.004 + t * 0.0004) * near;
+      if (rust > 0.0) {
+        // 先从棱角和凹处起锈斑，一片片连起来，再整个蒙住：没了光，摸着糙，一层层起皮
+        let a0 = noise(l * 5.5 + 3.0); let a1 = noise(l * 21.0); let grit = noise(l * 64.0);
+        let lead = a0 * 0.62 + a1 * 0.38 - 0.16 * smoothstep(0.06, 0.0, edge);
+        let m = smoothstep(lead - 0.05, lead + 0.10, rust * 0.95);
+        let flake = smoothstep(0.55, 0.62, noise(l * 11.0 + 40.0)) * smoothstep(0.55, 0.9, rust);
+        let skin = matte(ore) * (0.55 + 0.75 * a1 + 0.35 * (grit - 0.5) * near) * mix(vec3f(1.18, 1.0, 0.82), vec3f(0.72, 0.60, 0.58), smoothstep(0.40, 0.70, noise(l * 3.0 + 60.0)));
+        c = mix(mix(c, dot(c, vec3f(0.35, 0.5, 0.15)) * vec3f(0.80, 0.66, 0.52), rust * 0.5), mix(skin, skin * 0.55, flake), m);
+        s.metal *= 1.0 - m; s.rough = mix(mix(s.rough, 0.62, min(rust * 2.0, 1.0)), 0.97, m); h += (m * 0.0016 + m * grit * 0.0016 - flake * 0.003) * mid;
+      }
     }
     case 4u: { s.rough = 0.06; }
     case 5u: { let b = noise(l * 7.0);
@@ -573,6 +587,14 @@ fn surface(o: VO, foot: f32) -> Skin {
       h += bead * 0.006; c = mix(c, c * 1.5 + 0.10, bead); s.rough = mix(s.rough, 0.05, bead);
     }
   }
+  // 里外冷热差得多，面上绷出裂纹：先几道长的，再裂出细的。烧着的时候缝里比面上烫
+  var gape = 0.0;
+  if (tense > 0.05) {
+    let q = select(select(o.l.xy, o.l.zy, ln.x > ln.z), o.l.xz, ln.y > 0.6) + (noise(l * 6.0) - 0.5) * 0.05; let bit = noise(l * 4.0 + 11.0);
+    let one = smoothstep(0.030, 0.006, cracks(q * 3.6 + 3.0).x) * smoothstep(bit * 0.6, bit * 0.6 + 0.15, tense);
+    let two = smoothstep(0.036, 0.008, cracks(q * 9.0 + 17.0).x) * smoothstep(0.40 + bit * 0.5, 0.60 + bit * 0.5, tense);
+    gape = min(one + 0.75 * two, 1.0) * mid; c *= 1.0 - 0.82 * gape; h -= gape * 0.006;
+  }
   if (look == 3u && t > 170.0) {
     // 铁烧热了先变色：草黄、紫、蓝，再暗下去开始发红
     let x = (t - 170.0) / 330.0 + (noise(l * 3.0) - 0.5) * 0.30;
@@ -619,6 +641,8 @@ fn surface(o: VO, foot: f32) -> Skin {
       // 炭只有余烬在明灭；浅色的粉末（沙子）整堆烧透，一粒粒发亮
       let pale = select(0.0, smoothstep(0.12, 0.35, dot(o.ct.xyz, vec3f(0.3, 0.5, 0.2))), look == 8u);
       e *= mix(g * g * 1.3 * (0.12 + k), 0.40 + 0.35 * g + 0.25 * h31(floor(l * 130.0)), pale);
+      // 烧不着的（矿物、瓷、金属）没有炭壳，整块烧透，通体发亮
+      if (look == 14u) { e = mix(e, blackbody(t) * (0.6 + 0.7 * fbm(l * 3.1) + 0.2 * g), 1.0 - k); c *= 1.0 - 0.82 * (1.0 - k) * smoothstep(480.0, 800.0, t); }
     }
   }
   if (flows(o.look)) {
@@ -638,6 +662,7 @@ fn surface(o: VO, foot: f32) -> Skin {
     let puff = 0.45 + 0.55 * noise(vec3f(l.xz * 2.2, G.cam.w * 0.7 + l.y));
     e += vec3f(1.5, 0.13, 0.010) * vein * puff * k * smoothstep(120.0, 290.0, t);
   }
+  e += blackbody(t + 160.0) * gape * 0.6;
   // 炭才通红；石灰质和糖自己不成炭，只透一点
   e *= 1.0 - 0.88 * max(chalk, candy);
   s.emit = e + o.ct.xyz * max(o.st.w, 0.0) * 7.0;
@@ -662,7 +687,9 @@ fn surface(o: VO, foot: f32) -> Skin {
   // 刚凝住的玻璃红热、不透明；往下凉先是琥珀色，里面发混，再一点点清透
   let red = smoothstep(430.0, 900.0, t); let warm = smoothstep(90.0, 480.0, t);
   let swirl = noise(o.l * 5.0 + vec3f(0.0, 0.0, 3.0));
-  var s: Surf; s.alb = mix(o.ct.xyz * 0.15, vec3f(0.42, 0.22, 0.09), warm * 0.8); s.rough = mix(0.08, 0.22, red);
+  // 有自己颜色的（松香、糖块）：颜色越深越不透；清的（金刚石、有机玻璃）和玻璃一样
+  let own = f32((o.look >> 10u) & 1u); let low = min(o.ct.x, min(o.ct.y, o.ct.z)); let dye = own * smoothstep(0.90, 0.35, low);
+  var s: Surf; s.alb = mix(mix(o.ct.xyz * 0.15, pow(o.ct.xyz, vec3f(1.9)) * (0.75 + 0.5 * swirl), dye), vec3f(0.42, 0.22, 0.09), warm * 0.8 * (1.0 - dye)); s.rough = mix(0.08, 0.22, red);
   s.emit = blackbody(t) * (0.55 + 0.35 * swirl) + o.ct.xyz * o.st.w * 7.0 + vec3f(0.30, 0.045, 0.008) * smoothstep(330.0, 520.0, t) * (1.0 - red);
   // 里外冷热差得多，绷出一道道细纹，越绷越密，最后才碎
   var web = 0.0; let tense = o.st.y;
@@ -679,7 +706,7 @@ fn surface(o: VO, foot: f32) -> Skin {
   if (chill > 0.0) { ice = smoothstep(0.75, 0.35, noise(o.l * 9.0) + 0.75 - chill) * 0.85; s.alb = mix(s.alb, vec3f(0.80, 0.90, 0.98), ice); s.rough = mix(s.rough, 0.6, ice); }
   if (live(o.look)) { s.emit += vec3f(0.10, 0.25, 0.7); }
   let c = light(o.p, n, s) + sky(reflect(-v, n)) * f * 0.6 * (1.0 - ice);
-  let a = clamp(0.20 + f * 0.6 + web * 0.8 + o.st.w + ice + warm * 0.30 + red * 0.55, 0.0, 1.0);
+  let a = clamp(0.20 + 0.52 * dye + 0.10 * own + f * 0.6 + web * 0.8 + o.st.w + ice + warm * 0.30 + red * 0.55, 0.0, 1.0);
   return vec4f(c * a, a);
 }
 
@@ -1215,7 +1242,7 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
   // 水的蓝远多于红；油、酸、铁水都不是
   var clear = smoothstep(1.2, 2.5, o.c.z / (o.c.x + 0.002)) * (1.0 - glow);
   // 别的液体照特性来：made 是归不归这里管，murk 是有多浑
-  let haze = o.haze / max(o.near, 0.5); let made = clamp(haze, 0.0, 1.0); let murk = max(haze - 1.0, 0.0) / 254.0;
+  let haze = o.haze / max(o.near, 0.5); let made = clamp(haze, 0.0, 1.0); let steel = smoothstep(300.0, 500.0, haze); let murk = min(max(haze - 1.0, 0.0) / 254.0, 1.0);
   clear *= 1.0 - smoothstep(0.0, 0.05, murk);
   // 浅处透着青绿，深处沉成墨蓝
   let deep = 1.0 - exp(-thick * 0.55);
@@ -1233,8 +1260,13 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
     s.alb = mix(s.alb, mix(pure, matte(o.c.xyz) * 0.80, smoothstep(0.0, 0.05, murk)), own);
     s.rough = mix(s.rough, 0.14, own * cloud);
     a = mix(a, clamp(1.0 - exp(-thick * (eat + murk * 600.0)), 0.0, 0.985), own);
+    // 液态的金属：一面晃动的镜子，亮得照人，边上鼓着
+    s.metal = steel * own; s.rough = mix(s.rough, 0.05, s.metal); s.alb = mix(s.alb, max(o.c.xyz, vec3f(0.62)), s.metal);
+    a = mix(a, smoothstep(0.0, 0.004, thick), s.metal);
   }
   var c = light(o.p, n, s);
+  // 金属液本身偏灰，不会把天照得一样蓝
+  if (s.metal > 0.0) { c = mix(c, dot(c, vec3f(0.3, 0.5, 0.2)) * vec3f(1.12, 1.13, 1.15), 0.72 * s.metal); }
   // 靠近细算范围的边，慢慢换成远处海面的画法，接缝才看不出来
   let l = o.p.xz - G.org.xy; let brink = min(min(l.x, l.y), min(SIZE - l.x, SIZE - l.y));
   let out = smoothstep(34.0, 5.0, brink) * G.wind.z * clear * (1.0 - ice) * smoothstep(0.1, 0.6, o.d);

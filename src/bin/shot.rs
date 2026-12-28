@@ -876,6 +876,28 @@ fn main() {
                 let i = g.sim.spawn_piece(m, engine::content::geom::Shape::Cyl(1.0), he, rapier3d::prelude::Pose::from_translation(at), kg, Vec3::ZERO, n(6));
                 g.sim.parts[i].char = n(7);
             }
+            // 让附近的金属锈掉几成：rust 东 北 半径 几成
+            "rust" => {
+                let c = vec2(n(1), -n(2));
+                for i in 0..g.sim.parts.len() {
+                    let q = g.sim.pos(i);
+                    let lib = g.sim.lib();
+                    let Some(ore) = lib.mats.iter().find(|m| m.nature.ore_of == Some(g.sim.parts[i].mat)) else { continue };
+                    if g.sim.parts[i].alive && vec2(q.x, q.z).distance(c) < n(3) {
+                        let own = Vec3::from_array(lib.get(g.sim.parts[i].mat).color);
+                        let c = own.lerp(Vec3::from_array(ore.color), n(4));
+                        g.sim.parts[i].color = Some(c.to_array());
+                    }
+                }
+            }
+            // 把一堆粉扬起来：strew 材料 东 北 离地 公斤 [往上多快]
+            "strew" => {
+                let m = g.sim.lib().find(v[1]).unwrap();
+                let at = vec3(n(2), g.sim.ground(n(2), -n(3)) + n(4), -n(3));
+                let r = (n(5) / g.sim.lib().get(m).density / 8.0).cbrt();
+                let i = g.sim.spawn_piece(m, engine::content::geom::Shape::Box, Vec3::splat(r), rapier3d::prelude::Pose::from_translation(at), n(5), Vec3::ZERO, 18.0);
+                g.sim.scatter(i, Vec3::Y * n(6));
+            }
             // 摆一块某种材料：block 材料 东 北 离地 半边长 温度 [焦了几成]
             "block" => {
                 let m = g.sim.lib().find(v[1]).unwrap();
