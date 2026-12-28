@@ -416,3 +416,20 @@ fn turned_back_at_the_rim() {
         assert!(g.me.pos.x.abs().max(g.me.pos.z.abs()) < far - 5.0, "还在边上打转");
     }
 }
+/// 山口：迎着南风在平地上离地，任它往后带，贴着石壁升上去，翻过山
+#[test]
+fn over_the_pass() {
+    let mut g = game("pass");
+    g.sim.arrive(vec3(626.0, 0.0, -262.0));
+    lift(&mut g, "great_kite", 626.0, -262.0, std::f32::consts::PI);
+    let mut most = 0.0f32;
+    for k in 0..60 * 60 {
+        let i = if g.flying() < Some(1.0) { key(0.0, 0.0, true) } else { key(0.0, 0.0, false) };
+        fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
+        most = most.max(g.me.pos.y);
+        if k % 120 == 0 { println!("{} 秒 在 {:?} 速 {:.1?} 离地 {:.0} 伤 {:.2} {}", k / 60, g.me.pos, g.me.vel, high(&g), g.me.state.hurt, g.fly_note()); }
+        if g.me.pos.z < -304.0 && g.me.grounded { break; }
+    }
+    println!("最高 {most:.0}，停在 {:?} 伤 {:.2}", g.me.pos, g.me.state.hurt);
+    assert!(most > 28.0 && g.me.pos.z < -300.0 && g.me.state.hurt < 0.4, "没翻过去 {:?} 伤 {}", g.me.pos, g.me.state.hurt);
+}
