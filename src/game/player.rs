@@ -584,7 +584,8 @@ impl Player {
                 }
             }
         }
-        let b = best.filter(|_| met >= 2)?;
+        // 矮的圆球只有正中那一条够得着，两边都擦着它的肩过去
+        let b = best.filter(|b| met >= 2 || met == 1 && self.rolls(sim, b.0))?;
         let h = sim.parts[b.0].body;
         // 门这类装在轴上的照旧一碰就开
         let loose = sim.phys.impulse_joints.attached_joints(h).next().is_none();
