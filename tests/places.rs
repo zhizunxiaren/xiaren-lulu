@@ -40,7 +40,7 @@ fn nothing_falls_apart_by_itself() {
         ("crater", vec!["meteor"]),
         ("nest", vec!["nest_ring", "mask"]),
         ("gale_hill", vec!["great_kite", "small_kite"]),
-        ("gale_pass", vec!["great_kite"]),
+        ("gale_cliff", vec!["great_kite"]),
         ("sealed", vec!["sealed_box", "cheese_wheel", "chocolate_brick"]),
     ] {
         let mut g = at(name, 12.0, 0.0);

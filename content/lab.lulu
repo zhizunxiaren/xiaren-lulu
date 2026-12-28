@@ -169,8 +169,7 @@ scene lab {
   at([14.2, -13.6]) clay_pot();
   at([15.2, -13.6]) granite_block();
   // 南边常年刮东风：两面小旗，一只大风筝。迎着风往东跑
-  at([-14, -20.5]) great_kite();
-  for (p = [[-13, -27.5], [-3, -27]]) at(p, rot = 180) flag();
+  at([-14, -20.5], rot = 90) great_kite(); at([-13, -27.5], rot = 180) flag(); at([-24, -27], rot = 180) flag();
 }
 
 experiment float "木头会漂" { hint = "把木箱或空木桶抓起来，扔进水池。"; when = "float"; }

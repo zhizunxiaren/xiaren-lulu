@@ -52,6 +52,10 @@ impl Sim {
         if !p.alive || p.mix.is_some() || p.mass > PUFF || p.wet > 0.02 * p.mass || self.lib().get(p.mat).phase != Phase::Powder {
             return false;
         }
+        // 落在桶盖、桌面上停稳了的，离地再高也不是飘着的
+        if self.phys.bodies.get(p.body).is_none_or(|b| b.is_sleeping()) {
+            return false;
+        }
         let at = self.pos(i);
         at.y - self.field.level(at.x, at.z).map_or(self.ground(at.x, at.z), |l| l.0) > ALOFT && !self.under(at)
     }

@@ -57,7 +57,7 @@ pub(super) struct Coming {
 }
 
 /// 实验场南边常年刮的东风：在哪、多大一片、往哪吹
-const YARD_GALE: (Vec2, f32, Vec2) = (vec2(-17.0, 21.0), 22.0, vec2(-13.0, 0.0));
+const YARD_GALE: (Vec2, f32, Vec2) = (vec2(-24.0, 21.0), 18.0, vec2(-13.0, 0.0));
 /// 换成一个新建的世界，和住在里面的人；实验场里没有人
 pub(super) fn people_of(sim: &mut Sim) -> People {
     if sim.land == "lab" {

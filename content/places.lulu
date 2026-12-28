@@ -185,7 +185,7 @@ place gale_cliff "沙漠东头的海崖" { at = [798, 294]; r = 16; lure = "东�
 
 scene island {
   // 十
-  at([55, 17], rot = 180) great_kite(); at([50.5, 14.5], rot = 40) small_kite();
+  at([55, 17]) great_kite(); at([50.5, 14.5], rot = 40) small_kite();
   for (p = [[42, 48], [41, 33], [60, 51]]) at(p, rot = 180) flag();
   at([784, 302]) stone_ring(); at([784, 302]) great_kite();
   for (p = [[825, 276], [825, 301], [806, 307]]) at(p, rot = 180) flag();
