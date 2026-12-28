@@ -31,25 +31,42 @@ pub struct Panel {
     spent: Option<u64>,
     /// 刚画完的是第几次画；这一段里每次画显卡忙了多久
     turn: u32,
-    gpu: Vec<(u32, f32)>,
+    gpu: Vec<Drawn>,
+    /// 上一段结束时整台机器忙了多久
+    busy: Option<os::Busy>,
     /// 最近一段的帧耗时：中位数、最慢的百分之一
     last: (f32, f32),
     log: Option<Log>,
     /// 这一段里窗口出过的事，和是什么时候
     events: Vec<(f32, String)>,
 }
+/// 要写的一行；或者去问显卡现在怎么样，写下它说的
+enum Line {
+    Say(String),
+    Ask,
+}
 /// 在后台写日志的人。硬盘忙、杀毒软件要先查一遍的时候，画面不跟着停
-struct Log(Option<std::sync::mpsc::Sender<String>>, Option<std::thread::JoinHandle<()>>);
+struct Log(Option<std::sync::mpsc::Sender<Line>>, Option<std::thread::JoinHandle<()>>);
 impl Log {
     /// 上一次运行的日志改名留一份。写不了文件时是 None
     fn open(path: &str) -> Option<Log> {
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let (tx, rx) = std::sync::mpsc::channel::<Line>();
         let path = path.to_string();
         let job = move || {
             os::later();
             let _ = std::fs::rename(&path, format!("{path}.old"));
             let Ok(mut f) = std::fs::File::create(&path) else { return };
-            rx.iter().for_each(|s| drop(writeln!(f, "{s}")));
+            let mut gauge = None;
+            for l in rx {
+                let s = match l {
+                    Line::Say(s) => s,
+                    Line::Ask => match gauge.get_or_insert_with(os::Gauge::open) {
+                        Some(g) => g.read(),
+                        None => continue,
+                    },
+                };
+                let _ = writeln!(f, "{s}");
+            }
         };
         std::thread::Builder::new().name("log".into()).spawn(job).ok().map(|h| Log(Some(tx), Some(h)))
     }
@@ -196,6 +213,31 @@ fn screen(f: &[Took], usual: f32, start: f32, hz: f32) -> String {
     }
     out
 }
+/// 待得最久的核
+fn usual_core(f: &[Took]) -> Option<u32> {
+    let mut l: Vec<u32> = f.iter().filter_map(|t| t.core.id).collect();
+    l.sort();
+    l.chunk_by(|a, b| a == b).max_by_key(|c| c.len()).map(|c| c[0])
+}
+/// 一张交给显卡以后，过了多久动手、多久画完。晚的那些帧里也和平时一样快，就不是显卡忙不过来，是送上屏幕那一头慢；
+/// 晚的帧里迟迟没动手，就是别的程序占着显卡
+fn queued(f: &[Took], gpu: &[Drawn], usual: f32) -> String {
+    let Some(zero) = gpu.iter().map(|d| d.start).reduce(f64::min) else { return String::new() };
+    let mid = |l: &[&Drawn], of: &dyn Fn(&Drawn) -> f64, k: f32| {
+        let mut v: Vec<f32> = l.iter().map(|d| (of(d) - zero) as f32).collect();
+        v.sort_by(f32::total_cmp);
+        rank(&v, k)
+    };
+    let late_on: Vec<u32> = f.iter().filter(|t| late(t.ms, usual) && t.busy() <= SLOW).map(|t| t.turn).collect();
+    // 晚的那一帧等的，是前面排着的几张
+    let (bad, good): (Vec<&Drawn>, Vec<&Drawn>) = gpu.iter().partition(|d| late_on.iter().any(|t| d.turn <= *t && d.turn + 2 >= *t));
+    let say = |l: &[&Drawn]| format!("动手 {:.1}/{:.1}，画完 {:.1}/{:.1}", mid(l, &|d| d.start, 0.5), mid(l, &|d| d.start, 1.0), mid(l, &|d| d.end, 0.5), mid(l, &|d| d.end, 1.0));
+    let mut out = format!("\n  交给显卡以后，多少毫秒（中位/最长）　平时 {}", say(&good));
+    if !bad.is_empty() {
+        out += &format!("；晚的帧前后 {}（{} 张）", say(&bad), bad.len());
+    }
+    out
+}
 /// 晚了的帧占多少，那时主要在忙什么，最慢的一帧是怎么回事
 fn tardy(f: &[Took], usual: f32) -> String {
     let slow: Vec<&Took> = f.iter().filter(|t| late(t.ms, usual)).collect();
@@ -228,14 +270,14 @@ fn rank(v: &[f32], k: f32) -> f32 {
 impl Panel {
     /// 写不了文件也照常运行
     pub fn new(path: &str, title: &str) -> Panel {
-        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), screen: os::screen(), turns: None, since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), turn: 0, gpu: vec![], log: Log::open(path), events: vec![] };
+        let p = Panel { on: false, cpu: Meter::default(), frames: vec![], done: vec![], core: Core::default(), now: Core::default(), cycles: os::cycles(), screen: os::screen(), turns: None, since: 0.0, age: 0.0, spent: None, last: (0.0, 0.0), turn: 0, gpu: vec![], busy: os::busy(), log: Log::open(path), events: vec![] };
         p.say(&format!("{title}\n每 {EVERY:.0} 秒一段。每项是“平均/最长”，单位毫秒；名字前有点的，时间已算在外面那一段里"));
         p
     }
     /// 往日志里写一行
     pub fn say(&self, s: &str) {
         if let Some(Log(Some(tx), _)) = &self.log {
-            let _ = tx.send(s.to_string());
+            let _ = tx.send(Line::Say(s.to_string()));
         }
     }
     /// 上一帧画完以后、这一帧开始以前花的时间：处理窗口消息、存东西。
@@ -298,8 +340,8 @@ impl Panel {
     fn write(&mut self, r: &mut Renderer, note: &dyn Fn() -> String) {
         // 最多有三张排着队，等画布等的是它们里最慢的一张
         for t in &mut self.frames {
-            let near = self.gpu.iter().filter(|g| g.0 <= t.turn && g.0 + 2 >= t.turn);
-            t.gpu = near.map(|g| g.1).reduce(f32::max);
+            let near = self.gpu.iter().filter(|g| g.turn <= t.turn && g.turn + 2 >= t.turn);
+            t.gpu = near.map(|g| g.ms).reduce(f32::max);
         }
         let mut f: Vec<f32> = self.frames.iter().map(|t| t.ms).collect();
         f.sort_by(f32::total_cmp);
@@ -309,9 +351,10 @@ impl Panel {
             (_, 0) => "还没有数字".to_string(),
             _ => format!("合计 {:.2}  {}", r.gpu.total(), r.gpu.report()),
         };
+        let machine = self.machine(r);
         let s = self.age as u32;
         self.say(&format!(
-            "\n[{}:{:02}] {:.0} 帧/秒，每帧中位 {:.1}，最慢的百分之一 {:.1}，最长 {:.1}　{}\n  {}\n  显卡 {gpu}\n  处理器 {}{}{}{}",
+            "\n[{}:{:02}] {:.0} 帧/秒，每帧中位 {:.1}，最慢的百分之一 {:.1}，最长 {:.1}　{}\n  {}\n  显卡 {gpu}\n  处理器 {}{}{}{}{}{}",
             s / 60,
             s % 60,
             f.len() as f32 / self.since,
@@ -323,8 +366,13 @@ impl Panel {
             self.cpu.report(),
             hitches(&self.frames, self.last.0, self.age - self.since),
             happened(&self.events),
-            screen(&self.frames, self.last.0, self.age - self.since, self.screen.map_or(0.0, |x| x.hz))
+            screen(&self.frames, self.last.0, self.age - self.since, self.screen.map_or(0.0, |x| x.hz)),
+            queued(&self.frames, &self.gpu, self.last.0),
+            machine
         ));
+        if let (Some(Log(Some(tx), _)), true) = (&self.log, self.since > EVERY * 0.5) {
+            let _ = tx.send(Line::Ask);
+        }
         self.frames.clear();
         self.events.clear();
         // 最后几张下一段还要用
@@ -332,6 +380,19 @@ impl Panel {
         self.since = 0.0;
         self.cpu.clear();
         r.gpu.clear();
+    }
+    /// 整台机器有多忙、其中我们占多少；我们手上攥着多少东西。后一样只该在换地方时变，一直涨就是漏了
+    fn machine(&mut self, r: &Renderer) -> String {
+        let was = std::mem::replace(&mut self.busy, os::busy());
+        let mut out = String::new();
+        if let Some((a, b)) = was.zip(self.busy).filter(|(a, b)| b.all > a.all) {
+            let of = |x: u64, y: u64| y.saturating_sub(x) as f32 * 100.0 / (b.all - a.all) as f32;
+            let mut run: Vec<f32> = self.frames.iter().map(|t| t.core.sprint).collect();
+            run.sort_by(f32::total_cmp);
+            out += &format!("\n  整台机器的处理器忙 {:.0}%，其中我们 {:.0}%；固定的小题平时跑 {:.1} 微秒，在 {} 号核上最多", of(a.used, b.used), of(a.own, b.own), rank(&run, 0.5), usual_core(&self.frames).map_or("？".into(), |c| c.to_string()));
+        }
+        let (mb, n) = os::held().unwrap_or_default();
+        format!("{out}\n  手上的东西　内存 {mb:.0} 兆　句柄 {n}　{}", r.stock())
     }
     pub fn draw(&self, u: &mut Ui, gpu: &Meter, timed: bool) {
         if !self.on {
@@ -403,6 +464,17 @@ mod tests {
         let s = screen(&v, 7.0, 10.0, 143.98);
         assert_eq!(s, "\n  屏幕每秒换 143.98 次；这一段按时刻走了 12 拍（不是整拍的 1 帧），系统数到换了 10 次、合成 10 次，这个程序交了 6 帧\n  不忙却晚的帧里，显卡没画完的 1 帧，显卡最长 9.0 毫秒\n  其余不忙却晚的帧在第 10.02、10.03、10.05 秒：屏幕过了两拍、合成器也少拼的 1，屏幕过了两拍、合成器照常的 1，屏幕的时刻看不出来的 1");
         assert_eq!(screen(&[f(7.0, 6.0, None, 2.0)], 7.0, 0.0, 0.0), "");
+    }
+    #[test]
+    fn late_frames_say_if_the_card_was_taken() {
+        let f = |ms: f32, turn: u32| Took { ms, cycles: None, spans: vec![("等画布", ms - 1.0)], core: Core { id: Some(turn % 3 / 2), ..Core::default() }, turns: None, turn, gpu: None };
+        let d = |turn: u32, start: f64| Drawn { turn, ms: 3.0, start: start - 500.0, end: start - 497.0 };
+        let v: Vec<Took> = (0..20).map(|k| f(if k == 10 { 14.0 } else { 7.0 }, k)).collect();
+        let calm: Vec<Drawn> = (0..20).map(|k| d(k, 0.1)).collect();
+        assert_eq!(queued(&v, &calm, 7.0), "\n  交给显卡以后，多少毫秒（中位/最长）　平时 动手 0.0/0.0，画完 3.0/3.0；晚的帧前后 动手 0.0/0.0，画完 3.0/3.0（3 张）");
+        let taken: Vec<Drawn> = (0..20).map(|k| d(k, if (8..=10).contains(&k) { 9.1 } else { 0.1 })).collect();
+        assert!(queued(&v, &taken, 7.0).ends_with("晚的帧前后 动手 9.0/9.0，画完 12.0/12.0（3 张）"), "{}", queued(&v, &taken, 7.0));
+        assert_eq!((queued(&v, &[], 7.0), usual_core(&v)), (String::new(), Some(0)));
     }
     #[test]
     fn log_is_whole_on_exit() {

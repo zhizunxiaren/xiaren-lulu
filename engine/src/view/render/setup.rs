@@ -551,6 +551,9 @@ impl Renderer {
             every: 2,
             turn: 0,
             took: vec![],
+            smooth: false,
+            coming: None,
+            fitted: (0, 0),
             dry: false,
             extra: vec![],
             strands: vec![],
@@ -607,29 +610,90 @@ impl Renderer {
         };
         std::thread::Builder::new().name("keep".into()).spawn(job).ok()
     }
-    pub(super) fn bind_tex(&self, a: &wgpu::TextureView, b: &wgpu::TextureView) -> wgpu::BindGroup {
+    /// 按窗口大小和内部分辨率备好画布，返回这一帧实际画多大
+    pub(super) fn fit_target(&mut self, ow: u32, oh: u32) -> (u32, u32) {
+        let (w, h) = (((ow as f32 * self.scale) as u32).max(64), ((oh as f32 * self.scale) as u32).max(64));
+        let fits = |t: &Target| t.w == w && t.h == h;
+        if !self.target.as_ref().is_some_and(fits) {
+            // 窗口大小没变，只是内部分辨率变了，才能先凑合用旧的
+            let wait = self.smooth && self.target.is_some() && self.fitted == (ow, oh);
+            match self.coming.as_ref().map(|c| c.try_recv()) {
+                Some(Ok(t)) if fits(&t) => (self.target, self.coming) = (Some(t), None),
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) if wait => {}
+                None | Some(Ok(_)) if wait && self.coming_target(w, h) => {}
+                _ => {
+                    self.target = Some(self.forge().target(w, h, self.steady));
+                    self.coming = None;
+                }
+            }
+            self.fitted = (ow, oh);
+        }
+        self.make_still();
+        self.target.as_ref().map_or((w, h), |t| (t.w, t.h))
+    }
+    /// 叫后台去备一套画布。叫不动就返回 false
+    fn coming_target(&mut self, w: u32, h: u32) -> bool {
+        let (f, steady, queue) = (self.forge(), self.steady, self.queue.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = move || {
+            let t = f.target(w, h, steady);
+            f.warm(&t, &queue);
+            let _ = tx.send(t);
+        };
+        self.coming = Some(rx);
+        std::thread::Builder::new().name("target".into()).spawn(job).is_ok()
+    }
+    /// 显卡那边现在有多少东西，一行字
+    pub fn stock(&self) -> String {
+        let c = self.dev.get_internal_counters().hal;
+        let mb = |n: isize| n as f32 / 1048576.0;
+        format!(
+            "显卡上 缓冲 {} 个 {:.0} 兆　贴图 {} 张 {:.0} 兆　绑定组 {}　管线 {}　录制器 {}",
+            c.buffers.read(),
+            mb(c.buffer_memory.read()),
+            c.textures.read(),
+            mb(c.texture_memory.read()),
+            c.bind_groups.read(),
+            c.render_pipelines.read(),
+            c.command_encoders.read()
+        )
+    }
+    pub(super) fn forge(&self) -> Forge {
+        Forge { dev: self.dev.clone(), tex_l: self.hands.tex_l.clone(), depth_l: self.depth_l.clone(), slide_l: self.slide_l.clone(), smp: self.hands.smp.clone() }
+    }
+}
+/// 造画布要用的东西，可以带到后台去
+pub(super) struct Forge {
+    pub dev: wgpu::Device,
+    tex_l: wgpu::BindGroupLayout,
+    depth_l: wgpu::BindGroupLayout,
+    pub slide_l: wgpu::BindGroupLayout,
+    smp: wgpu::Sampler,
+}
+impl Forge {
+    pub fn view(&self, w: u32, h: u32, f: wgpu::TextureFormat) -> wgpu::TextureView {
+        self.dev.create_texture(&tex(w.max(1), h.max(1), f)).create_view(&Default::default())
+    }
+    pub fn bind_tex(&self, a: &wgpu::TextureView, b: &wgpu::TextureView) -> wgpu::BindGroup {
         self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.hands.tex_l,
+            layout: &self.tex_l,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.hands.smp) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smp) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(b) },
             ],
         })
     }
-    pub(super) fn make_target(&mut self, w: u32, h: u32) {
-        let t = |w: u32, h: u32, f| {
-            self.dev.create_texture(&tex(w.max(1), h.max(1), f)).create_view(&Default::default())
-        };
-        let depth = t(w, h, DEPTH);
-        let hdr = t(w, h, HDR);
-        let ao = t(w / 2, h / 2, wgpu::TextureFormat::Rg8Unorm);
-        let shaft = t(w / 4, h / 4, HDR);
-        let haze = t(w.div_ceil(2), h.div_ceil(2), HDR);
-        let ldr = t(w, h, LDR);
-        let bloom: Vec<_> = (0..BLOOM).map(|i| t(w >> (i + 1), h >> (i + 1), HDR)).collect();
-        self.target = Some(Target {
+    fn target(&self, w: u32, h: u32, steady: bool) -> Target {
+        let depth = self.view(w, h, DEPTH);
+        let hdr = self.view(w, h, HDR);
+        let ao = self.view(w / 2, h / 2, wgpu::TextureFormat::Rg8Unorm);
+        let shaft = self.view(w / 4, h / 4, HDR);
+        let haze = self.view(w.div_ceil(2), h.div_ceil(2), HDR);
+        let ldr = self.view(w, h, LDR);
+        let bloom: Vec<_> = (0..BLOOM).map(|i| self.view(w >> (i + 1), h >> (i + 1), HDR)).collect();
+        let mut t = Target {
             w,
             h,
             depth_bg: self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -652,7 +716,27 @@ impl Renderer {
             haze,
             ldr,
             bloom,
+        };
+        t.still = steady.then(|| self.still(&t));
+        t
+    }
+    /// 每张都清一遍交给显卡：新画布第一次用时驱动要做的准备，在这里就做掉
+    fn warm(&self, t: &Target, queue: &wgpu::Queue) {
+        let mut enc = self.dev.create_command_encoder(&Default::default());
+        let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
+        let mut all: Vec<&wgpu::TextureView> = vec![&t.hdr, &t.ao, &t.shaft, &t.haze, &t.ldr];
+        all.extend(&t.bloom);
+        all.extend(t.still.iter().flat_map(|s| s.all()));
+        for view in all {
+            let one = Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops });
+            enc.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[one], ..Default::default() });
+        }
+        let depth = wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store };
+        enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: Some(depth), stencil_ops: None }),
+            ..Default::default()
         });
+        queue.submit([enc.finish()]);
     }
 }
 pub(super) fn tex(w: u32, h: u32, f: wgpu::TextureFormat) -> wgpu::TextureDescriptor<'static> {

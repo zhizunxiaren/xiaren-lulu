@@ -113,9 +113,10 @@ impl Renderer {
             c.copy(&mut enc, names.len());
         }
         let done = enc.finish();
+        let at = clock.map_or(0.0, |c| c.now());
         self.queue.submit(if self.dry { None } else { Some(done) });
         if let Some(c) = self.clock.as_mut().filter(|_| timed) {
-            c.sent(self.turn, names);
+            c.sent(self.turn, at, names);
         }
     }
     /// 换上基本形状的顶点
