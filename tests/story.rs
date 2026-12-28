@@ -238,6 +238,24 @@ impl Bot {
             self.tick(&Input { lmb: true, lmb_down: k == 0, ..Default::default() });
         }
     }
+    /// 照圆点瞄，火却从细柴边上擦过去、烧在后面的石头上：和真人一样，看着火挪到柴上
+    fn onto_wood(&mut self, p: Vec3) -> Vec3 {
+        let logs: Vec<(usize, Vec3)> = {
+            let s = &self.g.sim;
+            let wood = s.lib().find("wood");
+            let near = |i: &usize| vec2(s.pos(*i).x - p.x, s.pos(*i).z - p.z).length() < 1.2;
+            (0..s.parts.len()).filter(|i| s.parts[*i].alive && Some(s.parts[*i].mat) == wood).filter(near).map(|i| (i, s.pos(i))).collect()
+        };
+        for at in std::iter::once(p).chain(logs.iter().map(|l| l.1)) {
+            self.face(at);
+            self.g.aim_camera();
+            let hit = self.g.cam.aim(&self.g.me, &self.g.sim, 9.0).and_then(|a| a.part);
+            if logs.iter().any(|l| Some(l.0) == hit) {
+                return at;
+            }
+        }
+        p
+    }
     fn click(&mut self) {
         self.tick(&Input { lmb_down: true, ..Default::default() });
         self.wait(0.1);
@@ -2650,6 +2668,7 @@ impl Bot {
             } else {
                 p
             };
+            let p = if t == 2 && has("柴") { self.onto_wood(p) } else { p };
             self.spray(t, p, 1.5);
         } else if has("慢慢走") || has("等羊跟上") {
             // 从南边的门进羊圈，走一段等一等
