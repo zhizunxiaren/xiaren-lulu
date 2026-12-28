@@ -25,6 +25,8 @@ const EASY: f32 = 0.22;
 const HARD: f32 = 0.36;
 /// 背着的那块滑翔布张开有多大：翼展和前后宽（米）
 pub(crate) const CLOTH: Vec2 = Vec2::new(6.0, 3.0);
+/// 离世界边上这么近就自己往回兜
+const RIM: f32 = 45.0;
 /// 离地这么高以内算准备落地
 const LOW: f32 = 4.0;
 
@@ -187,7 +189,8 @@ impl Player {
                 s.yaw += by;
                 self.yaw += by;
             }
-            s.bank = swing(s.bank, i.side * BANK, 1.7, dt);
+            let side = homing(sim, self.pos, go).unwrap_or(i.side);
+            s.bank = swing(s.bank, side * BANK, 1.7, dt);
             let land = s.high < LOW && (i.fwd < 0.0 || i.jump && !s.hop);
             let ask = if land { FLARE } else if i.jump || i.fwd < 0.0 { CLIMB } else if i.fwd > 0.0 && !s.run { -DIVE } else { LEVEL };
             // 迎角太大时前沿自己会往下沉，把速度找回来
@@ -204,6 +207,15 @@ impl Player {
         self.vel = v;
         s.blow = blow;
     }
+}
+/// 快飞出世界边上了，该往哪边歪才兜得回来
+fn homing(sim: &Sim, p: Vec3, go: Vec3) -> Option<f32> {
+    let bound = sim.terrain().bound();
+    let rim = bound - RIM.min(bound * 0.3);
+    let out = vec2(p.x, p.z) - vec2(p.x, p.z).clamp(Vec2::splat(-rim), Vec2::splat(rim));
+    let go = vec2(go.x, go.z).normalize_or_zero();
+    // 已经朝着里面了就还给人
+    (out != Vec2::ZERO && go.dot(out.normalize()) > -0.5).then(|| if go.perp_dot(-out) >= 0.0 { 1.0 } else { -1.0 })
 }
 /// 脚底往下最近的实地或水面，中心高度减去它就是离地多高
 pub(super) fn floor(sim: &Sim, p: Vec3) -> f32 {
@@ -307,7 +319,9 @@ impl super::Game {
         }
         let up = self.me.vel.y;
         let climb = if up > 0.3 { format!("上升 {up:.1}") } else if up < -0.3 { format!("下沉 {:.1}", -up) } else { "平飞".into() };
-        let warn = if s.stalls() {
+        let warn = if homing(&self.sim, self.me.pos, self.me.vel - w).is_some() {
+            Some("再往外什么都没有了，正兜着圈往回飞")
+        } else if s.stalls() {
             Some("前沿抬得太高，托不住了：按 W 压低")
         } else if s.high < 12.0 && up < -5.0 {
             Some("落得太快：按住 S 抬起前沿")

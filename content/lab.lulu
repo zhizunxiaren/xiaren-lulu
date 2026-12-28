@@ -168,6 +168,9 @@ scene lab {
   at([13.2, -13.6]) clay_pot();
   at([14.2, -13.6]) clay_pot();
   at([15.2, -13.6]) granite_block();
+  // 西南角常年大风：两面小旗，一只大风筝。风从东北来，迎着它跑
+  at([-20, -23]) great_kite();
+  for (p = [[-15, -25], [-24, -17]]) at(p, rot = 215) flag();
 }
 
 experiment float "木头会漂" { hint = "把木箱或空木桶抓起来，扔进水池。"; when = "float"; }
@@ -182,6 +185,7 @@ experiment freeze "在水面上走路" { hint = "对着水池用寒气，冻出�
 experiment milk "在牛奶上走路" { hint = "抱起牛奶罐，扔进旁边的浅坑里砸开，再对着那一池喷寒气，冻厚了走过去。换成葡萄酒，要冻得更久。"; when = "freeze_milk"; }
 experiment circuit "接通电路" { hint = "用铁条把电池和灯柱或铁门连起来。"; when = "circuit"; }
 experiment fuse "烧断铁丝" { hint = "把细铁丝横搭在电池两边的铜板上，人退开些。"; when = "fused"; }
+experiment soar "借风飞起来" { hint = "西南角插着小旗、刮着大风。举起地上的大风筝，迎着风往前跑，按住空格抬起前沿。"; when = "soar"; }
 experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
 experiment haul "隔着老远拖过来" { hint = "对准木箱或空木桶按 G 系上绳子，退开几步，按住左键往外走。隔着火和水也能拖。"; when = "haul"; }
 experiment snap "烧断吊灯的绳子" { hint = "对着吊灯上面的绳子喷火，或用锤子砸断它。"; when = "burn_rope,cut_rope"; }

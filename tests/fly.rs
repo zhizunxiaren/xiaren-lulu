@@ -330,7 +330,7 @@ fn first_flight_on_the_hill() {
     let sea = vec2(-12.0, 0.0);
     // 举着走上坡顶
     for _ in 0..60 * 25 {
-        let d = vec2(52.0, -40.0) - vec2(g.me.pos.x, g.me.pos.z);
+        let d = vec2(60.0, -40.0) - vec2(g.me.pos.x, g.me.pos.z);
         if d.length() < 1.5 {
             break;
         }
@@ -338,12 +338,12 @@ fn first_flight_on_the_hill() {
         fly(&mut g, &Input { fwd: 1.0, ..Default::default() }, DT * 1.5, sea * 0.3, |_| false);
     }
     println!("到了 {:?} {}", g.me.pos, g.fly_note());
-    assert!(g.flying() == Some(0.0) && vec2(g.me.pos.x, g.me.pos.z).distance(vec2(52.0, -40.0)) < 2.0, "没举着走到坡顶 {:?}", g.me.pos);
+    assert!(g.flying() == Some(0.0) && vec2(g.me.pos.x, g.me.pos.z).distance(vec2(60.0, -40.0)) < 2.0, "没举着走到坡顶 {:?}", g.me.pos);
     g.me.yaw = -std::f32::consts::FRAC_PI_2;
     fly(&mut g, &Input::default(), 1.0, sea, |_| false);
     let (mut most, mut on) = (0.0f32, 0.0);
     for k in 0..60 * 30 {
-        let i = if g.flying() < Some(1.5) { key(0.0, 0.0, true) } else { key((g.me.pos.x < 50.0) as u32 as f32, 0.0, false) };
+        let i = if g.flying() < Some(1.5) { key(0.0, 0.0, true) } else { key((g.me.pos.x < 60.0) as u32 as f32, 0.0, false) };
         fly(&mut g, &i, DT * 1.5, sea, |_| false);
         most = most.max(g.me.pos.y);
         on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT;
@@ -391,5 +391,47 @@ fn survey() {
             got.push((q.2, q.3));
             if got.len() > 25 { break; }
         }
+    }
+}
+/// 实验场那只风筝也飞得起来；一直往外飞，到边上自己兜回来
+#[test]
+fn kite_in_the_lab() {
+    let mut g = Game::lab(false);
+    g.save_path = std::env::temp_dir().join(format!("lulu-fly-{}-lab.sav", std::process::id())).to_string_lossy().into();
+    g.sim.sky.hold = true;
+    let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite").expect("没有风筝");
+    let at = g.sim.pos(p);
+    let wind = vec2(-8.5, 8.5);
+    g.me.pos = vec3(at.x, g.sim.ground(at.x, at.z + 3.0) + 0.95, at.z + 3.0);
+    g.take_hold(p, at, 1.5);
+    g.me.yaw = (-8.5f32).atan2(8.5);
+    fly(&mut g, &Input::default(), 1.0, wind, |_| false);
+    let mut on = 0.0;
+    for k in 0..60 * 40 {
+        let i = if g.flying() < Some(1.5) { key(1.0, 0.0, true) } else { key(0.0, 0.0, false) };
+        fly(&mut g, &i, DT * 1.5, wind, |_| false);
+        on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT;
+        if k % 180 == 0 { println!("{} 秒 在 {:?} 速 {:.1?} 离地 {:.0} 伤 {:.2} {}", k / 60, g.me.pos, g.me.vel, high(&g), g.me.state.hurt, g.fly_note()); }
+        assert!(g.me.pos.x.abs().max(g.me.pos.z.abs()) < 40.0, "飞出场外 {:?}", g.me.pos);
+    }
+    assert!(on > 6.0 && g.sim.happened.contains("soar"), "没有飞起来 {on}");
+    assert!(g.me.state.hurt < 0.3, "摔伤 {}", g.me.state.hurt);
+}
+/// 飞到世界边上：自己兜回来，不撞那堵看不见的墙
+#[test]
+fn turned_back_at_the_rim() {
+    let mut g = open("rim");
+    let edge = g.sim.terrain().bound();
+    for (at, v) in [(vec2(edge - 70.0, 0.0), vec3(12.0, -1.0, 0.0)), (vec2(-20.0, -edge + 70.0), vec3(0.0, -1.0, -12.0))] {
+        let by = vec3(at.x, 150.0, at.y) - g.me.pos;
+        toss(&mut g, by, v);
+        let mut far = 0.0f32;
+        fly(&mut g, &key(0.0, 0.0, false), 14.0, Vec2::ZERO, |g| {
+            far = far.max(g.me.pos.x.abs().max(g.me.pos.z.abs()));
+            false
+        });
+        println!("边 {edge} 最远 {far:.0}，现在 {:?} 速 {:.1?}", g.me.pos, g.me.vel);
+        assert!(far < edge - 3.0 && g.flying() > Some(0.0), "没有兜回来 {far} / {edge}");
+        assert!(g.me.pos.x.abs().max(g.me.pos.z.abs()) < far - 5.0, "还在边上打转");
     }
 }

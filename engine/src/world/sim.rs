@@ -377,7 +377,7 @@ impl Sim {
         }
         let bound = self.field.bound;
         for (x, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0f32)] {
-            let c = ColliderBuilder::cuboid(0.5 + z.abs() * bound, 60.0, 0.5 + x.abs() * bound)
+            let c = ColliderBuilder::cuboid(0.5 + z.abs() * bound, 600.0, 0.5 + x.abs() * bound)
                 .translation(vec3(x, 0.0, z) * (bound - 0.5))
                 .collision_groups(groups(G_TERRAIN, u32::MAX))
                 .user_data(u128::MAX);
