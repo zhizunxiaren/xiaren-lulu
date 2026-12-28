@@ -20,8 +20,8 @@ const BOW: f32 = 0.3;
 const BLUNT: (f32, f32, f32) = (1.05, 0.8, 0.45);
 /// 厚度占宽度几成以下算薄板，几成以上算块
 const THIN: (f32, f32) = (0.15, 0.4);
-/// 风还推不动它体重的这么多成，就不算了
-const FAINT: f32 = 0.1;
+/// 风力不到体重的这么多成就不算：石头、瓷片掉几米只差一点点，看不出来，省下每步都算
+const FAINT: f32 = 0.25;
 /// 推到它体重的几成，睡着的才叫醒
 const STIR: f32 = 0.4;
 /// 睡着的隔多少步看一次
@@ -73,7 +73,7 @@ pub(crate) fn suction(v: Vec3, n: Vec3, area: f32, slim: f32) -> Vec3 {
     let held = TAUT * sin * sin * (1.0 - ease(STALL.0, STALL.1, sin)) * 0.5 * RHO * s * s * area;
     // 气流没有断开，两侧不卷涡：normal_force 里算进去的那一份留下 BOW 成算弧面多出来的升力，只横着风推，不往后拽
     let n = n * over.signum();
-    (n * (n.dot(v)) - v).normalize_or_zero() * (held * (k - k * k / (std::f32::consts::PI * slim)).max(0.0)) 
+    (n * (n.dot(v)) - v).normalize_or_zero() * (held * (k - k * k / (std::f32::consts::PI * slim)).max(0.0))
         - (n * (1.0 - BOW) + v * (BOW * sin / s)) * (held * std::f32::consts::PI)
 }
 /// 展弦比：长宽各一半是 a、b 的一块面，风顺着面往 (x, y) 走
@@ -294,10 +294,8 @@ impl Sim {
         let (n, area) = (turn * Vec3::Y, size.x * size.y);
         let on = |v: Vec3| {
             let r = turn.inverse() * v;
-            {
-                let k = slim(size.x, size.y, r.x, r.z);
-                sail(v, n, area, k, SKIN) + suction(v, n, area, k)
-            }
+            let k = slim(size.x, size.y, r.x, r.z);
+            sail(v, n, area, k, SKIN) + suction(v, n, area, k)
         };
         let v = glide(vel, wind, kg, dt, |v| (on(wind - v), RHO * (wind - v).length() * area * 2.0));
         let r = wind - vel;
