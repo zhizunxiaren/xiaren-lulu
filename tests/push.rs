@@ -287,3 +287,23 @@ fn nothing_catches_on_seams() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+/// 薄底的玻璃坛子贴着地推，站的地方差几毫米也一样：滑着走不是撞，底不会一步步磨穿、酸漏光
+#[test]
+fn sliding_never_wears_a_jar() {
+    let all: Vec<i32> = (-12..13).collect();
+    let lost: Vec<(i32, f32)> = std::thread::scope(|s| {
+        let runs: Vec<_> = all.chunks(7).map(|c| s.spawn(move || c.iter().map(|k| (*k, slide(*k as f32 * 0.003))).collect::<Vec<_>>())).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    let worn: Vec<_> = lost.iter().filter(|x| x.1 > 0.0).collect();
+    assert!(worn.is_empty(), "偏几个三毫米、掉了多少：{worn:?}");
+}
+/// 人站偏 off 米，推酸罐八秒，掉了多少血
+fn slide(off: f32) -> f32 {
+    let (mut g, i) = face("acid_jar", off);
+    let ids = g.sim.siblings(i).to_vec();
+    let hp = |g: &Game| ids.iter().map(|k| g.sim.parts[*k].hp).sum::<f32>();
+    let was = hp(&g);
+    (0..480).for_each(|_| g.update(&fwd(false), DT));
+    was - hp(&g)
+}
