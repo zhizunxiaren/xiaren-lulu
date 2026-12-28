@@ -103,6 +103,10 @@ pub(crate) struct Soft {
     calm: Vec2,
     pub lo: Vec3,
     pub hi: Vec3,
+    /// 布的系点全在同一件能动的东西上：哪件，上一步它在哪。点跟着它走，只算飘
+    frame: Option<(RigidBodyHandle, Pose)>,
+    /// 手里那头绷紧了，这一步拉手多大劲（牛）
+    tug: Vec3,
 }
 /// 绳子、布的点隔多远
 const SPAN: f32 = 0.12;
@@ -130,7 +134,7 @@ impl Soft {
         let mut s = Soft {
             id: 0, ent: None, mat, color: None, r, w, du, dv, gaps: if w == 1 { vec![dv; n - 1] } else { vec![] }, old: pts.clone(), pts, vel: vec![Vec3::ZERO; n],
             t: vec![t; n], wet: vec![0.0; n], char: vec![0.0; n], lit: vec![false; n], gone: vec![false; cells],
-            pins: vec![], whole: true, links: vec![], edges: vec![], still: 0, calm: Vec2::ZERO, lo: Vec3::ZERO, hi: Vec3::ZERO,
+            pins: vec![], whole: true, links: vec![], edges: vec![], still: 0, calm: Vec2::ZERO, lo: Vec3::ZERO, hi: Vec3::ZERO, frame: None, tug: Vec3::ZERO,
         };
         s.weave();
         s.bound();
@@ -281,6 +285,10 @@ impl Sim {
             s.stir();
         }
         true
+    }
+    /// 拿在手里的绳头这一步拉手多大劲（牛），没绷紧是零。最多就是手劲那么大，再大绳子从手里滑出去
+    pub fn tug(&self, id: usize) -> Vec3 {
+        self.softs.iter().find(|s| s.id == id).map_or(Vec3::ZERO, |s| s.tug)
     }
     /// 绳子现在绷得多紧：两处系点的直线距离占绳长的几成，取最紧的一段。1 是绷直了
     pub fn taut(&self, id: usize) -> f32 {

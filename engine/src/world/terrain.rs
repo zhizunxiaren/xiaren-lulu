@@ -361,7 +361,7 @@ fn reach((k, a, _): &(String, Vec<f32>, u8)) -> (Vec2, Vec2) {
     let ball = |x: f32, y: f32, r: f32| (vec2(x - r, y - r), vec2(x + r, y + r));
     match k.as_str() {
         "isle" => ball(g(2), g(3), g(0) * if a.len() > 2 { 1.35 } else { 1.0 } + 30.0),
-        "hill" | "flat" | "bare" | "mount" | "dune" | "lake" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
+        "hill" | "flat" | "bare" | "mount" | "dune" | "lake" | "gale" => ball(g(0), g(1), g(2) * 1.42 + 1.0),
         "glade" | "arid" | "woods" | "snow" | "desert" | "ash" | "swamp" => ball(g(0), g(1), g(2) * 1.25 + 1.0),
         _ => {
             let w = g(0) * 1.4 + 1.0;
@@ -447,6 +447,8 @@ fn paint(l: &Land, p: Vec2, near: &[usize]) -> Spot {
             "bare" => bare = bare.max(1.0 - smooth(0.5, 1.0, round() + n2 * 0.35)),
             // 久旱的地：草枯了，土裂开
             "arid" => arid = arid.max(g(3) * (1.0 - smooth(0.72, 1.0, round() + n2 * 0.45 + n1 * 0.25))),
+            // 只管风，见 `Field::wind_on`
+            "gale" => {}
             "glade" => glade = glade.max(1.0 - smooth(0.9, 1.0, round())),
             "woods" => woods += (g(3) - woods) * (1.0 - smooth(0.6, 1.0, round() + n1 * 0.3)),
             // 山脊：在原地面上加高，两侧陡

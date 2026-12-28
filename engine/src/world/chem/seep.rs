@@ -43,7 +43,7 @@ impl Sim {
     }
     /// p 处贴着地的风：上风头有土坎，坎后面就没什么风
     pub(super) fn breeze(&self, p: Vec3) -> Vec2 {
-        let w = self.field.wind;
+        let w = self.field.wind_on(vec2(p.x, p.z));
         let Some(dir) = w.try_normalize() else { return w };
         let hid = LEE.iter().map(|d| (self.ground(p.x - dir.x * d, p.z - dir.y * d) - p.y) / (0.3 + 0.12 * d)).fold(0.0, f32::max);
         w * (1.0 - (1.0 - CALM) * hid.min(1.0))

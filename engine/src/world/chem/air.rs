@@ -184,7 +184,7 @@ impl Sim {
             let slow = self.slow_gas(self.clouds[k].mat);
             // 会烧的气贴着地，土坎挡得住风；没风的地方散得慢
             let low = self.clouds[k].p - Vec3::Y * self.clouds[k].r * 0.5;
-            let wind = if slow.is_some() { self.breeze(low) } else { self.field.wind };
+            let wind = if slow.is_some() { self.breeze(low) } else { self.field.wind_on(vec2(low.x, low.z)) };
             let c = &mut self.clouds[k];
             c.age += if slow.is_some() && c.age >= 0.0 { dt * (0.25 + wind.length() * 0.6).min(3.0) } else { dt };
             let m = lib.get(c.mat);

@@ -53,7 +53,7 @@ impl Sim {
             return false;
         }
         // 留的口子迎着风，风灌进来，绕过锅吹到每一堆炭：炉子要这样砌
-        let w = self.field.wind;
+        let w = self.field.wind_on(vec2(at.x, at.z));
         if w.length() < GUST {
             return true;
         }
