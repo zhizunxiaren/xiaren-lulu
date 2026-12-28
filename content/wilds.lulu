@@ -214,7 +214,7 @@ npc shashen "沙婶" { home = "sand_home"; work = "sand"; eve = "sand"; coat = [
   day = ["6 sand_stall bag sand_tea", "11 sand_well drink sand_pail", "13 sand_stall bag sand_tea", "18 sand_bench rest sand_well", "a3 => 18 sand_bench rest great_lamp"];
   now = ["w3 => 路一通，风都是凉的。茶给你留着，头一碗。", "d2 => 那块玻璃我照了一早上，连沙子都好看了。", "a3 => 商队说海上有灯，夜里也敢赶路了。是你点的吧？"]; }
 npc xueweng "雪翁" { home = "snow_home"; work = "snow"; eve = "snow"; coat = [0.32, 0.38, 0.48]; hair = [0.86, 0.86, 0.86]; hat = "fur"; wear = "beard fur";
-  lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按住空格，风会托着你。"];
+  lines = ["这里的水泼出去就是冰。想要水，先得有火。", "爬山别贪快，手上没劲了就找块平地歇歇。", "从高处跳下去，按一下空格，风会托着你。"];
   day = ["6 snow lash snow_home", "11 fire_snow eat fire_snow", "13 snow lash snow_home", "18 fire_snow rest fire_snow", "w5 => 18 fire_snow rest summit", "a3 => 18 fire_snow rest great_lamp"];
   now = ["w4 => 鱼烤上了，闻见没有？给你留了条大的。", "m1 => 那根轴在冰里躺了三十年，今天总算见着太阳了。", "w5 => 峰顶的火，山下几个村子都看见了。", "a3 => 三十年了。我坐在火边，又看见那盏灯了。"]; }
 npc wupo "雾婆" { home = "marsh_home"; work = "marsh"; eve = "marsh"; size = 0.9; coat = [0.24, 0.34, 0.30]; hair = [0.70, 0.72, 0.66]; hat = "straw"; wear = "bun shawl robe";
@@ -359,7 +359,7 @@ quest w5 "峰顶的烽火" { who = "xueweng"; after = "m1"; at = "summit";
     "=> 去白牙峰要从东边的山脊上，先到山脊脚下：{ridge} | 往东北走，冰谷的东边有一道山脊，插着小旗，从那儿上山：{ridge}"];
   hint = "登上白牙峰，把峰顶的烽火点着。面朝陡坡按住空格可以攀爬，注意体力。";
   when = "burning(summit)";
-  done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按住空格就会张开。"];
+  done = ["我在这儿都看见了，真亮。", "这是我年轻时用的滑翔布，已经捆在你背包上了。从高处跳下去，按一下空格就会张开。"];
   finish = "give glide"; }
 quest w3 "塌掉的山口" { who = "shashen"; at = "pass_s";
   say = ["商队三个月没来了。东北边的山口塌方，大石头把路堵得死死的。", "那石头是石灰岩，我们试过用锤子，震得手疼。", "驿站后面还有两桶火药和一罐酸液，你要用就拿去。"];

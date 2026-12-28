@@ -67,6 +67,10 @@ pub(super) struct Rig {
     /// 转弯的快慢（弧度每秒）
     spin: f32,
     yaw: f32,
+    /// 布猛地吃住劲那一下，身子往下一坠：1 是坠到底
+    sag: Spring,
+    /// 这一趟已经坠过了，只响一声
+    caught: bool,
     /// 腿自己也是一根摆，挂在胯上：往后、往右，和拧着的那一点
     trail: [Spring; 3],
 }
@@ -85,6 +89,8 @@ pub(super) struct Cloth {
     back: (Vec3, Quat),
     full: f32,
     swift: f32,
+    /// 急转弯时吃劲大，翼尖往上弹起来
+    flex: f32,
 }
 fn ease(v: &mut f32, to: f32, k: f32, dt: f32) {
     *v += (to - *v) * (1.0 - (-k * dt).exp());
@@ -110,6 +116,8 @@ impl Rig {
         ease(&mut self.fly, up.is_some() as u32 as f32, if up.is_some() { 5.0 } else { 11.0 }, dt);
         let Some(s) = up else {
             self.left = 0.0;
+            self.caught = false;
+            self.sag.go(0.0, 9.0, 1.0, dt);
             (self.kick, self.land) = (0.0, 0.0);
             ease(&mut self.swift, 0.0, 6.0, dt);
             ease(&mut self.rise, 0.0, 6.0, dt);
@@ -119,6 +127,9 @@ impl Rig {
             return;
         };
         self.left += dt;
+        // 从高处掉下来才张开，布绷直那一下比寻常重得多
+        let heavy = smooth(1.6, 5.0, s.lift);
+        self.sag.go(heavy, if heavy > self.sag.x { 22.0 } else { 7.0 }, 0.45, dt);
         // 身子朝着“重力加上往后甩的劲加上迎面风”合起来的方向吊着，和一个真的摆一样
         let inv = Quat::from_rotation_y(-yaw);
         let to = inv * (s.air * s.air.length() * DRAG * vec3(1.0, 0.0, 1.0) - self.pull / G);
@@ -133,7 +144,7 @@ impl Rig {
         // 布刚绷开那一下劲很大，身子不跟着整个翻平
         let flat = flat * mix(0.35, 1.0, smooth(0.1, 0.9, self.left));
         let fore = flat * (1.0 - self.land) - 0.24 * self.land;
-        let side = to.x.atan2(down).clamp(-0.6, 0.6) * (1.0 - 0.7 * self.land);
+        let side = to.x.atan2(down).clamp(-0.45, 0.45) * (1.0 - 0.7 * self.land);
         self.fore.go(fore, SWAY.0 + 4.0 * self.land, SWAY.1 + 0.6 * self.land, dt);
         self.side.go(side, SWAY.0 + 4.0 * self.land, SWAY.1 + 0.6 * self.land, dt);
         // 身子荡过去时小腿被拖着，荡到头再甩过去
@@ -154,7 +165,7 @@ impl Rig {
         self.ghost.map(|s| Sail { hold: s.hold.map(|h| h + self.feet), ..s })
     }
     pub fn cloth(&self, time: f32) -> Cloth {
-        Cloth { open: self.open, time, back: (self.feet + self.back.0, self.back.1), full: self.rise, swift: self.swift }
+        Cloth { open: self.open, time, back: (self.feet + self.back.0, self.back.1), full: self.rise, swift: self.swift, flex: smooth(0.5, 2.2, self.spin.abs()) }
     }
     /// 胯以下比身子多荡开多少。k 从胯 0 到脚 1，越往下越多，整条腿是弯过去的
     pub fn bend(&self, yaw: f32, k: f32) -> Quat {
@@ -162,6 +173,15 @@ impl Rig {
         let k = k * self.fly * (1.0 - self.land);
         let (back, out) = ((self.trail[0].x - self.fore.x).clamp(-0.35, 0.35) * k, (self.trail[1].x - self.side.x).clamp(-0.5, 0.5) * k);
         base * Quat::from_rotation_y(self.trail[2].x * k) * Quat::from_rotation_z(out) * Quat::from_rotation_x(-back) * base.inverse()
+    }
+    /// 这一帧布猛地拽住了人：有多狠，0 到 1。一趟只算一次
+    pub fn caught(&mut self) -> Option<f32> {
+        let hard = (self.sag.x > 0.3 && self.left > 0.0 && self.sag.v <= 0.0).then_some(self.sag.x.min(1.0))?;
+        (!std::mem::replace(&mut self.caught, true)).then_some(hard)
+    }
+    /// 身子坠下去多少
+    pub fn sag(&self) -> f32 {
+        self.sag.x.clamp(-0.3, 1.2) * self.fly
     }
     /// 肩和头往要去的那边先转过去多少
     pub fn lead(&self) -> f32 {
@@ -187,6 +207,8 @@ impl Rig {
                 // 飞得快：两腿并拢伸直。被托着：膝盖松松地弯起来，两脚分开慢慢踩
                 let idle = idle.lerp(vec3(s * 0.058 + self.lag[1].x * 0.5, 0.0, 0.05), self.swift * (1.0 - self.rise));
                 let idle = idle.lerp(vec3(s * 0.17 + self.lag[1].x, 0.27 + 0.05 * (t * 2.1 + s * 1.6).sin(), 0.03 - 0.05 * s), self.rise);
+                // 猛地一坠：两腿一起往下甩直，又收上来
+                let idle = idle + vec3(0.03 * s, -0.05, -0.12) * self.sag.x.max(0.0) + Vec3::Y * 0.30 * (-self.sag.x).clamp(0.0, 0.4);
                 // 刚离地：腿还在跑，越跑越慢
                 let run = smooth(1.1, 0.1, self.left);
                 let w = t * TAU * 1.5 + if s > 0.0 { 0.0 } else { TAU / 2.0 };
@@ -215,7 +237,7 @@ fn skin(s: &Sail, c: &Cloth, x: f32, y: f32) -> Vec3 {
     let belly = push * (0.10 * rib + 0.30) * (y * (1.0 - y) * 4.0) * (1.0 - 0.35 * y) * (1.0 - 0.5 * e);
     // 后沿一直在抖，飞得快时抖得又细又急，快失速时抖得厉害
     let shake = (0.012 + 0.018 * c.swift + 0.075 * smooth(0.6, 1.0, s.stall)) * y * y * (c.time * (21.0 + 14.0 * s.stall.max(c.swift)) - y * 5.0 + x * 7.0).sin();
-    let at = s.grip() + s.turn * vec3(x * SIZE.x / 2.0, ABOVE - 0.50 * e * e + belly + shake, z);
+    let at = s.grip() + s.turn * vec3(x * SIZE.x / 2.0, ABOVE - (0.50 - 0.42 * c.flex) * e * e + belly + shake, z);
     if c.open >= 1.0 {
         return at;
     }

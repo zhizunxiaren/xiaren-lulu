@@ -201,6 +201,8 @@ pub enum Beat {
     /// 背上的滑翔布甩开、收回
     Unfurl,
     Fold,
+    /// 掉得很快时布猛地绷住，把人一把拽住
+    Caught { hard: f32 },
     /// 蹬地起跳
     Jump,
     /// 急停时鞋底搓地
@@ -695,6 +697,9 @@ impl Hero {
             k if was == 1.0 && k < 1.0 => self.beats.push(Beat::Fold),
             _ => {}
         }
+        if let Some(hard) = self.rig.caught() {
+            self.beats.push(Beat::Caught { hard });
+        }
 
         // ── 重心 ──
         let inv = Quat::from_rotation_y(-self.yaw);
@@ -912,7 +917,7 @@ impl Hero {
         // 吊在布底下时另算：身子是荡开的，不是自己俯下去的
         let own = 1.0 - self.rig.fly;
         let (rise, drop) = (rise * own, drop * own);
-        let arch = 0.10 * rise - 0.17 * drop - 0.12 * fast * self.air * own - coil * 1.6 + self.rig.fore() * 0.22 - 0.10 * self.rig.land;
+        let arch = 0.10 * rise - 0.17 * drop - 0.12 * fast * self.air * own - coil * 1.6 + self.rig.fore() * 0.22 - 0.10 * self.rig.land - 0.22 * self.rig.sag();
         // 举着跑：迎着风往前顶
         let arch = arch - 0.10 * fast * self.rig.on * own;
         Over {
@@ -1113,7 +1118,7 @@ impl Hero {
             }
             // 头：转向视线方向
             let gaze = self.peek[1] + self.rig.lead() * 1.4;
-            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_z(self.roll.x * 0.35) * Quat::from_rotation_x((a.pitch * 0.6 + self.rig.fore() * 0.9).clamp(-0.4, 0.8) - self.drop.x.max(0.0) * 0.5 - ail.nod - job.nod) * Quat::from_rotation_y(ail.shake + clip.head.y) * Quat::from_rotation_z(-clip.head.z);
+            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_z(self.roll.x * 0.35) * Quat::from_rotation_x((a.pitch * 0.6 + self.rig.fore() * 0.9).clamp(-0.4, 0.8) - self.drop.x.max(0.0) * 0.5 - self.rig.sag() * 0.45 - ail.nod - job.nod) * Quat::from_rotation_y(ail.shake + clip.head.y) * Quat::from_rotation_z(-clip.head.z);
             // 躺着时头枕在地上，跟着身子
             let hq = hq.slerp(chest_q * Quat::from_rotation_z(0.18), lie);
             let shut = ail.shut.max(if job.sit > 0.9 { 0.35 } else { 0.0 });

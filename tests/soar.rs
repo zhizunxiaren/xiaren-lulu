@@ -159,3 +159,17 @@ fn camera_never_lunges() {
     assert!(far > near + 1.0 && down > 30, "没有飞起来，或者没有落地");
     assert!(most < 0.21, "镜头一下子动了 {most:.2} 米");
 }
+#[test]
+fn a_hard_catch_is_felt_once() {
+    // 布吃住的劲有体重的几倍，身子坠几下
+    let jolts = |lift: f32| {
+        let mut h = Hero::new();
+        for k in 0..180 {
+            let s = sail(Quat::IDENTITY, vec3(0.0, 1.0, 8.0));
+            let lift = if (10..18).contains(&k) { lift } else { 1.0 };
+            frame(&mut h, &act(vec3(0.0, -1.4, -8.0), true), Some(Sail { lift, ..s }));
+        }
+        h.beats.iter().filter(|b| matches!(b, Beat::Caught { .. })).count()
+    };
+    assert_eq!((jolts(1.3), jolts(7.0)), (0, 1), "寻常张开不坠，猛地拽住时坠一下");
+}

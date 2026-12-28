@@ -189,8 +189,7 @@ fn flying_sounds_like_the_air_you_meet() {
     g.me.pos.y = ground + 60.0;
     let (mut most, mut taut) = (0.0f32, 0.0f32);
     for k in 0..240 {
-        // 掉下来以后按一下空格，布张开
-        g.update(&Input { jump: (18..20).contains(&k), ..Default::default() }, DT);
+        g.update(&Input { fwd: 1.0, jump: k == 20, ..Default::default() }, DT);
         let a = g.audio.heard();
         (most, taut) = (most.max(a.wind), taut.max(a.taut));
     }
