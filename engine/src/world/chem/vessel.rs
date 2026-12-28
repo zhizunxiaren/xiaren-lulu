@@ -59,6 +59,8 @@ impl Sim {
             }
         }
         let mut x = self.parts[i].mix.take().unwrap();
+        // 木头拼的不严实，慢慢胀出来的热空气从缝里走了；一下子冒出来的一大股气还是来不及走
+        x.loose = self.parts[i].bonds.iter().any(|b| lib.get(self.parts[b.0].mat).brk == Break::Splinter);
         let mut t = self.parts[i].t;
         let cap = |x: &Mix| x.items.iter().map(|(m, k)| k * lib.get(*m).cp).sum::<f32>().max(0.05);
         let at = pose.translation + Vec3::Y * h * 0.5;

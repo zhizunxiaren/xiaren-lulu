@@ -59,6 +59,8 @@ pub struct Mix {
     pub gases: Vec<(MatId, f32)>,
     /// 开着的口子
     pub vents: Vec<Vent>,
+    /// 拼得不严实，热空气慢慢漏得掉。每轮看一眼壁就知道，不存档
+    pub(crate) loose: bool,
 }
 impl Mix {
     pub fn mass(&self) -> f32 {

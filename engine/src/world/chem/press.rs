@@ -79,8 +79,8 @@ impl Mix {
         let all = std::f32::consts::PI * self.r * self.r * self.h;
         let room = (all - self.volume(lib)).max(all * SPARE);
         let (t, puff) = ((t + 273.0).max(50.0), lib.puff(&self.gases));
-        // 原来就有一个大气压的空气，也跟着变热；开着口子的，胀出来的早跑掉了
-        let air = if self.vents.is_empty() { ATM * t / ROOM } else { ATM };
+        // 原来就有一个大气压的空气，也跟着变热；开着口子的、木头拼的，胀出来的早跑掉了
+        let air = if self.vents.is_empty() && !self.loose { ATM * t / ROOM } else { ATM };
         Head { p: air + self.gas * puff.r * t / room, room, t, puff }
     }
     pub(crate) fn hold_gas(&mut self, m: MatId, kg: f32) {
