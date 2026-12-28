@@ -34,6 +34,7 @@ mod clime;
 mod vigil;
 pub mod film;
 mod folk;
+mod fly;
 pub mod gm;
 mod guide;
 mod hands;
@@ -732,6 +733,7 @@ impl Game {
         }
         self.between(fdt);
         self.jot();
+        self.rig();
         let act = self.act();
         let f = &self.sim.field;
         self.me.body = self.me.hero.build(&act, |x, z| f.ground(x, z), !self.cam.third && self.cine().is_none());
@@ -856,6 +858,7 @@ impl Game {
             self.say("太沉了，推不动");
         }
         self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
+        self.rig();
         let act = self.act();
         self.me.hero.ail.haste = self.me.pace > 0.5;
         self.me.hero.lively = self.cam.third && self.cine().is_none();

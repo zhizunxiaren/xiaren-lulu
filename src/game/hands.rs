@@ -8,6 +8,7 @@ use rapier3d::prelude::QueryFilter;
 
 use super::camera::Aim;
 use super::cues::Cue;
+use super::fly::Sail;
 use super::player::Held;
 use super::{Game, Input};
 use crate::hero::Deed;
@@ -85,6 +86,9 @@ impl Game {
         if !self.sim.parts[i].alive || self.sim.is_fixed(i) {
             self.me.held = None;
             return;
+        }
+        if h.sail.is_some() {
+            return self.raise();
         }
         let m = self.sim.body_mass(i);
         let at = self.sim.pose(i).transform_point(h.local);
@@ -190,6 +194,47 @@ impl Game {
             b.apply_impulse_at_point(f * DT, at, true);
         }
     }
+    /// 松开举着的大布：站着时扶它落地，半空里直接撒手
+    fn let_go(&mut self) {
+        if self.me.aloft() {
+            self.me.held = None;
+            return;
+        }
+        self.let_down();
+    }
+    /// 双手举着一面大布：架子跟着手走、跟着手转。它自己撞上东西时把人也带住
+    fn raise(&mut self) {
+        if self.me.swim {
+            self.me.held = None;
+            return self.say("掉进水里，松开了架子");
+        }
+        let Some(h) = &mut self.me.held else { return };
+        let Some(s) = &h.sail else { return };
+        h.age += DT;
+        let b = &mut self.sim.phys.bodies[self.sim.parts[h.part].body];
+        let at = b.position().transform_point(s.grip);
+        let d = s.hands(self.me.pos) - at;
+        h.stuck = if d.length() > 1.6 && h.age > 1.0 { h.stuck + DT } else { 0.0 };
+        if h.stuck > 0.6 {
+            self.me.held = None;
+            return self.say("架子卡住了，脱了手");
+        }
+        // 刚拿起来时慢慢举过头顶
+        let ease = (h.age / 0.5).min(1.0);
+        let turn = s.turn() * b.rotation().inverse();
+        let turn = if turn.w < 0.0 { -turn } else { turn };
+        let w = (turn.xyz() * 2.0 * 18.0).clamp_length_max(3.0 + 9.0 * ease);
+        let arm = at - b.center_of_mass();
+        let v = self.me.vel + (d * 18.0).clamp_length_max(3.0 + 9.0 * ease);
+        // 绕着手转，不是绕着自己的重心转
+        b.wake_up(true);
+        b.set_linvel(v - w.cross(arm), true);
+        b.set_angvel(w, true);
+        if self.me.aloft() && d.length() > 0.35 {
+            // 翼尖挂住了：人吊在架子上，被它拽住
+            self.me.vel += (-d * 6.0 - self.me.vel * 1.5) * DT;
+        }
+    }
     /// 手里端着的敞口锅：装东西的那一件
     pub(super) fn pan(&self, i: usize) -> Option<usize> {
         self.sim.siblings(i).iter().copied().find(|j| self.sim.parts[*j].mix.as_ref().is_some_and(|x| x.open))
@@ -262,6 +307,13 @@ impl Game {
     }
     pub(super) fn use_tool(&mut self, i: &Input) {
         let (eye, dir) = (self.cam.origin(&self.me), self.me.dir());
+        if self.me.sail().is_some() {
+            // 两只手都占着；在半空只有按 E 才松手，免得误点
+            if i.take || i.lmb_down && !self.me.aloft() {
+                self.let_go();
+            }
+            return;
+        }
         match self.me.tool {
             0 => {
                 if i.wheel != 0.0 {
@@ -469,6 +521,11 @@ impl Game {
     /// 准星指着什么。指在小东西旁边的地面上，也算指着它：薄石片、细木棍不用瞄得很准
     pub(super) fn pointed(&self, max: f32) -> Option<Aim> {
         let a = self.aim(max)?;
+        // 指着绷在架子上的布，就是指着那件东西
+        let (o, d) = (self.cam.origin(&self.me), self.me.dir());
+        if let Some((i, far)) = self.sim.cloth_at(o, d, a.dist).filter(|c| !self.sim.is_fixed(c.0)) {
+            return Some(Aim { part: Some(i), at: o + d * far, n: a.n, dist: far });
+        }
         if a.part.is_some() {
             return Some(a);
         }
@@ -505,7 +562,7 @@ impl Game {
             (l, t)
         });
         // 搬得动的端在手边，拖不动的保持原来的距离
-        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, wield: None, stuck: 0.0, age: 0.0, tip: None };
+        let mut held = Held { part: p, local, dist: dist.clamp(1.3, 3.0), long, bulk: None, wield: None, stuck: 0.0, age: 0.0, tip: None, sail: None };
         if held.long.is_none() && self.sim.body_mass(p) < LIGHT {
             let (mid, half) = self.extent(p);
             held.local = self.sim.pose(p).inverse_transform_point(mid);
@@ -519,6 +576,9 @@ impl Game {
         } else if held.long.is_some() {
             // 长条要伸得出去才能搭桥、接线
             held.dist = 1.5;
+        }
+        if let Some(s) = Sail::find(&self.sim, p, self.me.dir()) {
+            held = Held { sail: Some(s), long: None, bulk: None, wield: None, ..held };
         }
         self.me.held = Some(held);
         self.me.tool = 0;
@@ -584,7 +644,7 @@ impl Game {
         }
         let at = self.cam.origin(&self.me) + self.me.dir() * 0.9;
         let id = self.sim.spawn_loose(m, kg, at, Vec3::ZERO, t);
-        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), wield: None, stuck: 0.0, age: 0.0, tip: None });
+        self.me.held = Some(Held { part: id, local: Vec3::ZERO, dist: 0.4, long: None, bulk: Some(vec2(0.2, 0.2)), wield: None, stuck: 0.0, age: 0.0, tip: None, sail: None });
         self.sim.held = Some(self.sim.parts[id].body);
         self.me.tool = 0;
         self.say(format!("取出{} {:.1} kg", pg.lib.get(m).title, kg));

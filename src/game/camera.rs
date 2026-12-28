@@ -150,14 +150,17 @@ impl Camera {
         let step = me.pos - self.last;
         self.last = me.pos;
         let snap = dt <= 0.0 || step.length() > 3.0;
-        self.idle = if me.held.is_some() || me.using > 0.0 { 0.0 } else { self.idle + dt };
+        // 举着一面大布时退远，布和前面的路都看得见；飞起来退得更远
+        let sail = me.wing().is_some();
+        let zoom = self.zoom * if me.aloft() { if me.cloth.is_some() { 1.7 } else { 2.1 } } else if sail { 1.5 } else { 1.0 };
+        self.idle = if me.held.is_some() && !sail || me.using > 0.0 { 0.0 } else { self.idle + dt };
         // 停手一会儿再退回去，连着敲几下锤子时镜头不来回动
         let close = if self.idle < 0.9 || talk { 1.0 } else { 0.0 };
         if snap {
-            (self.pivot, self.lag, self.near, self.dist) = (me.pos.y, Vec2::ZERO, close, self.zoom);
+            (self.pivot, self.lag, self.near, self.dist) = (me.pos.y, Vec2::ZERO, close, zoom);
         } else {
             self.near = ease(self.near, close, 6.0, dt);
-            self.dist = ease(self.dist, self.zoom, 9.0, dt);
+            self.dist = ease(self.dist, zoom, if sail { 1.8 } else { 9.0 }, dt);
             // 上台阶时高度平滑过渡；用工具时跟紧，瞄得准
             let gap = trail_by(me.pos.y - step.y - self.pivot, step.y, 14.0, dt);
             self.pivot = me.pos.y - gap.clamp(-1.2, 1.2);

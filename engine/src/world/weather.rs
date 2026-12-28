@@ -30,6 +30,8 @@ pub struct Weather {
     pub hold: bool,
     /// 云量 0..1，缓慢变化
     pub cloud: f32,
+    /// 定住的风（米/秒，朝哪吹），不跟天气走。实验场也听它的
+    pub gale: Option<Vec2>,
     pub bolt: f32,
     /// 闪电照亮天空的余辉
     pub flash: f32,
@@ -41,7 +43,7 @@ pub struct Weather {
 const SPELLS: usize = 48;
 impl Weather {
     pub fn new(on: bool) -> Weather {
-        Weather { on, sky: Sky::Clear, next: 240.0, hold: false, cloud: 0.0, bolt: 12.0, flash: 0.0, at: 0, spells: vec![] }
+        Weather { on, sky: Sky::Clear, next: 240.0, hold: false, cloud: 0.0, gale: None, bolt: 12.0, flash: 0.0, at: 0, spells: vec![] }
     }
 }
 
@@ -56,6 +58,9 @@ impl Sim {
         self.sky.next = self.rng.r(180.0, 360.0);
     }
     pub(crate) fn weather(&mut self, dt: f32) {
+        if let Some(to) = self.sky.gale {
+            self.field.wind = self.field.wind.lerp(to, (dt * 2.0).min(1.0));
+        }
         if !self.sky.on {
             return;
         }
@@ -90,7 +95,9 @@ impl Sim {
         let gust = wind * (0.8 + 0.25 * (t * 0.31).sin() + 0.15 * (t * 0.83).sin());
         let to = vec2(a.cos(), a.sin()) * gust;
         let k = (dt * 0.5).min(1.0);
-        self.field.wind = self.field.wind.lerp(to, k);
+        if self.sky.gale.is_none() {
+            self.field.wind = self.field.wind.lerp(to, k);
+        }
         if self.field.rain > 0.05 {
             self.drench(dt);
             let (now, r) = (self.time, self.field.rain);
