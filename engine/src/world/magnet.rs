@@ -151,7 +151,7 @@ fn pull(loads: &mut Map<RigidBodyHandle, Load>, a: Point, b: Point, f: Vec3, sto
 }
 
 /// 在 at 推一下，作用点本身的速度改变量
-fn response(b: &RigidBody, at: Vec3, impulse: Vec3) -> Vec3 {
+pub(super) fn response(b: &RigidBody, at: Vec3, impulse: Vec3) -> Vec3 {
     let m = b.mass_properties();
     let arm = at - b.center_of_mass();
     m.effective_inv_mass * impulse + (m.effective_world_inv_inertia * arm.cross(impulse)).cross(arm)
@@ -193,6 +193,14 @@ fn spend(a: &RigidBody, b: &RigidBody, pairs: &[(Vec3, Vec3, f32, Vec3)], soft: 
         if energy(k) <= most { lo = k } else { hi = k }
     }
     lo
+}
+/// 这一步里一对极的位置、强弱、软化，和真的加上去的力
+struct Tug {
+    bodies: [RigidBodyHandle; 2],
+    at: [Vec3; 2],
+    q: f32,
+    soft: f32,
+    force: Vec3,
 }
 /// 一对极相距 d 的磁势能，和 `between` 里的力是一套
 fn level(k: f32, d: f32, soft: f32) -> f32 {
@@ -248,6 +256,12 @@ impl Sim {
             self.event("demagnetized");
         }
     }
+    /// 化开重新凝住的磁铁料：里头朝哪边的都有，合起来没有磁极
+    pub(super) fn unaligned(&mut self, i: usize) {
+        if self.pg.lib.get(self.parts[i].mat).magnet > 0.0 {
+            self.parts[i].faded = 1.0;
+        }
+    }
     /// 从线圈中点到接头是半条展开的线，每圈只分到截面的 1/n
     pub(super) fn coil_ohms(&self, i: usize, rho: f32) -> f64 {
         let p = &self.parts[i];
@@ -286,7 +300,8 @@ impl Sim {
         for j in self.magnetic_near(x.min(y) - gap, x.max(y) + gap) {
             let p = &self.parts[j];
             let m = self.lib().get(p.mat);
-            if i == j || !p.alive || m.magnetic <= 0.0 {
+            // 磁铁料自己的磁畴锁着，当不了铁芯
+            if i == j || !p.alive || m.magnetic <= 0.0 || m.magnet > 0.0 {
                 continue;
             }
             let Some(c) = p.col.and_then(|c| self.phys.colliders.get(c)) else { continue };
@@ -297,6 +312,12 @@ impl Sim {
         }
         1.0 + 19.0 * best
     }
+    /// 磁铁顺着哪根轴充的磁。碎块没有重新充过，不会照自己的长短另挑方向，凭空多出磁能
+    pub(super) fn magnet_axis(&self, i: usize) -> Option<usize> {
+        let p = &self.parts[i];
+        let own = || axis(&p.geo, half_extents(&p.geo, self.girth(i)), false);
+        (self.lib().get(p.mat).magnet > 0.0).then(|| if p.grain > 0 { p.grain as usize - 1 } else { own() })
+    }
     fn magnet(&self, i: usize) -> Option<Magnet> {
         let p = &self.parts[i];
         if !p.alive {
@@ -306,7 +327,7 @@ impl Sim {
         let amps = self.current_in(i);
         let coil = amps != 0.0;
         let h = half_extents(&p.geo, self.girth(i));
-        let k = axis(&p.geo, h, coil);
+        let k = if coil { axis(&p.geo, h, true) } else { self.magnet_axis(i).unwrap_or(0) };
         let w = self.pose(i);
         let r = w.rotation * Vec3::AXES[k] * h[k];
         let ends = [w.translation + r, w.translation - r];
@@ -349,7 +370,7 @@ impl Sim {
     /// 两个极面当作两片圆盘，力是 k/s² · (1 − r/√(r² + 2s²))，k = μ₀ q₁q₂ / 4π，s² 是极面积除以 2π：
     /// 远处照平方反比，两面贴住时正好是 B²A/2μ₀，中间越远越小。对应的势能 U = k/s² · (√(r² + 2s²) − r)
     /// 返回是不是近近地顶着
-    fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>) -> bool {
+    fn between(&self, left: &Magnet, right: &Magnet, loads: &mut Map<RigidBodyHandle, Load>, tugs: &mut Vec<Tug>) -> bool {
         let (ha, hb) = (self.parts[left.i].body, self.parts[right.i].body);
         if ha == hb {
             return false;
@@ -417,16 +438,90 @@ impl Sim {
         }
         // 磁铁小、极又近时，一步能把它拧出几百转，走过头的那段磁力其实已经反过来了。多出的动能不许超过少掉的磁势能。
         let part = if closest * closest < 4.0 * soft { spend(a, b, pairs, soft) } else { 1.0 };
-        for (k, &(x, y, _, f)) in pairs.iter().enumerate() {
+        for (k, &(x, y, q, f)) in pairs.iter().enumerate() {
+            tugs.push(Tug { bodies: [ha, hb], at: [x, y], q, soft, force: f * part });
             pull(loads, (ha, a, x), (hb, b, y), f * part, if Some(k) == near { stop } else { Vec3::ZERO });
         }
         stiffness < 0.0 && closest < SHOVE
+    }
+    /// 每一对都没多给，几块一起推同一块，合起来仍会多给（速度翻倍，动能是四倍）。
+    /// 磁铁碎成一堆的时候最厉害。把全部的极合起来算一遍，多出的动能不许超过少掉的磁势能
+    fn settle_up(&self, tugs: &[Tug], loads: &mut Map<RigidBodyHandle, Load>) {
+        if tugs.iter().all(|t| t.bodies == tugs[0].bodies) {
+            return;
+        }
+        struct Mass<'a> {
+            h: RigidBodyHandle,
+            b: &'a RigidBody,
+            force: Vec3,
+            torque: Vec3,
+            v: Vec3,
+            w: Vec3,
+            /// 刹过车以后的快慢
+            was: [Vec3; 2],
+        }
+        let mut all: Vec<Mass> = vec![];
+        let mut slots = Map::default();
+        let mut ends = Vec::with_capacity(tugs.len());
+        for t in tugs {
+            ends.push([0, 1].map(|n| {
+                let h = t.bodies[n];
+                let k = *slots.entry(h).or_insert_with(|| {
+                    all.push(Mass { h, b: &self.phys.bodies[h], force: Vec3::ZERO, torque: Vec3::ZERO, v: Vec3::ZERO, w: Vec3::ZERO, was: [Vec3::ZERO; 2] });
+                    all.len() - 1
+                });
+                let (m, f) = (&mut all[k], if n == 0 { t.force } else { -t.force });
+                m.force += f;
+                m.torque += (t.at[n] - m.b.center_of_mass()).cross(f);
+                k
+            }));
+        }
+        if all.iter().all(|m| !m.b.is_dynamic() || m.b.is_sleeping()) {
+            return;
+        }
+        for m in &mut all {
+            let p = m.b.mass_properties();
+            (m.v, m.w) = (p.effective_inv_mass * m.force * DT, p.effective_world_inv_inertia * m.torque * DT);
+            let l = loads.get(&m.h).copied().unwrap_or_default();
+            m.was = [m.b.linvel() + p.effective_inv_mass * l.impulse, m.b.angvel() + p.effective_world_inv_inertia * l.spin];
+        }
+        let energy = |k: f32| {
+            let gain: f32 = all.iter().map(|m| k * DT * (m.force.dot(m.was[0] + 0.5 * k * m.v) + m.torque.dot(m.was[1] + 0.5 * k * m.w))).sum();
+            let moves: Vec<_> = all.iter().map(|m| ((m.was[0] + m.v * k) * DT, Quat::from_scaled_axis((m.was[1] + m.w * k) * DT))).collect();
+            let go = |i: usize, p: Vec3| {
+                let c = all[i].b.center_of_mass();
+                c + moves[i].0 + moves[i].1 * (p - c)
+            };
+            gain + tugs.iter().zip(&ends).map(|(t, e)| level(t.q, go(e[0], t.at[0]).distance(go(e[1], t.at[1])), t.soft)).sum::<f32>()
+        };
+        let now: f32 = tugs.iter().map(|t| level(t.q, t.at[0].distance(t.at[1]), t.soft)).sum();
+        let full = energy(1.0);
+        let slack = 1e-4 * tugs.iter().map(|t| level(t.q, t.at[0].distance(t.at[1]), t.soft).abs()).sum::<f32>() + 1e-3;
+        if full <= now + slack {
+            return;
+        }
+        let most = now.max(energy(0.0)) + slack;
+        if full <= most {
+            return;
+        }
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..8 {
+            let k = 0.5 * (lo + hi);
+            if energy(k) <= most { lo = k } else { hi = k }
+        }
+        for m in &all {
+            if let Some(l) = loads.get_mut(&m.h) {
+                l.force -= m.force * (1.0 - lo);
+                l.torque -= m.torque * (1.0 - lo);
+            }
+        }
     }
     fn attract(&self, mag: &Magnet, j: usize, loads: &mut Map<RigidBodyHandle, Load>, pressed: &mut Vec<Contact>) -> bool {
         let p = &self.parts[j];
         let m = self.lib().get(p.mat);
         let h = self.parts[mag.i].body;
-        if h == p.body || !p.alive || m.magnetic <= 0.0 || m.magnet > 0.0 || self.current_in(j) != 0.0 {
+        // 自己有磁极的在 between 里算。烧过头失了磁的，和铁一样被吸
+        if h == p.body || !p.alive || m.magnetic <= 0.0 || m.magnet > 0.0 && p.faded < 1.0 || self.current_in(j) != 0.0 {
             return false;
         }
         let strength = m.magnetic * m.lure(p.t);
@@ -549,12 +644,13 @@ impl Sim {
         }
         let magnets: Vec<_> = self.magnets.ids.iter().filter_map(|i| self.magnet(*i)).take(MOST / 2).collect();
         let mut loads = Map::default();
+        let mut tugs = vec![];
         let mut pressed = std::mem::take(&mut self.magnets.pressed);
         let pad = Vec3::splat(REACH);
         let (mut stuck, mut lifting, mut shoved) = (false, false, false);
         for (k, mag) in magnets.iter().enumerate() {
             for other in &magnets[..k] {
-                shoved |= self.between(mag, other, &mut loads);
+                shoved |= self.between(mag, other, &mut loads, &mut tugs);
             }
             let [x, y] = mag.ends;
             for j in self.magnetic_near(x.min(y) - pad, x.max(y) + pad) {
@@ -563,6 +659,7 @@ impl Sim {
                 }
             }
         }
+        self.settle_up(&tugs, &mut loads);
         if !magnets.is_empty() || self.field.lifted() {
             self.liquid_pull(&magnets, &mut loads);
         }

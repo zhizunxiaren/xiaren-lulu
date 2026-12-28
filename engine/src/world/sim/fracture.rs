@@ -186,6 +186,7 @@ impl Sim {
             let t = self.settled();
             self.nav.touch(a.mins, a.maxs, t);
             self.phys.remove_collider(c);
+            self.reweigh.push(self.parts[i].body);
         }
         self.dead.push_back((i, self.ticks));
         let p = &mut self.parts[i];
@@ -344,6 +345,7 @@ impl Sim {
         let (ent, body, mass, t, wet, burning, ch, anchor, color, level, faded) =
             (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level, p.faded);
         let (local, old) = (p.local, p.bonds.clone());
+        let grain = self.magnet_axis(i).map_or(0, |k| k as u8 + 1);
         // 太小的碎屑不单独成块：分量算到别的块里，一点不少
         let keep = fused || thermal && vol < 0.0008;
         let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (keep || m.0 >= 0.00015)).collect();
@@ -394,6 +396,7 @@ impl Sim {
                 lump: None,
                 turns: 0.0,
                 faded,
+                grain,
             };
             let id = self.add_part(part);
             if thermal {

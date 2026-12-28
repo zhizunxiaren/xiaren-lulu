@@ -258,11 +258,11 @@ fn group(b: &mut Bin, s: &mut Sim, ids: &[usize], loose: Option<usize>, map: &Na
     }
     made
 }
-/// 线圈绕了几圈、磁性丢了几成。多半都没有，只记有的
+/// 线圈绕了几圈、磁性丢了几成。多半都没有，只记有的。磁铁的碎块当不了线圈，圈数那一格写成负的，记磁极朝哪根轴
 fn poles(b: &mut Bin, s: &mut Sim, ids: &[usize]) {
     let mut list: Vec<(usize, f32, f32)> = vec![];
     if b.write {
-        let some = ids.iter().enumerate().map(|(k, i)| (k, s.parts[*i].turns, s.parts[*i].faded));
+        let some = ids.iter().enumerate().map(|(k, i)| (k, if s.parts[*i].grain > 0 { -(s.parts[*i].grain as f32) } else { s.parts[*i].turns }, s.parts[*i].faded));
         list.extend(some.filter(|x| x.1 != 0.0 || x.2 != 0.0));
     }
     let n = b.len(list.len());
@@ -275,7 +275,10 @@ fn poles(b: &mut Bin, s: &mut Sim, ids: &[usize]) {
             continue;
         }
         match ids.get(*k).filter(|_| turns.is_finite() && faded.is_finite()) {
-            Some(i) => (s.parts[*i].turns, s.parts[*i].faded) = (turns.max(0.0), faded.clamp(0.0, 1.0)),
+            Some(i) => {
+                let p = &mut s.parts[*i];
+                (p.turns, p.faded, p.grain) = (turns.max(0.0), faded.clamp(0.0, 1.0), (-*turns).clamp(0.0, 3.0) as u8);
+            }
             None => b.bad = true,
         }
     }
@@ -379,7 +382,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
         alive: true, ent: 0, body, col: None, geo, size: Vec3::ONE, local: Pose::IDENTITY, mat, mass: 1.0, mass0: 1.0,
         vol: 1.0, area: 1.0, scale: 1.0, t: 18.0, wet: 0.0, burning: false, char: 0.0, hp: 1.0, hp0: 1.0, bonds: vec![],
         anchor: false, mix: None, battery: false, lamp: false, power: 0.0, color: None, seed: 0.0, level: 0, age: 0.0, float: 0.0, lump: None,
-        turns: 0.0, faded: 0.0,
+        turns: 0.0, faded: 0.0, grain: 0,
     };
     for i in ids {
         if b.bad {

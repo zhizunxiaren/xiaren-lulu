@@ -113,6 +113,10 @@ impl Sim {
     pub(super) fn split_hot(&mut self, i: usize) {
         self.strain.remove(&i);
         self.fracture_at(i, self.pos(i), true);
+        // 四周碎块太多、先欠着的，隔开一轮再说，不然每一步都从头试一遍
+        if self.parts[i].alive {
+            self.shocked.insert(i, self.ticks);
+        }
         self.event("crack");
     }
     /// 凉透以后不再走换热，别留下旧温差和尺寸

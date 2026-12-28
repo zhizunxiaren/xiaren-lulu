@@ -122,6 +122,8 @@ pub struct Part {
     pub turns: f32,
     /// 永磁体烧过头，磁性丢了几成
     pub faded: f32,
+    /// 从大磁铁上碎下来的，磁极仍朝原来那根轴：1 到 3。0 是照自己的外形
+    pub grain: u8,
 }
 #[derive(Default)]
 pub struct Ent {
@@ -238,6 +240,8 @@ pub struct Sim {
     /// 画面走到这一步的几成了：0 还在上一步，1 就是现在
     pub blend: f32,
     dirty: Set<RigidBodyHandle>,
+    /// 换过、去掉过碰撞体的刚体。物理库加的分量当场就算，减的要等到下一步，算力之前得重新称一遍
+    reweigh: Vec<RigidBodyHandle>,
     pub(crate) joints: Vec<Joint>,
     pub ticks: u64,
     /// 上一步有多少个碰撞形状
@@ -361,6 +365,7 @@ impl Sim {
             blend: 1.0,
             bodies: Map::default(),
             dirty: Set::default(),
+            reweigh: vec![],
             joints: vec![],
             ticks: 0,
             settled: 0,
@@ -551,6 +556,7 @@ impl Sim {
                     lump: None,
                     turns: s.turns,
                     faded: 0.0,
+                    grain: 0,
                 });
                 // 焊得更牢的部件自身也更结实
                 self.parts[id].hp = self.toughness(id) * s.weld.max(1.0);
@@ -678,6 +684,7 @@ impl Sim {
     pub(crate) fn collider(&mut self, i: usize) {
         if let Some(c) = self.parts[i].col.take() {
             self.phys.remove_collider(c);
+            self.reweigh.push(self.parts[i].body);
         }
         let p = &self.parts[i];
         if p.mix.is_some() {
@@ -840,6 +847,17 @@ impl Sim {
     }
 
     // ───────────── 步进 ─────────────
+    fn weigh(&mut self) {
+        let mut v = std::mem::take(&mut self.reweigh);
+        v.sort_unstable_by_key(|h| h.into_raw_parts());
+        v.dedup();
+        for h in v.drain(..) {
+            if let Some(b) = self.phys.bodies.get_mut(h) {
+                b.recompute_mass_properties_from_colliders(&self.phys.colliders);
+            }
+        }
+        self.reweigh = v;
+    }
     pub fn step(&mut self) {
         self.time += DT as f64;
         self.ticks += 1;
@@ -849,6 +867,7 @@ impl Sim {
         self.pace.extend(self.phys.active_bodies().map(|(h, b)| (h, (b.linvel(), b.angvel()))));
         time("·挪窗口", || self.follow());
         time("·旧裂", || self.crack_on());
+        self.weigh();
         time("·浮力", || self.buoyancy());
         time("·风", || self.aerodynamics());
         self.thrust();
@@ -985,6 +1004,7 @@ impl Sim {
             lump: None,
             turns: 0.0,
             faded: 0.0,
+            grain: 0,
         });
         self.parts[id].hp = self.toughness(id);
         self.parts[id].hp0 = self.parts[id].hp;
