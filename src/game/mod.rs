@@ -256,6 +256,8 @@ impl Game {
         let mut g = Game::open(sound, "lab");
         g.mode = Mode::Lab;
         g.story = Story::new(true);
+        // 实验场里什么都能试，背上就有滑翔布
+        g.sim.happened.insert(crate::story::GLIDE.into());
         g
     }
     fn open(sound: bool, land: &str) -> Game {

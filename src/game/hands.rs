@@ -326,7 +326,9 @@ impl Game {
         let (eye, dir) = (self.cam.origin(&self.me), self.me.dir());
         if self.me.sail().is_some() {
             // 两只手都占着；在半空只有按 E 才松手，免得误点
-            if i.take || i.lmb_down && !self.me.aloft() {
+            if i.take && self.me.aloft() {
+                self.me.fold();
+            } else if i.take || i.lmb_down && !self.me.aloft() {
                 self.let_go();
             }
             return;

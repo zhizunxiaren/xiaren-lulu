@@ -198,6 +198,11 @@ pub enum Beat {
     Step { foot: usize, speed: f32 },
     /// 落地时的下落速度
     Land { fall: f32 },
+    /// 背上的滑翔布甩开、收回
+    Unfurl,
+    Fold,
+    /// 掉得很快时布猛地绷住，把人一把拽住
+    Caught { hard: f32 },
     /// 蹬地起跳
     Jump,
     /// 急停时鞋底搓地
@@ -559,9 +564,13 @@ impl Hero {
     fn bare(&self, a: &Act) -> Act {
         if self.sail.is_some() { Act { held: None, grip: None, load: 0.0, push: None, deed: None, ..*a } } else { *a }
     }
+    /// 举着的布；背上那块刚松手、还没收完时也算
+    fn rigged(&self) -> Option<sail::Sail> {
+        self.sail.or_else(|| self.rig.ghost())
+    }
     /// 背上那块滑翔布张开时的样子
     pub fn canopy(&self) -> Vec<engine::world::soft::Sheet> {
-        self.sail.as_ref().filter(|_| self.rig.open > 0.02).map_or(vec![], |s| sail::canopy(s, self.rig.open, self.time))
+        self.rigged().filter(|_| self.rig.open > 0.02).map_or(vec![], |s| sail::canopy(&s, &self.rig.cloth(self.time)))
     }
     pub fn update(&mut self, a: &Act, dt: f32) {
         let a = &self.bare(&a.own());
@@ -681,7 +690,16 @@ impl Hero {
         }
         ease(&mut self.hips, (off * 0.62).clamp(-1.0, 1.0), 11.0, dt);
 
+        let was = self.rig.open;
         self.rig.update(self.sail.as_ref(), a, self.yaw, dt);
+        match self.rig.open {
+            k if was == 0.0 && k > 0.0 => self.beats.push(Beat::Unfurl),
+            k if was == 1.0 && k < 1.0 => self.beats.push(Beat::Fold),
+            _ => {}
+        }
+        if let Some(hard) = self.rig.caught() {
+            self.beats.push(Beat::Caught { hard });
+        }
 
         // ── 重心 ──
         let inv = Quat::from_rotation_y(-self.yaw);
@@ -880,7 +898,7 @@ impl Hero {
         }
     }
     fn upper(&self, a: &Act) -> Upper {
-        let tooled = (1..=5).contains(&a.tool) && a.held.is_none() && !a.glide && !a.climb && !self.stowed();
+        let tooled = (1..=5).contains(&a.tool) && a.held.is_none() && !a.glide && !self.rig.folding() && !a.climb && !self.stowed();
         let blow = tooled && a.tool == 1 && self.blow < 1.6;
         let two = (2..=4).contains(&a.tool) as u32 as f32;
         let swung = if blow { self.torso() } else { (0.0, 0.0, 0.0) };
@@ -899,14 +917,14 @@ impl Hero {
         // 吊在布底下时另算：身子是荡开的，不是自己俯下去的
         let own = 1.0 - self.rig.fly;
         let (rise, drop) = (rise * own, drop * own);
-        let arch = 0.10 * rise - 0.17 * drop - 0.12 * fast * self.air * own - coil * 1.6 + self.rig.fore() * 0.22 - 0.10 * self.rig.land;
+        let arch = 0.10 * rise - 0.17 * drop - 0.12 * fast * self.air * own - coil * 1.6 + self.rig.fore() * 0.22 - 0.10 * self.rig.land - 0.22 * self.rig.sag();
         // 举着跑：迎着风往前顶
         let arch = arch - 0.10 * fast * self.rig.on * own;
         Over {
             lean: (self.pitch.x + arch + self.stop * 0.20) * hold - self.drop.x.max(0.0) * 1.25 - self.swim * 0.5 - 0.02,
             roll: self.roll.x,
             // 转身时肩膀先过去；后坐力把肩膀往后带
-            twist: self.turn * 0.035 + self.peek[0] * hold - self.hips * 0.25 + self.kick.x * 0.6,
+            twist: self.turn * 0.035 + self.peek[0] * hold - self.hips * 0.25 + self.kick.x * 0.6 + self.rig.lead(),
             rise,
             drop,
             coil,
@@ -1070,7 +1088,10 @@ impl Hero {
                 b.block(at, pq, vec3(0.135, 0.150, 0.070), [0.62, 0.42, 0.20]);
                 b.block(p(0.0, 0.110, 0.008), pq, vec3(0.142, 0.045, 0.078), LEATHER);
                 b.block(p(0.0, 0.050, 0.082), pq, vec3(0.022, 0.036, 0.008), gold);
-                b.pin(p(0.0, -0.202, -0.010), pq, 0.052, 0.165, [0.80, 0.74, 0.58]);
+                // 滑翔布平时卷成铺盖卷，张开时背上就没有它了
+                if self.rig.open < 0.12 {
+                    b.pin(p(0.0, -0.202, -0.010), pq, 0.052, 0.165, [0.80, 0.74, 0.58]);
+                }
                 for s in [-1.0f32, 1.0] {
                     b.block(p(s * 0.090, -0.202, -0.010), pq, vec3(0.012, 0.055, 0.055), LEATHER);
                     if off < 0.05 {
@@ -1096,8 +1117,8 @@ impl Hero {
                 }
             }
             // 头：转向视线方向
-            let gaze = self.peek[1];
-            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_z(self.roll.x * 0.35) * Quat::from_rotation_x((a.pitch * 0.6 + self.rig.fore() * 0.9).clamp(-0.4, 0.8) - self.drop.x.max(0.0) * 0.5 - ail.nod - job.nod) * Quat::from_rotation_y(ail.shake + clip.head.y) * Quat::from_rotation_z(-clip.head.z);
+            let gaze = self.peek[1] + self.rig.lead() * 1.4;
+            let hq = base * Quat::from_rotation_y(gaze) * Quat::from_rotation_z(self.roll.x * 0.35) * Quat::from_rotation_x((a.pitch * 0.6 + self.rig.fore() * 0.9).clamp(-0.4, 0.8) - self.drop.x.max(0.0) * 0.5 - self.rig.sag() * 0.45 - ail.nod - job.nod) * Quat::from_rotation_y(ail.shake + clip.head.y) * Quat::from_rotation_z(-clip.head.z);
             // 躺着时头枕在地上，跟着身子
             let hq = hq.slerp(chest_q * Quat::from_rotation_z(0.18), lie);
             let shut = ail.shut.max(if job.sit > 0.9 { 0.35 } else { 0.0 });
@@ -1124,8 +1145,9 @@ impl Hero {
 
         // ── 手臂 ──
         // 吊着时整个身子绕握把荡开。第一人称少荡一点，低头看见的腿不乱跑
-        let grip = self.sail.as_ref().map_or(feet, |s| s.grip());
-        let tilt = if self.sail.is_some() { Quat::IDENTITY.slerp(self.rig.tilt(self.yaw), if first { 0.5 } else { 1.0 }) } else { Quat::IDENTITY };
+        let sail = self.rigged();
+        let grip = sail.map_or(feet, |s| s.grip());
+        let tilt = if sail.is_some() { Quat::IDENTITY.slerp(self.rig.tilt(self.yaw), if first { 0.5 } else { 1.0 }) } else { Quat::IDENTITY };
         let look = base * Quat::from_rotation_y(wrap(a.look_yaw - self.yaw)) * Quat::from_rotation_x(a.pitch);
         // 第一人称做事时两只胳膊往前上方挪，手才进得了画面。肩膀反正看不见
         let mut near = if first { (look * vec3(0.0, 0.0, -0.20) + Vec3::Y * 0.19) * job.on * (1.0 - job.sit) } else { Vec3::ZERO };
@@ -1144,7 +1166,7 @@ impl Hero {
         let near = near + fore * (1.0 - job.on.max(shove).max(self.carry).min(1.0));
         let shoulder = |s: f32| chest(vec3(s * SHOULDER.x, SHOULDER.y + breath * 0.005 * still, SHOULDER.z)) + if up.tooled && s > 0.0 { fore } else { near };
         // 吊着时胳膊够不着，整个人就被提上去一点，手不离握把
-        let hoist = self.sail.as_ref().map_or(Vec3::ZERO, |l| {
+        let hoist = sail.map_or(Vec3::ZERO, |l| {
             [-1.0f32, 1.0].iter().zip(l.hold).map(|(s, p)| {
                 let d = grip + tilt.inverse() * (p - grip) - shoulder(*s);
                 d * (1.0 - 0.545 / d.length().max(0.545))
@@ -1286,9 +1308,12 @@ impl Hero {
                 let (at, on) = if s > 0.0 { (neck + near + look * at, on) } else { (shoulder(s) + base * vec3(-0.20, -0.30, 0.22), on * 0.8) };
                 hand = hand.lerp(both, k * (1.0 - one)).lerp(at, on * one);
             }
-            if let Some(l) = &self.sail {
+            if let Some(l) = &sail {
                 // 握把在世界里不动，身子绕着它荡，所以先往回转
                 let bar = grip + tilt.inverse() * (l.hold[k] - grip) - hoist;
+                // 从背上抽出来、往背上塞的时候，手从身侧后方绕过去
+                let t = if self.rig.open > 0.0 { smooth(0.1, 0.8, self.rig.open) } else { 1.0 };
+                let bar = (shoulder(s) + base * vec3(s * 0.26, 0.04, 0.20)).lerp(bar, t) + base * vec3(s * 0.22, 0.0, 0.0) * (t * TAU / 2.0).sin();
                 // 掌心比手腕往前四厘米，杆要落在掌心里
                 hand = hand.lerp(bar - (bar - shoulder(s)).normalize_or(Vec3::Y) * 0.042, smooth(0.0, 0.9, self.rig.on));
             }
@@ -1299,7 +1324,7 @@ impl Hero {
                 d
             } else if shove > 0.4 {
                 Vec3::Y - self.face.1 * 0.3
-            } else if let Some(l) = &self.sail {
+            } else if let Some(l) = &sail {
                 tilt.inverse() * (l.turn * Vec3::X)
             } else {
                 base * vec3(0.0, 0.25, -1.0)
@@ -1362,13 +1387,24 @@ impl Hero {
             }
             self.ail.dress(&mut b, (me.skin, flesh), (&spots, &hang), a.vel);
         }
-        if let Some(s) = &self.sail {
+        // 布卷平时就捆在背包底下
+        let roll = (chest(vec3(0.0, -0.18, if me.pack { 0.176 } else { 0.12 })), chest_q);
+        self.rig.back = (roll.0 - feet, roll.1);
+        if let Some(s) = &sail {
+            let turn = |p: Vec3| grip + tilt * (p + hoist - grip);
             for e in &mut b.out {
-                (e.pos, e.rot) = (grip + tilt * (e.pos + hoist - grip), tilt * e.rot);
+                // 胯以下另外荡开一点，越往下越多
+                let k = ((hip.y - e.pos.y) / 0.75).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let q = self.rig.bend(self.yaw, k);
+                    (e.pos, e.rot) = (hip + q * (e.pos - hip), q * e.rot);
+                }
+                (e.pos, e.rot) = (turn(e.pos), tilt * e.rot);
             }
-            self.mouth = (grip + tilt * (self.mouth.0 + hoist - grip), tilt * self.mouth.1);
+            self.mouth = (turn(self.mouth.0), tilt * self.mouth.1);
+            self.rig.back = (turn(roll.0) - feet, tilt * roll.1);
             if self.rig.open > 0.02 {
-                for (p, q, r) in sail::struts(s, self.rig.open, self.time) {
+                for (p, q, r) in sail::struts(s, &self.rig.cloth(self.time)) {
                     b.limb(p, q, r, r, LEATHER, 0);
                 }
             }

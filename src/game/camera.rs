@@ -58,6 +58,8 @@ pub struct Camera {
     dist: f32,
     /// 靠近到几成：0 是平常的远近，1 是用工具时的近景
     near: f32,
+    /// 刚才还举着布：1 正举着，收了以后一秒半里减到 0
+    soar: f32,
     /// 往肩膀旁边和头顶上方让开多少
     side: f32,
     lift: f32,
@@ -93,6 +95,7 @@ impl Camera {
             boom: ZOOM,
             dist: ZOOM,
             near: 0.0,
+            soar: 0.0,
             side: SIDE,
             lift: LIFT,
             pivot: 0.0,
@@ -128,7 +131,8 @@ impl Camera {
         // 开场镜头五秒多；玩家一动手就赶紧收回来
         let hurry = i.look.length() > 1e-4 || i.fwd != 0.0 || i.side != 0.0 || i.jump || i.lmb || i.take;
         self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.4 }).min(1.0);
-        let busy = !self.third || !self.auto || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
+        // 飞着的时候镜头只归人管，往旁边飞也不自己转
+        let busy = !self.third || !self.auto || me.aloft() || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
         let v = (me.pace / 6.0).clamp(0.0, 1.0);
         let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * TURN };
         // 起得慢，收得快
@@ -154,11 +158,14 @@ impl Camera {
         let sail = me.wing();
         let far = sail.map_or(1.0, |w| if w.aloft > 0.0 {
             let v = me.vel.length();
-            1.75 + 0.55 * (w.high / 30.0).clamp(0.0, 1.0) + 0.25 * ((v - 8.0) / 12.0).clamp(0.0, 1.0)
+            // 被热气托起来时再退一点，看得见自己升了多高
+            1.75 + 0.55 * (w.high / 30.0).clamp(0.0, 1.0) + 0.25 * ((v - 8.0) / 12.0).clamp(0.0, 1.0) + 0.35 * (me.flight.rise / 3.0).clamp(0.0, 1.0)
         } else { 1.45 });
         // 被风筝吊着也退远，看得见头上的风筝和脚下的地
         let far = me.line.as_ref().map_or(far, |l| 1.5 + 0.7 * (l.high / 12.0).clamp(0.0, 1.0));
         let sail = sail.is_some() || me.line.is_some();
+        // 收了布以后镜头也慢慢回来，不一下子扑到背上
+        self.soar = if sail { 1.0 } else { (self.soar - dt / 1.5).max(0.0) };
         let zoom = self.zoom * far;
         self.idle = if me.held.is_some() && !sail || me.using > 0.0 { 0.0 } else { self.idle + dt };
         // 停手一会儿再退回去，连着敲几下锤子时镜头不来回动
@@ -167,7 +174,7 @@ impl Camera {
             (self.pivot, self.lag, self.near, self.dist) = (me.pos.y, Vec2::ZERO, close, zoom);
         } else {
             self.near = ease(self.near, close, 6.0, dt);
-            self.dist = ease(self.dist, zoom, if sail { 1.8 } else { 9.0 }, dt);
+            self.dist = ease(self.dist, zoom, 1.8 + 7.2 * (1.0 - self.soar), dt);
             // 上台阶时高度平滑过渡；用工具时跟紧，瞄得准
             let gap = trail_by(me.pos.y - step.y - self.pivot, step.y, 14.0, dt);
             self.pivot = me.pos.y - gap.clamp(-1.2, 1.2);

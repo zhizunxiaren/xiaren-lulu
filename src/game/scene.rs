@@ -735,6 +735,23 @@ impl Game {
                         self.grunt(135.0, 0.22, 0.75, 0.16);
                     }
                 }
+                // 布甩开：一阵风呼地鼓起来，到头“啪”地绷直。收回：风声往下掉，布卷闷闷地一裹
+                Beat::Unfurl => {
+                    self.audio.puff(Puff { from: 240.0, to: 1500.0, time: 0.30, peak: 0.72, gain: 0.46, ..rub });
+                    self.audio.puff(Puff { from: 1700.0, to: 420.0, time: 0.16, peak: 0.08, gain: 0.50, wait: 0.21, ..rub });
+                    self.audio.knock(Knock { stuff: Stuff::Grain, size: 0.75, hard: 0.5, gain: 0.20, pan: 0.0, far: 1.0, wait: 0.22 });
+                }
+                Beat::Fold => {
+                    self.audio.puff(Puff { from: 1300.0, to: 300.0, time: 0.28, peak: 0.25, gain: 0.48, ..rub });
+                    self.audio.puff(Puff { from: 620.0, to: 260.0, time: 0.12, peak: 0.12, gain: 0.40, wait: 0.24, ..rub });
+                }
+                // 布“嘭”地兜满，架子一声闷响，人被拽得闷哼
+                Beat::Caught { hard } => {
+                    self.audio.puff(Puff { from: 900.0, to: 160.0, time: 0.26, peak: 0.06, gain: 0.35 + 0.45 * hard, ..rub });
+                    self.audio.knock(Knock { stuff: Stuff::Grain, size: 1.3, hard: 0.7, gain: 0.20 + 0.35 * hard, pan: 0.0, far: 1.0, wait: 0.0 });
+                    self.grunt(140.0, 0.20, 0.6, 0.12 * hard);
+                    self.fx.shake = self.fx.shake.max(0.05 * hard);
+                }
                 Beat::Jump => {
                     self.audio.puff(Puff { gain: 0.10, ..rub });
                     self.grunt(185.0, 0.15, 0.15, 0.11);

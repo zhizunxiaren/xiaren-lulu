@@ -38,6 +38,7 @@ mod sky;
 mod soft;
 mod steady;
 mod ui;
+pub mod vein;
 
 pub use boot::Boot;
 use boot::Hands;
@@ -208,6 +209,8 @@ pub struct Renderer {
     /// 刚撞过、正一弹一弹的部件：往哪边扁、扁了几成。fx.rs 每帧给
     /// 哪些部件挪开一点画：壁被里头的气撑得往外鼓
     pub nudge: std::collections::HashMap<usize, Vec3>,
+    /// 没混匀的花纹钉在哪
+    veins: vein::Veins,
     pub wobble: std::collections::HashMap<usize, (Vec3, f32)>,
     /// 眼前发黑几成，从画面边缘往里漫；1 是全黑。界面不受影响
     pub dim: f32,

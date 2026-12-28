@@ -193,7 +193,7 @@ experiment jet "烧开的水会喷" { hint = "实验场东边有两口石灶。�
 experiment jet_run "喷着汽自己跑" { hint = "石灶南边有辆喷汽小车。对着铁盘里的干草喷火，点着就让开，水一开它自己往前跑。"; when = "jet_run"; }
 experiment burst "没嘴的罐会憋炸" { hint = "红漆铁罐没有嘴，汽没处走。隔着几米朝灶口的干草喷火，着了马上退远。"; when = "burst"; }
 experiment hoist "让风把人吊起来" { hint = "南边草坡下的矮桩上拴着一只飞着的大风筝。解下线攥在手里，想想风为什么光拖着人跑，却提不起人。"; when = "hoist"; }
-experiment soar "借风飞起来" { hint = "南边草坡下插着小旗、刮着东风。举起地上的大风筝，迎着风往前跑，按住空格抬起前沿。"; when = "soar"; }
+experiment soar "借风飞起来" { hint = "南边草坡下插着小旗、刮着东风。举起地上的大风筝，跳起来再按一下空格张开。"; when = "soar"; }
 experiment tie "用绳子拴住" { hint = "对准小木箱按 G 系上一头，再对准吊架的横梁按 G，它就拴住了。"; when = "tie"; }
 experiment haul "隔着老远拖过来" { hint = "对准木箱或空木桶按 G 系上绳子，退开几步，按住左键往外走。隔着火和水也能拖。"; when = "haul"; }
 experiment snap "烧断吊灯的绳子" { hint = "对着吊灯上面的绳子喷火，或用锤子砸断它。"; when = "burn_rope,cut_rope"; }

@@ -106,10 +106,24 @@ impl Game {
         self.shadow_text(u, y0 - 28.0, 16.0, INK, &tip);
         // 体力：用掉一些才显示
         if self.me.breath < 0.995 {
-            let (bw, y) = (180.0, y0 - 42.0);
-            u.rect(w / 2.0 - bw / 2.0 - 2.0, y - 2.0, bw + 4.0, 10.0, 5.0, PLATE);
-            let c = if self.me.breath < 0.25 { [0.90, 0.34, 0.22, 1.0] } else { [0.62, 0.82, 0.42, 1.0] };
-            u.rect(w / 2.0 - bw / 2.0, y, bw * self.me.breath.max(0.0), 6.0, 3.0, c);
+            let left = self.me.breath.max(0.0);
+            // 快满时淡掉，快用完时变红
+            let on = ((0.995 - left) / 0.03).clamp(0.0, 1.0);
+            let c = if left < 0.25 { [0.90, 0.34, 0.22, on] } else { [0.62, 0.82, 0.42, on] };
+            let plate = [PLATE[0], PLATE[1], PLATE[2], PLATE[3] * on];
+            match self.beside(u).filter(|_| self.cam.third) {
+                // 立在人右边的一小条，跟着人走
+                Some(p) => {
+                    let (bw, bh) = (7.0, 64.0);
+                    u.rect(p.x - 2.0, p.y - bh / 2.0 - 2.0, bw + 4.0, bh + 4.0, 5.5, plate);
+                    u.rect(p.x, p.y + bh / 2.0 - bh * left, bw, bh * left, 3.5, c);
+                }
+                None => {
+                    let (bw, y) = (180.0, y0 - 42.0);
+                    u.rect(w / 2.0 - bw / 2.0 - 2.0, y - 2.0, bw + 4.0, 10.0, 5.0, plate);
+                    u.rect(w / 2.0 - bw / 2.0, y, bw * left, 6.0, 3.0, c);
+                }
+            }
         }
         if !story && self.time < 25.0 && self.me.line.is_none() && self.me.sail().is_none() && !self.help && !self.menu {
             self.shadow_text(u, y0 - 66.0, 18.0, GOLD, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
@@ -445,6 +459,13 @@ impl Game {
             u.label(x, h * 0.24 + 370.0, 16.0, c, &s);
         }
     }
+    /// 人右边一点的地方在画面上哪里；人不在画面里时是 None
+    fn beside(&self, u: &Ui) -> Option<Vec2> {
+        let v = self.view();
+        let r = v.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let p = self.project(u, self.me.pos + Vec3::Y * 0.35 + r * 0.42)? + vec2(14.0, 0.0);
+        (p.x > 40.0 && p.x < u.w() - 60.0 && p.y > 60.0 && p.y < u.h() - 60.0).then_some(p)
+    }
     /// 世界坐标在屏幕上的位置；背后的点给出 None
     fn project(&self, u: &Ui, p: Vec3) -> Option<Vec2> {
         let v = self.view();
@@ -744,7 +765,7 @@ impl Game {
             ("N", "打开见闻本，看见过的反应都记在里面"),
             ("G", "拿着一件、对准另一件，绑成一件。拿着干草或对着芦苇，搓成绳"),
             ("空手按 G", "系绳子，再到另一处按一下系上。按住左键拽着走，对着绳子按 G 解开"),
-            ("举着大风筝", "迎风跑，按住空格离地。半空里 W 加速，S 减速，A D 转弯，E 松手"),
+            ("飞", "跳起来或往下掉时按一下空格张开，再按一下或按 E 收起。往哪边按就往哪边飞"),
             ("右键", "把手里的东西扔出去，粉末是撒一把。拿锤子时挖地，按住 Shift 填土"),
             ("J", "手上有好几件事时，换一个看"),
             ("M", "看地图，回到走到过的路碑"),

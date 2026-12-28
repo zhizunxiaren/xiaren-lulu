@@ -25,11 +25,12 @@ const GRID: (usize, usize) = (3, 13);
 const FLY: (f32, f32) = (14.0, 60.0);
 /// 一次最多放几件
 const MANY: usize = 20;
-const HELP: [(&str, &str); 17] = [
+const HELP: [(&str, &str); 18] = [
     ("done", "眼前的任务算做完，没接的也算"),
     ("quest d1", "跳到这个任务：前面都算做完，人站到地方"),
     ("tp snow", "传送。也可以写坐标：tp 60 384"),
     ("all", "法杖全部能力、滑翔布、所有路碑"),
+    ("glide", "给滑翔布，再输一次收走"),
     ("item crate 3", "面前放三只箱子，不写数字就是一只"),
     ("god", "不受伤，再输一次关掉"),
     ("fly", "飞行，朝哪看就往哪飞，空格往上，Shift 加速"),
@@ -129,6 +130,13 @@ impl Game {
             "all" => {
                 self.gm_all();
                 "能力、滑翔布、路碑都给了".into()
+            }
+            "glide" => {
+                let has = !self.sim.happened.remove(crate::story::GLIDE);
+                if has {
+                    self.sim.happened.insert(crate::story::GLIDE.into());
+                }
+                if has { "滑翔布捆在背上了：跳起来或往下掉时按空格张开".into() } else { "滑翔布收走了".into() }
             }
             "item" => {
                 let n = number(v.get(2), 1.0)?.clamp(1.0, MANY as f32) as usize;
@@ -379,7 +387,7 @@ impl Game {
         let pg = &self.sim.pg;
         match self.gm.tab {
             0 => {
-                let mut l = vec![b("done", "当前任务算做完"), b("all", "给全部能力"), b("heal", "恢复身体")];
+                let mut l = vec![b("done", "当前任务算做完"), b("all", "给全部能力"), ("glide".into(), "滑翔布".into(), self.sim.happened.contains(crate::story::GLIDE)), b("heal", "恢复身体")];
                 l.push(("god".into(), "不受伤".into(), self.gm.god));
                 l.push(("fly".into(), "飞行".into(), self.gm.fly));
                 l.push(b("sweep", "清掉周围散件"));

@@ -31,7 +31,7 @@ pub struct Guise {
 pub fn unknown(m: &Material) -> bool {
     m.look != 0 || !m.made.known()
 }
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -93,6 +93,27 @@ pub fn rust(lib: &Matter, id: MatId, now: [f32; 3]) -> Option<(f32, [f32; 3], [f
 pub fn stamp(wet: f32, tense: f32, rust: f32) -> f32 {
     let q = |x: f32| (x.clamp(0.0, 1.0) * 7.0).ceil();
     wet.clamp(0.0, 1.0) + 2.0 * q(tense) + 16.0 * q(rust)
+}
+/// 没混匀的一块里，颜色和平均差得最远的是哪样，按体积占几成。混匀的、只有一样的、几样颜色差不多的没有
+pub fn odd_one(lib: &Matter, m: &Material) -> Option<(MatId, f32)> {
+    if !m.veined || m.blend.len() < 2 {
+        return None;
+    }
+    let own = Vec3::from_array(m.color);
+    let room = |x: &(MatId, f32)| x.1 / lib.get(x.0).density;
+    let all = m.blend.iter().map(room).sum::<f32>();
+    let far = |x: &(MatId, f32)| (Vec3::from_array(lib.get(x.0).color).distance(own), x.0, room(x) / all);
+    let (off, id, k) = m.blend.iter().map(far).max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (off > 0.03).then_some((id, k.clamp(0.05, 0.95)))
+}
+/// 上面那样编成一个整数，加在部件的种子上：颜色 12 位、份量八分之几 3 位，见 scene.wgsl 的 dab。没有花纹是 0
+pub fn veins(lib: &Matter, m: &Material) -> f32 {
+    odd_one(lib, m).map_or(0.0, |(id, k)| (dab(Vec3::from_array(lib.get(id).color)) << 3 | (k * 8.0).round().clamp(1.0, 7.0) as u32) as f32)
+}
+/// 颜色开方以后每色 4 位
+pub fn dab(c: Vec3) -> u32 {
+    let q = |x: f32| (x.clamp(0.0, 1.0).sqrt() * 15.0).round() as u32;
+    q(c.x) << 8 | q(c.y) << 4 | q(c.z)
 }
 /// 一撮扬在空中的粉：小、散、离地一截，没落在水里。返回离地多高
 pub fn aloft(sim: &Sim, i: usize) -> Option<f32> {
