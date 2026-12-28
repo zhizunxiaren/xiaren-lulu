@@ -1204,6 +1204,15 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
   if (firm > 0.0) { e = mix(e, cake(p.xz), firm); }
   return vec4f(e, -d.x, -d.y, smoothstep(0.0, max(soft, length(d) * away * 0.003), e));
 }
+// 揉圆了的地面有多高。照格子连线的地面和水平的液面相交，是一段段折线；和这个比才是圆滑的岸
+fn soft_land(p: vec3f) -> f32 {
+  let g = (p.xz - G.org.xy) / CELL; let i = vec2i(floor(g + 0.5)); let f = g - vec2f(i);
+  let wx = soft3(f.x); let wz = soft3(f.y); var h = 0.0;
+  for (var k = 0; k < 9; k++) { h += cellh(i.x + k % 3 - 1, i.y + k / 3 - 1) * wx[k % 3] * wz[k / 3]; }
+  // 全用揉过的，小坑会被填浅，留一半原样
+  let u = (p.xz - G.org.xy) / CELL; let c = vec2i(floor(u)); let t = fract(u);
+  return mix(h, mix(mix(cellh(c.x, c.y), cellh(c.x + 1, c.y), t.x), mix(cellh(c.x, c.y + 1), cellh(c.x + 1, c.y + 1), t.x), t.y), 0.45);
+}
 @fragment fn fs_water(o: WO) -> @location(0) vec4f {
   let side = cross(dpdx(o.p), dpdy(o.p)); let slope = side / max(length(side), 1e-9);
   let v = normalize(G.cam.xyz - o.p); let t = G.cam.w; let far = distance(G.cam.xyz, o.p);
@@ -1264,6 +1273,14 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
     s.metal = steel * own; s.rough = mix(s.rough, 0.05, s.metal); s.alb = mix(s.alb, max(o.c.xyz, vec3f(0.62)), s.metal);
     a = mix(a, smoothstep(0.0, 0.004, thick), s.metal);
   }
+  // 看不见底的液体，边上就是一条线：顺着揉圆的地形收，最外一圈薄薄的，往外鼓着翻下去
+  let solid = made * (1.0 - clear) * max(smoothstep(0.5, 0.9, max(murk, steel)), smoothstep(6.0, 12.0, -dot(log(max(o.c.xyz, vec3f(0.001))), vec3f(1.0)))); var shore = 1.0;
+  if (solid > 0.0) {
+    let skirt = brim(o.p, 0.10, far, 0.0); let up = o.p.y - soft_land(o.p) + (noise(o.p * 4.0) - 0.5) * 0.008;
+    shore = mix(1.0, smoothstep(-0.32, -0.16, skirt.x) * smoothstep(0.0, min(0.020, 0.002 + 0.6 * o.d), up), solid);
+    if (shore < 0.004) { discard; }
+    let bead = (1.0 - smoothstep(0.02, 0.09, up)) * solid * steel; n = normalize(n + vec3f(skirt.y, 0.0, skirt.z) * bead * 0.8);
+  }
   var c = light(o.p, n, s);
   // 金属液本身偏灰，不会把天照得一样蓝
   if (s.metal > 0.0) { c = mix(c, dot(c, vec3f(0.3, 0.5, 0.2)) * vec3f(1.12, 1.13, 1.15), 0.72 * s.metal); }
@@ -1297,7 +1314,7 @@ fn brim(p: vec3f, soft: f32, away: f32, k: f32) -> vec4f {
     c = mix(c, light(o.p, n, s), ice); a = mix(a, mix(0.93, 0.60, thin * (1.0 - edge)), ice);
   }
   if (glow > 0.0) { c = blackbody(1500.0) * (0.35 + 0.9 * pow(fbm(vec3f(o.p.xz * 3.0, t * 0.15)), 2.0) * 3.0) * glow; a = mix(a, 1.0, glow); }
-  a = max(a, f * film);
+  a = max(a, f * film) * shore;
   var net = vec3f(0.0);
   // 浅水底下晃动的光网：太阳照进来才有，越深越淡
   if (clear > 0.0 && ice < 0.5 && thick < 2.5 && far < 40.0 && G.sunc.w < 0.5) {
