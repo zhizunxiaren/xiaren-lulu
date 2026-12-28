@@ -14,6 +14,8 @@ const WAKE: (f32, f32) = (0.44, 0.56);
 const SKIN: f32 = 0.02;
 /// 绷紧的布前沿的吸力收得回几成
 const TAUT: f32 = 0.8;
+/// 布鼓起的弧多给的升力，占原先算的卷涡升力几成
+const BOW: f32 = 0.3;
 /// 成块的东西的阻力系数：方的、圆柱、球
 const BLUNT: (f32, f32, f32) = (1.05, 0.8, 0.45);
 /// 厚度占宽度几成以下算薄板，几成以上算块
@@ -69,8 +71,10 @@ pub(crate) fn suction(v: Vec3, n: Vec3, area: f32, slim: f32) -> Vec3 {
     let sin = (over.abs() / s).min(1.0);
     let k = std::f32::consts::TAU * slim / (2.0 + (4.0 + slim * slim).sqrt());
     let held = TAUT * sin * sin * (1.0 - ease(STALL.0, STALL.1, sin)) * 0.5 * RHO * s * s * area;
-    // 气流没有断开，两侧就不卷涡，normal_force 里算进去的那一份也扣掉
-    (n * over - v).normalize_or_zero() * (held * (k - k * k / (std::f32::consts::PI * slim)).max(0.0)) - n * (over.signum() * held * std::f32::consts::PI)
+    // 气流没有断开，两侧不卷涡：normal_force 里算进去的那一份留下 BOW 成算弧面多出来的升力，只横着风推，不往后拽
+    let n = n * over.signum();
+    (n * (n.dot(v)) - v).normalize_or_zero() * (held * (k - k * k / (std::f32::consts::PI * slim)).max(0.0)) 
+        - (n * (1.0 - BOW) + v * (BOW * sin / s)) * (held * std::f32::consts::PI)
 }
 /// 展弦比：长宽各一半是 a、b 的一块面，风顺着面往 (x, y) 走
 pub(crate) fn slim(a: f32, b: f32, x: f32, y: f32) -> f32 {

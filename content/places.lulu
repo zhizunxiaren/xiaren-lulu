@@ -174,17 +174,17 @@ asset cheese_rack "晾奶酪的架子" () {
   wood() anchor() translate([-0.65, -0.25, 0.65]) cube([1.3, 0.5, 0.05]);
 }
 
-// ───────── 十：东山和沙漠山口 借风飞 ─────────
+// ───────── 十：东山和沙漠东头 借风飞 ─────────
 // 风从海上顺着坡往上吹。风筝搁在坡背后，风吹不走；举到坡顶迎着风跑
 place gale_hill "东山的风口" { at = [47, 41]; r = 7; lure = "坡顶几面小旗绷得笔直，南边坡脚搁着一只大风筝"; }
-place gale_pass "山口的风道" { at = [612, 236]; r = 7; lure = "风从南边灌进山口，呜呜地响。沙坡背后搁着一只大风筝"; }
+place gale_cliff "沙漠东头的海崖" { at = [822, 288]; r = 9; lure = "海风撞在崖壁上往上翻，崖边的小旗绷得笔直。地上平放着一只大风筝"; }
 
 scene island {
   // 十
-  at([49, 14]) great_kite(); at([44.5, 14.5], rot = 40) small_kite();
+  at([55, 17]) great_kite(); at([50.5, 14.5], rot = 40) small_kite();
   for (p = [[42, 48], [41, 33], [60, 51]]) at(p, rot = 180) flag();
-  at([606, 230]) great_kite();
-  for (p = [[618, 246], [624, 254], [620, 262]]) at(p, rot = 90) flag();
+  at([818, 288], rot = 270) great_kite();
+  for (p = [[822, 298], [822, 278], [812, 298]]) at(p, rot = 180) flag();
   // 九
   at([-12, 574]) sealed_box();
   at([-12.18, 574], z = 0.03) cheese_wheel(); at([-11.88, 574.1], z = 0.03) chocolate_brick(); at([-11.88, 573.88], z = 0.03, rot = 8) chocolate_brick(); at([-12.0, 574], z = 0.13, rot = 20) iron_blade();

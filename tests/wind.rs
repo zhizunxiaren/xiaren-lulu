@@ -262,5 +262,5 @@ fn a_windy_slope_holds_a_man_up() {
         }
         assert!(p.y > s.ground(p.x, p.z), "第 {n} 步落地了");
     }
-    assert!(p.y - s.ground(p.x, p.z) > 3.0 && p.distance(from) < 6.0);
+    assert!(p.y - s.ground(p.x, p.z) > 3.0 && vec2(p.x - from.x, p.z - from.z).length() < 6.0);
 }

@@ -178,7 +178,8 @@ impl Player {
             s.bank = swing(s.bank, 0.0, 2.0, dt);
         } else {
             s.aloft += dt;
-            s.run &= i.fwd > 0.0 && s.aloft < 1.0;
+            // 滑翔布一路按着前是寻常飞法，松开再按才是压低
+            s.run &= i.fwd > 0.0 && (part.is_none() || s.aloft < 1.0);
             // 刚蹦离地又补按一下的，也算起飞
             s.hop = i.jump && (s.hop || s.aloft < 0.5);
             // 布像风向标，自己会转去对着来的风
@@ -193,7 +194,7 @@ impl Player {
             let land = s.high < LOW && self.vel.y < 0.3 && (i.fwd < 0.0 || i.jump && !s.hop);
             let ask = if land { FLARE } else if i.fwd < 0.0 || i.jump && i.fwd <= 0.0 { CLIMB } else if i.fwd > 0.0 && !s.run { -DIVE } else { LEVEL };
             // 迎角太大时前沿自己会往下沉，把速度找回来
-            let most = if land { 1.3 } else if i.jump || i.fwd < 0.0 { HARD } else { EASY };
+            let most = if land { 1.3 } else if s.hop { EASY + 0.05 } else if i.jump || i.fwd < 0.0 { HARD } else { EASY };
             // 压低也只压到还托得住的角度：往前钻，不是往地上扎
             let least = if ask < LEVEL { (path(s) + FAST).min(LEVEL) } else { -1.2 };
             let to = ask.min(path(s) + most).max(least).max(-1.2);
@@ -204,6 +205,13 @@ impl Player {
             None => sim.ride_sheet(self.pos + Vec3::Y * 1.2, CLOTH, s.turn(), self.vel, kg, dt),
         };
         self.vel = v;
+        // 四周的隐形墙只有六十米高，飞得更高时到边上也停住
+        let edge = sim.terrain().bound() - 1.5;
+        for k in [0, 2] {
+            if self.pos[k].abs() > edge && self.pos[k] * self.vel[k] > 0.0 {
+                self.vel[k] = 0.0;
+            }
+        }
         s.blow = blow;
     }
 }

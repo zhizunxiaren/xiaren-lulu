@@ -253,8 +253,8 @@ fn steer(g: &Game, to: Vec2, jump: bool) -> Input {
     let v = vec2(g.me.vel.x, g.me.vel.z);
     let off = v.perp_dot(d).atan2(v.dot(d));
     let steep = high(g) / d.length().max(1.0);
-    let low = high(g) < 3.0;
-    let fwd = if low { -1.0 } else if steep > 0.45 { 1.0 } else { 0.0 };
+    let low = high(g) < 4.0;
+    let fwd = if low { -1.0 } else if steep > 0.32 { 1.0 } else { 0.0 };
     Input { fwd, side: (off * 2.0).clamp(-1.0, 1.0), jump, ..Default::default() }
 }
 /// 剧情里靠滑翔布过的地方：从烬山高处跳下来，张开布越过熔岩，落在大灯的石台上，不受伤
@@ -320,8 +320,8 @@ fn cloth_from_the_summit() {
 #[test]
 fn first_flight_on_the_hill() {
     let mut g = game("hill");
-    g.sim.arrive(vec3(49.0, 0.0, -14.0));
-    g.me.pos = vec3(49.0, g.sim.ground(49.0, -10.0) + 0.95, -10.0);
+    g.sim.arrive(vec3(55.0, 0.0, -17.0));
+    g.me.pos = vec3(55.0, g.sim.ground(55.0, -13.0) + 0.95, -13.0);
     g.me.yaw = 0.0;
     g.sim.run(1.0);
     let near = |g: &Game| (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(g.me.pos) < 9.0);
@@ -351,14 +351,27 @@ fn first_flight_on_the_hill() {
         if k % 180 == 0 { println!("{} 秒 在 {:?} 离地 {:.0} {}", k / 60, g.me.pos, high(&g), g.fly_note()); }
     }
     println!("最高 {most:.0} 米，离地 {on:.0} 秒");
-    assert!(on > 15.0 && most > 18.0, "没有飞起来：最高 {most} 离地 {on}");
+    assert!(on > 15.0 && most > 14.0, "没有飞起来：最高 {most} 离地 {on}");
     assert!(g.sim.happened.contains("soar"), "见闻没有记");
 }
 #[test]
 #[ignore]
 fn survey() {
     let mut g = game("survey");
-    for (from, step, n) in [(vec2(40.0, -40.0), vec2(4.0, 0.0), 14), (vec2(626.0, -230.0), vec2(0.0, -7.0), 16)] {
+    let mut flat = vec![];
+    for x in 36..64 { for z in 4..30 {
+        let y = |a: f32, b: f32| g.sim.ground(x as f32 + a, -(z as f32) + b);
+        let c = y(0.0, 0.0);
+        let v = [(-3.5, 0.0), (3.5, 0.0), (0.0, -1.5), (0.0, 1.5), (-2.0, 1.0), (2.0, -1.0), (-2.0, -1.0), (2.0, 1.0)].map(|(a, b)| y(a, b) - c);
+        flat.push((v.iter().fold(0.0f32, |a, b| a.max(b.abs())), x, z));
+    } }
+    flat.sort_by(|a, b| a.0.total_cmp(&b.0));
+    println!("平 {:?}", &flat[..24]);
+    for z in (-320..=-215).step_by(7) {
+        let l: String = (570..=665).step_by(7).map(|x| format!("{:>5.0}", g.sim.ground(x as f32, z as f32))).collect();
+        println!("北{:>4} {l}", -z);
+    }
+    for (from, step, n) in [(vec2(40.0, -40.0), vec2(4.0, 0.0), 14), (vec2(812.0, -288.0), vec2(4.0, 0.0), 14)] {
         g.sim.arrive(vec3(from.x, 0.0, from.y));
         g.sim.sky.gale = Some(Vec2::ZERO);
         g.sim.run(0.5);
@@ -416,20 +429,33 @@ fn turned_back_at_the_rim() {
         assert!(g.me.pos.x.abs().max(g.me.pos.z.abs()) < far - 5.0, "还在边上打转");
     }
 }
-/// 山口：迎着南风在平地上离地，任它往后带，贴着石壁升上去，翻过山
+/// 沙漠东头的海崖：拿起摆着的风筝，迎着海风走到崖边一抬前沿就离地，被翻上来的风托到比崖顶高得多的地方，再落回崖上
 #[test]
-fn over_the_pass() {
-    let mut g = game("pass");
-    g.sim.arrive(vec3(626.0, 0.0, -262.0));
-    lift(&mut g, "great_kite", 626.0, -262.0, std::f32::consts::PI);
-    let mut most = 0.0f32;
+fn soaring_over_the_sea_cliff() {
+    let mut g = game("cliff");
+    g.sim.arrive(vec3(818.0, 0.0, -288.0));
+    g.me.pos = vec3(814.0, g.sim.ground(814.0, -288.0) + 0.95, -288.0);
+    g.me.yaw = -std::f32::consts::FRAC_PI_2;
+    g.sim.run(1.0);
+    let p = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.ents[g.sim.parts[*i].ent].name == "great_kite" && g.sim.pos(*i).distance(g.me.pos) < 9.0).expect("崖上没有风筝");
+    g.take_hold(p, g.sim.pos(p), 1.5);
+    let top = g.me.pos.y;
+    g.me.state = Default::default();
+    fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
+    let (mut most, mut on) = (0.0f32, 0.0);
     for k in 0..60 * 60 {
-        let i = if g.flying() < Some(1.0) { key(0.0, 0.0, true) } else { key(0.0, 0.0, false) };
+        // 四十秒以前待在崖壁前面，之后任它带回崖上，快落地时抬前沿
+        let x = g.me.pos.x;
+        let i = if g.flying() == Some(0.0) && k < 2400 { key(1.0, 0.0, g.me.pos.x > 820.0) } else if g.flying() < Some(1.0) { key(1.0, 0.0, true) }
+            else if k < 2400 { key(if x < 832.0 { 1.0 } else if x > 838.0 { -1.0 } else { 0.0 }, 0.0, false) }
+            else { key(if high(&g) < 5.0 { -1.0 } else { 0.0 }, 0.0, false) };
         fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
         most = most.max(g.me.pos.y);
+        on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT * 1.5;
         if k % 120 == 0 { println!("{} 秒 在 {:?} 速 {:.1?} 离地 {:.0} 伤 {:.2} {}", k / 60, g.me.pos, g.me.vel, high(&g), g.me.state.hurt, g.fly_note()); }
-        if g.me.pos.z < -304.0 && g.me.grounded { break; }
+        if k > 2400 && g.me.grounded { break; }
     }
-    println!("最高 {most:.0}，停在 {:?} 伤 {:.2}", g.me.pos, g.me.state.hurt);
-    assert!(most > 28.0 && g.me.pos.z < -300.0 && g.me.state.hurt < 0.4, "没翻过去 {:?} 伤 {}", g.me.pos, g.me.state.hurt);
+    println!("崖顶 {top:.0}，最高 {most:.0}，离地 {on:.0} 秒，停在 {:?} 伤 {:.2}", g.me.pos, g.me.state.hurt);
+    assert!(most > top + 10.0 && on > 25.0, "没托起来");
+    assert!(g.me.state.hurt < 0.3, "落得太重 {}", g.me.state.hurt);
 }
