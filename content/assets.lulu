@@ -181,7 +181,10 @@ asset stove "石灶" (w = 0.62, h = 0.46, layers = 3) {
 asset steam_kettle "铁壶" () {
   iron() pot(h = 0.28, r = 0.15, wall = 0.004, staves = 12, lid = true);
   inside() fill(water, kg = 9);
-  translate([0.15, 0, 0.24]) vent(r = 0.01, aim = [1, 0, 2]);
+  iron() translate([0.135, 0, 0.2]) rotate([0, 27, 0]) cylinder(h = 0.13, r1 = 0.03, r2 = 0.018);
+  iron() for (y = [-0.11, 0.09]) translate([-0.015, y, 0.27]) cube([0.03, 0.02, 0.12]);
+  iron() translate([-0.015, -0.11, 0.39]) cube([0.03, 0.22, 0.02]);
+  translate([0.195, 0, 0.318]) vent(r = 0.01, aim = [1, 0, 2]);
 }
 // 没嘴的铁罐，刷了红漆：汽没处走，烧开几秒就憋炸
 asset sealed_can "没嘴的铁罐" () {
@@ -200,7 +203,8 @@ asset steam_cart "喷汽小车" () {
   translate([0, 0, 0.382]) {
     iron() pot(h = 0.22, r = 0.15, wall = 0.004, staves = 12, lid = true);
     inside() fill(water, kg = 5);
-    translate([-0.15, 0, 0.17]) vent(r = 0.011, aim = [-1, 0, 0]);
+    iron() translate([-0.14, 0, 0.17]) rotate([0, -90, 0]) cylinder(h = 0.12, r1 = 0.032, r2 = 0.02);
+    translate([-0.262, 0, 0.17]) vent(r = 0.011, aim = [-1, 0, 0]);
   }
   for (x = [-0.4, 0.4]) for (s = [-1, 1])
     hinge(at = [x, s * 0.235, 0.14], axis = [0, 1, 0], min = -180, max = 180)
