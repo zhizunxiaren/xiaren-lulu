@@ -127,12 +127,12 @@ impl Sim {
     }
     /// 远处的草火走一步
     pub(super) fn creep(&mut self, dt: f32, now: f64) {
-        let wind = self.field.wind;
         // 烧出自己区块的火：世界上第几格
         let mut out: Vec<(i32, i32, f32)> = vec![];
         for e in 0..N {
             for i in [e, (N - 1) * N + e, e * N, e * N + N - 1] {
                 if self.field.fire[i] > 0.5 {
+                    let wind = self.field.wind_on(self.field.pos(i));
                     let (x, z, go, luck) = toss(&mut self.rng, dt, wind);
                     let at = (self.field.at.0 + (i % N) as i32 + x, self.field.at.1 + (i / N) as i32 + z);
                     if go && !self.field.has(split(at.0, at.1).0) {
@@ -145,7 +145,7 @@ impl Sim {
     }
     /// 没加载的地方烧着的草走一步；out 是从别处传过来的
     pub(super) fn crawl(&mut self, dt: f32, now: f64, mut out: Vec<(i32, i32, f32)>) {
-        let (soak, wind) = (self.field.soak, self.field.wind);
+        let soak = self.field.soak;
         for (t, b) in &mut self.stream.blazes {
             for k in std::mem::take(&mut b.lit) {
                 let i = k as usize;
@@ -161,6 +161,7 @@ impl Sim {
                 if b.fire[i] <= 0.5 {
                     continue;
                 }
+                let wind = self.field.wind_on(vec2((t.0 * T as i32 + (i % T) as i32) as f32, (t.1 * T as i32 + (i / T) as i32) as f32) * CELL);
                 let (dx, dz, go, luck) = toss(&mut self.rng, dt, wind);
                 let (x, z) = ((i % T) as i32 + dx, (i / T) as i32 + dz);
                 if go {

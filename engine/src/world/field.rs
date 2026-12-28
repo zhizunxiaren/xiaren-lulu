@@ -83,8 +83,10 @@ pub struct Field {
     pub zone: Sheet<u32>,
     /// 原来旱了几成，浇过也不变；现在还旱几成用 `thirst`
     pub arid: Sheet<f32>,
-    /// 风（米/秒，世界坐标 x、z）
+    /// 这会儿天上的风（米/秒，世界坐标 x、z）。某一处实际多大用 `wind_on`，三维的用 `Sim::wind_at`
     pub wind: Vec2,
+    /// 常年刮大风的地方
+    pub(crate) gales: Vec<Gale>,
     /// 雨的大小 0..1，以及全岛土壤的湿度
     pub rain: f32,
     pub soak: f32,
@@ -115,6 +117,25 @@ pub struct Field {
     /// 每次重建地形都不同，画面据此决定是否整张重传
     pub id: u32,
     tick: u32,
+}
+
+/// 常年刮大风的一处：海崖、山口。内容里写成笔刷 ["gale", 东, 北, 半径, 每秒几米, 往哪边吹（度，0 往东、90 往北）]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Gale {
+    at: Vec2,
+    r: f32,
+    wind: Vec2,
+}
+/// 从中心到半径的几成都是满风，往外慢慢减
+const GALE_CORE: f32 = 0.6;
+impl Gale {
+    fn of(terrain: &Terrain) -> Vec<Gale> {
+        let all = terrain.land.iter().flat_map(|l| &l.brushes).filter(|b| b.0 == "gale" && b.1.len() > 3);
+        all.map(|(_, a, _)| {
+            let to = a.get(4).copied().unwrap_or(0.0).to_radians();
+            Gale { at: vec2(a[0], -a[1]), r: a[2].max(1.0), wind: vec2(to.cos(), -to.sin()) * a[3] }
+        }).collect()
+    }
 }
 
 /// 旱地长回来以后草有多密；地湿到几成草木才肯长
@@ -187,6 +208,19 @@ impl Field {
         let (i, j) = ((x / CELL).round() as i32 - self.at.0, (z / CELL).round() as i32 - self.at.1);
         (i >= 0 && j >= 0 && i < N as i32 && j < N as i32).then(|| j as usize * N + i as usize)
     }
+    /// 另添一处常年大风：中心、半径，风往哪吹（世界坐标 x、z，米/秒）。没有地形定义的实验场用它；不存档，读档以后重新添
+    pub fn add_gale(&mut self, at: Vec2, r: f32, wind: Vec2) {
+        self.gales.push(Gale { at, r: r.max(1.0), wind });
+    }
+    /// p 处地面上的风（米/秒）：天上的风，加上地形里写的常年大风。不看近旁有没有东西挡着
+    pub fn wind_on(&self, p: Vec2) -> Vec2 {
+        self.gales.iter().fold(self.wind, |w, g| {
+            let k = 1.0 - (p.distance(g.at) / g.r - GALE_CORE) / (1.0 - GALE_CORE);
+            let k = k.clamp(0.0, 1.0);
+            // 那儿本来就刮得比这更大的，不往下压
+            if k > 0.0 && w.length_squared() < g.wind.length_squared() { w.lerp(g.wind, k * k * (3.0 - 2.0 * k)) } else { w }
+        })
+    }
     /// 不随窗口移动的格子编号
     pub fn global(&self, i: usize) -> u32 {
         ((self.at.0 + (i % N) as i32 + 4096) as u32) | ((self.at.1 + (i / N) as i32 + 4096) as u32) << 16
@@ -219,6 +253,7 @@ impl Field {
             zone: Sheet::new(0, 8),
             arid: Sheet::new(0.0, 9),
             wind: Vec2::ZERO,
+            gales: Gale::of(terrain),
             rain: 0.0,
             soak: 0.0,
             bound: terrain.bound(),
@@ -1058,7 +1093,7 @@ impl Field {
                     let j = dir[(rng.next() % 8) as usize];
                     // 顺风蔓延得快，逆风慢
                     let to = (self.pos(j) - self.pos(i)).normalize_or_zero();
-                    let k = (1.0 + to.dot(self.wind) * 0.28).clamp(0.15, 3.5);
+                    let k = (1.0 + to.dot(self.wind_on(self.pos(i))) * 0.28).clamp(0.15, 3.5);
                     if rng.f() < dt * 0.42 * k * self.grass[j] * (1.0 - self.moist(j)) {
                         self.ignite(j);
                         stir[j] = true;

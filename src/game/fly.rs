@@ -1,7 +1,7 @@
 //! 举着一面大布借风飞。认的是“绷开的布够不够大”，不认它叫什么：风筝、扯下来的帆都行。
 //! 手只管这面布的朝向，托不托得起来、往哪边走，都由风力和重量算出来。
 use engine::base::math::*;
-use engine::world::sim::Sim;
+use engine::world::sim::{Blow, Sim};
 
 use super::life::KG;
 use super::player::{Held, Player};
@@ -20,15 +20,16 @@ const CLIMB: f32 = 0.24;
 const FLARE: f32 = 0.75;
 /// 倾着转弯最多歪多少
 const BANK: f32 = 0.55;
-/// 手感：迎角不让它自己越过这么多；按着后就由着人，会失速
-const EASY: f32 = 0.22;
-const HARD: f32 = 0.36;
+/// 手感：迎角不让它自己越过这么多；按着后就由着人，会失速；按着前压到这么小
+const EASY: f32 = 0.24;
+const FAST: f32 = 0.14;
+const HARD: f32 = 0.46;
 /// 背着的那块滑翔布张开有多大：翼展和前后宽（米）
 pub(crate) const CLOTH: Vec2 = Vec2::new(6.0, 3.0);
 /// 离世界边上这么近就自己往回兜
 const RIM: f32 = 45.0;
 /// 离地这么高以内算准备落地
-const LOW: f32 = 4.0;
+const LOW: f32 = 6.0;
 
 /// 举在头上的那面布
 #[derive(Clone, Debug)]
@@ -49,16 +50,6 @@ pub(crate) struct Sail {
     pub blow: Blow,
     /// 架子挂在树枝、杆子上了：人站在哪里手才够得着它
     pub snag: Option<Vec3>,
-}
-/// 这一步风给了多大的力
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Blow {
-    pub force: Vec3,
-    pub area: f32,
-    /// 迎面来的风（米/秒），和布面的夹角，是不是失速了
-    pub wind: Vec3,
-    pub attack: f32,
-    pub stall: bool,
 }
 impl Sail {
     /// 这件东西上有没有一面举得起来的大布。from 是人的朝向：两头一样时朝着人看的那边
@@ -123,7 +114,7 @@ impl Sail {
     }
     /// 快失速了，或者已经失速
     pub fn stalls(&self) -> bool {
-        self.aloft > 0.4 && (self.blow.stall || self.blow.attack > 0.30) && self.high > 2.0
+        self.aloft > 0.4 && (self.blow.stall || self.blow.attack > 0.38) && self.high > 2.0
     }
 }
 /// 一个角朝着目标转，每秒最多 rate
@@ -166,8 +157,13 @@ impl Player {
             (_, Some(s)) => (None, s),
             _ => return,
         };
-        let wind = wind_at(sim, self.pos + Vec3::Y * 2.0);
+        let wind = sim.wind_at(self.pos + Vec3::Y * 2.0);
         let go = self.vel - wind;
+        // 迎着布来的风是平着来的，还是从底下往上来的
+        let path = |s: &Sail| {
+            let go = (Quat::from_rotation_y(s.yaw) * Quat::from_rotation_z(-s.bank)).inverse() * go;
+            go.y.atan2((-go.z).max(0.1))
+        };
         s.high = high;
         if self.grounded {
             // 脚着地：朝着要去的方向，跑起来前沿抬一点，按住空格抬得更高
@@ -175,13 +171,16 @@ impl Player {
             (s.run, s.hop) = (i.fwd > 0.0, i.jump);
             let to = if want.length() > 0.1 { (-want.x).atan2(-want.z) } else { self.yaw };
             s.yaw += (wrap(to - s.yaw)).clamp(-5.0 * dt, 5.0 * dt);
-            let nose = if i.jump { 0.26 } else if self.pace > 3.0 { 0.19 } else { 0.03 };
+            let nose: f32 = if i.jump { 0.33 } else if self.pace > 3.0 { 0.19 } else { 0.03 };
+            // 坡上的风是斜着往上吹的，前沿压到正好兜得住
+            let nose = if go.length() > 3.0 { nose.min(path(s) + 0.33) } else { nose };
             s.nose = swing(s.nose, nose, 1.6, dt);
             s.bank = swing(s.bank, 0.0, 2.0, dt);
         } else {
             s.aloft += dt;
-            s.run &= i.fwd > 0.0;
-            s.hop &= i.jump;
+            s.run &= i.fwd > 0.0 && s.aloft < 1.0;
+            // 刚蹦离地又补按一下的，也算起飞
+            s.hop = i.jump && (s.hop || s.aloft < 0.5);
             // 布像风向标，自己会转去对着来的风
             let flat = vec2(go.x, go.z).length();
             if flat > 1.5 {
@@ -191,18 +190,18 @@ impl Player {
             }
             let side = homing(sim, self.pos, go).unwrap_or(i.side);
             s.bank = swing(s.bank, side * BANK, 1.7, dt);
-            let land = s.high < LOW && (i.fwd < 0.0 || i.jump && !s.hop);
-            let ask = if land { FLARE } else if i.jump || i.fwd < 0.0 { CLIMB } else if i.fwd > 0.0 && !s.run { -DIVE } else { LEVEL };
+            let land = s.high < LOW && self.vel.y < 0.3 && (i.fwd < 0.0 || i.jump && !s.hop);
+            let ask = if land { FLARE } else if i.fwd < 0.0 || i.jump && i.fwd <= 0.0 { CLIMB } else if i.fwd > 0.0 && !s.run { -DIVE } else { LEVEL };
             // 迎角太大时前沿自己会往下沉，把速度找回来
-            let go = (Quat::from_rotation_y(s.yaw) * Quat::from_rotation_z(-s.bank)).inverse() * go;
-            let path = go.y.atan2((-go.z).max(0.1));
             let most = if land { 1.3 } else if i.jump || i.fwd < 0.0 { HARD } else { EASY };
-            let to = ask.min(path + most).max(-1.2);
+            // 压低也只压到还托得住的角度：往前钻，不是往地上扎
+            let least = if ask < LEVEL { (path(s) + FAST).min(LEVEL) } else { -1.2 };
+            let to = ask.min(path(s) + most).max(least).max(-1.2);
             s.nose = swing(s.nose, to, if land { 2.6 } else { 1.3 }, dt);
         }
         let (v, blow) = match part {
-            Some(part) => ride(sim, part, s.turn(), self.vel, kg, dt),
-            None => ride_sheet(sim, self.pos + Vec3::Y * 1.2, CLOTH, s.turn(), self.vel, kg, dt),
+            Some(part) => sim.ride(part, s.turn(), self.vel, kg, dt),
+            None => sim.ride_sheet(self.pos + Vec3::Y * 1.2, CLOTH, s.turn(), self.vel, kg, dt),
         };
         self.vel = v;
         s.blow = blow;
@@ -222,53 +221,6 @@ pub(super) fn floor(sim: &Sim, p: Vec3) -> f32 {
     sim.ground(p.x, p.z).max(sim.field.level(p.x, p.z).map_or(f32::MIN, |l| l.0)) + engine::world::legs::FEET
 }
 
-// ───────────── 下面三样等引擎的接口来了就换掉，名字和它一致 ─────────────
-/// 那一点的风（米/秒）
-pub(super) fn wind_at(sim: &Sim, p: Vec3) -> Vec3 {
-    let w = sim.field.wind;
-    let f = |x: f32, z: f32| sim.ground(x, z).max(0.0);
-    let d = 12.0;
-    let slope = vec2(f(p.x + d, p.z) - f(p.x - d, p.z), f(p.x, p.z + d) - f(p.x, p.z - d)) / (2.0 * d);
-    // 火上方的热气往上冲
-    let hot = sim.nav.fires.iter().filter(|f| f.y < p.y && p.y - f.y < 26.0 && vec2(f.x - p.x, f.z - p.z).length() < 3.5).count();
-    let up = w.dot(slope).clamp(-3.0, 10.0) * (-(p.y - f(p.x, p.z)).max(0.0) / 45.0).exp() + (hot as f32 * 1.5 + 3.0 * hot.min(1) as f32).min(8.0);
-    vec3(w.x, up, w.y)
-}
-/// 人和手里那件连成一个质点，按这个朝向在风里走一步
-fn ride(sim: &Sim, part: usize, turn: Quat, vel: Vec3, kg: f32, dt: f32) -> (Vec3, Blow) {
-    let at = sim.phys.bodies[sim.parts[part].body].position().rotation.inverse();
-    let air = wind_at(sim, sim.pos(part)) - vel;
-    let (mut n, mut area) = (Vec3::ZERO, 0.0);
-    for t in sim.sail(part) {
-        let a = turn * (at * ((t[1] - t[0]).cross(t[2] - t[0]) / 2.0));
-        n += a * a.dot(air).signum();
-        area += a.length();
-    }
-    drift(air, n.normalize_or(Vec3::Y), area, vel, kg, kg + sim.body_mass(part), dt)
-}
-/// 同上，但托着人的是一块不在世界里的布：翼展和前后多宽
-fn ride_sheet(sim: &Sim, at: Vec3, size: Vec2, turn: Quat, vel: Vec3, kg: f32, dt: f32) -> (Vec3, Blow) {
-    drift(wind_at(sim, at) - vel, turn * Vec3::Y, size.x * size.y, vel, kg, kg, dt)
-}
-fn drift(air: Vec3, n: Vec3, area: f32, vel: Vec3, _kg: f32, all: f32, dt: f32) -> (Vec3, Blow) {
-    let mut b = Blow { area, wind: air, ..Default::default() };
-    let v = air.length();
-    if v > 0.1 && area > 0.0 {
-        let u = air / v;
-        let n = if n.dot(u) < 0.0 { -n } else { n };
-        let a = u.dot(n).clamp(0.0, 1.0).asin();
-        // 贴着流时升力随迎角长，过了十七八度就散了，像一块迎风的板
-        let hold = 1.0 - ((a - 0.30) / 0.12).clamp(0.0, 1.0);
-        let lift = 3.9 * a * hold + 1.15 * (2.0 * a).sin() * (1.0 - hold);
-        let drag = 0.05 + lift * lift / 9.7 + 1.25 * a.sin().powi(2) * (1.0 - hold);
-        let across = (n - u * n.dot(u)).normalize_or_zero();
-        b.force = (across * lift + u * drag) * (0.6 * v * v * area);
-        (b.attack, b.stall) = (a, a > 0.32);
-    }
-    // 人自己也兜一点风
-    let own = air * v * 0.6 * 0.45;
-    (vel + ((b.force + own) / all - Vec3::Y * 9.81) * dt, b)
-}
 impl super::Game {
     /// 把手里、背上那面布的样子交给画人的
     pub(super) fn rig(&mut self) {
@@ -295,7 +247,7 @@ impl super::Game {
         };
         let to = me.wing().map(pose);
         // 真的飞起来了，不是蹦了一下
-        let soar = me.sail().is_some_and(|s| s.aloft > 2.5 && s.high > 3.0);
+        let soar = me.sail().is_some_and(|s| s.aloft > 2.5 && s.high > 3.0 || s.aloft > 6.0);
         self.me.hero.sail = to;
         if soar {
             self.sim.event("soar");
@@ -304,7 +256,7 @@ impl super::Game {
     /// 举着大布时画面上的几行：风从哪来、飞多高，要紧的提醒
     pub(super) fn sail_note(&self) -> Option<(String, Option<&'static str>)> {
         let s = self.me.wing()?;
-        let w = wind_at(&self.sim, self.me.pos + Vec3::Y * 2.0);
+        let w = self.sim.wind_at(self.me.pos + Vec3::Y * 2.0);
         let v = vec2(w.x, w.z);
         let from = if v.length() < 0.5 {
             "没有风".to_string()

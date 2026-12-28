@@ -1,6 +1,6 @@
 //! 大风看得见、听得见；举着大布飞的人像吊在布底下。
 use engine::base::math::*;
-use engine::view::breeze::{stiff, wind, Breeze};
+use engine::view::breeze::{stiff, Breeze};
 use engine::view::render::FxInst;
 use lulu::game::{Game, Input};
 use lulu::hero::sail::Sail;
@@ -139,7 +139,7 @@ fn only_a_strong_wind_shows() {
     let west = trails.iter().filter(|i| -i.vel[0] > i.vel[2].abs() * 1.5).count();
     assert!(west * 10 > trails.len() * 8, "风痕没有顺着风 {west}/{}", trails.len());
     // 表里的风就是那里的风
-    let (a, c) = (b.at(eye), wind(&g.sim, eye));
+    let (a, c) = (b.at(eye), g.sim.wind_at(eye));
     assert!((a - c).with_y(0.0).length() < 0.5, "{a} {c}");
     assert!(stiff(2.6) == 0.0 && stiff(5.0) > 0.03 && stiff(13.0) > 0.99);
 }

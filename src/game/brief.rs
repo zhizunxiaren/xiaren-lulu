@@ -170,8 +170,9 @@ impl Game {
     fn when(&self) -> Vec<String> {
         let (s, f) = (&self.sim, &self.sim.field);
         let mut v = vec![format!("{:02}:{:02}，{}，这一局过了 {:.0} 秒", s.hour as u32, (s.hour.fract() * 60.0) as u32, s.sky.sky.title(), s.time)];
-        if f.wind.length() > 0.3 {
-            v.push(format!("风每秒 {:.1} 米，往{}吹", f.wind.length(), compass(f.wind)));
+        let wind = f.wind_on(vec2(self.me.pos.x, self.me.pos.z));
+        if wind.length() > 0.3 {
+            v.push(format!("风每秒 {:.1} 米，往{}吹", wind.length(), compass(wind)));
         }
         if f.rain > 0.01 {
             v.push(format!("雨 {:.0}%", f.rain * 100.0));

@@ -296,7 +296,7 @@ impl Sim {
         t
     }
     fn warmth_at(&self, feet: Vec3, tall: f32, t: &mut Touch) {
-        let (head, wind) = (feet + Vec3::Y * tall * 0.92, self.field.wind);
+        let (head, wind) = (feet + Vec3::Y * tall * 0.92, self.field.wind_on(vec2(feet.x, feet.z)));
         let (x, z) = tile(feet);
         // 近旁烧着多大一片，屋里会积多少烟
         let (mut burning, mut foul) = (0.0, 0.0);

@@ -2,6 +2,7 @@
 use rapier3d::prelude::*;
 
 use super::*;
+use crate::world::sim::aero::{ahead, sail, slim, suction, Push};
 use crate::content::geom::{self, Shape as Geo};
 
 /// 离玩家这么远就不算怎么飘了，看不见
@@ -13,6 +14,14 @@ const STIFF: f32 = 900.0;
 const TEAR: f32 = 0.4;
 /// 一个人拽绳子最多使多大的劲（牛）
 const ARM: f32 = 1100.0;
+
+/// 只系住一条边的布抖起来，风带着它走的系数；四面绷着的光擦过去，小得多
+const FLUTTER: f32 = 0.12;
+const SKIN: f32 = 0.02;
+/// 画面上的旗子比真的厚得多，照真的系数在微风里抬不起来，算样子时用大一些的；传给架子的力还是用真的
+const SHOW: f32 = 2.5;
+/// 一步最多把布推开网眼的几成，再多网就散了。形状绷直以后和风多大无关，多出来的力照样传给系点
+const NUDGE: f32 = 0.05;
 
 /// 挡着绳和布的东西
 struct Block {
@@ -54,7 +63,113 @@ impl Block {
 fn strain(j: &ImpulseJoint) -> f32 {
     j.data.limits[..3].iter().map(|l| l.impulse.abs()).fold(0.0, f32::max) / DT * SUBSTEPS as f32
 }
+impl Soft {
+    /// 布多重（公斤），吸了水更重；烧掉撕掉的不算
+    pub(crate) fn weight(&self, lib: &crate::content::matter::Matter) -> f32 {
+        let left = self.gone.iter().filter(|g| !**g).count() as f32;
+        left * self.du * self.dv * self.sheer(lib)
+    }
+    /// 每平方米多重（公斤），连吸的水
+    fn sheer(&self, lib: &crate::content::matter::Matter) -> f32 {
+        let m = lib.get(self.mat);
+        m.density * self.r * 2.0 * (1.0 + m.absorb.max(0.05) * self.wet.iter().sum::<f32>() / self.wet.len() as f32)
+    }
+    /// 系得多松：只系一条边是 1，两头都绷住是 0
+    fn loose(&self) -> f32 {
+        let at = |p: &Pin| ((p.k % self.w) as f32, (p.k / self.w) as f32);
+        let edge = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        let (a, b) = self.pins.iter().map(at).fold(edge, |s, p| ((s.0.0.min(p.0), s.0.1.min(p.1)), (s.1.0.max(p.0), s.1.1.max(p.1))));
+        1.0 - ((b.0 - a.0) / (self.w - 1) as f32).min((b.1 - a.1) / (self.rows() - 1) as f32).clamp(0.0, 1.0)
+    }
+    /// 风吹在每一格上：点在 pts，近旁的相对风由 air 给出。flutter 是松开的边抖起来的系数。返回哪一格、受多大力
+    fn catch(&self, pts: &[Vec3], flutter: f32, whole: Option<f32>, air: &dyn Fn(usize, Vec3) -> Vec3) -> Vec<(usize, Push)> {
+        let n = pts.len();
+        let mid = (pts[0] + pts[self.w - 1] + pts[n - self.w] + pts[n - 1]) / 4.0;
+        let (u, v) = ((pts[self.w - 1] - pts[0]).normalize_or_zero(), (pts[n - self.w] - pts[0]).normalize_or_zero());
+        let (a, b) = ((self.w - 1) as f32 * self.du * 0.5, (self.rows() - 1) as f32 * self.dv * 0.5);
+        let skin = SKIN + (flutter - SKIN) * self.loose();
+        let taut = 1.0 - self.loose();
+        (0..self.gone.len()).filter(|c| !self.gone[*c]).map(|c| {
+            let q = self.corners(c);
+            let at = q.iter().map(|k| pts[*k]).sum::<Vec3>() / 4.0;
+            let wide = (pts[q[3]] - pts[q[0]]).cross(pts[q[2]] - pts[q[1]]);
+            let (norm, wind) = (wide.normalize_or_zero(), air(c, at));
+            let sin = (wind.dot(norm).abs() / wind.length().max(1e-4)).min(1.0);
+            let (x, y) = (wind.dot(u), wind.dot(v));
+            // 皱起来的地方，迎风的面没有摊平时大
+            let area = (wide.length() * 0.5).min(self.du * self.dv);
+            // 整块布的压力中心靠前：迎风的格子分得多，背风的分得少，合起来不变
+            let l = x.hypot(y).max(1e-4);
+            let half = ((x / l * a).powi(2) + (y / l * b).powi(2)).sqrt();
+            let lead = 1.0 - 6.0 * ahead(sin) * ((at - mid).dot((u * x + v * y) / l) / half.max(1e-3)).clamp(-1.0, 1.0);
+            let k = whole.unwrap_or_else(|| slim(a, b, x, y));
+            let f = sail(wind, norm, area, k, skin) + suction(wind, norm, area, k) * taut;
+            (c, Push { at, f: f + norm * (f.dot(norm) * (lead.max(0.0) - 1.0)), area, sin })
+        }).collect()
+    }
+}
 impl Sim {
+    /// 几块布边挨边绷在同一副架子上，就是一整面：返回整面的展弦比（横着风有多宽，平方除以面积）。只有一块时没有
+    fn joined(&self, s: &Soft, h: RigidBodyHandle, air: Vec3, to: &Pose) -> Option<f32> {
+        let one = |c: &Soft| c.pts[c.w - 1] - c.pts[0];
+        let norm = |c: &Soft| one(c).cross(c.pts[c.pts.len() - c.w] - c.pts[0]).normalize_or_zero();
+        let near = |c: &Soft| (c.lo - s.hi).max(s.lo - c.hi).max_element() < 0.1;
+        let all: Vec<&Soft> = self.softs.iter().filter(|c| c.w > 1 && norm(c).dot(norm(s)).abs() > 0.94 && near(c) && self.canvas_share(c, h) == Some(1.0)).collect();
+        if all.len() < 2 {
+            return None;
+        }
+        let across = air.cross(to.rotation * norm(s)).try_normalize()?;
+        let (lo, hi) = all.iter().flat_map(|c| &c.pts).map(|p| (to.rotation * *p).dot(across)).fold((f32::MAX, f32::MIN), |a, x| (a.0.min(x), a.1.max(x)));
+        let area: f32 = all.iter().map(|c| c.gone.iter().filter(|g| !**g).count() as f32 * c.du * c.dv).sum();
+        Some((hi - lo) * (hi - lo) / area.max(0.01))
+    }
+    /// 这块布的系点有几成在刚体 h 上；没系着它返回 None
+    pub(crate) fn canvas_share(&self, s: &Soft, h: RigidBodyHandle) -> Option<f32> {
+        let n = s.pins.iter().filter(|p| p.part.is_some_and(|i| self.parts[i].body == h)).count();
+        (n > 0).then(|| n as f32 / s.pins.len() as f32)
+    }
+    /// 系在刚体 h 上的布被风吹着，传给 h 的力。h 当它在 pose，各处的速度由 vel 给出
+    pub(crate) fn canvas(&self, s: &Soft, h: RigidBodyHandle, pose: Pose, wind: Vec3, vel: &dyn Fn(Vec3) -> Vec3) -> Vec<Push> {
+        let Some(share) = self.canvas_share(s, h) else { return vec![] };
+        if share == 1.0 {
+            // 整块布都在它身上：每一格的力直接算在它身上，和绷在上面一样
+            let Some(b) = self.phys.bodies.get(h) else { return vec![] };
+            let to = pose * b.position().inverse();
+            let pts: Vec<Vec3> = s.pts.iter().map(|p| to.transform_point(*p)).collect();
+            let whole = self.joined(s, h, wind - vel(to.transform_point((s.lo + s.hi) * 0.5)), &to);
+            return s.catch(&pts, FLUTTER, whole, &|_, p| wind - vel(p)).into_iter().map(|x| x.1).collect();
+        }
+        // 分别系在几件东西上：合力和转矩按系点的位置分给它们
+        let all = s.catch(&s.pts, FLUTTER, None, &|c, _| wind - s.vel[s.corners(c)[0]]);
+        let (at, n) = (s.pins.iter().map(|p| s.pts[p.k]).collect::<Vec<_>>(), s.pins.len() as f32);
+        let mid = at.iter().sum::<Vec3>() / n;
+        let (f, m) = all.iter().fold((Vec3::ZERO, Vec3::ZERO), |a, x| (a.0 + x.1.f, a.1 + (x.1.at - mid).cross(x.1.f)));
+        let round = at.iter().fold(Mat3::ZERO, |j, p| {
+            let r = *p - mid;
+            j + Mat3::from_diagonal(Vec3::splat(r.length_squared())) - Mat3::from_cols(r * r.x, r * r.y, r * r.z)
+        });
+        // 系点排成一条线时绕着线转不动它，留一点余量，免得除以零
+        let turn = (round + Mat3::from_diagonal(Vec3::splat(round.x_axis.x.max(round.y_axis.y).max(round.z_axis.z) * 1e-3 + 1e-4))).inverse() * m;
+        let (area, sin) = all.iter().fold((0.0, 0.0), |a, x| (a.0 + x.1.area, a.1 + x.1.sin * x.1.area));
+        let mine = s.pins.iter().zip(&at).filter(|p| p.0.part.is_some_and(|i| self.parts[i].body == h));
+        mine.map(|(_, p)| Push { at: *p, f: f / n + turn.cross(*p - mid), area: area / n, sin: sin / area.max(1e-6) }).collect()
+    }
+    /// 布整个绷在一件能动的东西上：先跟着它挪、跟着它转，剩下的才是自己飘
+    fn follow_frame(&self, s: &mut Soft) {
+        let own = s.pins.first().and_then(|p| p.part).map(|i| self.parts[i].body);
+        let Some(h) = own.filter(|h| s.w > 1 && self.canvas_share(s, *h) == Some(1.0)) else {
+            s.frame = None;
+            return;
+        };
+        let Some(now) = self.phys.bodies.get(h).filter(|b| b.is_dynamic()).map(|b| *b.position()) else { return };
+        if let Some((_, was)) = s.frame.filter(|f| f.0 == h && f.1 != now) {
+            let by = now * was.inverse();
+            s.pts.iter_mut().for_each(|p| *p = by.transform_point(*p));
+            s.vel.iter_mut().for_each(|v| *v = by.rotation * *v);
+            s.bound();
+        }
+        s.frame = Some((h, now));
+    }
     /// 每步在物理之后走一次
     pub(crate) fn sway(&mut self) {
         if self.softs.is_empty() {
@@ -175,6 +290,7 @@ impl Sim {
     }
     /// 手里的绳头：绷紧以后按手劲往回拽，不用关节，再重的东西也不会被猛地一扯
     fn grasp(&mut self, s: &mut Soft) {
+        s.tug = Vec3::ZERO;
         for n in 0..s.pins.len() {
             let Some(hand) = s.pins[n].hand else { continue };
             s.pins[n].at = hand;
@@ -205,6 +321,7 @@ impl Sim {
             let f = (stiff * far - slow * 1.4 * (stiff * rb.mass()).sqrt()).clamp(0.0, ARM);
             // 很轻的东西一步只拉到手边，不会甩过头
             let j = (f * DT).min(rb.mass() * far / DT * 0.4);
+            s.tug -= dir * (j / DT);
             rb.apply_impulse_at_point(dir * j, ball.unwrap_or(to), true);
         }
     }
@@ -219,6 +336,7 @@ impl Sim {
     }
     /// 点往下落、随风走、被拉住、被挡住。布被撑破时返回 true
     fn drift(&mut self, s: &mut Soft) -> bool {
+        self.follow_frame(s);
         let pins: Vec<(usize, Vec3)> = s.pins.iter().map(|p| (p.k, self.pinned(p))).collect();
         let moved = pins.iter().any(|(k, p)| s.pts[*k].distance_squared(*p) > 1e-6);
         s.old.copy_from_slice(&s.pts);
@@ -234,14 +352,8 @@ impl Sim {
             s.vel.fill(Vec3::ZERO);
             return false;
         }
-        // 整块布绷在一个会动的架子上：点先跟着架子挪、跟着转，再算它自己怎么飘，架子动得再快也扯不坏
-        let ride = if moved { self.frame(s, &pins) } else { None };
-        if let Some(by) = ride {
-            s.pts.iter_mut().for_each(|p| *p = by.transform_point(*p));
-            s.old.copy_from_slice(&s.pts);
-        }
-        let back = ride.map(|by| by.inverse());
-        let wind = self.field.wind;
+        let mid = (s.lo + s.hi) * 0.5;
+        let wind = self.field.wind_on(vec2(mid.x, mid.z));
         if moved || s.w > 1 && s.calm.distance(wind) > 0.6 {
             s.still = 0;
         }
@@ -252,23 +364,22 @@ impl Sim {
         if s.still >= 60 {
             return false;
         }
-        let density = self.lib().get(s.mat).density;
-        let soaked = 1.0 + s.wet.iter().sum::<f32>() / s.wet.len() as f32;
-        let gust = |p: Vec3, t: f32| 1.0 + 0.35 * (t * 2.7 + p.x * 1.3 + p.z * 0.9).sin() + 0.2 * (t * 6.1 - p.x * 2.1 + p.y * 1.7).sin();
         let mut push = vec![Vec3::ZERO; s.pts.len()];
         if s.w > 1 && !self.sheltered(s) {
-            // 风吹在布面上，迎风的一面受力
-            let (t, air) = (self.time as f32, vec3(wind.x, 0.0, wind.y) * 1.6);
-            for c in (0..s.gone.len()).filter(|c| !s.gone[*c]) {
-                let q = s.corners(c);
-                let n = (s.pts[q[3]] - s.pts[q[0]]).cross(s.pts[q[2]] - s.pts[q[1]]).normalize_or_zero();
-                let along = back.map_or(Vec3::ZERO, |b| (s.pts[q[0]] - b.transform_point(s.pts[q[0]])) / DT);
-                let v = air * gust(s.pts[q[0]], t) - s.vel[q[0]] - along;
-                // 正面顶着风的力大；顺着布面刮过去的也带着它走，旗子才飘得起来
-                let (over, kg) = (v.dot(n), density * s.r * 2.0 * soaked);
-                let f = (n * (over * over.abs() * 0.6) + (v - n * over) * v.length() * 0.35) / kg;
-                let f = f.clamp_length_max(25.0);
-                q.iter().for_each(|k| push[*k] += f * 0.25);
+            let t = self.time as f32;
+            // 一阵一阵的小旋涡，布面才会起波纹
+            let eddy = |p: Vec3| 1.0 + 0.35 * (t * 2.7 + p.x * 1.3 + p.z * 0.9).sin() + 0.2 * (t * 6.1 - p.x * 2.1 + p.y * 1.7).sin();
+            let on = s.frame.and_then(|f| self.phys.bodies.get(f.0));
+            let air = self.wind_past(mid, &|b| s.pins.iter().any(|p| p.part.is_some_and(|i| self.parts[i].body == b)));
+            let flow = |c: usize, p: Vec3| {
+                let k = s.corners(c)[0];
+                air * eddy(s.pts[k]) - s.vel[k] - on.map_or(Vec3::ZERO, |b| b.velocity_at_point(p))
+            };
+            let kg = s.sheer(self.lib()) * s.du * s.dv;
+            let most = NUDGE * s.du.min(s.dv) / (DT * DT);
+            for (c, x) in s.catch(&s.pts, SHOW, None, &flow) {
+                let f = (x.f / kg).clamp_length_max(most);
+                s.corners(c).iter().for_each(|k| push[*k] += f * 0.25);
             }
         }
         let damp = if s.w > 1 { 0.985 } else { 0.99 };
@@ -345,26 +456,6 @@ impl Sim {
             }
         }
         rip
-    }
-    /// 布系在同一件刚体上时，这件刚体从上一步到现在挪了多少、转了多少。pins 是各系点现在该在哪
-    fn frame(&self, s: &Soft, pins: &[(usize, Vec3)]) -> Option<Pose> {
-        if s.w == 1 || pins.len() < 3 {
-            return None;
-        }
-        let h = self.parts[s.pins[0].part?].body;
-        if s.pins.iter().any(|p| p.part.is_none_or(|i| self.parts[i].body != h)) {
-            return None;
-        }
-        // 挑三个不在一条线上的系点，比较它们上一步和现在的位置
-        let was = |n: usize| s.pts[pins[n].0];
-        let far = |f: &dyn Fn(usize) -> f32| (0..pins.len()).max_by(|a, b| f(*a).total_cmp(&f(*b))).unwrap_or(0);
-        let b = far(&|n| was(n).distance_squared(was(0)));
-        let c = far(&|n| (was(n) - was(0)).cross(was(b) - was(0)).length_squared());
-        let axes = |o: Vec3, x: Vec3, y: Vec3| {
-            let (x, z) = ((x - o).try_normalize()?, (x - o).cross(y - o).try_normalize()?);
-            Some(Pose::from_parts(o, Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z))))
-        };
-        Some(axes(pins[0].1, pins[b].1, pins[c].1)? * axes(was(0), was(b), was(c))?.inverse())
     }
     /// 布兜着的东西：布绷长了多少，就往回弹多少
     fn cradle(&mut self, s: &Soft, blocks: &[(Block, bool)], r: f32) {

@@ -19,14 +19,6 @@ const CHAFF: usize = 60;
 const LINKS: usize = 14;
 const LINK: f32 = 0.045;
 
-/// 那一点的风（米/秒）。整张表只从这里取
-pub fn wind(sim: &Sim, p: Vec3) -> Vec3 {
-    let w = sim.field.wind;
-    let h = |x: f32, z: f32| sim.ground(x, z).max(0.0);
-    let d = 12.0;
-    let slope = vec2(h(p.x + d, p.z) - h(p.x - d, p.z), h(p.x, p.z + d) - h(p.x, p.z - d)) / (2.0 * d);
-    vec3(w.x, w.dot(slope).clamp(-3.0, 10.0), w.y)
-}
 /// 风有多硬，0 到 1：平常的微风是 0，和着色器里的 stiff 同一个式子
 pub fn stiff(v: f32) -> f32 {
     let k = ((v - 3.5) / 9.5).clamp(0.0, 1.0);
@@ -79,7 +71,7 @@ impl Breeze {
     }
     fn measure(sim: &Sim, c: IVec2) -> Vec4 {
         let (x, z) = (c.x as f32 * STEP, c.y as f32 * STEP);
-        let w = wind(sim, vec3(x, sim.ground(x, z).max(0.0) + 2.0, z));
+        let w = sim.wind_at(vec3(x, sim.ground(x, z).max(0.0) + 2.0, z));
         if w.is_finite() { vec4(w.x, w.z, w.y, 0.0) } else { Vec4::ZERO }
     }
     /// 表里那一点的风，四格之间平滑过渡

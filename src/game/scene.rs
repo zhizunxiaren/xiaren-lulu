@@ -444,7 +444,7 @@ impl Game {
         let e = &mut self.scene.ears;
         // 耳边的风：这一处的风；被布带着飞时，听的是风迎着自己跑的那个速度
         let sail = self.me.hero.sail;
-        let gale = sail.map_or_else(|| engine::view::breeze::wind(sim, eye).length(), |s| s.air.length()).min(24.0);
+        let gale = sail.map_or_else(|| sim.wind_at(eye).length(), |s| s.air.length()).min(24.0);
         let taut = sail.map_or(0.0, |s| (s.lift * 0.8).clamp(0.0, 1.0) * (1.0 - 0.8 * smooth(0.8, 1.0, s.stall)) * (gale / 9.0).min(1.0));
         let flap = sail.map_or(0.0, |s| smooth(0.62, 1.0, s.stall) * (gale / 8.0).min(1.0));
         let flat = vec2(right.x, right.z).normalize_or(Vec2::X);

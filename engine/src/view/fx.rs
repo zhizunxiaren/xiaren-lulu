@@ -1025,7 +1025,7 @@ impl Effects {
         let rate = (40.0 / heaps.len().max(1) as f32).min(3.2) * dt;
         for (p, w) in heaps {
             if w > 0.6 && self.rng.f() < rate * (w / 2.0).min(1.0) {
-                self.plume(p + Vec3::Y * 0.7, (w / 2.0).sqrt().min(2.2), f.wind);
+                self.plume(p + Vec3::Y * 0.7, (w / 2.0).sqrt().min(2.2), f.wind_on(vec2(p.x, p.z)));
             }
         }
         fires.extend(glow);
@@ -1255,8 +1255,8 @@ fn blaze(sim: &Sim, eye: Vec3) -> Vec<FxInst> {
             None => smoke.push((c.0, c.1, *p, *k)),
         }
     }
-    let w = sim.field.wind;
     for (x, z, p, k) in smoke.into_iter().take(22) {
+        let w = sim.field.wind_on(vec2(p.x, p.z));
         let (id, big) = (vec3(x as f32, 0.0, z as f32), k.sqrt().min(1.8));
         for i in 0..8 {
             let r = hash(id, i as f32);

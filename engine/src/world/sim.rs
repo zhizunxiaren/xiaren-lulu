@@ -1,11 +1,14 @@
 //! 世界模拟：把资产实例化成“部件 + 连接”，用 Rapier 算碰撞，自己处理断裂、承重和浮力。
 //! 不依赖画面，可以直接在测试里运行。
+pub(crate) mod aero;
 mod assembly;
 mod bury;
 mod ground;
 pub(crate) mod squeeze;
 pub(crate) mod forces;
 pub(crate) mod fracture;
+mod wind;
+pub use aero::Blow;
 pub use fracture::temper;
 
 use rapier3d::parry::query::{DefaultQueryDispatcher, QueryDispatcher};
@@ -266,6 +269,8 @@ pub struct Sim {
     springs: squeeze::Springs,
     /// 热得胀大、冷得缩小了的：是原来的几倍。差得很少的不记
     pub(crate) grown: Map<usize, f32>,
+    /// 哪儿有火、有熔岩，烘得热气往上走；隔一阵看一次，不存档
+    plumes: Vec<crate::world::signs::Blaze>,
     pub(crate) aura: crate::world::touch::Aura,
     /// 绳子和布，见 soft.rs
     pub(crate) softs: Vec<crate::world::soft::Soft>,
@@ -361,6 +366,7 @@ impl Sim {
             squeeze: Map::default(),
             springs: Default::default(),
             grown: Map::default(),
+            plumes: vec![],
             aura: Default::default(),
             softs: vec![],
             soft_id: 1,
@@ -823,6 +829,7 @@ impl Sim {
         time("·挪窗口", || self.follow());
         time("·旧裂", || self.crack_on());
         time("·浮力", || self.buoyancy());
+        time("·风", || self.aerodynamics());
         time("·磁", || self.magnetism());
         // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
         let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;

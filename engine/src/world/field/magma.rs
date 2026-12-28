@@ -96,3 +96,28 @@ impl Field {
         }
     }
 }
+/// 熔岩烘热空气的地方，多大一块算一处（格）
+const PLOT: usize = 8;
+impl Field {
+    /// 敞着的熔岩按四米见方的地块并成一处一处：编号、中心、相当于多少平方米全敞着的
+    pub(crate) fn lava_heat(&self) -> Vec<((i32, i32), Vec3, f32)> {
+        if self.fed.iter().all(|l| self.liq[l.0].is_dry()) {
+            return vec![];
+        }
+        let mut out = vec![];
+        for z in (0..N).step_by(PLOT) {
+            for x in (0..N).step_by(PLOT) {
+                // 隔一格看一格就够了
+                let cells = (z..(z + PLOT).min(N)).step_by(2).flat_map(|z| (x..(x + PLOT).min(N)).step_by(2).map(move |x| z * N + x));
+                let (at, m2) = cells.filter(|i| self.molten(*i)).fold((Vec3::ZERO, 0.0), |s, i| {
+                    let (p, a) = (self.pos(i), self.glare(i) * AREA * 4.0);
+                    (s.0 + vec3(p.x, self.h[i] + self.depth(i), p.y) * a, s.1 + a)
+                });
+                if m2 > 0.5 {
+                    out.push(((self.at.0 / PLOT as i32 + (x / PLOT) as i32, self.at.1 / PLOT as i32 + (z / PLOT) as i32), at / m2, m2));
+                }
+            }
+        }
+        out
+    }
+}

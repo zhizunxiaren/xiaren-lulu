@@ -237,7 +237,7 @@ impl Sim {
             };
             let gaps: Vec<Vec3> = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].into_iter().filter(|d| !side(*d)).collect();
             // 口子迎着风的闷不住
-            let wind = self.field.wind;
+            let wind = self.field.wind_on(vec2(c.x, c.z));
             lid && gaps.len() <= 1 && !gaps.iter().any(|d| -(d.x * wind.x + d.z * wind.y) > kiln::GUST)
         };
         // 和 kiln.rs 里的 hearth 数的一样
