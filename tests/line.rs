@@ -137,7 +137,7 @@ fn unstaked_you_are_dragged() {
 /// 半空里自动存档：手上照旧拿着；读回来人站在地上，风筝拴在桩上
 #[test]
 fn saving_in_the_air() {
-    let (mut g, post) = stand(POSTS[1]);
+    let (mut g, _) = stand(POSTS[1]);
     let dir = std::env::temp_dir().join(format!("lulu-line-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     g.save_path = dir.join("line.sav").to_string_lossy().into_owned();

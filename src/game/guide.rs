@@ -41,7 +41,7 @@ use engine::base::math::*;
 use engine::content::lang::Def;
 
 use super::{Game, Input, Mode};
-use crate::story::{call, holds, mired, Stage, NAMES};
+use crate::story::{call, content, holds, mired, Stage, NAMES};
 
 /// 同一步停留多少秒以后换下一句
 const TIERS: [f32; 2] = [25.0, 60.0];
@@ -208,6 +208,8 @@ impl Game {
             "" => true,
             "near" => self.locate(q, first).is_some_and(|p| self.off(vec2(p.x, p.z)) < num(1)),
             "any" => self.locate(q, first).is_some(),
+            // 有一件里头还盛着东西，或者正烧着
+            "full" => self.sim.parts.iter().any(|p| p.alive && self.sim.ents[p.ent].name == first && (p.burning || content(p) > 1.0)),
             "high" => self.people.spot(first).is_some_and(|s| {
                 self.off(s.at) < s.r && self.me.pos.y - 0.87 > self.sim.field.ground(s.at.x, s.at.y) + num(1)
             }),

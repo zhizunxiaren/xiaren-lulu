@@ -4091,6 +4091,19 @@ fn a3_wand() {
         Ok(())
     });
 }
+/// 任务还没接，盆里的油就烧光了：照提示走开，等船长换一盆
+#[test]
+fn a3_dry() {
+    at_ash("a3_dry", &["a1", "a2"], |b| {
+        b.g.sim.spawn_asset("lamp_bowl", b.ground(LAMP.0, LAMP.1) - Vec3::Y * 0.95, 0.0).unwrap();
+        for p in b.g.sim.parts.iter_mut().filter(|p| p.alive) {
+            if let Some(x) = p.mix.as_mut().filter(|x| x.mass() > 15.0) {
+                x.items.clear();
+            }
+        }
+        b.led("a3", 120)
+    });
+}
 /// 第六章只看提示：雾沼的事做完，回灰湾找船长，过熔岩，搬四样东西，点亮大灯
 #[test]
 fn chapter_six_by_prompts() {

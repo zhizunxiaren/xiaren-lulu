@@ -499,7 +499,8 @@ fn spirits_flash() {
         assert!(t < 5.0 && kg(&s, n) < m0 - 1.0, "{n}");
     }
     let mut s = world();
-    let here = vec3(9.0, s.ground(9.0, -28.0), -28.0);
+    // 离草滩的风口远一点，煤气不会一下子吹散
+    let here = vec3(-6.0, s.ground(-6.0, -28.0), -28.0);
     let gas = s.lib().find("propane").unwrap();
     for k in 0..6 {
         s.emit(gas, 0.5, here + vec3(k as f32 * 0.9 - 2.0, 0.6, 0.0), 18.0);

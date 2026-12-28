@@ -1,7 +1,6 @@
 //! 烧水：石灶上带嘴的铁壶喷白汽，喷汽小车自己跑，没嘴的铁罐憋炸。
 //! 自动玩家和真人一样走到跟前，拿火喷着，再退开；实验场和灰湾岛各来一遍。
 use engine::base::math::*;
-use engine::world::sim::*;
 use lulu::game::{Game, Input};
 
 const DT: f32 = 1.0 / 60.0;
@@ -168,5 +167,6 @@ fn water_saves_the_can() {
 fn nothing_collapses_at_the_start() {
     let mut g = game(true);
     (0..240).for_each(|_| g.update(&Input::default(), DT));
-    assert!(g.sim.happened.is_empty(), "{:?}", g.sim.happened);
+    let odd: Vec<_> = g.sim.happened.iter().filter(|h| h.as_str() != lulu::story::GLIDE).collect();
+    assert!(odd.is_empty(), "{odd:?}");
 }

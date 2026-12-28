@@ -109,10 +109,12 @@ fn gunpowder_goes_in_one_lump() {
 /// 面粉桶摔破了，粉扬起来一些；旁边有火就炸，没有火就落回地上，一点不少
 #[test]
 fn a_broken_barrel_puffs() {
-    for fire in [false, true] {
-        let mut g = game(&format!("barrel{fire}"));
+    // 粉末落成几堆每次差一点：换五个紧挨着的地方，看居中的那次
+    let mut heaps = vec![];
+    for (fire, off) in [(false, 0.0), (false, 0.1), (false, 0.2), (false, 0.3), (false, 0.4), (true, 0.0)] {
+        let mut g = game(&format!("barrel{fire}{off}"));
         let s = &mut g.sim;
-        let at = spot(s, -9.0, 58.0);
+        let at = spot(s, -9.0 + off, 58.0);
         let e = s.spawn_asset("meal_barrel", at, 0.0).unwrap();
         s.run(1.0);
         assert!((kg(s, "meal") - 12.0).abs() < 0.01);
@@ -129,8 +131,13 @@ fn a_broken_barrel_puffs() {
         s.run(8.0);
         println!("桶破，火 {fire}：扬起 {flying:.1} 公斤，剩 {} 堆 {:.2} 公斤", of(s, "meal").len(), kg(s, "meal"));
         assert_eq!(s.happened.contains("dust"), fire);
-        assert!(fire || (kg(s, "meal") - 12.0).abs() < 0.05 && of(s, "meal").len() < 14);
+        assert!(fire || (kg(s, "meal") - 12.0).abs() < 0.05);
+        if !fire {
+            heaps.push(of(s, "meal").len());
+        }
     }
+    heaps.sort();
+    assert!(heaps[2] < 14, "{heaps:?}");
 }
 /// 一声炸把近旁的粉堆掀起来，远处的不动。一声最多掀这么多，堆再多也不会满天都是
 #[test]

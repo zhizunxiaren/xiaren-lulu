@@ -94,6 +94,10 @@ pub(crate) fn mired(w: &Sim, i: usize) -> bool {
     let low = w.siblings(i).iter().filter(|j| w.parts[**j].body == w.parts[i].body).map(|j| w.part_aabb(*j).0.y).fold(f32::INFINITY, f32::min);
     w.field.cell(w.pos(i).x, w.pos(i).z).is_some_and(|c| w.field.molten(c) && low < w.field.h[c] + w.field.depth(c) - 0.04)
 }
+/// 这一件里头盛着多少公斤东西
+pub(crate) fn content(p: &Part) -> f32 {
+    p.mix.as_ref().map_or(0.0, |x| x.items.iter().map(|q| q.1).sum())
+}
 /// 任务要用的东西被毁掉、压住、玩家又不在旁边时，悄悄补一份，免得走进死胡同
 fn restock(w: &mut Sim, list: &[String]) {
     for l in list {
@@ -132,14 +136,24 @@ fn restock(w: &mut Sim, list: &[String]) {
         let made = one * list.iter().filter(|o| o.split(' ').next() == Some(name)).count();
         // 写了第五个数的，没有这么重的一整块就不能用了：灯轴断了，光剩两只轮子
         let split = core > 0.0 && w.parts.iter().any(|p| p.alive && w.ents[p.ent].name == name) && !w.parts.iter().enumerate().any(|(i, p)| good(i, p) && p.mass >= core);
+        // 盛着东西的，里头的烧光漏光了，壳还在也不能用：油盆里没了油就再也点不着
+        let full = b.parts.iter().filter_map(|p| p.fill.as_ref()).map(|f| f.items.iter().map(|q| q.1).sum::<f32>()).fold(0.0, f32::max);
+        let dry = full > 1.0 && !(0..w.parts.len()).any(|i| {
+            let p = &w.parts[i];
+            p.alive && w.ents[p.ent].name == name && here(i) && (p.burning || content(p) > full * 0.1)
+        });
         // 少了大半件就补一件
-        if left * 2 + one < made * 2 || split {
+        if left * 2 + one < made * 2 || split || dry {
             // 陷在熔岩里的就当沉下去了，连着的也一起，免得轮子没了还剩一根光杆
             let went = |i: &usize| sunk.iter().any(|j| w.parts[*j].body == w.parts[*i].body);
             let mut old: Vec<usize> = (0..w.parts.len()).filter(went).collect();
             // 断了的那根连同碎冰、轮子没了剩下的光杆先收走，免得堆在原地卡住新的，提示也还指着它
             if core > 0.0 {
                 old.extend((0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && here(*i) && Some(w.parts[*i].body) != w.held));
+            }
+            // 空了又搬不走的，得先收掉，新的才有地方摆
+            if dry {
+                old.extend((0..w.parts.len()).filter(|i| w.parts[*i].alive && w.ents[w.parts[*i].ent].name == name && here(*i) && w.is_fixed(*i)));
             }
             for i in old {
                 if w.parts[i].alive {

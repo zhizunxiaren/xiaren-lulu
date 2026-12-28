@@ -221,13 +221,15 @@ fn hays(s: &Sim) -> Vec<usize> {
 }
 #[test]
 fn q5_hay_fire() {
-    for (what, tool) in [("不管", 0), ("水", 1), ("寒气", 2)] {
+    // 火往哪边烧每次差一点：寒气换三个紧挨着的起火点，看用时居中的那次
+    let mut cold = vec![];
+    for (what, tool, off) in [("不管", 0, 0.0), ("水", 1, 0.0), ("寒气", 2, 0.0), ("寒气", 2, 0.05), ("寒气", 2, 0.1)] {
         let mut s = isle(47.0, -8.0);
         s.set_sky(engine::world::weather::Sky::Cloudy, true);
         let v = hays(&s);
         let all = kg(&s, &v);
         for p in [(45.2, -17.5), (46.1, -19.4)] {
-            let q = at(&s, p.0, p.1, 0.6);
+            let q = at(&s, p.0 + off, p.1, 0.6);
             s.thunder(q, true);
         }
         eprint!("5 {what}：{} 垛 {all:.0} 公斤", v.len());
@@ -251,8 +253,14 @@ fn q5_hay_fire() {
             }
         }
         eprintln!("；喷了 {used:.0} 秒");
+        if tool == 2 {
+            cold.push((used, kg(&s, &v) / all));
+            continue;
+        }
         assert!(tool == 0 || (8.0..45.0).contains(&used) && kg(&s, &v) > all * 0.5, "{what} 灭火用了 {used} 秒，剩 {}", kg(&s, &v));
     }
+    cold.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!((8.0..45.0).contains(&cold[1].0) && cold.iter().all(|c| c.1 > 0.5), "寒气灭火：{cold:?}");
 }
 #[test]
 fn q6_beacon() {

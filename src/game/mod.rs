@@ -692,10 +692,11 @@ impl Game {
         time("·走", || self.walk(i, dt));
         // 绳子在手里时，滚轮和右键归绳子用
         let line = self.line_step(i, dt);
+        // 收起绳子的那一下右键也归绳子，不会接着又挖一下地
+        let busy = line || self.rope.holding();
         if !line {
             self.rope_step(i);
         }
-        let busy = line || self.rope.holding();
         let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, take: i.take && !line, stow: i.stow && !line, ..i.clone() };
         time("·用工具", || self.use_tool(if busy { &spare } else { i }));
         let jet = (i.lmb && !busy && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);

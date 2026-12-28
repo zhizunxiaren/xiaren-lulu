@@ -264,6 +264,12 @@ fn mess(b: &mut Bot, seed: u64, minutes: f32, q: &str, steps: usize) -> Result<T
     let at = b.g.story.played;
     let mut r = b.led(q, steps);
     for _ in 0..4 {
+        // 画面上先教怎么走路，几秒后才指去哪：等圆点出来再走
+        for _ in 0..16 {
+            if r.is_err() && b.g.guide_at().is_none() {
+                b.wait(0.5);
+            }
+        }
         // 找路只会走干地。隔着水就和玩家一样朝圆点直着过去
         down(b);
         outdoors(b);
