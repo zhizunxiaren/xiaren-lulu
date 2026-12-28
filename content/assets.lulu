@@ -173,7 +173,7 @@ asset stove "石灶" (w = 0.62, h = 0.46, layers = 3) {
   stone() anchor() translate([-w/2, w/2, -0.1]) cube([w, 0.14, h + 0.1]);
   iron() anchor() for (y = [-0.12, 0.12]) translate([-w/2 - 0.05, y - 0.015, h]) cube([w + 0.1, 0.03, 0.03]);
   wood() for (k = [0:layers - 1]) for (s = [-1, 1]) rotate(k * 90) translate([-0.26, s * 0.13 - 0.035, 0.01 + k * 0.075]) cube([0.52, 0.07, 0.07]);
-  straw() for (x = [-0.26, 0.01]) translate([x, -0.36, 0.01]) cube([0.25, 0.1, 0.17]);
+  straw() translate([-0.26, -0.36, 0.01]) cube([0.52, 0.1, 0.17]);
   straw() translate([-0.24, -0.09, 0.01]) cube([0.48, 0.18, 0.07]);
   straw() translate([-0.09, -0.24, 0.085]) cube([0.18, 0.48, 0.07]);
 }

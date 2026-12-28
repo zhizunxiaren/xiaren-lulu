@@ -163,3 +163,10 @@ fn water_saves_the_can() {
     assert!(!g.sim.happened.contains("burst") && g.sim.pressure(i).is_some_and(|(p, _)| p < 1.4e5), "浇灭了还是炸");
 }
 
+/// 灶里散放的柴草，刚摆出来不能算房子塌了
+#[test]
+fn nothing_collapses_at_the_start() {
+    let mut g = game(true);
+    (0..240).for_each(|_| g.update(&Input::default(), DT));
+    assert!(g.sim.happened.is_empty(), "{:?}", g.sim.happened);
+}
