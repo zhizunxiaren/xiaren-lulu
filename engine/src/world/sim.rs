@@ -241,6 +241,8 @@ pub struct Sim {
     pub(super) magnets: super::magnet::Magnets,
     /// 化开的奶酪、蜡摊在地上，正一点点凝住：哪种、在哪一格，凝了几成
     pub(crate) setting: HashMap<(usize, i32, i32), f32>,
+    /// 几样化在一起的格子，混匀了几成、有几样，见 chem/blend.rs
+    pub(crate) folded: HashMap<(i32, i32), (f32, u8)>,
     /// 正被水浇着的部件，和最后浇着它是第几步。水盖着的面火烤不进去
     pub(crate) doused: HashMap<usize, u64>,
     pub(crate) pending: Vec<(Vec3, f32)>,
@@ -348,6 +350,7 @@ impl Sim {
             smears: vec![],
             wires: HashSet::new(),
             setting: HashMap::default(),
+            folded: HashMap::default(),
             doused: HashMap::default(),
             pending: vec![],
             puffs: vec![],

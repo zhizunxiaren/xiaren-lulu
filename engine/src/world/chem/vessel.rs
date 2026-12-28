@@ -4,6 +4,7 @@ use super::*;
 impl Sim {
     /// 容器：吸收投入的原料、混合反应、沸腾、涨破
     pub(super) fn vessel(&mut self, i: usize, dt: f32, ct: f32) {
+        let melted = self.set_in_pot(i);
         let pg = self.pg.clone();
         let lib = &pg.lib;
         let pose = self.pose(i);
@@ -129,7 +130,7 @@ impl Sim {
                 (to, md.boil, md.latent_boil, true)
             } else if let (Some(to), true) = (md.melts, t > md.melt) {
                 (to, md.melt, md.latent, true)
-            } else if let (Some(to), true) = (md.freezes, t < md.freeze) {
+            } else if let (Some(to), true) = (md.freezes, t < md.freeze && !melted.contains(&m)) {
                 (to, md.freeze, md.latent, false)
             } else {
                 continue;

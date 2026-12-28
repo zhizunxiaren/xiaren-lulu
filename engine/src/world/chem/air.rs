@@ -46,6 +46,7 @@ impl Sim {
             return;
         }
         self.pools_react(&cells, ct);
+        self.fold_in(&cells, ct);
         let pg = self.pg.clone();
         let lib = &pg.lib;
         // 窗口里有的、烧得着的液体
@@ -131,6 +132,22 @@ impl Sim {
     }
     /// 这一格凝透了没有。铁水、玻璃液、化开的奶酪都一样：散掉多少热就凝多少，薄的先凝
     fn set_yet(&mut self, m: usize, i: usize) -> bool {
+        let mix = self.family(self.field.kinds[m], i);
+        if mix.len() > 1 {
+            // 混成一家的一起凝，几样记的都是同一个数
+            let pg = self.pg.clone();
+            let (freeze, latent) = pg.lib.joint(&mix);
+            let keys: Vec<_> = mix.iter().filter_map(|x| self.field.slot(x.0)).map(|k| self.setting_key(k, i)).collect();
+            let was = keys.iter().filter_map(|k| self.setting.get(k)).fold(0.0, |a: f32, x| a.max(*x));
+            if was <= 0.0 && self.field.t[i] >= freeze {
+                return false;
+            }
+            let now = self.field.harden_at(&pg.lib, i, freeze, latent * mix.iter().map(|x| x.1).sum::<f32>(), was);
+            for k in keys {
+                if now > 0.0 { self.setting.insert(k, now) } else { self.setting.remove(&k) };
+            }
+            return now >= 1.0;
+        }
         let key = self.setting_key(m, i);
         let was = self.setting.get(&key).copied().unwrap_or(0.0);
         if was <= 0.0 && self.field.t[i] >= self.lib().get(self.field.kinds[m]).freeze {

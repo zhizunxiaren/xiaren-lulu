@@ -90,7 +90,7 @@ pub struct Field {
     pub soak: f32,
     pub bound: f32,
     /// 清水是第几种液体
-    water: Option<usize>,
+    pub(crate) water: Option<usize>,
     /// 地形里原有的几种液体各是第几种，次序同 `Terrain::pools`
     pools: Vec<Option<usize>>,
     /// 自带热源的液体（熔岩）：第几种，多少度结壳
@@ -255,6 +255,17 @@ impl Field {
         self.icy = self.skins(lib);
         self.dregs.clear();
         from
+    }
+    /// 材料表后面添了几种：原来的几层不动，新的接在最后
+    pub(crate) fn admit(&mut self, lib: &Matter, terrain: &Terrain) {
+        let last = self.kinds.last().copied();
+        let new = (0..lib.mats.len() as u16).map(MatId).filter(|m| Some(*m) > last && lib.get(*m).phase == Phase::Liquid);
+        self.kinds.extend(new);
+        self.liq.resize(self.kinds.len(), Layer::default());
+        self.settle(lib, terrain);
+        self.bases = self.kinds.iter().map(|m| lib.base(*m)).collect();
+        self.goo = self.sticky(lib);
+        self.icy = self.skins(lib);
     }
     /// 认一认清水、地形里原有的液体、自带热源的液体各是第几种
     pub(crate) fn settle(&mut self, lib: &Matter, terrain: &Terrain) {
@@ -763,9 +774,13 @@ impl Field {
     /// 又热过凝点就反过来化。厚的要散的热多，凝得慢。返回现在凝住了几成
     pub(crate) fn harden(&mut self, lib: &Matter, i: usize, k: usize, done: f32) -> f32 {
         let m = lib.get(self.kinds[k]);
+        self.harden_at(lib, i, m.freeze, m.latent * m.density * self.liq[k][i] * AREA, done)
+    }
+    /// 同上，几样混在一起的：合在一起几度凝，一共要散多少热
+    pub(crate) fn harden_at(&mut self, lib: &Matter, i: usize, freeze: f32, whole: f32, done: f32) -> f32 {
         let c = self.capacity(i, lib);
-        let whole = (m.latent * m.density * self.liq[k][i] * AREA).max(1e-6);
-        let now = (done + (m.freeze - self.t[i]) * c / whole).clamp(0.0, 1.0);
+        let whole = whole.max(1e-6);
+        let now = (done + (freeze - self.t[i]) * c / whole).clamp(0.0, 1.0);
         self.t[i] += (now - done) * whole / c;
         self.wake(i);
         now
