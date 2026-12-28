@@ -2,7 +2,7 @@
 #[path = "exam/bench.rs"]
 mod bench;
 use bench::*;
-use engine::view::render::vein::{swirl, Veins};
+use engine::view::render::vein::{clear, swirl, Veins};
 
 const STUFF: &str = r#"
 material red_goo "红膏" { color = [0.8, 0.1, 0.1]; density = 1000; tough = 40; hard = 0.05; fat = 0.4; protein = 0.2; water = 0.4; soften = 35; melt = 50; }
@@ -82,6 +82,31 @@ fn the_pattern_carries_over_when_it_sets() {
     let new = on(&s, &mut v, i, s.pose(i).transform_point(mark));
     assert!(old.distance(new) < 1e-3, "{old} {new}");
 }
+/// 当中匀了、边上没匀的一摊，凝住以后还是当中淡、边上清楚，不会倒着分开
+#[test]
+fn what_was_even_stays_even() {
+    let pg = compile(STUFF.into());
+    let mut s = poured(&pg, 56.0);
+    let mut v = Veins::default();
+    let (mut was, mut kept) = (vec![], 0);
+    for _ in 0..6000 {
+        let now: Vec<_> = s.field.around(Vec2::ZERO, 1.5).into_iter().filter_map(|i| Some((s.field.pos(i), v.at(s.field.pos(i))?.1.show))).collect();
+        if let [i, ..] = veined(&s)[..] {
+            let (c, (_, show)) = (flat(s.pos(i)), v.grain(&s, i));
+            for (p, x) in was.iter().filter(|x: &&(Vec2, f32)| (x.0 - c).abs().max_element() < 0.5) {
+                let got = clear(&show, *p - c);
+                assert!((got - x).abs() < 0.3, "{p}：化着时 {x:.2}，凝住后 {got:.2}；{show:?} {was:?}");
+                kept += 1;
+            }
+            assert!(kept > 0);
+            return;
+        }
+        was = now;
+        s.step();
+        v.watch(&s);
+    }
+    panic!("一直没凝住");
+}
 #[test]
 fn pieces_keep_the_pattern_of_the_whole() {
     let pg = compile(STUFF.into());
@@ -121,7 +146,8 @@ fn melting_it_again_keeps_the_pattern() {
             let p = s.field.pos(k);
             let (at, how) = v.at(p).expect("化开的那格没有花纹");
             assert!((at - p).distance(want) < 0.25, "{} {want}", at - p);
-            assert!((how.show - show).abs() < 0.15 && how.k > 0.05 && how.k < 0.95, "{how:?} {show}");
+            let show = clear(&show, p - flat(c));
+            assert!((how.show - show).abs() < 0.2 && how.k > 0.05 && how.k < 0.95, "{how:?} {show}");
             return;
         }
     }

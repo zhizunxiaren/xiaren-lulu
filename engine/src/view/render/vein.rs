@@ -45,10 +45,22 @@ struct Grain {
     pose: Pose,
     org: Option<Vec3>,
     base: Vec3,
-    show: f32,
+    /// 刚凝住时哪里匀了、哪里没匀，和量它时的中心（花纹坐标）
+    show: Clear,
+    mid: Vec2,
     r: f32,
     seen: u64,
 }
+/// 花纹在各处有多清楚：当中，和离当中一格远的四个角（西北、东北、西南、东南）。当中匀得快，边上凉得快
+pub type Clear = [f32; 5];
+/// 离当中 d 远的地方有多清楚。scene.wgsl 的 clear 是同一个式子
+pub fn clear(c: &Clear, d: Vec2) -> f32 {
+    let q = (d / CELL).clamp(Vec2::NEG_ONE, Vec2::ONE);
+    let (u, v) = (q.x * 0.5 + 0.5, q.y * 0.5 + 0.5);
+    let edge = (c[1] * (1.0 - u) + c[2] * u) * (1.0 - v) + (c[3] * (1.0 - u) + c[4] * u) * v;
+    edge + (c[0] - (c[1] + c[2] + c[3] + c[4]) / 4.0) * (1.0 - q.x.abs()) * (1.0 - q.y.abs())
+}
+const POSTS: [Vec2; 5] = [Vec2::ZERO, vec2(-CELL, -CELL), vec2(CELL, -CELL), vec2(-CELL, CELL), vec2(CELL, CELL)];
 #[derive(Default)]
 pub struct Veins {
     spots: HashMap<(i32, i32), Spot>,
@@ -128,7 +140,8 @@ impl Veins {
             self.stir(sim, &pastes, dt);
         }
         self.spots.retain(|_, s| now - s.seen < KEEP);
-        self.grains.retain(|_, g| now - g.seen < KEEP);
+        // 东西还在就一直记着，隔多久没画都一样；没了的再留一会儿，等着分给碎块
+        self.grains.retain(|i, g| now - g.seen < KEEP || sim.parts.get(*i).is_some_and(|p| p.alive && p.seed == g.seed && p.mat == g.mat));
     }
     fn stir(&mut self, sim: &Sim, pastes: &[usize], dt: f32) {
         let (f, lib, now) = (&sim.field, sim.lib(), sim.ticks);
@@ -211,35 +224,53 @@ impl Veins {
         let far = |g: &Grain| g.pose.translation.distance(p);
         let own = |g: &&Grain| mat.is_none_or(|m| m == g.mat) && far(g) < g.r + 0.15;
         let g = self.grains.values().filter(own).min_by(|a, b| far(a).total_cmp(&far(b)))?;
-        Some((g.pose.inverse().transform_point(p) + g.base, g.show))
+        let at = g.pose.inverse().transform_point(p) + g.base;
+        Some((at, clear(&g.show, nearest(vec2(at.x, at.z) - g.mid))))
     }
     /// 第 i 件带花纹，它的花纹坐标比自己的坐标多多少，和花纹有多清楚
-    pub fn grain(&mut self, sim: &Sim, i: usize) -> (Vec3, f32) {
+    pub fn grain(&mut self, sim: &Sim, i: usize) -> (Vec3, Clear) {
         let (p, pose, now) = (&sim.parts[i], sim.pose(i), sim.ticks);
         let org = p.lump.as_ref().map(|l| l.org);
-        let (base, show) = match self.grains.get(&i).filter(|g| g.seed == p.seed && g.mat == p.mat) {
+        let (c, had) = (pose.translation, self.grains.get(&i).filter(|g| g.seed == p.seed && g.mat == p.mat).copied());
+        let base = match had {
             // 烤得缺了一边，重心挪了，花纹不跟着挪
-            Some(g) => (g.base + g.org.zip(org).map_or(Vec3::ZERO, |(a, b)| a - b), g.show),
+            Some(g) => g.base + g.org.zip(org).map_or(Vec3::ZERO, |(a, b)| a - b),
             None => {
-                let c = pose.translation;
                 let key = ((c.x / CELL).round() as i32, (c.z / CELL).round() as i32);
                 let pool = (0..9).map(|n| (key.0 + [0, 1, -1][n % 3], key.1 + [0, 1, -1][n / 3])).find_map(|k| Some((k, self.spots.get(&k)?)));
                 // 从同样的一块上切下来的，或者一摊里刚凝出来的，都接着原来的数
-                self.under(c, Some(p.mat)).or_else(|| {
+                self.under(c, Some(p.mat)).map(|x| x.0).or_else(|| {
                     let (k, s) = pool?;
                     let v = s.at + vec2(c.x, c.z) - vec2(k.0 as f32, k.1 as f32) * CELL;
-                    let near: Vec<f32> = (0..9).filter_map(|n| self.spots.get(&(k.0 + n % 3 - 1, k.1 + n / 3 - 1))).map(|s| s.how.show).collect();
-                    Some((vec3(v.x, c.y, v.y), (near.iter().sum::<f32>() / near.len() as f32).max(FAINT)))
+                    Some(vec3(v.x, c.y, v.y))
                 }).unwrap_or_else(|| {
                     let s = start(vec2(c.x, c.z));
-                    (vec3(s.x, c.y, s.y), 1.0)
+                    vec3(s.x, c.y, s.y)
                 })
             }
         };
         let flat = spin(vec2(base.x, base.z));
         let base = vec3(flat.x, base.y.rem_euclid(TALL), flat.y);
-        self.grains.insert(i, Grain { seed: p.seed, mat: p.mat, pose, org, base, show, r: sim.girth(i).length(), seen: now });
-        (base, show)
+        // 头一回见到时量一遍，往后重心挪了也还是那时那处的样子
+        let (show, mid) = had.map_or_else(|| (POSTS.map(|d| self.clarity(pose.transform_point(vec3(d.x, 0.0, d.y)), p.mat)), flat), |g| (g.show, g.mid));
+        let most = show.iter().copied().fold(0.0, f32::max);
+        let show = show.map(|x| if most < FAINT { FAINT } else { x });
+        self.grains.insert(i, Grain { seed: p.seed, mat: p.mat, pose, org, base, show, mid, r: sim.girth(i).length(), seen: now });
+        (base, POSTS.map(|d| clear(&show, nearest(flat + d - mid))))
+    }
+    /// 世界里这一点的花纹有多清楚：从同样的一块上来的照那块，不然照化着的时候最近的几格
+    fn clarity(&self, p: Vec3, mat: MatId) -> f32 {
+        if let Some(x) = self.under(p, Some(mat)) {
+            return x.1;
+        }
+        let key = ((p.x / CELL).round() as i32, (p.z / CELL).round() as i32);
+        let near = (0..9).filter_map(|n| {
+            let k = (key.0 + n % 3 - 1, key.1 + n / 3 - 1);
+            let far = (vec2(k.0 as f32, k.1 as f32) * CELL).distance(vec2(p.x, p.z)) / CELL;
+            Some(((-3.0 * far * far).exp(), self.spots.get(&k)?.how.show))
+        });
+        let (all, sum) = near.fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.0 * x.1));
+        if all > 0.0 { sum / all } else { 1.0 }
     }
     /// 第 i 格的颜色，编成着色器认得的三个数，见 scene.wgsl 的 duo。没有花纹的没有
     fn code(&self, at: (i32, i32)) -> Option<Vec3> {

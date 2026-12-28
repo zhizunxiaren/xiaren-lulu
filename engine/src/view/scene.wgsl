@@ -345,9 +345,10 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
     l += nn * (noise(l * 2.2 + turn * 30.0) - 0.5) * s.x * 0.22;
     nn = normalize(nn + (vec3f(noise(l * 3.0), noise(l * 3.0 + 9.0), noise(l * 3.0 + 17.0)) - 0.5) * 0.7);
   }
-  if (look == 14u && i.st.w < 0.0) {
+  let melty = select(-i.st.w, -i.st.w - 2.0 * floor(-i.st.w * 0.5), look != 12u && i.st.z >= 1.0);
+  if (look == 14u && melty > 0.0) {
     // 热得发软：往下塌，底下摊开，上头收圆
-    let g = -i.st.w; let up = qrot(vec4f(-i.q.xyz, i.q.w), vec3f(0.0, 1.0, 0.0)); let tall = dot(abs(up), s);
+    let g = melty; let up = qrot(vec4f(-i.q.xyz, i.q.w), vec3f(0.0, 1.0, 0.0)); let tall = dot(abs(up), s);
     let y = dot(l, up); let f = clamp(y / max(tall, 0.001) * 0.5 + 0.5, 0.0, 1.0); let side = l - up * y;
     let run = noise(normalize(side + vec3f(1e-4)) * 2.6 + turn * 40.0);
     l = side * (1.0 + g * (0.34 * (1.0 - f) * (0.6 + 0.8 * run) - 0.24 * f * f)) + up * (f * 2.0 * tall * (1.0 - 0.42 * g) - tall);
@@ -357,13 +358,20 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   o.n = qrot(i.q, nn);
   o.clip = G.vp * vec4f(o.p, 1.0);
   o.l = l + turn * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = whole; let u = unpin(i.ct, look != 12u && i.st.z >= 1.0); o.ct = vec4f(u.c, i.ct.w); o.pin = u.pin; o.st = i.st;
+  if (look != 12u && i.st.z >= 1.0) { let n = floor(-i.st.w * 0.5); o.pin.w = n; o.st.w = i.st.w + n * 2.0; }
   return o;
 }
-// 带花纹的把花纹钉在哪藏在颜色里：两倍的整数，1/128 米一格；w 是有多清楚。见 parts.rs
+// 带花纹的把花纹钉在哪藏在颜色里：两倍的整数，1/128 米一格；w 是各处有多清楚，从 st.w 来。见 parts.rs
 struct Pin { c: vec3f, pin: vec4f };
+// 花纹在各处有多清楚，见 vein.rs 的 clear。code 是五个三位数：当中，和一格远的四个角
+fn clear_at(code: f32, d: vec2f) -> f32 {
+  let n = u32(code); let c = vec3f(f32((n >> 12u) & 7u), f32((n >> 9u) & 7u), f32((n >> 6u) & 7u)) / 7.0; let e = vec2f(f32((n >> 3u) & 7u), f32(n & 7u)) / 7.0;
+  let q = clamp(d / CELL, vec2f(-1.0), vec2f(1.0)); let t = q * 0.5 + 0.5;
+  return mix(mix(c.y, c.z, t.x), mix(e.x, e.y, t.x), t.y) + (c.x - (c.y + c.z + e.x + e.y) * 0.25) * (1.0 - abs(q.x)) * (1.0 - abs(q.y));
+}
 fn unpin(ct: vec4f, yes: bool) -> Pin {
   var o: Pin; o.c = ct.xyz; o.pin = vec4f(0.0);
-  if (yes) { let n = floor(ct.xyz * 0.5); o.c = ct.xyz - n * 2.0; let show = floor(n.y / 512.0); o.pin = vec4f(n.x, n.y - show * 512.0, n.z, show / 7.0 * 128.0) / 128.0; }
+  if (yes) { let n = floor(ct.xyz * 0.5); o.c = ct.xyz - n * 2.0; o.pin = vec4f(n / 128.0, 0.0); }
   return o;
 }
 @vertex fn vs_part(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> VO { return place(v, n, ins, i); }
@@ -423,7 +431,7 @@ fn surface(o: VO, foot: f32) -> Skin {
   if (veins > 0u) {
     // 颜色是两样平均的，去掉第二样剩下的就是第一样
     let two = dab(veins >> 3u); let k = f32(veins & 7u) / 8.0; let one = clamp((dye - two * k) / (1.0 - k), vec3f(0.0), vec3f(1.0));
-    dye = mix(dye, mix(one, two, marble(tall(q0 + o.pin.xyz), k, foot)), o.pin.w);
+    dye = mix(dye, mix(one, two, marble(tall(q0 + o.pin.xyz), k, foot)), clear_at(o.pin.w, q0.xz));
   }
   var c = pow(mix(vec3f(dot(dye, vec3f(0.3, 0.55, 0.15))), dye, 1.02), vec3f(1.75)) * (0.88 + 0.24 * seed);
   let ln = abs(o.ln);

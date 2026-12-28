@@ -139,8 +139,9 @@ impl Renderer {
             let mut veins = 0.0;
             if let Some((code, (at, show))) = grain {
                 veins = code;
-                // 高低那个数上面再摞三位：花纹有多清楚
-                let step = (at * 128.0).floor() + Vec3::Y * 512.0 * (show * 7.0).round();
+                let step = (at * 128.0).floor();
+                // 五处各有多清楚，每处三位，两倍的负整数摞在软塌那个数上
+                glow = glow.clamp(-0.998, 0.0) - show.iter().fold(0.0, |a, x| a * 8.0 + (x * 7.0).round().clamp(0.0, 7.0)) * 2.0;
                 color = std::array::from_fn(|k| step[k] * 2.0 + color[k].min(0.998));
             }
             let ins = Inst {
