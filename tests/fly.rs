@@ -373,7 +373,7 @@ fn a_small_fire_will_do() {
     g.me.state = Default::default();
     let q = vec3(x, g.sim.ground(x, z), z);
     // 天气照岛上当时的来
-    let mut go = |g: &mut Game, i: &Input, secs: f32, fire: bool| {
+    let go = |g: &mut Game, i: &Input, secs: f32, fire: bool| {
         let mut most = 0.0f32;
         for _ in 0..(secs / DT) as usize {
             if fire {
