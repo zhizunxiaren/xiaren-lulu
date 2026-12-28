@@ -18,6 +18,14 @@ pub(super) struct Parts {
     /// 碎块的实例从哪到哪
     pub first: Range<u32>,
 }
+fn kind_of(g: &Shape) -> usize {
+    match g {
+        Shape::Box => 0,
+        Shape::Cyl(_) => 1,
+        Shape::Sph => 2,
+        Shape::Hull(_) => 3,
+    }
+}
 impl Renderer {
     pub(super) fn pick_parts(&mut self, sim: &Sim, f: &Frame) -> Parts {
         let mut lists: [Vec<Inst>; SHAPES] = Default::default();
@@ -46,8 +54,15 @@ impl Renderer {
             let mut color = p.color.unwrap_or(m.color);
             let (mut pos, mut size) = (pose.translation, half);
             let mut look = m.look;
+            // 石头里颜色鲜的小块按矿石画，亮晶晶的；敲不出矿粉的（陶、砖头块）不是矿，按特性画
+            if look == 2 && m.crush.is_none() && half.max_element() < 0.55 && color[2] < 0.55 * color[0] {
+                look = Guise::of(m, p.t, 0.0).code();
+            }
             // 玻璃的这一格是绷了几成：裂纹跟着它长
-            let worn = if look == 4 { (sim.strained(i) / sim.shock[p.mat.0 as usize].max(f32::EPSILON)).clamp(0.0, 1.0) } else { p.char };
+            let tense = if sim.strain.is_empty() { 0.0 } else { (sim.strained(i) / sim.shock[p.mat.0 as usize].max(f32::EPSILON)).clamp(0.0, 1.0) };
+            let worn = if look == 4 { tense } else { p.char };
+            // 离裂还远的时候看不出来
+            let split = ((tense - 0.35) / 0.65).max(0.0);
             if let Some(x) = &p.mix {
                 let lv = x.level(lib);
                 if x.items.is_empty() || lv < 0.005 {
@@ -63,15 +78,49 @@ impl Renderer {
                 look = if guise::paste(lib, p.mat) { Guise::broth(m).code() } else if m.phase == Phase::Liquid { 10 } else if m.look == 4 { 4 } else { 8 };
             }
             let mut worn = worn;
+            // 清透的硬东西按玻璃画，第 10 位说它有自己的颜色
+            let limpid = look == 0 && p.mix.is_none() && guise::clear(m);
             let mut glow = if p.lamp && p.power > 0.0 { 1.0 } else { 0.0 };
             // 没指定外观的：样子由特性推出来，编在外观编号里；软塌了几成写成负的亮度
-            if look == 0 && p.mix.is_none() && !guise::unknown(m) {
+            if limpid {
+                look = 4 | 1 << 10;
+                worn = tense;
+            } else if look == 0 && p.mix.is_none() && !guise::unknown(m) {
                 let g = Guise::of(m, p.t, 0.0);
                 look = g.code();
                 worn = worn.min(1.0) + guise::scorch(m);
                 if !p.lamp {
                     glow = -g.slump;
                 }
+            }
+            // 锈了的金属：颜色一格放锈色，本来的颜色压成 12 位放在外观编号里
+            let mut rust = 0.0;
+            if let Some((k, ore, own)) = p.color.filter(|_| p.mix.is_none()).and_then(|c| guise::rust(lib, p.mat, c)) {
+                let q = |x: f32| (x.clamp(0.0, 1.0) * 15.0).round() as u32;
+                (rust, color, look) = (k, ore, 3 | q(own[0]) << 10 | q(own[1]) << 14 | q(own[2]) << 18);
+            }
+            // 沉在水底的粉摊成薄薄一层
+            let mut turn = pose.rotation;
+            if m.phase == Phase::Powder && p.mix.is_none() && kind_of(&p.geo) != 3 {
+                if guise::aloft(sim, i).is_some() {
+                    // 扬在空中的是一团尘，在 veil.rs 里画
+                    continue;
+                }
+                if sim.field.level(pos.x, pos.z).is_some_and(|l| pos.y < l.0 + 0.05) {
+                    let tall = size.y * 0.35;
+                    pos.y -= size.y - tall;
+                    size = vec3(size.x * 1.75, tall, size.z * 1.75);
+                    let f = turn * Vec3::X;
+                    turn = Quat::from_rotation_y((-f.z).atan2(f.x));
+                }
+            }
+            // 刚撞了一下，正一弹一弹的：顺着撞的方向扁，往旁边鼓
+            if let Some((way, k)) = self.wobble.get(&i) {
+                let girth = size;
+                let d = pose.rotation.inverse() * *way;
+                let d = (d * d).min(Vec3::ONE);
+                size *= Vec3::ONE - d * *k + (Vec3::ONE - d) * *k * 0.5;
+                pos -= *way * *k * (d * girth).length();
             }
             let (kind, taper) = match &p.geo {
                 Shape::Box => (0, 2.0),
@@ -83,12 +132,12 @@ impl Renderer {
             let girth = 2.15 + 0.3 * (p.area.max(0.0) / 24.0).sqrt().min(1.0);
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { girth } else { taper }],
-                q: pose.rotation.to_array(),
-                sl: [size.x, size.y, size.z, mark(look, soft::etch(p, m), if p.lamp { 0.0 } else { p.power }) as f32],
+                q: turn.to_array(),
+                sl: [size.x, size.y, size.z, mark(look, if rust > 0.0 { 0.0 } else { soft::etch(p, m) }, if p.lamp { 0.0 } else { p.power }) as f32],
                 ct: [color[0], color[1], color[2], p.t],
-                st: [(p.wet / (p.area * 0.5).max(0.05)).min(1.0), worn, p.seed, glow],
+                st: [guise::stamp((p.wet / (p.area * 0.5).max(0.05)).min(1.0), if look & 31 == 4 { 0.0 } else { split }, rust), worn, p.seed, glow],
             };
-            let glass = look == 4;
+            let glass = look & 31 == 4;
             match &p.geo {
                 Shape::Hull(h) => {
                     let r = self.hull_range(&h.clone());

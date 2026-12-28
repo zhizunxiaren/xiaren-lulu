@@ -908,6 +908,8 @@ impl Game {
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);
         r.extra.extend(self.fx.rubble.bits());
+        r.extra.extend(engine::view::lure::shown(&self.sim, v.eye));
+        r.wobble = self.fx.wobble();
         self.beams(&mut fx);
         self.answer(v.eye, &mut fx);
         self.glint(v.eye, &mut fx);
