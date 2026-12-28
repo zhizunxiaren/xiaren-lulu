@@ -9,6 +9,7 @@ const POP: f32 = 20.0;
 impl Sim {
     /// 容器：吸收投入的原料、混合反应、沸腾、涨破
     pub(super) fn vessel(&mut self, i: usize, dt: f32, ct: f32) {
+        let melted = self.set_in_pot(i);
         let pg = self.pg.clone();
         let lib = &pg.lib;
         let pose = self.pose(i);
@@ -60,7 +61,7 @@ impl Sim {
         }
         let mut x = self.parts[i].mix.take().unwrap();
         // 木头拼的不严实，慢慢胀出来的热空气从缝里走了；一下子冒出来的一大股气还是来不及走
-        x.loose = self.parts[i].bonds.iter().any(|b| lib.get(self.parts[b.0].mat).brk == Break::Splinter);
+        x.loose = self.gappy(i);
         let mut t = self.parts[i].t;
         let cap = |x: &Mix| x.items.iter().map(|(m, k)| k * lib.get(*m).cp).sum::<f32>().max(0.05);
         let at = pose.translation + Vec3::Y * h * 0.5;
@@ -140,7 +141,7 @@ impl Sim {
                 (to, md.boil, md.latent_boil, true)
             } else if let (Some(to), true) = (md.melts, t > md.melt) {
                 (to, md.melt, md.latent, true)
-            } else if let (Some(to), true) = (md.freezes, t < md.freeze) {
+            } else if let (Some(to), true) = (md.freezes, t < md.freeze && !melted.contains(&m)) {
                 (to, md.freeze, md.latent, false)
             } else {
                 continue;

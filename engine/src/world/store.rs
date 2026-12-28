@@ -145,9 +145,14 @@ impl Bin {
 
 /// 材料表：文件里的编号对应现在的哪种材料。按名字对应，内容改过也能读
 pub struct Names(Vec<MatId>);
-pub fn names(b: &mut Bin, pg: &Program) -> Names {
-    let mut names: Vec<String> = pg.lib.mats.iter().map(|m| m.name.clone()).collect();
+/// 存档里有这一局现做的混合物，先照名字做出来，s 的材料表会变长
+pub fn names(b: &mut Bin, s: &mut Sim) -> Names {
+    let mut names: Vec<String> = s.pg.lib.mats.iter().map(|m| m.name.clone()).collect();
     b.strs(&mut names);
+    if !b.write {
+        s.learn(names.iter().map(|n| n.as_str()));
+    }
+    let pg = &s.pg;
     let map: Vec<MatId> = names.iter().map(|n| pg.lib.find(n).unwrap_or(MatId(0))).collect();
     let wet: Vec<MatId> = (0..pg.lib.mats.len() as u16).map(MatId).filter(|m| pg.lib.get(*m).phase == Phase::Liquid).collect();
     b.pools = map.iter().filter_map(|m| wet.iter().position(|w| w == m)).collect();
@@ -341,7 +346,6 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
     let new: HashMap<usize, usize> = ids.iter().enumerate().map(|(k, i)| (*i, k)).collect();
     let mut made: Vec<usize> = vec![];
     let mut hs: Vec<RigidBodyHandle> = vec![];
-    let steam = s.lib().find("water").and_then(|w| s.lib().get(w).boils);
     if b.write {
         for i in &ids {
             if !hs.contains(&s.parts[*i].body) {
@@ -501,9 +505,6 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
                     b.v3(&mut v.aim);
                     b.f(&mut v.r);
                 }
-            } else if m.gas > 0.0 {
-                // 以前的存档没记是什么气，多半是水蒸气
-                m.gases = steam.map(|s| (s, m.gas)).into_iter().collect();
             }
             p.mix = Some(m);
         }
@@ -571,6 +572,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
             (j.a, j.b) = (made[j.a], made[j.b]);
         }
         s.joints.extend(js);
+        made.iter().for_each(|i| s.recall_gas(*i));
     }
     made
 }

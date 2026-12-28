@@ -1,6 +1,7 @@
 //! 化学：传热、燃烧、相变、反应、气体和电。
 //! 原则：质量和热量守恒；化学过程的时间整体加快 `SPEED` 倍，这是唯一的“游戏化”倍率。
 mod air;
+mod blend;
 mod anneal;
 mod seep;
 mod season;
@@ -387,7 +388,7 @@ impl Sim {
             };
             if let (Some(a), Some(b)) = (id(c.collider1), id(c.collider2)) {
                 let (p, q) = (&self.parts[a], &self.parts[b]);
-                if (p.t - q.t).abs() > 3.0 || lib.pair.contains_key(&(p.mat, q.mat)) {
+                if (p.t - q.t).abs() > 3.0 || p.body != q.body && p.t.min(q.t) > 25.0 && icy(lib.get(p.mat)) && icy(lib.get(q.mat)) || lib.pair.contains_key(&(p.mat, q.mat)) {
                     pairs.push((a, b));
                 }
             }
@@ -414,6 +415,9 @@ impl Sim {
             self.conduct(a, b, ct);
             if self.parts[a].alive && self.parts[b].alive {
                 self.mingle(a, b, ct);
+            }
+            if self.parts[a].alive && self.parts[b].alive {
+                self.cleave_to(a, b);
             }
         }
     }

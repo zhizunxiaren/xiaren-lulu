@@ -687,6 +687,24 @@ pub struct Program {
     globals: Env,
 }
 
+impl Program {
+    /// 别的都不变，只换材料表
+    pub(crate) fn with_lib(&self, lib: Matter) -> Program {
+        let old = self;
+        Program {
+            seed: old.seed,
+            defs: old.defs.clone(),
+            lands: old.lands.clone(),
+            lib,
+            mats_at: old.mats_at.clone(),
+            assets: old.assets.clone(),
+            order: old.order.clone(),
+            funcs: old.funcs.clone(),
+            scene: old.scene.clone(),
+            globals: old.globals.clone(),
+        }
+    }
+}
 struct Eval<'a> {
     pg: &'a Program,
     file: String,
@@ -1507,6 +1525,7 @@ impl Program {
             }
         }
         // 推之前先填成分，推出反应；推完再填一遍，把推出来的比热、软化也带上
+        pg.lib.raw = Some(Arc::new(pg.lib.clone()));
         pg.lib.braid();
         let bad = pg.lib.derive();
         pg.lib.braid();

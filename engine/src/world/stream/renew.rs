@@ -31,12 +31,18 @@ pub struct Base {
     centre: Tid,
     patched: Vec<Tid>,
     dice: Dice,
+    /// 这一局现做的混合物，新内容里也要有
+    blends: Vec<String>,
 }
 /// 有些改动不能在玩到一半时换，说明是哪一处
 pub fn fits(old: &Program, new: &Program, land: &str) -> Vec<Error> {
     let mut v = vec![];
-    // 世界里的材料按次序编号
-    if let Some(i) = old.lib.mats.iter().enumerate().position(|(i, m)| new.lib.mats.get(i).is_none_or(|n| n.name != m.name)) {
+    // 世界里的材料按次序编号。玩出来的混合物排在最后，换的时候照样再做一遍
+    let own = old.lib.mats.iter().position(|m| m.blended()).unwrap_or(old.lib.mats.len());
+    if own < old.lib.mats.len() && new.lib.mats.len() != own {
+        v.push(Error { file: "content".into(), line: 0, msg: "这一局里已经熔出过混合物，加了新材料要重新进入才行".into() });
+    }
+    if let Some(i) = old.lib.mats[..own].iter().enumerate().position(|(i, m)| new.lib.mats.get(i).is_none_or(|n| n.name != m.name)) {
         let (file, line) = new.mats_at.get(i).or(new.mats_at.last()).cloned().unwrap_or_default();
         let name = &old.lib.mats[i].name;
         // 带 ~ 的是由成分自动添上的（化开的、烤干的……），写内容的人没写过这个名字
@@ -59,6 +65,7 @@ impl Draft {
     /// 要花些时间，放在后台做
     pub fn new(pg: Arc<Program>, base: Base) -> Draft {
         let mut sim = Sim::on(pg, &base.land);
+        sim.learn(base.blends.iter().map(|n| n.as_str()));
         sim.furnish(&base.land, &base.dice);
         let t = &sim.stream.terrain;
         if !Arc::ptr_eq(t, &base.from) {
@@ -108,7 +115,7 @@ fn same_forms(a: &(String, Vec<Form>), b: &(String, Vec<Form>)) -> bool {
 impl Sim {
     pub fn base(&self) -> Base {
         let s = &self.stream;
-        Base { land: self.land.clone(), from: s.terrain.clone(), centre: s.centre.unwrap_or_default(), patched: s.patches.keys().copied().collect(), dice: s.dice.clone() }
+        Base { land: self.land.clone(), from: s.terrain.clone(), centre: s.centre.unwrap_or_default(), patched: s.patches.keys().copied().collect(), dice: s.dice.clone(), blends: self.lib().blends().map(|m| m.name.clone()).collect() }
     }
     /// 改过的东西都摆出来了；远处的树一步摆一块，要过一会儿
     pub fn unpacked(&self) -> bool {
@@ -117,6 +124,8 @@ impl Sim {
     /// 换上新内容。换下来的留在 d 里，由调用的人找地方慢慢拆
     pub fn renew(&mut self, d: &mut Draft) -> Change {
         let mut out = Change::default();
+        // 打草稿的这会儿工夫里又熔出来的
+        d.sim.learn(self.lib().blends().map(|m| m.name.as_str()));
         let old = std::mem::replace(&mut self.pg, d.sim.pg.clone());
         self.shock.clone_from(&d.sim.shock);
         let hand = self.held;

@@ -53,8 +53,8 @@ fn frame(b: &mut Bin, x: &mut Body, magic: u32) {
 }
 fn walk(b: &mut Bin, s: &mut Sim, pp: &mut People, wd: &mut Wild, st: &mut Story, pl: &mut Player, magic: u32) {
     let old = magic == OLD;
+    let map = store::names(b, s);
     let pg = s.pg.clone();
-    let map = store::names(b, &pg);
     b.v3(&mut pl.pos);
     b.f(&mut pl.yaw);
     b.f(&mut pl.pitch);

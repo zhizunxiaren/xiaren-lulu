@@ -38,6 +38,12 @@ pub struct Lump {
     pub(crate) felt: (f32, u64),
 }
 impl Lump {
+    /// 这一点（块自己的坐标）在不在块里头
+    pub fn holds(&self, q: Vec3) -> bool {
+        let c = ((q - self.org) / self.cell).floor();
+        let inside = c.min_element() >= 0.0 && (0..3).all(|k| (c[k] as usize) < self.n[k]);
+        inside && self.fill[((c.z as usize) * self.n[1] + c.y as usize) * self.n[0] + c.x as usize] > 0.5
+    }
     /// 把一个形状切成小格。size 是真正的大小，area 是它的表面积
     pub fn of(geo: &Geo, size: Vec3, area: f32) -> Lump {
         let he = crate::content::geom::half_extents(geo, size).max(Vec3::splat(0.002));
