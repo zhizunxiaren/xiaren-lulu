@@ -1,6 +1,11 @@
 //! 容器：锅、桶、坩埚里的加热、混合和反应。
 use super::*;
 
+/// 胀破的那一下，放出的能量有几成砸在壁上
+const SHARED: f32 = 0.2;
+/// 放出多少千焦以上才震得动四周（十克火药大约三十千焦）
+const POP: f32 = 20.0;
+
 impl Sim {
     /// 容器：吸收投入的原料、混合反应、沸腾、涨破
     pub(super) fn vessel(&mut self, i: usize, dt: f32, ct: f32) {
@@ -206,10 +211,15 @@ impl Sim {
                 self.spill(i);
                 self.damage(w, self.parts[w].hp0, hole);
             }
+            // 憋得不厉害的，只崩开那一块，别的壁吃不着多少劲
+            let each = if boom > 0.0 { 200.0 } else { (e * 1000.0 * SHARED / walls.len().max(1) as f32).min(200.0) };
             for w in walls {
-                self.damage(w, 200.0 + e * 0.5, p);
+                self.damage(w, each + e * 0.5, p);
             }
-            self.pending.push((p, e));
+            // 轻轻崩开一条缝不算爆炸
+            if boom > 0.0 || e > POP {
+                self.pending.push((p, e));
+            }
         }
     }
     /// 敞口容器里、位于该点附近的内容物
