@@ -504,7 +504,8 @@ fn yard(p: Vec2) -> Spot {
     let bowl = 1.0 - smooth(0.5, 1.0, vec2(p.x + 9.75, p.y - 13.25).length());
     let h = hills * (1.0 - pit) + bump * (1.0 - pit) * (1.0 - bowl) - 1.9 * pit - 0.25 * bowl;
     let g = noise(p * 0.22 + 31.0) * 0.6 + noise(p * 0.9 + 3.0) * 0.4;
-    let near = smooth(4.0, 9.0, vec2(p.x - 4.5, p.y + 5.0).length());
+    // 炼药的地方和东边烧水的地方不长草，火不会顺着草跑
+    let near = smooth(4.0, 9.0, vec2(p.x - 4.5, p.y + 5.0).length()).min(smooth(0.8, 1.1, e(vec2(22.5, -1.4), vec2(9.5, 5.5))));
     Spot {
         h,
         grass: (smooth(0.30, 0.52, g) * near * (1.0 - smooth(0.0, 0.12, pit + bowl))).clamp(0.0, 1.0),

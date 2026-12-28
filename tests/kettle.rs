@@ -1,120 +1,165 @@
-//! 铁壶、喷汽小车、没嘴的铁罐：烧开了喷汽，喷汽推着车跑，没处走的就憋炸。
+//! 烧水：石灶上带嘴的铁壶喷白汽，喷汽小车自己跑，没嘴的铁罐憋炸。
+//! 自动玩家和真人一样走到跟前，拿火喷着，再退开；实验场和灰湾岛各来一遍。
 use engine::base::math::*;
 use engine::world::sim::*;
 use lulu::game::{Game, Input};
 
-const ATM: f32 = 101325.0;
+const DT: f32 = 1.0 / 60.0;
 
-fn game() -> Game {
-    let mut g = Game::lab(false);
-    g.me.pos = vec3(20.0, g.sim.ground(20.0, 20.0) + 0.95, 20.0);
+fn game(lab: bool) -> Game {
+    if lab {
+        return Game::lab(false);
+    }
+    let mut g = Game::new(false);
+    g.start_new();
+    g.story.tools[2] = true;
     g
 }
-fn put(s: &mut Sim, name: &str, x: f32, z: f32, yaw: f32) -> (usize, usize) {
-    let e = s.spawn_asset(name, vec3(x, s.ground(x, z) + 0.01, z), yaw).unwrap();
-    (e, s.parts.iter().position(|p| p.alive && p.ent == e && p.mix.is_some()).unwrap())
+/// 站到 at 南边 far 米，等四周摆好。返回那只装水的罐子
+fn stand(g: &mut Game, at: Vec2, far: f32) -> usize {
+    let z = -at.y + far;
+    g.me.pos = vec3(at.x, g.sim.ground(at.x, z) + 0.95, z);
+    // 第一人称，准星在眼前，瞄哪打哪
+    (0..300).for_each(|k| g.update(&Input { camera: k == 0, ..Default::default() }, DT));
+    (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.parts[*i].mix.is_some() && flat(g, *i, at) < 0.7).expect("罐子不在")
 }
-/// 把柴、炭点着
-fn light(s: &mut Sim, e: usize) {
-    for i in 0..s.parts.len() {
-        if s.parts[i].alive && s.parts[i].ent == e && matches!(s.lib().get(s.parts[i].mat).name.as_str(), "wood" | "charcoal") {
-            s.parts[i].t = 700.0;
+fn flat(g: &Game, i: usize, at: Vec2) -> f32 {
+    let p = g.sim.pos(i);
+    vec2(p.x - at.x, p.z + at.y).length()
+}
+fn hurt(g: &Game) -> f32 {
+    g.me.hero.ail.now.hurt
+}
+/// 对着柴、炭喷火，着了就停。返回喷了几秒
+fn light(g: &mut Game, at: Vec2) -> f32 {
+    let fuel: Vec<usize> = (0..g.sim.parts.len()).filter(|i| g.sim.parts[*i].alive && flat(g, *i, at) < 0.7 && matches!(g.sim.lib().get(g.sim.parts[*i].mat).name.as_str(), "wood" | "charcoal" | "straw")).collect();
+    assert!(!fuel.is_empty(), "底下没有柴");
+    for k in 0..900 {
+        let near = fuel.iter().copied().filter(|i| g.sim.parts[*i].alive).min_by(|a, b| g.sim.pos(*a).distance(g.me.pos).total_cmp(&g.sim.pos(*b).distance(g.me.pos))).unwrap();
+        if fuel.iter().any(|i| g.sim.parts[*i].burning) {
+            return k as f32 * DT;
+        }
+        let to = g.sim.pos(near) - g.me.eye();
+        (g.me.yaw, g.me.pitch) = ((-to.x).atan2(-to.z), (to.y / to.length()).asin());
+        g.update(&Input { tool: (k == 0).then_some(2), lmb: true, lmb_down: k == 0, ..Default::default() }, DT);
+    }
+    for i in &fuel { println!("{} {:.0} 度 在 {:.2?} 活 {}", g.sim.lib().get(g.sim.parts[*i].mat).name, g.sim.parts[*i].t, g.sim.pos(*i), g.sim.parts[*i].alive); }
+    println!("人 {:.2?} 眼 {:.2?} 工具 {}", g.me.pos, g.me.eye(), g.me.tool);
+    panic!("喷了十五秒还没点着");
+}
+fn trace(g: &Game, was: &mut f32, t: f32) {
+    let a = &g.me.hero.ail.now;
+    if a.hurt > *was + 0.01 {
+        println!("  {t:.1} 秒 伤 {:.2} 人在 {:.1?} {:?}", a.hurt, g.me.pos, a);
+        *was = a.hurt;
+    }
+}
+/// 倒退着走开，再看它烧 secs 秒，每帧叫一次 see，返回真就停
+fn back_off(g: &mut Game, secs: f32, mut see: impl FnMut(&Game, f32) -> bool) -> Option<f32> {
+    let mut was = g.me.hero.ail.now.hurt;
+    for k in 0..(secs / DT) as usize {
+        let t = k as f32 * DT;
+        trace(g, &mut was, t);
+        g.update(&Input { fwd: if t < 1.5 { -1.0 } else { 0.0 }, ..Default::default() }, DT);
+        if see(g, t) {
+            return Some(t);
         }
     }
+    None
 }
-fn watch(name: &str, secs: usize) {
-    let mut g = game();
-    let (X, Z): (f32, f32) = std::env::var("AT").ok().map(|s| { let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect(); (v[0], v[1]) }).unwrap_or((14.0, 22.0));
-    g.me.pos = vec3(X, g.sim.ground(X, Z + 6.0) + 0.95, Z + 6.0);
-    let stove = (name != "steam_cart").then(|| g.sim.spawn_asset("stove", vec3(X, g.sim.ground(X, Z), Z), 0.0).unwrap());
-    let (e, i) = if let Some(s) = stove {
-        let e = g.sim.spawn_asset(name, vec3(X, g.sim.ground(X, Z) + 0.50, Z), 0.0).unwrap();
-        let _ = e;
-        (s, g.sim.parts.iter().position(|p| p.alive && p.ent == e && p.mix.is_some()).unwrap())
-    } else { put(&mut g.sim, name, X, Z, std::env::var("YAW").map_or(0.0, |s| s.parse().unwrap())) };
-    
-    g.sim.run(1.0);
-    
-    light(&mut g.sim, e);
-    for k in 0..secs {
-        for _ in 0..60 { g.update(&Input::default(), 1.0 / 60.0); }
-        if !g.sim.parts[i].alive || g.sim.parts[i].mix.is_none() { println!("{k} 秒 没了 {:?}", g.sim.happened); break; }
-        if k % 3 == 0 {
-            let x = g.sim.parts[i].mix.as_ref().unwrap();
-            println!("{k} 秒 水温 {:.0} 压 {:?} 推 {:.1} 水 {:.2} 在 {:.1?} 全重 {:.1} 着 {}", g.sim.parts[i].t, g.sim.pressure(i).map(|p| (p.0 / ATM, p.1 / ATM)), g.sim.jets().iter().map(|j| j.force).sum::<f32>(), x.mass(), g.sim.pos(i), g.sim.body_mass(i), (0..g.sim.parts.len()).filter(|j| g.sim.parts[*j].alive && g.sim.parts[*j].burning).count());
-        }
+const HURT: f32 = 0.3;
+/// (在实验场, 东北坐标)
+const KETTLE: [(bool, Vec2); 2] = [(true, vec2(19.0, 3.4)), (false, vec2(23.0, -13.5))];
+const CAN: [(bool, Vec2); 2] = [(true, vec2(24.0, 3.4)), (false, vec2(27.2, -15.6))];
+const CART: [(bool, Vec2); 2] = [(true, vec2(16.2, -0.6)), (false, vec2(22.0, -5.6))];
+
+/// 铁壶：喷汽，一直有后劲，不炸，也不从灶上掉下来
+#[test]
+fn the_kettle_whistles() {
+    for (lab, at) in KETTLE {
+        let mut g = game(lab);
+        let i = stand(&mut g, at, 2.6);
+        let had = hurt(&g);
+        let lit = light(&mut g, at);
+        let (mut long, mut near, mut hurt, from) = (0.0, 0.0f32, 0.0f32, g.sim.pos(i));
+        let mut off = 0.0f32;
+        let first = back_off(&mut g, 45.0, |g, _| {
+            hurt = hurt.max(g.me.hero.ail.now.hurt - had);
+            if let Some((p, most)) = g.sim.pressure(i) {
+                near = near.max(p / most);
+            }
+            if g.sim.jets().iter().any(|j| j.part == i && j.force > 15.0) {
+                long += DT;
+                off = off.max(g.sim.pos(i).distance(from));
+            }
+            false
+        });
+        println!("实验场 {lab}：喷火 {lit:.1} 秒点着，喷汽 {long:.0} 秒，最憋的时候到撑破的 {near:.2}，挪了 {off:.2}，伤 {hurt:.2}");
+        assert!(first.is_none() && g.sim.happened.contains("jet") && !g.sim.happened.contains("burst"));
+        assert!(long > 20.0 && near < 0.75, "喷 {long:.1} 秒，憋到 {near:.2}");
+        assert!(off < 0.3 && hurt < HURT, "挪了 {off:.2} 米，伤 {hurt:.2}");
     }
 }
+/// 小车：水一开就往前跑，跑得出去也停得下来
 #[test]
-fn zz_isle() {
-    let g = Game::new(false);
-    let mut v = vec![];
-    for x in (-40..=70).step_by(3) { for z in (-60..=45).step_by(3) {
-        let (x, z) = (x as f32, z as f32);
-        let mut lo = 1e9f32; let mut hi = -1e9f32;
-        for a in 0..9 { for b in 0..9 { let y = g.sim.ground(x - 4.0 + a as f32, z - 4.0 + b as f32); lo = lo.min(y); hi = hi.max(y); } }
-        let near = g.sim.parts.iter().enumerate().filter(|(_, p)| p.alive).map(|(i, _)| { let p = g.sim.pos(i); vec2(p.x - x, p.z - z).length() }).fold(99.0, f32::min);
-        if near > 5.0 && hi - lo < 1.0 && lo > 0.8 { v.push((hi - lo, x, z, near)); }
-    } }
-    v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (d, x, z, n) in v.iter().take(60) { println!("起伏 {d:.2} 东 {x} 北 {} 最近 {n:.1}", -z); }
-}
-#[test]
-fn zz_flat() {
-    let g = game();
-    let mut v = vec![];
-    for x in (-32..=32).step_by(2) { for z in (-32..=32).step_by(2) {
-        let (x, z) = (x as f32, z as f32);
-        let mut lo = 1e9f32; let mut hi = -1e9f32;
-        for a in 0..9 { for b in 0..9 { let y = g.sim.ground(x - 4.0 + a as f32, z - 4.0 + b as f32); lo = lo.min(y); hi = hi.max(y); } }
-        let near = g.sim.parts.iter().enumerate().filter(|(_, p)| p.alive).map(|(i, _)| { let p = g.sim.pos(i); vec2(p.x - x, p.z - z).length() }).fold(99.0, f32::min);
-        if near > 3.0 && hi - lo < 1.2 { v.push((hi - lo, x, z, near)); }
-    } }
-    v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (d, x, z, n) in v.iter().take(60) { println!("起伏 {d:.2} 东 {x} 北 {} 最近 {n:.1}", -z); }
-}
-#[test]
-fn zz_watch() {
-    let n = std::env::var("WHAT").unwrap_or("steam_kettle".into());
-    watch(&n, 120);
-}
-#[test]
-fn zz_roll() {
-    let mut g = game();
-    let (e, i) = put(&mut g.sim, "steam_cart", 16.0, 0.0, 0.0);
-    g.sim.run(1.0);
-    let ids: Vec<usize> = (0..g.sim.parts.len()).filter(|k| g.sim.parts[*k].alive && g.sim.parts[*k].ent == e).collect();
-    let mut bodies = vec![];
-    for k in &ids { let b = g.sim.parts[*k].body; if !bodies.contains(&b) { bodies.push(b); } }
-    for b in &bodies { let r = &g.sim.phys.bodies[*b]; println!("{:?} 重 {:.1} 在 {:.2?} 件 {}", b, r.mass(), r.translation(), ids.iter().filter(|k| g.sim.parts[**k].body == *b).count()); }
-    let h = g.sim.parts[i].body;
-    for t in 0..180 {
-        g.sim.phys.bodies[h].apply_impulse(vec3(110.0 / 60.0, 0.0, 0.0), true);
-        g.sim.run(1.0 / 60.0);
-        if t % 30 == 0 { println!("{t} {:.3?} 轮 {:.2?}", g.sim.phys.bodies[h].linvel(), bodies.iter().map(|b| g.sim.phys.bodies[*b].angvel().z).collect::<Vec<_>>()); }
+fn the_cart_runs_on_steam() {
+    for (lab, at) in CART {
+        let mut g = game(lab);
+        let i = stand(&mut g, at, 2.6);
+        let from = g.sim.pos(i);
+        let lit = light(&mut g, at);
+        let (mut fast, mut far) = (0.0f32, 0.0f32);
+        back_off(&mut g, 60.0, |g, _| {
+            fast = fast.max(g.sim.phys.bodies[g.sim.parts[i].body].linvel().length());
+            far = far.max(g.sim.pos(i).x - from.x);
+            false
+        });
+        let up = (g.sim.pose(i).rotation * Vec3::Y).y;
+        println!("实验场 {lab}：喷火 {lit:.1} 秒点着，最快 {fast:.1} 米每秒，跑出 {far:.1} 米，立着 {up:.2}");
+        assert!(g.sim.happened.contains("jet_run") && !g.sim.happened.contains("burst"), "{:?}", g.sim.happened);
+        assert!(far > 6.0 && far < 14.0 && fast > 1.0 && up > 0.8, "跑了 {far:.1} 米，最快 {fast:.1}，{up:.2}");
     }
+}
+/// 没嘴的罐：憋炸。点着就退开的人来得及，也不受伤
+#[test]
+fn the_sealed_can_bursts() {
+    for (lab, at) in CAN {
+        let mut g = game(lab);
+        let i = stand(&mut g, at, 2.6);
+        let had = hurt(&g);
+        let lit = light(&mut g, at);
+        let mut hurt = 0.0f32;
+        let mut warned = 0.0;
+        let t = back_off(&mut g, 60.0, |g, _| {
+            if g.sim.pressure(i).is_some_and(|(p, most)| p > most * 0.4) {
+                warned += DT;
+            }
+            g.sim.happened.contains("burst")
+        }).expect("一分钟了还没炸");
+        back_off(&mut g, 4.0, |g, _| {
+            hurt = hurt.max(g.me.hero.ail.now.hurt - had);
+            false
+        });
+        println!("实验场 {lab}：喷火 {lit:.1} 秒点着，{t:.1} 秒后炸，炸前鼓了 {warned:.1} 秒，伤 {hurt:.2}");
+        assert!(t > 2.0 && warned > 0.15, "{t:.1} 秒就炸，只鼓了 {warned:.2} 秒");
+        assert!(hurt < HURT, "退开了还伤 {hurt:.2}");
+    }
+}
+/// 烧到一半把火浇灭，汽凉回水，就不炸了
+#[test]
+fn water_saves_the_can() {
+    let (lab, at) = CAN[0];
+    let mut g = game(lab);
+    let i = stand(&mut g, at, 2.6);
+    light(&mut g, at);
+    for k in 0..600 {
+        let to = vec3(at.x, g.sim.ground(at.x, -at.y) + 0.25, -at.y) - g.me.eye();
+        (g.me.yaw, g.me.pitch) = ((-to.x).atan2(-to.z), (to.y / to.length()).asin());
+        g.story.tools[3] = true;
+        g.update(&Input { tool: (k == 0).then_some(3), lmb: true, lmb_down: k == 0, ..Default::default() }, DT);
+    }
+    back_off(&mut g, 20.0, |_, _| false);
+    println!("压 {:?}", g.sim.pressure(i));
+    assert!(!g.sim.happened.contains("burst") && g.sim.pressure(i).is_some_and(|(p, _)| p < 1.4e5), "浇灭了还是炸");
 }
 
-/// 站在旁边三米半的地方看它烧，什么时候喷、什么时候炸、草着没着
-#[test]
-fn zz_place() {
-    for (name, lab, x, z) in [("steam_kettle", true, 19.0, -3.4), ("sealed_can", true, 24.0, -3.4), ("steam_kettle", false, 22.4, 14.0), ("sealed_can", false, 28.0, 16.6), ("steam_cart", true, 16.2, 0.6), ("steam_cart", false, 22.0, 5.6)] {
-        for far in [2.5f32, 5.0] {
-            let mut g = if lab { Game::lab(false) } else { Game::new(false) };
-            g.me.pos = vec3(x, g.sim.ground(x, z + far) + 0.95, z + far);
-            for _ in 0..60 { g.update(&Input::default(), 1.0 / 60.0); }
-            let i = (0..g.sim.parts.len()).find(|i| g.sim.parts[*i].alive && g.sim.parts[*i].mix.is_some() && vec2(g.sim.pos(*i).x - x, g.sim.pos(*i).z - z).length() < 0.6).unwrap();
-            let ents: Vec<usize> = (0..g.sim.parts.len()).filter(|k| g.sim.parts[*k].alive && vec2(g.sim.pos(*k).x - x, g.sim.pos(*k).z - z).length() < 0.6).collect();
-            for k in ents { if matches!(g.sim.lib().get(g.sim.parts[k].mat).name.as_str(), "wood" | "charcoal") { g.sim.parts[k].t = 700.0; } }
-            let (n0, from) = (g.sim.parts.iter().filter(|p| p.alive).count(), g.sim.pos(i));
-            println!("== {name} 实验场 {lab} 离 {far} 血 {:.2}", g.me.life.hurt);
-            let mut seen = vec![];
-            for k in 0..6000 {
-                g.update(&Input::default(), 1.0 / 60.0);
-                for e in ["jet", "jet_run", "burst", "boom"] { if g.sim.happened.contains(e) && !seen.contains(&e) { seen.push(e); println!("{:.1} 秒 {e} 伤 {:.2}", k as f32 / 60.0, g.me.life.hurt); } }
-            }
-            let c: usize = g.sim.field.around(vec2(g.me.pos.x, g.me.pos.z), 14.0).into_iter().filter(|c| g.sim.field.soot[*c] > 0.4).count();
-            println!("末了 伤 {:.2} 件数 {n0}->{} 烧黑 {c} 格 走了 {:.1} 水 {:.1} 说 {:?}", g.me.life.hurt, g.sim.parts.iter().filter(|p| p.alive).count(), if g.sim.parts[i].alive { g.sim.pos(i).distance(from) } else { -1.0 }, g.sim.parts[i].mix.as_ref().map_or(0.0, |m| m.mass()), g.me.pos);
-        }
-    }
-}
