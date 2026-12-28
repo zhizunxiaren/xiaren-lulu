@@ -8,6 +8,8 @@ pub(crate) const BODY: f32 = 70.0;
 /// 耐久按这么重封顶（公斤，见 `hp`）；更重的石头要按比例多撞才裂
 const SOLID_KG: f32 = 40.0;
 
+/// 量撞上来多快时留的余量（米每秒）：一步里重力添的那点
+const SLACK: f32 = 0.15;
 /// 放热 e（kJ）的爆炸波及多远（米）
 pub(crate) fn blast_reach(e: f32) -> f32 {
     2.2 * (e / 1000.0).max(0.02).cbrt()
@@ -88,13 +90,16 @@ impl Sim {
             let e = j * j * w * 0.5;
             // 几块石头卡在一起互相顶着时冲量极大，却几乎没动。石头耐压，只怕撞：能量不超过撞上来之前的动能。
             // 木板压弯了会断，照旧按冲量算
-            let v = (toward(a) - toward(b)).abs() + 0.15;
+            let near = (toward(a) - toward(b)).abs();
+            let v = near + SLACK;
             // 端在手里的，碰上了手会让一让：蹭一下不算什么，跑着撞上去才算
             let hand = !self.wielded && self.held.is_some_and(|h| [a, b].iter().flatten().any(|i| self.parts[*i].body == h));
-            let blow = e.min(if hand { (v - 0.15).powi(2) * 0.25 / w } else { v * v / w });
+            let blow = e.min(if hand { near.powi(2) * 0.25 / w } else { v * v / w });
             if e < 1.5 {
                 continue;
             }
+            // 贴着地滑、稳稳搁着的没朝对方压过去，留的余量不能当成撞：不然推着走的坛子一步步磨碎了底。撞得越慢余量越小
+            let blow = blow * if spot.is_some() { ((near + SLACK * (near / SLACK / 2.0).min(1.0).powi(2)) / v).powi(2) } else { 1.0 };
             let i = a.or(b).unwrap();
             for h in [c.collider1, c.collider2] {
                 let u = self.phys.colliders.get(h).map_or(0, |c| c.user_data);
