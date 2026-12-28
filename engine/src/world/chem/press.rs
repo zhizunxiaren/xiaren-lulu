@@ -101,6 +101,45 @@ impl Mix {
     }
 }
 impl Sim {
+    /// 0.23 以前的存档只记了憋着几公斤气，没记是什么气，也不管压力多大。按里头的东西认出是哪种；
+    /// 照现在的算法壁撑不住的那一份退回去还是液体，免得一读档就炸
+    pub(crate) fn recall_gas(&mut self, i: usize) {
+        let pg = self.pg.clone();
+        let (lib, t) = (&pg.lib, self.parts[i].t);
+        let loose = self.gappy(i);
+        if let Some(x) = &mut self.parts[i].mix {
+            x.loose = loose;
+        }
+        let Some(mut x) = self.parts[i].mix.clone().filter(|x| !x.open && x.gas > 0.0 && x.gases.is_empty()) else { return };
+        let boils = |hot: bool| {
+            let all = x.items.iter().filter(|q| q.1 > 0.0 && (!hot || t > lib.get(q.0).boil - 2.0));
+            all.filter_map(|q| Some((lib.get(q.0).boils?, q.1))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0)
+        };
+        let made = || {
+            let has = |m: MatId| x.items.iter().any(|q| q.0 == m && q.1 > 0.0);
+            let going = lib.mixed(x.items.iter().map(|q| q.0)).into_iter().map(|r| &lib.reactions[r]);
+            let mut going = going.filter(|r| !r.blast && r.air == 0.0 && t >= r.at && r.input.iter().all(|q| has(q.0)));
+            going.find_map(|r| r.out.iter().map(|q| q.0).find(|m| lib.get(*m).phase == Phase::Gas))
+        };
+        let water = || lib.find("water").and_then(|w| lib.get(w).boils);
+        let Some(gas) = boils(true).or_else(made).or_else(|| boils(false)).or_else(water) else { return };
+        x.gases = vec![(gas, x.gas)];
+        let most = ATM + self.stoutest(i, x.r).map_or(f32::MAX, |w| w.1 * 0.9);
+        let none = Mix { gas: 0.0, ..x.clone() }.head(lib, t);
+        let h = x.head(lib, t);
+        let over = ((h.p - most.max(none.p)) * h.room / (h.puff.r * h.t)).clamp(0.0, x.gas);
+        if over > 0.0 {
+            x.let_out(over);
+            if let Some((to, ..)) = lib.dew(gas) {
+                x.add(to, over);
+            }
+        }
+        self.parts[i].mix = Some(x);
+    }
+    /// 木头拼的容器，缝里漏气
+    pub(super) fn gappy(&self, i: usize) -> bool {
+        self.parts[i].bonds.iter().any(|b| self.lib().get(self.parts[b.0].mat).brk == Break::Splinter)
+    }
     /// 容器 i 里憋着的气此刻怎么样
     pub fn cooped(&self, i: usize) -> Option<Head> {
         self.parts[i].mix.as_ref().filter(|x| !x.open && self.parts[i].alive).map(|x| x.head(self.lib(), self.parts[i].t))

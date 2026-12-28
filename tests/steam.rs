@@ -216,3 +216,51 @@ fn a_kettle_keeps_puffing() {
     assert!(last > ATM * 1.02 && push[1799] > 1.0 && (push[1799] / push[1500] - 1.0).abs() < 0.5);
     assert!(out / 1000.0 < gone * 2590.0 * 0.2);
 }
+/// 0.23.0 的程序存下的几只正烤着的密封容器（gas23_*.sav）。那时的档只记了憋着几公斤气。
+/// 读进来：总重、温度对得上，气认得出是哪种，壁撑得住的一点不少；撑不住的退回去还是水，撤了火不会炸
+#[test]
+fn saves_from_before_open() {
+    let kit = r#"
+asset old_boiler "铁罐" () { iron() pot(h = 0.6, r = 0.3, wall = 0.02, staves = 12, lid = true); inside() fill(water, kg = 40); }
+asset old_tin "薄铁罐" () { iron() pot(h = 0.3, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(water, kg = 5); }
+"#;
+    let mut f = lulu::content::builtin();
+    f.push(("测试.lulu".into(), kit.into()));
+    let pg = Arc::new(lulu::content::compile(&f).unwrap());
+    // 旧程序自己报的：气几公斤，里头的东西除了气有多重，多少度
+    for (file, gas, rest, t) in [("boiler", 0.05979237, 39.94021, 99.99995f32), ("tin", 0.02236683, 4.977632, 99.99988), ("tight", 0.20408471, 4.795915, 99.99987), ("keg", 0.0, 25.0, 251.40869), ("jar", 0.14720872, 59.85279, 109.99996)] {
+        let mut s = Sim::vacant(pg.clone(), "");
+        let mut b = engine::world::store::Bin::reader(std::fs::read(format!("tests/data/gas23_{file}.sav")).unwrap());
+        engine::world::store::world(&mut b, &mut s, true);
+        assert!(!b.bad, "{file} 读坏了");
+        s.arrive(vec3(0.0, 1.0, 0.0));
+        let i = s.parts.iter().position(|p| p.alive && p.mix.is_some()).unwrap();
+        let x = s.parts[i].mix.clone().unwrap();
+        let (p, most) = s.pressure(i).unwrap();
+        let what: Vec<_> = x.gases.iter().map(|g| s.lib().get(g.0).title.clone()).collect();
+        eprintln!("{file}：气 {gas:.3} → {:.3} 公斤 {what:?}，一共 {:.3} 公斤，{:.1} 度，{:.1} / {:.1} 个大气压", x.gas, x.gas + x.mass(), s.parts[i].t, p / ATM, most / ATM);
+        assert!((x.gas + x.mass() - gas - rest).abs() < 0.002 && (s.parts[i].t - t).abs() < 0.01 && p < most);
+        assert_eq!(x.gases.len(), (gas > 0.0) as usize);
+        if file == "tight" || file == "jar" {
+            assert!(x.gas > 0.02 && x.gas < gas);
+        } else {
+            assert!((x.gas - gas).abs() < 1e-5);
+        }
+        for (j, _) in s.parts[i].bonds.clone() {
+            s.parts[j].t = s.parts[j].t.min(t);
+        }
+        let end = (0..240).find(|_| {
+            s.step();
+            !s.parts[i].alive
+        });
+        if file == "keg" {
+            // 桶壁已经烤着了，旧程序接着跑自己这份档也在第 79 步炸
+            eprintln!("火药桶第 {end:?} 步炸");
+            assert!(end.is_some_and(|n| (70..90).contains(&n)));
+            continue;
+        }
+        assert!(s.parts[i].alive, "{file} 撤了火还是炸了");
+        let x = s.parts[i].mix.as_ref().unwrap();
+        assert!((x.gas + x.mass() - gas - rest).abs() < 0.02, "{file} 走着走着少了 {} 公斤", gas + rest - x.gas - x.mass());
+    }
+}
