@@ -128,7 +128,7 @@ fn watch(g: &mut Game, x: f32, y: f32, w: Vec2) -> (Breeze, Vec<FxInst>, Vec3) {
 #[test]
 fn only_a_strong_wind_shows() {
     let mut g = island();
-    let (_, calm, _) = watch(&mut g, 52.0, 40.0, vec2(2.0, 0.0));
+    let (_, calm, _) = watch(&mut g, -60.0, 26.0, vec2(2.0, 0.0));
     let (b, hard, eye) = watch(&mut g, 52.0, 40.0, vec2(-13.0, 0.0));
     let white = |v: &[FxInst]| v.iter().filter(|i| i.c[0] == 1.0 && i.c[2] == 1.0).cloned().collect::<Vec<_>>();
     println!("微风 {}，大风 {}，其中风痕 {}", calm.len(), hard.len(), white(&hard).len());
