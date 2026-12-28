@@ -275,6 +275,7 @@ impl App {
         }
         r.scale = if quality == 0 { self.auto.scale } else { QUALITY[quality] };
         r.steady = self.game.settings.steady;
+        r.smooth = true;
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
@@ -540,6 +541,9 @@ impl ApplicationHandler for App {
         let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
         self.step("建窗口");
+        // 接着几块屏幕、各多快：别的屏幕上有东西在动，也会牵连这一块
+        let list = win.available_monitors().map(|m| format!("{}×{} 每秒 {:.0} 次", m.size().width, m.size().height, m.refresh_rate_millihertz().unwrap_or(0) as f32 / 1000.0));
+        self.panel.say(&format!("屏幕 {}", list.collect::<Vec<_>>().join("；")));
         let (g, b, ms) = match Glass::first(self.early.take(), &win, el, self.skip) {
             Ok(x) => x,
             Err(why) => {

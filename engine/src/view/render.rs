@@ -43,7 +43,7 @@ pub mod vein;
 pub use boot::Boot;
 use boot::Hands;
 use cache::Cache;
-use clock::Clock;
+use clock::{Clock, Drawn};
 pub use fault::Fault;
 use fault::Alarm;
 use land::Land;
@@ -52,7 +52,7 @@ pub use panel::Panel;
 use parts::Parts;
 use passes::{Onto, Rec, Scene};
 pub use setup::Card;
-use setup::{tex, Pipes, Target};
+use setup::{tex, Forge, Pipes, Target};
 use sky::{frame, lens, Frame, Globals};
 use steady::{Mesh, Step, Still, Trail};
 pub use ui::{Text, Ui, UiInst, Words};
@@ -233,8 +233,13 @@ pub struct Renderer {
     pub every: u32,
     /// 画到第几次了
     turn: u32,
-    /// 刚读回来的：第几次画，显卡一共忙了多少毫秒。由看耗时的人收走
-    took: Vec<(u32, f32)>,
+    /// 刚读回来的，由看耗时的人收走
+    took: Vec<Drawn>,
+    /// 换内部分辨率时，新画布先在后台备好再换上，这期间照旧的大小画。不开就当场换
+    pub smooth: bool,
+    /// 后台正在备的画布，和现在的画布是照多大的窗口配的
+    coming: Option<std::sync::mpsc::Receiver<Target>>,
+    fitted: (u32, u32),
     /// 只做处理器这边的活，不让显卡画。量帧间隔时用
     pub dry: bool,
 }
@@ -268,19 +273,15 @@ impl Renderer {
         t.send(|at, b| self.queue.write_buffer(&self.tread, at, b));
     }
     pub fn draw(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], out: &wgpu::TextureView, ow: u32, oh: u32) {
-        let (w, h) = (((ow as f32 * self.scale) as u32).max(64), ((oh as f32 * self.scale) as u32).max(64));
-        if self.target.as_ref().is_none_or(|t| t.w != w || t.h != h) {
-            self.make_target(w, h);
-        }
-        self.make_still();
+        let (w, h) = self.fit_target(ow, oh);
         if let Some(c) = &mut self.clock {
             // 没人收的时候别越攒越多
             if self.took.len() > 4000 {
                 self.took.clear();
             }
-            for (turn, l) in c.collect() {
+            for (d, l) in c.collect() {
                 self.gpu.frame(&l);
-                self.took.push((turn, l.iter().map(|s| s.1).sum()));
+                self.took.push(d);
             }
         }
         let fresh = self.target.as_mut().and_then(|t| t.still.as_mut()).is_none_or(|s| std::mem::take(&mut s.fresh));

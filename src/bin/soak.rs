@@ -1,5 +1,5 @@
 //! 长时间自动玩：在各地走动、打砸、放火、浇水、搬东西、开关界面、存档读档，看玩得越久会不会越慢、越占内存、存档越大。
-//! 用法：soak [游戏里多少分钟=120] [随机开头=1] [每多少步画一帧=90，0 不画]
+//! 用法：soak [游戏里多少分钟=120] [随机开头=1] [每多少步画一帧=90，0 不画] [在哪：0 岛上，1 实验场，每分钟复原一次、每五分钟重新读一遍内容]
 //!
 //! 每五分钟一行：内存、存档大小、每步多少毫秒、世界里有多少东西。中途出错会说清在哪一刻、正在做什么。
 use engine::base::math::*;
@@ -12,6 +12,8 @@ const STOPS: [(f32, f32); 26] = [
     (60., 384.), (108., 372.), (130., 405.), (146., 406.), (-20., 645.), (-17., 698.), (17., 684.), (40., 746.), (40., 790.), (556., 146.), (560., 121.), (627., 256.), (631., 300.),
     (632., 328.), (-496., 202.), (-527., 224.), (-545., 236.), (-604., 134.), (530., -495.), (595., -420.), (120., 180.), (62., 50.), (0., -6.), (-160., 462.), (-240., 454.), (-1., -60.),
 ];
+/// 实验场里去哪些地方
+const LAB: [(f32, f32); 8] = [(-39., -22.), (-39., -15.), (-21., -18.), (-8., -15.), (-2., -3.), (12., -8.), (-23., -3.), (-36., -6.)];
 #[derive(Debug, Clone, Copy)]
 enum Do {
     Walk,
@@ -63,9 +65,12 @@ fn main() {
     let get = |k: usize, d| a.get(k).copied().unwrap_or(d);
     let (minutes, seed, every) = (get(0, 120), get(1, 1), get(2, 90));
     let dir = std::env::temp_dir().join(format!("lulu-soak-{}", std::process::id()));
-    let mut g = Game::new(false);
+    let lab = get(3, 0) == 1;
+    let mut g = if lab { Game::lab(false) } else { Game::new(false) };
     g.save_path = dir.join("a.sav").to_string_lossy().into();
-    g.start_new();
+    if !lab {
+        g.start_new();
+    }
     g.gm_run("all");
     // 指令只用来给齐本事，这一局照常存档
     g.gm.used = false;
@@ -83,12 +88,16 @@ fn main() {
             last = (n, g.me.pos);
             let _ = std::fs::write(dir.join("now.txt"), format!("第 {n} 步（{:.1} 分）{act:?} 在 {:?}", n as f32 / 3600.0, last.1));
         }
-        if n % (45 * 60) == 0 {
+        if lab && n % (20 * 60) == 0 {
+            let at = LAB[near(LAB.len())];
+            put(&mut g, at.0, at.1);
+        }
+        if !lab && n % (45 * 60) == 0 {
             stop = (stop + 1 + near(4)) % STOPS.len();
             put(&mut g, STOPS[stop].0, STOPS[stop].1);
         }
         // 每六分钟存一次、回主菜单、再读回来
-        if n % (6 * 3600) == 6 * 3600 - 1 {
+        if !lab && n % (6 * 3600) == 6 * 3600 - 1 {
             g.paused = false;
             g.to_title();
             g.resume();
@@ -96,6 +105,12 @@ fn main() {
             loads += 1;
         }
         let mut i = Input::default();
+        if lab && n % 3600 >= 3598 {
+            // 连按两下复原；第五回换成重新读内容
+            i.reload = n % (5 * 3600) == 5 * 3600 - 1;
+            i.reset = !i.reload;
+            loads += n % 2;
+        }
         if left == 0 {
             act = DEEDS[near(DEEDS.len())];
             left = 40 + near(200);
@@ -160,6 +175,9 @@ fn main() {
                 "{row:3} 分　内存 {:5.0} MB　存档 {size:6.0} KB {save:4.1} 毫秒　每步 中位 {a:.2} 99% {b:.2} 最长 {c:.1}　部件 {}/{} 组 {} 刚体 {} 形状 {} 气团 {} 效果 {}　倒下 {downs} 读档 {loads}",
                 memory(), s.parts.iter().filter(|p| p.alive).count(), s.parts.len(), s.ents.len(), s.phys.bodies.len(), s.phys.colliders.len(), s.clouds.len(), s.fx.len()
             );
+            if let Some(r) = &r {
+                println!("        {}", r.stock());
+            }
         }
     }
     let _ = std::fs::remove_dir_all(dir);
