@@ -32,9 +32,11 @@ const GRIP: f32 = 34.0;
 /// 往上的风有这么大（米/秒）就算在热气里；在里头打转每秒转多少弧度
 const HOT: f32 = 0.7;
 const WHEEL: f32 = 1.7;
+/// 不按键时四周这么远（米）的热气都觉得到
+const FEEL: f32 = 3.0;
 /// 横风比这小才兜得住热气；灌满热气以后往上的劲多出几成
 const STILL: f32 = 4.0;
-const FULL: f32 = 0.9;
+const FULL: f32 = 1.5;
 /// 掉得比这还快时，布先不全张开（米/秒）
 const REEF: f32 = 7.5;
 /// 布的特性：缝成一格一格、迎风鼓成厚厚一片，兜住的风抵得上这么多倍大的平布
@@ -261,8 +263,25 @@ impl Player {
         let facing = Quat::from_rotation_y(s.yaw) * Vec3::NEG_Z;
         let steer = want.length() > 0.1;
         let to = if steer { want.normalize() } else if ahead.length() > 1.0 { ahead.normalize() } else { facing };
-        // 不按键又正在热气上头：绕着小圈待在里面，一路被托上去
-        let to = if !steer && hot { Quat::from_rotation_y(WHEEL * BRISK) * to } else { to };
+        // 不按键：哪边的热气旺就往哪边靠，已经在最旺处就绕着小圈待在里面，一路被托上去
+        let lift = |q: Vec3| sim.wind_at(q).y;
+        let mut pull = Vec3::ZERO;
+        if !steer {
+            for k in 0..8 {
+                let d = Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_4) * Vec3::NEG_Z;
+                let up = lift(at + d * FEEL);
+                if up > HOT {
+                    pull += d * (up - wind.y.max(0.0) * 0.5).max(0.0);
+                }
+            }
+        }
+        let to = if pull.length() > 0.8 {
+            pull.normalize()
+        } else if !steer && hot {
+            Quat::from_rotation_y(WHEEL * BRISK) * to
+        } else {
+            to
+        };
         let near = (s.high / LOW).clamp(0.0, 1.0);
         let fast = if steer { CRUISE * (0.85 + 0.15 * near) * want.length().min(1.0).max(0.5) } else { DRIFT * (0.8 + 0.2 * near) };
         // 顶着大风时压快一点，不至于一直往后退
@@ -280,7 +299,9 @@ impl Player {
         } else {
             (s.air + to * fast - vel).with_y(0.0) / BRISK
         };
-        let ask = (flat + Vec3::Y * ((climb - vel.y) / BRISK)).clamp_length_max(GRIP);
+        // 掉得快、离地又近：剩下这点高度刹得住要多大劲，就使多大劲
+        let stop = if go.y < -3.0 { go.y * go.y / (2.0 * (s.high - 1.0).max(0.3)) + 10.0 } else { 0.0 };
+        let ask = (flat + Vec3::Y * ((climb - vel.y) / BRISK)).clamp_length_max(GRIP.max(stop));
         // 前沿对着来的风，歪多少、抬多高挑着来
         let yaw = if ahead.length() > 1.0 { (-go.x).atan2(-go.z) } else { (-to.x).atan2(-to.z) };
         let path = go.y.atan2(ahead.length().max(0.1));
@@ -289,7 +310,9 @@ impl Player {
         // 寻常不抬过头：布还兜着风的时候才拐得动。直直往下掉、要落地时才整面挡着风
         let most = if go.y < -4.2 || s.high < 0.8 { 1.5 } else { 0.36 };
         // 掉得很快时一下子全张开会猛地一拽：先兜住一部分风，慢下来再全放开
-        let part_way = if go.y < -3.0 { (REEF / go.length()).powi(2).min(1.0) } else { 1.0 };
+        // 离地近了等不得慢慢来，要多大劲就放开多少
+        let full = 0.66 * go.length_squared().max(1.0) * size.x * size.y / kg;
+        let part_way = if go.y < -3.0 { (REEF / go.length()).powi(2).max(1.3 * stop / full).min(1.0) } else { 1.0 };
         let size = size * part_way.sqrt();
         let worth = |attack: f32, bank: f32| {
             let got = (Sim::ride_in(wind, size, lay(attack, bank), vel, kg, step).0 - vel) / step;
@@ -321,7 +344,7 @@ impl Player {
         // 画面上的架子慢半拍跟过去，不一抖一抖
         s.yaw += wrap(yaw - s.yaw) * (1.0 - (-dt * 9.0).exp());
         s.nose = swing(s.nose, (path + best.1).clamp(-0.5, 0.9), 3.0, dt);
-        s.bank = swing(s.bank, best.2.clamp(-0.8, 0.8), 4.0, dt);
+        s.bank = swing(s.bank, best.2.clamp(-0.6, 0.6), 4.0, dt);
         if dt > 0.0 {
             self.vel = v;
         }

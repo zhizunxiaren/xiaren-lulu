@@ -329,6 +329,57 @@ fn wind_and_fire_carry_you() {
     };
     assert!(burn(false) < 1.0 && burn(true) > 4.0);
 }
+/// 站在草地上点一把火，跑过去跳起来张开，不按键就被托上去；草地上有点风也行
+#[test]
+fn light_the_grass_and_go_up() {
+    for wind in [0.0, 1.5] {
+        let mut g = game(&format!("up{wind}"));
+        g.sim.happened.insert(lulu::story::GLIDE.into());
+        let (x, z) = (14.0, -44.0);
+        g.sim.arrive(vec3(x, 0.0, z));
+        g.me.pos = vec3(x, g.sim.ground(x, z + 7.0) + 0.95, z + 7.0);
+        g.me.yaw = 0.0;
+        let w = vec2(0.0, wind);
+        g.me.state = Default::default();
+        fly(&mut g, &Input::default(), 0.5, w, |_| false);
+        for i in g.sim.field.around(vec2(x, z), 3.0) {
+            g.sim.field.ignite(i);
+        }
+        fly(&mut g, &Input::default(), 1.0, w, |_| false);
+        let run = Input { fwd: 1.0, run: true, ..Default::default() };
+        fly(&mut g, &run, 0.5, w, |_| false);
+        fly(&mut g, &Input { jump: true, ..run.clone() }, 0.05, w, |_| false);
+        fly(&mut g, &run, 0.25, w, |_| false);
+        tap(&mut g, &run, w);
+        assert!(g.flight().open);
+        let mut most = 0.0f32;
+        fly(&mut g, &Input::default(), 9.0, w, |g| {
+            most = most.max(high(g));
+            false
+        });
+        println!("风 {wind}：从地上点火起飞，升到 {most:.1} 米，伤 {:.2}", g.me.state.hurt);
+        assert!(most > 6.0);
+    }
+}
+/// 从高处直着掉下来，离地四米才张开也刹得住，不受伤
+#[test]
+fn a_late_opening_saves_you() {
+    for drop in [15.0, 30.0] {
+        let mut g = game(&format!("late{drop}"));
+        g.sim.happened.insert(lulu::story::GLIDE.into());
+        g.sim.arrive(vec3(OPEN.0, 0.0, OPEN.1));
+        g.me.pos = vec3(OPEN.0, g.sim.ground(OPEN.0, OPEN.1) + drop, OPEN.1);
+        g.me.vel = Vec3::ZERO;
+        g.me.grounded = false;
+        g.me.state = Default::default();
+        fly(&mut g, &Input::default(), 6.0, Vec2::ZERO, |g| high(g) < 4.4);
+        let fast = g.me.vel.y;
+        tap(&mut g, &Input::default(), Vec2::ZERO);
+        fly(&mut g, &Input::default(), 3.0, Vec2::ZERO, |g| g.me.grounded);
+        println!("掉 {drop} 米，张开时每秒 {fast:.1}，伤 {:.2}", g.me.state.hurt);
+        assert!(g.me.grounded && g.me.state.hurt < 0.05);
+    }
+}
 /// 迎面撞上石壁：停下来，不会穿过去；掉进水里就松开架子
 #[test]
 fn walls_and_water() {
