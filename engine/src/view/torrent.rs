@@ -40,7 +40,7 @@ fn power(f: &Fall) -> f32 {
 }
 impl Torrent {
     /// 这一帧添些什么；less 是画质低或粒子多时少添一点
-    pub(super) fn update(&mut self, sim: &Sim, rng: &mut Rng, dt: f32, eye: Vec3, less: bool) -> Vec<Wet> {
+    pub(super) fn update(&mut self, sim: &Sim, rng: &mut Rng, dt: f32, eye: Vec3, less: bool, taken: &dyn Fn(Vec3) -> bool) -> Vec<Wet> {
         let mut out = vec![];
         let f = &sim.field;
         let some = if less { 0.35 } else { 1.0 };
@@ -99,7 +99,8 @@ impl Torrent {
         }
         for v in &sim.signs.vapours {
             let d = v.at.distance(eye);
-            if d > 60.0 {
+            // taken：那里正喷着一股气，另有画法
+            if d > 60.0 || taken(v.at) {
                 continue;
             }
             // 一壶水每秒冒不到一克，浇灭一堆火一下子几十克

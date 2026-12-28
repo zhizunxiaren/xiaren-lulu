@@ -307,6 +307,29 @@ fn pace(g: &mut Game, r: &mut Renderer, (w, h): (u32, u32), frames: usize, input
         println!("  最慢 {ms:.1} 第 {t} 帧（{:.0} {:.0}）：{}", p.x, -p.z, s.iter().take(8).map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join("  "));
     }
 }
+/// 给身边的罐子添气，添到离撑破只差几成
+fn steep(g: &mut Game, mat: &str, k: f32, hot: f32) {
+    let m = g.sim.lib().find(mat).expect("没有这种气");
+    for i in 0..g.sim.parts.len() {
+        if !g.sim.parts[i].alive || g.sim.parts[i].mix.is_none() || g.sim.pos(i).distance(g.me.pos) > 5.0 {
+            continue;
+        }
+        g.sim.parts[i].t = hot;
+        // 按住不让它被推倒，一次次拍出来才好比
+        let b = &mut g.sim.phys.bodies[g.sim.parts[i].body];
+        b.lock_rotations(true, true);
+        b.lock_translations(true, true);
+        // 里头换成一堆沙，又沉又烧不开，气有多少全由这里定
+        let sand = g.sim.lib().find("sand").unwrap();
+        let x = g.sim.parts[i].mix.as_mut().unwrap();
+        let kg = x.r * x.r * x.h * 1600.0 * 2.0;
+        (x.items, x.gas, x.gases) = (vec![(sand, kg)], 1e-3, vec![(m, 1e-3)]);
+        let (Some((_, most)), Some(h)) = (g.sim.pressure(i), g.sim.cooped(i)) else { continue };
+        let kg = (most - 101_325.0) * k * h.room / (h.puff.r * h.t);
+        let x = g.sim.parts[i].mix.as_mut().unwrap();
+        (x.gas, x.gases) = (kg, vec![(m, kg)]);
+    }
+}
 /// 短曲的名字和 Sting 里的一样，不分大小写
 fn sting(name: &str) -> Sting {
     Sting::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(name)).expect("没有这句短曲")
@@ -328,6 +351,7 @@ fn main() {
     let mut wide = (640u32, 360u32);
     let still = std::cell::Cell::new(None::<(Vec3, Vec3)>);
     let mut rec: Option<(String, Tape, Vec<[f32; 2]>)> = None;
+    let mut brew: Option<(String, f32, f32)> = None;
     let mut tune = None;
     for c in script.split(';') {
         let v: Vec<&str> = c.split_whitespace().collect();
@@ -337,6 +361,9 @@ fn main() {
             let (mut sum, mut max, n) = (0.0f32, 0.0f32, (s * 60.0) as usize);
             for _ in 0..n {
                 let t = std::time::Instant::now();
+                if let Some((mat, k, hot)) = &brew {
+                    steep(g, mat, *k, *hot);
+                }
                 g.update(&i, 1.0 / 60.0);
                 if let Some(t) = tune {
                     g.audio.music(t);
@@ -923,6 +950,8 @@ fn main() {
                     }
                 }
             }
+            // 五米以内的罐子里一直憋着某种气，憋到撑破它的几成，多热：brew steam 0.6 150。brew off 不再添
+            "brew" => brew = (v[1] != "off").then(|| (v[1].to_string(), n(2), n(3))),
             // 点着这一带的火药，看爆炸那几帧：fuse 东 北 半径。接着用 pace 量
             "fuse" => {
                 let at = vec2(n(1), -n(2));

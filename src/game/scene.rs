@@ -456,10 +456,11 @@ impl Game {
         let big = ((self.fx.pyre.0 - 3.0).max(0.0) / 40.0).sqrt().min(1.0);
         let (buzz, fizz) = (side(self.fx.hum), side(self.fx.fizz));
         let (drag, roll) = (side(self.fx.drag), side(self.fx.roll));
+        let (spout, spout_hz) = (side((self.fx.spout.hiss.0, self.fx.spout.hiss.1)), self.fx.spout.hiss.2);
         // 室内实验场没有野外
         if !sim.sea {
             let fire = Src { gain: fire, pan: 0.0 };
-            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, drag, roll, blaze: big, blaze_far: self.fx.pyre.1, room: 0.6, taut, flap, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
+            self.audio.around(Ambient { wind: gale * 0.5, roof: 1.0, fire, buzz, fizz, spout, spout_hz, drag, roll, blaze: big, blaze_far: self.fx.pyre.1, room: 0.6, taut, flap, jet: (jet == Some(1)) as u8 as f32, hiss: (jet == Some(2)) as u8 as f32, ..Default::default() });
             return;
         }
         let way = |k: usize| Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
@@ -572,6 +573,8 @@ impl Game {
             drag,
             roll,
             fizz,
+            spout,
+            spout_hz,
             birds: day * dawn * green * wild * (1.0 - 0.6 * e.roof),
             gulls: day * sea.gain * (1.0 - ash) * (1.0 - snow * 0.5),
             crickets: night * (0.25 + 0.75 * s.grass) * wild * (1.0 - 0.5 * e.roof),
@@ -919,7 +922,9 @@ impl Game {
         self.crops(v.eye, &mut r.extra);
         r.extra.extend(self.fx.rubble.bits());
         r.extra.extend(engine::view::lure::shown(&self.sim, v.eye));
+        r.extra.extend(engine::view::spout::Spouts::necks(&self.sim, v.eye));
         r.wobble = self.fx.wobble();
+        r.nudge = self.fx.spout.swollen();
         self.beams(&mut fx);
         self.answer(v.eye, &mut fx);
         self.glint(v.eye, &mut fx);

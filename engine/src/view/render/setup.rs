@@ -557,6 +557,7 @@ impl Renderer {
             sheets: vec![],
             breeze: Default::default(),
             reveal: None,
+            nudge: Default::default(),
             wobble: Default::default(),
             dim: 0.0,
             air: [0.0; 4],

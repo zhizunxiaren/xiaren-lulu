@@ -240,6 +240,10 @@ impl Sim {
         }
         s
     }
+    /// 停在 p 的这件东西迎着多大的风，自己身上的部件不算挡风
+    fn wind_on_body(&self, p: Vec3, h: RigidBodyHandle) -> Vec3 {
+        self.wind_past(p, self.bodies.get(&h).map_or(0.0, |b| b.size * 0.8), &|b| b == h)
+    }
     fn motion(&self, h: RigidBodyHandle) -> Option<Motion> {
         let b = self.phys.bodies.get(h)?;
         Some(Motion { pose: *b.position(), com: b.center_of_mass(), vel: b.linvel(), spin: b.angvel() })
@@ -255,13 +259,13 @@ impl Sim {
     /// 风这会儿推着部件 part 所在的整件东西多大劲，按它现在的姿态和速度算
     pub fn aero(&self, part: usize) -> Blow {
         let Some(m) = self.motion(self.parts[part].body) else { return Blow::default() };
-        self.tally(self.parts[part].body, m, self.wind_past(m.com, &|b| b == self.parts[part].body))
+        self.tally(self.parts[part].body, m, self.wind_on_body(m.com, self.parts[part].body))
     }
     /// 同上，但当它朝着 turn、以 vel 平着动
     pub fn aero_as(&self, part: usize, turn: Quat, vel: Vec3) -> Blow {
         let h = self.parts[part].body;
         let Some(m) = self.posed(h, turn, vel) else { return Blow::default() };
-        self.tally(h, m, self.wind_past(m.com, &|b| b == h))
+        self.tally(h, m, self.wind_on_body(m.com, h))
     }
     fn posed(&self, h: RigidBodyHandle, turn: Quat, vel: Vec3) -> Option<Motion> {
         let m = self.motion(h)?;
@@ -279,7 +283,7 @@ impl Sim {
     pub fn ride(&self, part: usize, turn: Quat, vel: Vec3, kg: f32, dt: f32) -> (Vec3, Blow) {
         let h = self.parts[part].body;
         let Some(m) = self.posed(h, turn, vel) else { return (vel - Vec3::Y * 9.81 * dt, Blow::default()) };
-        let wind = self.wind_past(m.com, &|b| b == h);
+        let wind = self.wind_on_body(m.com, h);
         let all = kg + self.body_mass(part) + self.rigging(h).0;
         let v = glide(vel, wind, all, dt, |v| {
             let s = self.blowing(h, Motion { vel: v, ..m }, wind);
@@ -339,7 +343,7 @@ impl Sim {
         }
         for (h, floor, asleep) in todo {
             let Some(m) = self.motion(h) else { continue };
-            let wind = self.wind_past(m.com, &|b| b == h);
+            let wind = self.wind_on_body(m.com, h);
             let s = self.blowing(h, m, wind);
             let (kg, mid) = self.rigging(h);
             if s.force.length() < floor && kg == 0.0 || asleep && s.force.length() < floor {

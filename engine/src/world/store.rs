@@ -341,6 +341,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
     let new: HashMap<usize, usize> = ids.iter().enumerate().map(|(k, i)| (*i, k)).collect();
     let mut made: Vec<usize> = vec![];
     let mut hs: Vec<RigidBodyHandle> = vec![];
+    let steam = s.lib().find("water").and_then(|w| s.lib().get(w).boils);
     if b.write {
         for i in &ids {
             if !hs.contains(&s.parts[*i].body) {
@@ -471,9 +472,10 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
             b.v3(&mut c);
             p.color = Some(c.to_array());
         }
-        let mut has = p.mix.is_some();
-        b.b(&mut has);
-        if has {
+        // 0 不是容器，1 是，2 是容器、后面还写着憋的是哪几种气和开着的口子
+        let mut has = [p.mix.as_ref().map_or(0, |m| if m.gases.is_empty() && m.vents.is_empty() { 1u8 } else { 2 })];
+        b.raw(&mut has);
+        if has[0] != 0 {
             let mut m = p.mix.clone().unwrap_or_default();
             let n = b.len(m.items.len());
             m.items.resize(n, (MatId(0), 0.0));
@@ -485,6 +487,24 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
             b.f(&mut m.r);
             b.f(&mut m.h);
             b.f(&mut m.gas);
+            if has[0] == 2 {
+                let n = b.len(m.gases.len());
+                m.gases.resize(n, (MatId(0), 0.0));
+                for (k, kg) in &mut m.gases {
+                    mat(b, k, map);
+                    b.f(kg);
+                }
+                let n = b.len(m.vents.len());
+                m.vents.resize(n, Vent { at: Vec3::ZERO, aim: Vec3::Y, r: 0.0 });
+                for v in &mut m.vents {
+                    b.v3(&mut v.at);
+                    b.v3(&mut v.aim);
+                    b.f(&mut v.r);
+                }
+            } else if m.gas > 0.0 {
+                // 以前的存档没记是什么气，多半是水蒸气
+                m.gases = steam.map(|s| (s, m.gas)).into_iter().collect();
+            }
             p.mix = Some(m);
         }
         let mut bonds: Vec<(usize, f32)> = p.bonds.iter().filter_map(|x| Some((*new.get(&x.0)?, x.1))).collect();

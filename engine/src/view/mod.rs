@@ -6,6 +6,7 @@ pub mod icon;
 pub mod lure;
 pub mod render;
 pub mod rubble;
+pub mod spout;
 pub mod torrent;
 pub mod tread;
 pub mod veil;
