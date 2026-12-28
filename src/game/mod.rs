@@ -43,6 +43,7 @@ mod journal;
 pub mod keys;
 pub mod life;
 mod lay;
+mod line;
 mod load;
 mod map;
 mod mood;
@@ -452,9 +453,11 @@ impl Game {
         self.since = 0.0;
         // 拽着的那根是临时的，不写进存档；左键还按着，下一帧又攥住
         self.rope.ease(&mut self.sim);
+        let line = self.park();
         let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state, fed: self.me.fed, rest: self.me.life.rest, bag: std::mem::take(&mut self.me.bag), left: std::mem::take(&mut self.me.left) };
         let d = save::draft(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         (self.me.bag, self.me.left) = (p.bag, p.left);
+        self.unpark(line);
         if let Err(e) = self.desk.send(&self.file(self.apart), move || d.done()) {
             self.spoilt(e);
         }
@@ -684,9 +687,12 @@ impl Game {
         self.advise(i, dt);
         time("·走", || self.walk(i, dt));
         // 绳子在手里时，滚轮和右键归绳子用
-        let busy = self.rope.holding();
-        self.rope_step(i);
-        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, ..i.clone() };
+        let line = self.line_step(i, dt);
+        if !line {
+            self.rope_step(i);
+        }
+        let busy = line || self.rope.holding();
+        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, take: i.take && !line, stow: i.stow && !line, ..i.clone() };
         time("·用工具", || self.use_tool(if busy { &spare } else { i }));
         let jet = (i.lmb && !busy && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
@@ -727,7 +733,9 @@ impl Game {
             let now = self.me.held.as_ref().map(|h| self.sim.parts[h.part].body);
             self.sim.hold(now);
             self.sim.wielded = self.me.held.as_ref().is_some_and(|h| h.wield.is_some());
+            self.line_hang();
             self.step_world();
+            self.line_hung();
             self.gm_guard();
             self.check_held();
         }

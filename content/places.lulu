@@ -22,6 +22,25 @@ asset great_kite "大风筝" () {
 asset stone_ring "挡风的石圈" (r = 5.2) {
   color([0.62, 0.52, 0.40]) stone() for (k = [0:17]) if (k != 0) rotate([0, 0, k * 20]) translate([r - 0.25, -0.88, -0.3]) anchor() cube([0.5 + (k % 3) * 0.08, 1.76, 1.35 + (k * 7 % 5) * 0.07]);
 }
+// 拴在矮桩上、常年飞着的大风筝：两翼上翘才稳，四根线汇到桩顶。风往东（x 正）吹时头朝西
+asset line_kite "长线大风筝" (w = 5.6, l = 2.6) {
+  // 矮矮一截木桩，一抬脚就跨得过去
+  wood() anchor() translate([0, 0, -0.6]) cylinder(h = 0.95, r = 0.09);
+  stone() for (a = [0:72:288]) rotate(a) anchor() translate([0.24, 0, 0]) sphere(0.15);
+  translate([12, 0, 14]) rotate([0, 14, 0]) {
+    wood() translate([-l/2, -0.02, 0]) cube([l * 2.3, 0.04, 0.04]);
+    wood() for (x = [-l/2, l/2 - 0.03]) for (a = [-1, 1]) translate([x, 0, 0.04]) rotate([a * 14, 0, 0]) translate([0, a * w/4 - w/4, 0]) cube([0.03, w/2, 0.03]);
+    wood() translate([l * 1.79, -0.02, -l * 0.54]) cube([0.04, 0.04, l * 0.54]);
+    color([0.80, 0.24, 0.14]) wood() translate([l * 1.27, -0.002, -l * 0.54]) cube([l * 0.54, 0.004, l * 0.54]);
+    color([0.80, 0.24, 0.14]) cloth() translate([-l/2, 0, 0.06]) drape(u = [l, 0, 0], v = [0, w/2 * 0.97, w/2 * 0.242], step = 0.2, r = 0.0004);
+    color([0.86, 0.76, 0.54]) cloth() translate([-l/2, 0, 0.06]) drape(u = [l, 0, 0], v = [0, -w/2 * 0.97, w/2 * 0.242], step = 0.2, r = 0.0004);
+  }
+  // 线系在离中线四成翼展的前后翼杆上：先按平放算出位置，再跟着抬头 14 度
+  for (s = [-1, 1]) for (f = [-1, 1]) {
+    x = f * (l/2 - 0.02); y = s * w * 0.393; z = w * 0.0982 + 0.05;
+    rope() cord(from = [0, s * 0.05, 0.34], to = [12 + x * cos(14) + z * sin(14), y, 14 - x * sin(14) + z * cos(14)], r = 0.015);
+  }
+}
 asset small_kite "小风筝" () {
   wood() translate([-0.01, -0.65, 0]) cube([0.02, 1.25, 0.012]);
   wood() translate([-0.55, 0.14, 0.010]) cube([1.10, 0.016, 0.012]);

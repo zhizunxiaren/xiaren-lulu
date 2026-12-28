@@ -173,6 +173,7 @@ scene lab {
   at([24, 3.4]) stove(layers = 2); at([24, 3.4], z = 0.495) sealed_can();
   at([16.2, -0.6]) steam_cart();
   // 南边常年刮东风：两面小旗，一只大风筝。迎着风往东跑
+  at([-7, -19], rot = 180) line_kite(w = 8, l = 3.6);
   at([-14, -20.5], rot = 90) great_kite(); at([-13, -27.5], rot = 180) flag(); at([-24, -27], rot = 180) flag();
 }
 

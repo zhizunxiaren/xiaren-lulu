@@ -454,6 +454,7 @@ impl Game {
             } else if self.eat() {
             } else if self.me.held.is_some() {
                 self.let_down();
+            } else if self.take_line() {
             } else if !self.take_out() && !self.drink() {
                 self.grab();
             }

@@ -156,7 +156,9 @@ impl Camera {
             let v = me.vel.length();
             1.75 + 0.55 * (w.high / 30.0).clamp(0.0, 1.0) + 0.25 * ((v - 8.0) / 12.0).clamp(0.0, 1.0)
         } else { 1.45 });
-        let sail = sail.is_some();
+        // 被风筝吊着也退远，看得见头上的风筝和脚下的地
+        let far = me.line.as_ref().map_or(far, |l| 1.5 + 0.7 * (l.high / 12.0).clamp(0.0, 1.0));
+        let sail = sail.is_some() || me.line.is_some();
         let zoom = self.zoom * far;
         self.idle = if me.held.is_some() && !sail || me.using > 0.0 { 0.0 } else { self.idle + dt };
         // 停手一会儿再退回去，连着敲几下锤子时镜头不来回动

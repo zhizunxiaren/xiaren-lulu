@@ -94,7 +94,7 @@ impl Game {
         if let Some(h) = self.me.held.as_ref().and_then(|h| h.wield) {
             tip = format!("左键挥动，按住连着挥　右键扔出　E 放下　F 收进背包　{}", craft::feel(&h));
         }
-        if let Some(s) = self.sail_keys() {
+        if let Some(s) = self.sail_keys().or(self.line_keys()) {
             tip = s.into();
         }
         if self.me.tool == 6 {
@@ -136,11 +136,11 @@ impl Game {
         }
         // 身上怎么样了
         self.plight(u, y0 - 74.0);
-        let rope = if self.menu || self.packing || self.paused { None } else { self.rope_tip() };
+        let rope = if self.menu || self.packing || self.paused { None } else { self.line_tip().or(self.rope_tip().filter(|_| self.me.line.is_none())) };
         if let (Some(s), false) = (&rope, self.rope.holding()) {
             self.shadow_text(u, h * 0.62, 17.0, GOLD, s);
         }
-        if let (Some((s, warn)), false) = (self.sail_note(), self.menu || self.packing || self.paused) {
+        if let (Some((s, warn)), false) = (self.sail_note().or(self.line_note()), self.menu || self.packing || self.paused) {
             self.shadow_text(u, y0 - 56.0, 18.0, GOLD, &s);
             if let Some(l) = warn {
                 self.shadow_text(u, h * 0.62, 21.0, HOT, l);

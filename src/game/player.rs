@@ -137,6 +137,8 @@ pub struct Player {
     pub(crate) ease: Option<(usize, f32)>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
     pub(crate) leash: Option<(Vec3, f32, f32)>,
+    /// 手里攥着的风筝线
+    pub(crate) line: Option<super::line::Line>,
     /// 正推着哪个部件，使几成劲
     pub push: Option<(usize, Push)>,
     lean: Lean,
@@ -193,6 +195,7 @@ impl Player {
             held: None,
             ease: None,
             leash: None,
+            line: None,
             push: None,
             lean: Lean::default(),
             jam: 0.0,
@@ -287,12 +290,12 @@ impl Player {
             (still && hit.2.y < 0.62 && hit.2.dot(to) < -0.3).then_some(hit.2)
         };
         let tired = self.breath < if self.climb { 0.0 } else { 0.12 };
-        let free = i.jump && !tired && !swim && self.held.is_none() && to != Vec3::ZERO && self.vel.y < 3.4;
+        let free = i.jump && !tired && !swim && self.held.is_none() && self.line.is_none() && to != Vec3::ZERO && self.vel.y < 3.4;
         let (low, high) = if free { (wall(-0.45), wall(0.45)) } else { (None, None) };
         self.climb = high.is_some() || low.is_some() && (self.climb || self.pace < 0.6);
         // 在空中往下掉时按住空格：张开滑翔布
         let drop = self.pos.y - sim.ground(self.pos.x, self.pos.z).max(0.0);
-        let can = i.jump && !self.grounded && !swim && !self.climb && self.held.is_none() && sim.happened.contains(GLIDE);
+        let can = i.jump && !self.grounded && !swim && !self.climb && self.held.is_none() && self.line.is_none() && sim.happened.contains(GLIDE);
         self.glide = can && (self.glide && drop > 1.3 || self.vel.y < -1.5 && drop > 2.2);
         self.unfurl(i);
         if self.climb {
@@ -307,7 +310,9 @@ impl Player {
         }
         let sail = !swim && self.wing().is_some();
         // 被布带在半空时脚使不上劲，往哪走只看风和布的朝向
-        let aloft = sail && !self.grounded;
+        // 攥着风筝线也一样：重量、风和绳子的拉力由世界每步算好了
+        let line = !swim && self.line.is_some();
+        let aloft = (sail || line) && !self.grounded;
         let sp = if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace() * self.bag.pace();
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
@@ -378,6 +383,10 @@ impl Player {
                 self.vel.y = self.vel.y.max(0.0);
             }
             self.fly(sim, i, want, dt);
+        } else if line {
+            if self.grounded {
+                self.vel.y = self.vel.y.max(0.0);
+            }
         } else if !swim && !self.climb {
             // 下落比上升快，松开跳跃键就跳得矮
             let g = if self.vel.y < 0.0 { 18.0 } else if i.jump { 13.0 } else { 24.0 };
@@ -400,7 +409,8 @@ impl Player {
         if let Some(h) = &self.held {
             q = q.exclude_rigid_body(sim.parts[h.part].body);
         }
-        let mv = HERO.step(sim, self.pos, self.vel * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide && !aloft, dt, q);
+        let drag = self.line.as_ref().map_or(Vec3::ZERO, |l| l.slide);
+        let mv = HERO.step(sim, self.pos, (self.vel + drag) * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide && !aloft, dt, q);
         // 正在推的那件有自己的推法，不再吃碰撞这一下
         legs::shove(sim, &mv.hits, self.pos, self.vel, dt, self.lean.body.filter(|_| self.push.is_some()));
         if mv.by.y.abs() < (self.vel.y * dt).abs() * 0.5 && self.vel.y > 0.0 {
@@ -462,7 +472,7 @@ impl Player {
     }
     /// 正对着沉东西往前走就是推。推着的时候把人的速度改成跟着它走，返回 true
     fn lean(&mut self, sim: &mut Sim, want: Vec3, swim: bool, dt: f32) -> bool {
-        let able = self.grounded && !swim && !self.climb && self.held.is_none() && self.leash.is_none() && want.length() > 0.5 && self.jump > 0.0;
+        let able = self.grounded && !swim && !self.climb && self.held.is_none() && self.leash.is_none() && self.line.is_none() && want.length() > 0.5 && self.jump > 0.0;
         let to = want.normalize_or_zero();
         let Some((part, at, out, gap)) = able.then(|| self.facing(sim, to)).flatten() else {
             // 松开以后劲慢慢收，画面上不会一帧有一帧无

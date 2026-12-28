@@ -261,7 +261,7 @@ impl super::Game {
                 high: s.high,
             }
         };
-        let to = me.wing().map(pose);
+        let to = me.wing().map(pose).or(self.line_pose());
         // 真的飞起来了，不是蹦了一下
         let soar = me.sail().is_some_and(|s| s.aloft > 2.5 && s.high > 3.0 || s.aloft > 6.0);
         self.me.hero.sail = to;

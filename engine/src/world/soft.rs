@@ -286,6 +286,12 @@ impl Sim {
         }
         true
     }
+    /// 绳子两头各系在哪个部件上（空的是系在地上、攥在手里），现在在什么地方
+    pub fn ends(&self, id: usize) -> Option<[(Option<usize>, Vec3); 2]> {
+        let s = self.softs.iter().find(|s| s.id == id && s.w == 1)?;
+        let end = |k: usize| Some((s.pins.iter().find(|p| p.k == k)?.part, s.pts[k]));
+        Some([end(0)?, end(s.pts.len() - 1)?])
+    }
     /// 绳子现在放出多长（米）
     pub fn length(&self, id: usize) -> f32 {
         self.softs.iter().find(|s| s.id == id && s.w == 1).map_or(0.0, |s| s.gaps.iter().sum())
