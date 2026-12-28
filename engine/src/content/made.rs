@@ -88,7 +88,7 @@ impl Made {
     pub fn list(&self) -> [f32; N] {
         [self.water, self.fat, self.protein, self.fiber, self.sugar, self.salt, self.lime, self.rock, self.metal, self.carbon, self.resin, self.spirit]
     }
-    fn of(l: [f32; N]) -> Made {
+    pub(super) fn of(l: [f32; N]) -> Made {
         let [water, fat, protein, fiber, sugar, salt, lime, rock, metal, carbon, resin, spirit] = l;
         Made { water, fat, protein, fiber, sugar, salt, lime, rock, metal, carbon, resin, spirit }
     }
@@ -253,7 +253,7 @@ impl Material {
         // 几乎全是干蛋白的是毛、角、皮；油脂化得进水的是肥皂
         let hide = m.protein > 0.7 && m.water < 0.2;
         let soap = self.dissolves && m.fat > 0.3;
-        if self.phase == Phase::Gas || good < 0.05 || good < bad * 0.8 || bad > 0.25 || m.fat > 0.9 || hide || soap {
+        if self.barred || self.phase == Phase::Gas || good < 0.05 || good < bad * 0.8 || bad > 0.25 || m.fat > 0.9 || hide || soap {
             return 0.0;
         }
         m.fat * 9000.0 + (m.protein + m.sugar) * 4000.0
