@@ -78,6 +78,12 @@ impl Sim {
             if light {
                 continue;
             }
+            // 贴地的东西被人踩着，体重直接传到地上：那是压，不是撞。架空的板另算，压弯了会断
+            let j = match (a, b) {
+                (Some(i), None) | (None, Some(i)) => j - self.trod.iter().filter(|t| t.0 == self.parts[i].body).map(|t| t.1).sum::<f32>(),
+                _ => j,
+            }
+            .max(0.0);
             // 冲量折算成撞击能量；静置的重力冲量对应的能量极小
             let e = j * j * w * 0.5;
             // 几块石头卡在一起互相顶着时冲量极大，却几乎没动。石头耐压，只怕撞：能量不超过撞上来之前的动能。
@@ -113,6 +119,7 @@ impl Sim {
             }
             hits.push((a, b, e, blow, at, spot.map_or(Vec3::Y, |s| s.0)));
         }
+        self.trod.clear();
         self.bumps.extend(bumps);
         self.signs.rubs = rubs;
         for (_, at, e, push) in knocks {

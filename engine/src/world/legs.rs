@@ -18,6 +18,8 @@ const LINE: f32 = 1.15;
 /// 人推东西的力气（牛）和站在上面压下去的分量
 const PUSH: f32 = 850.0;
 const WEIGHT: f32 = 420.0;
+/// 踩一脚（一步之内）最多把脚下那一点压得多快（米/秒）
+const TIP: f32 = 3.0;
 
 /// 一个人的腿脚
 pub struct Legs {
@@ -117,8 +119,13 @@ pub fn shove(sim: &mut Sim, hits: &[CharacterCollision], pos: Vec3, vel: Vec3, d
         }
         done.push((h, stand));
         if stand {
-            // 站在上面就是压上体重
-            b.apply_impulse_at_point(Vec3::NEG_Y * WEIGHT * dt, pos - Vec3::Y * LOW, true);
+            // 站在上面就是压上体重。轻东西蹭到个边，脚会滑开，不会一脚把它踩得飞转起来
+            let (mid, push) = (b.center_of_mass(), Vec3::NEG_Y * WEIGHT * dt);
+            let arm = pos - Vec3::Y * LOW - mid;
+            let turn = arm.cross(push);
+            let tip = (b.mass_properties().effective_world_inv_inertia * turn).cross(arm).length();
+            b.apply_impulse_at_point(push, mid + arm * (TIP / tip.max(TIP)).sqrt(), true);
+            sim.trod.push((h, WEIGHT * dt));
             continue;
         }
         if skip == Some(h) {
