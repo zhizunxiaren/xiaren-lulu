@@ -228,6 +228,8 @@ pub struct Spouts {
     tense: HashMap<usize, Tense>,
     /// 各块壁往外鼓了多少
     bulge: HashMap<usize, Vec3>,
+    /// 刚才还憋着气的容器：在哪、里头是什么气、过去多久了。它在那儿炸开，就是憋破的
+    held: Vec<(Vec3, Breath, f32)>,
     clock: f32,
     /// 嘶嘶声：多响、在哪、中间的音有多高
     pub hiss: (f32, Vec3, f32),
@@ -262,6 +264,8 @@ impl Spouts {
         self.lines.values_mut().for_each(|l| l.live = false);
         self.tense.values_mut().for_each(|l| l.seen = false);
         self.bulge.clear();
+        self.held.iter_mut().for_each(|h| h.2 += dt);
+        self.held.retain(|h| h.2 < 0.3);
         for j in sim.jets() {
             let Some(p) = sim.parts.get(j.part).filter(|p| p.alive) else { continue };
             let w = sim.seen(j.part);
@@ -357,6 +361,13 @@ impl Spouts {
                 out.push(Groan { at: sim.pos(j), stuff: guise::voice(m, sim.parts[j].t, 0.0, build), size: (x.h.max(x.r * 2.0)).clamp(0.1, 1.6), k });
             }
         }
+        // 憋着什么漏什么；还没烧开的，先冒的是它自己的汽
+        let b = if x.gas > 1e-4 { breath(sim, x, sim.parts[i].t) } else if let Some((m, _)) = soon { Breath::of(sim.lib(), &[(m, 1.0)], sim.parts[i].t.max(100.0), |m| sim.steamy(m)) } else { return };
+        // 里头有自己会炸的，炸开就是炸药的样子
+        let lib = sim.lib();
+        if !lib.mixed(x.items.iter().map(|q| q.0)).into_iter().any(|r| lib.reactions[r].blast) {
+            self.held.push((pose.translation, b, 0.0));
+        }
         if far > 30.0 {
             return;
         }
@@ -373,8 +384,6 @@ impl Spouts {
             self.bulge.insert(j, pose.rotation * vec3(l.x, 0.0, l.z).normalize_or_zero() * far);
         }
         let (Some(j), Some(h)) = (weak, sim.cooped(i)) else { return };
-        // 憋着什么漏什么；还没烧开的，先冒的是它自己的汽
-        let b = if x.gas > 1e-4 { breath(sim, x, sim.parts[i].t) } else if let Some((m, _)) = soon { Breath::of(sim.lib(), &[(m, 1.0)], sim.parts[i].t.max(100.0), |m| sim.steamy(m)) } else { return };
         if k > LEAKY {
             self.seep(sim, i, j, x, h, b, (k - LEAKY) / (1.0 - LEAKY));
         }
@@ -407,6 +416,13 @@ impl Spouts {
     /// 各块壁往外挪多少，交给渲染
     pub fn swollen(&self) -> HashMap<usize, Vec3> {
         self.bulge.clone()
+    }
+    /// 炸在 p 处的，是不是刚才憋着气的容器撑破了：冲出来的那团气什么颜色、有多浓（0 到 1）
+    pub(super) fn gave_way(&self, p: Vec3) -> Option<(Vec3, f32)> {
+        let h = self.held.iter().filter(|h| h.0.distance(p) < 0.6).min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p)))?;
+        // 一下子冲出来，掺进两三倍的冷空气
+        let (a, c) = h.1.veil(0.25, 0.8, 18.0);
+        Some((c, a))
     }
     /// 这附近正有一股喷着：那里冒的汽就是它，不再另画
     pub(super) fn covers(&self, p: Vec3) -> bool {

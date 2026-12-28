@@ -8,6 +8,7 @@ use engine::world::sim::*;
 const KIT: &str = r#"
 asset t_tight "没嘴的罐" (what = 1) { iron() pot(h = 0.4, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(water, kg = 15); }
 asset t_brick "砖罐" () { brick() pot(h = 0.4, r = 0.15, wall = 0.02, staves = 12, lid = true); inside() fill(water, kg = 15); }
+asset t_thick "厚罐" () { iron() pot(h = 0.6, r = 0.3, wall = 0.02, staves = 12, lid = true); inside() fill(water, kg = 40); }
 asset t_vent "有嘴的罐" (hole = 0.01) { iron() pot(h = 0.4, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(); translate([0.15, 0, 0.35]) vent(r = hole, aim = [1, 0, 0]); }
 "#;
 const DT: f32 = 1.0 / 60.0;
@@ -113,4 +114,41 @@ fn each_gas_looks_like_itself() {
     assert!(green.0 > 0.3 && green.1.y > green.1.z * 1.5 && green.1.y >= green.1.x);
     assert!(brown.0 > 0.3 && brown.1.x > brown.1.y * 1.6 && brown.1.x > brown.1.z * 2.0);
     assert!(none.0 < green.0 * 0.2);
+}
+/// 憋破的喷一团白汽，没有火；火药炸的照样是火球
+#[test]
+fn steam_bursts_white_and_powder_bursts_in_flame() {
+    let glare = |name: &str, hot: f32| {
+        let mut s = world();
+        let i = put(&mut s, name);
+        let au = engine::view::audio::Audio::new(false);
+        let mut fx = Effects::new();
+        let mut boom = None;
+        for n in 0..3600 {
+            if s.parts[i].alive {
+                for (j, _) in s.parts[i].bonds.clone() {
+                    s.parts[j].t = (20.0 + n as f32 * 0.5).min(hot);
+                }
+            }
+            s.step();
+            if s.fx.iter().any(|f| matches!(f, Fx::Boom { .. })) {
+                boom = Some(n);
+            }
+            fx.consume(&mut s, &au, EYE, Vec3::X);
+            fx.update(&s, DT, n as f32 * DT, EYE);
+            if boom.is_some_and(|b| n > b + 6) {
+                break;
+            }
+        }
+        boom.expect("没炸");
+        let all = fx.instances(&s, EYE, Vec3::NEG_Z);
+        let hot = all.iter().filter(|f| f.k[0] == 4.0 || f.k[0] == 3.0 && f.c[0] > 3.0).count();
+        let white = all.iter().filter(|f| f.k[0] == 1.0 && f.c[2] > 0.75).count();
+        eprintln!("{name}：火光 {hot}，白汽 {white}");
+        (hot, white)
+    };
+    let (steam, powder) = (glare("t_thick", 260.0), glare("powder_keg", 420.0));
+    // 铁片崩开、互相磕碰，也会溅几点火星
+    assert!(steam.0 < 15 && steam.1 > 25);
+    assert!(powder.0 > 60 && powder.1 < steam.1 / 2);
 }

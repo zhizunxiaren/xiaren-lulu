@@ -678,19 +678,31 @@ impl Effects {
                     }
                 }
                 Fx::Boom { p, r } => {
+                    // 是憋破的，不是炸药：没有火，冲出来的是里头那股气
+                    let puffed = self.spout.gave_way(p);
                     // 爆炸传得远，几百米外还听得见闷响，而且比火光晚到
                     let (_, pan, far, wait) = Self::ear(eye, right, p);
                     let gain = 2.4 * (r / 5.0).clamp(0.4, 1.5) / (1.0 + far * 0.035);
-                    au.rumble(Rumble { gain, pan, far, time: 1.7, crack: 1.0, wait });
+                    au.rumble(Rumble { gain, pan, far, time: if puffed.is_some() { 1.1 } else { 1.7 }, crack: 1.0, wait });
                     let d = eye - p;
                     let k = (r * 1.5 / (d.length() + 1.0)).min(1.5);
                     self.shake = self.shake.max(k * 0.6);
                     if d.length() < r * 1.6 {
                         self.push += (d.normalize_or(Vec3::Y) + Vec3::Y * 0.5) * 7.0 * (1.0 - d.length() / (r * 1.6));
                     }
-                    self.flashes.push(Flash { p, age: 0.0, r });
                     let k = r / 5.0;
-                    for n in 0..46 {
+                    if let Some((c, a)) = puffed {
+                        for n in 0..(54.0 * a) as usize {
+                            let u = self.rng.v().normalize_or(Vec3::Y);
+                            let u = if n % 4 == 0 { vec3(u.x * 0.4, 1.0, u.z * 0.4) } else { vec3(u.x, u.y.abs() * 0.7, u.z) };
+                            let (sp, s, life, seed) = (self.rng.r(3.0, 15.0) * k, self.rng.r(0.35, 0.8) * k, self.rng.r(0.9, 2.6), self.rng.f());
+                            let c = c * self.rng.r(0.9, 1.05);
+                            self.add(P { kind: 1.0, p: p + u * 0.3 * k, v: u * sp, age: 0.0, life, s0: s, s1: s * 3.2, c, a: 0.75, grav: -0.5, drag: 2.6, seed, stretch: 0.0, solid: 0.0 });
+                        }
+                    } else {
+                        self.flashes.push(Flash { p, age: 0.0, r });
+                    }
+                    for n in 0..if puffed.is_some() { 0 } else { 46 } {
                         let u = self.rng.v().normalize_or(Vec3::Y);
                         // 三分之一往上冲，成一根柱子
                         let u = if n % 3 == 0 { vec3(u.x * 0.3, 1.0 + u.y.abs() * 0.6, u.z * 0.3) } else { vec3(u.x, u.y.abs() * 0.8, u.z) };
@@ -708,13 +720,15 @@ impl Effects {
                     }
                     // 飞起来的土块和火星
                     self.rubble.burst(&mut self.rng, p, (60.0 * k.min(1.5)) as usize, 0.26 * k.min(1.4), 9.5 * k.min(1.4), vec3(0.24, 0.17, 0.11), 2);
-                    self.rubble.smoulder(p, k.min(1.6));
+                    if puffed.is_none() {
+                        self.rubble.smoulder(p, k.min(1.6));
+                    }
                     for _ in 0..34 {
                         let v = (self.rng.v() + Vec3::Y * 1.1) * 7.0 * k;
                         let (s, seed) = (self.rng.r(0.02, 0.06), self.rng.f());
                         self.add(P { kind: 3.0, p, v, age: 0.0, life: 1.8, s0: s, s1: s, c: vec3(0.10, 0.08, 0.06), a: 1.0, grav: 9.8, drag: 0.15, seed, stretch: 0.006, solid: 1.0 });
                     }
-                    for _ in 0..90 {
+                    for _ in 0..if puffed.is_some() { 0 } else { 90 } {
                         let v = (self.rng.v() + Vec3::Y * 0.5) * 13.0 * k;
                         self.spark(p, v, vec3(10.0, 4.5, 1.2), 1.1);
                     }
