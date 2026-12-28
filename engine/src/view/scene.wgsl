@@ -275,6 +275,7 @@ struct VO {
   @location(4) @interpolate(flat) ct: vec4f,
   @location(5) @interpolate(flat) st: vec4f,
   @location(6) ln: vec3f,
+  @location(8) @interpolate(flat) pin: vec3f,  // 没混匀的花纹钉在哪
   @location(7) @interpolate(flat) sz: vec4f,  // 半尺寸, 形状（圆柱小于 1.5，盒子 2，碎块 2.2，球 3）
 };
 // 外观编号后面还捎着两样：被酸蚀了几成（0..7）、有没有通电。见 render.rs 的 mark
@@ -353,7 +354,14 @@ fn place(v: vec3f, n: vec3f, ins: vec3f, i: Inst) -> VO {
   o.p = i.pt.xyz + qrot(i.q, l) + bent;
   o.n = qrot(i.q, nn);
   o.clip = G.vp * vec4f(o.p, 1.0);
-  o.l = l + turn * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = whole; o.ct = i.ct; o.st = i.st;
+  o.l = l + turn * 17.0; o.ln = nn; o.sz = vec4f(s, i.pt.w); o.look = whole; let u = unpin(i.ct, look != 12u && i.st.z >= 1.0); o.ct = vec4f(u.c, i.ct.w); o.pin = u.pin; o.st = i.st;
+  return o;
+}
+// 带花纹的把花纹钉在哪藏在颜色里：两倍的整数，1/128 米一格。见 parts.rs
+struct Pin { c: vec3f, pin: vec3f };
+fn unpin(ct: vec4f, yes: bool) -> Pin {
+  var o: Pin; o.c = ct.xyz; o.pin = vec3f(0.0);
+  if (yes) { let n = floor(ct.xyz * 0.5); o.c = ct.xyz - n * 2.0; o.pin = n / 128.0 - vec3f(0.0, 2.0, 0.0); }
   return o;
 }
 @vertex fn vs_part(@location(0) v: vec3f, @location(1) n: vec3f, @location(2) ins: vec3f, i: Inst) -> VO { return place(v, n, ins, i); }
@@ -413,7 +421,7 @@ fn surface(o: VO, foot: f32) -> Skin {
   if (veins > 0u) {
     // 颜色是两样平均的，去掉第二样剩下的就是第一样
     let two = dab(veins >> 3u); let k = f32(veins & 7u) / 8.0; let one = clamp((dye - two * k) / (1.0 - k), vec3f(0.0), vec3f(1.0));
-    dye = mix(dye, mix(one, two, marble(l, k, foot)), 0.92);
+    dye = mix(dye, mix(one, two, marble(q0 + o.pin, k, foot)), 0.92);
   }
   var c = pow(mix(vec3f(dot(dye, vec3f(0.3, 0.55, 0.15))), dye, 1.02), vec3f(1.75)) * (0.88 + 0.24 * seed);
   let ln = abs(o.ln);
@@ -1155,24 +1163,41 @@ fn unproject(uv: vec2f, z: f32) -> vec3f { let q = G.ivp * vec4f(uv.x * 2.0 - 1.
 }
 
 // ───────── 液面 ─────────
-struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32, @location(6) haze: f32, @location(7) one: vec4f, @location(8) two: vec4f };
+struct WO { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) d: f32, @location(2) c: vec4f, @location(3) ice: f32, @location(4) near: f32, @location(5) t: f32, @location(6) haze: f32, @location(7) one: vec4f, @location(8) two: vec4f, @location(9) at: vec3f };
 // 颜色里藏着多浑，见 guise.rs 的 haze。返回颜色，和多浑
-fn tint(c: vec4f) -> vec4f { return vec4f(c.xyz - 2.0 * floor(c.xyz * 0.5), c.w); }
+fn tint(c: vec4f) -> vec4f {
+  if (c.y >= 2.0) { let d = duo(c); return vec4f(mix(d.one.xyz, d.two.xyz, d.one.w), c.w); }
+  return vec4f(c.x - 2.0 * floor(c.x * 0.5), c.yzw);
+}
 fn hazy(c: vec4f) -> f32 { return select(floor(c.x * 0.5), 0.0, c.y >= 2.0); }
-// 几种浆在一格里还没混匀：两边各是什么颜色，第二样占几成，花纹有多清楚。见 land.rs 的 swirl。只有一样的两边都是它
-struct Duo { one: vec4f, two: vec4f };
+// 几种浆在一格里还没混匀：两边各是什么颜色，第二边占几成，花纹有多清楚；at 是花纹坐标，和是不是分层的（油浮在水上那样）。
+// 见 vein.rs 的 code。只有一样的两边都是它
+struct Duo { one: vec4f, two: vec4f, at: vec3f };
 fn duo(c: vec4f) -> Duo {
-  var d: Duo; let own = tint(c).xyz; d.one = vec4f(own, 0.5); d.two = vec4f(own, 0.0);
-  if (c.y >= 2.0) {
-    let x = u32(c.x * 0.5); let y = u32(c.y * 0.5); let z = u32(c.z * 0.5);
-    d.one = vec4f(dab((x << 4u) | (y & 15u)), f32((y >> 7u) & 7u) / 8.0); d.two = vec4f(dab(z), f32((y >> 4u) & 7u) / 7.0);
-  }
-  return d;
+  var d: Duo;
+  if (c.y < 2.0) { let own = vec3f(c.x - 2.0 * floor(c.x * 0.5), c.yz); d.one = vec4f(own, 0.5); d.two = vec4f(own, 0.0); return d; }
+  let x = u32(c.x * 0.5); let y = u32(c.y * 0.5); let z = u32(c.z * 0.5);
+  d.one = vec4f(dab((x << 2u) | ((y >> 10u) & 3u)), f32((y >> 4u) & 15u) / 15.0); d.two = vec4f(dab((z << 2u) | ((y >> 8u) & 3u)), f32((y >> 1u) & 7u) / 7.0);
+  d.at = vec3f(fract(c.x * 0.5) * 64.0, fract(c.z * 0.5) * 64.0, f32(y & 1u)); return d;
+}
+// 混不开的：薄的地方破成一片片圆圆的，浮在另一层上。k 是盖住几成
+fn oil(p: vec3f, k: f32, soft: f32) -> f32 {
+  let x = noise(p * 5.0) * 0.72 + noise(p * 11.0 + 7.0) * 0.28; let e = 0.03 + soft * 5.0;
+  return smoothstep(-e, e, x - mix(1.05, -0.05, k));
 }
 @vertex fn vs_water(@builtin(vertex_index) i: u32) -> WO {
   var o: WO; let x = i32(i) % N; let z = i32(i) / N; let i0 = at(x, z);
   let a = field[i0 * 2]; o.d = a.y; o.c = tint(liquid[i0]); o.haze = hazy(liquid[i0]); o.ice = a.w; o.t = a.z;
-  let own = duo(liquid[i0]); o.one = own.one; o.two = own.two;
+  let own = duo(liquid[i0]); o.one = own.one; o.two = own.two; o.at = own.at;
+  // 花纹坐标：自己这一格没有的，照旁边有的接着数
+  if (liquid[i0].y < 2.0 && (a.y < 0.002 || o.c.w < -0.05)) {
+    var got = vec4f(0.0);
+    for (var k = 0; k < 9; k++) {
+      let r = vec2i(k % 3 - 1, k / 3 - 1); let c = liquid[at(clamp(x + r.x, 0, N - 1), clamp(z + r.y, 0, N - 1))];
+      if (c.y >= 2.0 && got.w < 0.5) { let d = duo(c).at; got = vec4f(d.xy - vec2f(r) * CELL, d.z, 1.0); }
+    }
+    o.at = got.xyz;
+  }
   var y = a.x + a.y; o.near = 1.0;
   if (a.y < 0.002) {
     // 岸边取相邻液面高度，让水面切进地形
@@ -1243,7 +1268,11 @@ fn curd(o: WO, v: vec3f, thick: f32, far: f32, lip: vec4f) -> vec4f {
   let a = fbm(o.p * 3.1);
   // 两样还没混匀：一团团、一丝丝地绕着，搅着搅着就淡了
   var own = o.c.xyz;
-  if (o.two.w > 0.01) { own = mix(own, mix(o.one.xyz, o.two.xyz, marble(vec3f(o.p.x, 0.25 * o.two.w, o.p.z), o.one.w, far * 0.0012)), o.two.w); }
+  if (o.two.w > 0.01) {
+    let w = vec3f(o.at.x, 0.0, o.at.y); let soft = far * 0.0012;
+    let k = select(marble(w, o.one.w, soft), oil(w, o.one.w, soft), o.at.z > 0.5);
+    own = mix(own, mix(o.one.xyz, o.two.xyz, k), o.two.w);
+  }
   // 半透的凝住就发白，和它冷着的时候一样
   s.alb = matte(own) * (0.80 + 0.40 * a) * mix(mix(0.80, 0.92, body), 1.02, dull);
   s.rough = mix(0.16, 0.80, dull);

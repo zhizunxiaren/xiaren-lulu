@@ -1,0 +1,240 @@
+//! 没混匀的混合物的花纹钉在哪。化着的每格记一个花纹坐标，浆往哪流就跟着挪，流得有快有慢，纹就拉长；
+//! 凝成块时从那一摊接过来，切开时从原来那块接过来，再烤化时又从块上接回去，所以不会突然换一套花纹。
+//! 花纹怎么画在 scene.wgsl 的 marble 和 oil。这里只看，不改世界。
+use super::*;
+use crate::content::matter::{MatId, Material, Matter};
+use crate::view::guise;
+use crate::world::sim::DT;
+use crate::world::terrain::CELL;
+use rapier3d::prelude::Pose;
+use std::collections::HashMap;
+
+/// 花纹坐标绕一圈多少米：再大就压不进颜色里了
+const LOOP: f32 = 64.0;
+/// 一秒里把和邻格差出来的一半抹平：不然转着流的地方会越绞越细，细得看不清
+const EASE: f32 = 0.12;
+/// 相邻两格差出这么多米，就不是流开的，是两摊各数各的
+const TORN: f32 = 2.0;
+/// 一格浆不见以后，花纹还记多少步，等着给凝出来的块用
+const KEEP: u64 = 240;
+const CELLS: usize = B * B;
+
+/// 一格浆怎么画：两边各是什么颜色，第二边占几成，花纹有多清楚；分层的是一层浮在另一层上
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swirl {
+    pub one: Vec3,
+    pub two: Vec3,
+    pub k: f32,
+    pub show: f32,
+    pub apart: bool,
+}
+#[derive(Clone, Copy)]
+struct Spot {
+    at: Vec2,
+    how: Swirl,
+    seen: u64,
+}
+/// 一块带花纹的：花纹坐标 = 自己的坐标 + base
+#[derive(Clone, Copy)]
+struct Grain {
+    seed: f32,
+    mat: MatId,
+    pose: Pose,
+    org: Option<Vec3>,
+    base: Vec3,
+    r: f32,
+    seen: u64,
+}
+#[derive(Default)]
+pub struct Veins {
+    spots: HashMap<(i32, i32), Spot>,
+    grains: HashMap<usize, Grain>,
+    of: (u32, u64),
+}
+fn shade(c: Vec3) -> f32 {
+    c.dot(vec3(0.3, 0.55, 0.15))
+}
+fn spin(v: Vec2) -> Vec2 {
+    vec2(v.x.rem_euclid(LOOP), v.y.rem_euclid(LOOP))
+}
+/// 新的一摊从哪数起：离绕圈的接头远远的，不然那里会有一道缝
+fn start(p: Vec2) -> Vec2 {
+    let one = |x: f32| {
+        let x = x.rem_euclid(LOOP);
+        if (LOOP * 0.25..LOOP * 0.75).contains(&x) { x } else { (x + LOOP * 0.5).rem_euclid(LOOP) }
+    };
+    vec2(one(p.x), one(p.y))
+}
+fn seen_color(m: &Material) -> Vec3 {
+    Vec3::from_array(m.color).powf(1.9)
+}
+/// 没混匀的一块：拿出和平均差得最远的那样，剩下的算一边。返回两边的颜色和第二边占几成（按体积）
+fn parted(lib: &Matter, m: &Material) -> Option<(Vec3, Vec3, f32)> {
+    let (id, k) = guise::odd_one(lib, m)?;
+    let two = Vec3::from_array(lib.get(id).color);
+    let one = ((Vec3::from_array(m.color) - two * k) / (1.0 - k)).clamp(Vec3::ZERO, Vec3::ONE);
+    Some((one, two, k))
+}
+/// 一格里几种浆（各多深）该怎么画。even 是混匀了几成。只有一种又不带花纹的没有
+pub fn swirl(lib: &Matter, mix: &[(MatId, f32)], even: f32) -> Option<Swirl> {
+    let m = |x: &(MatId, f32)| lib.get(x.0);
+    if let [x] = mix {
+        let solid = lib.get(m(x).freezes?);
+        let (one, two, k) = if solid.veined { parted(lib, solid)? } else { return None };
+        return Some(Swirl { one: one.powf(1.9), two: two.powf(1.9), k, show: 1.0, apart: false });
+    }
+    let heavy: Vec<_> = mix.iter().map(|x| (x.0, x.1 * m(x).density)).collect();
+    let mut v = mix.to_vec();
+    let mean = |v: &[(MatId, f32)]| {
+        let d = v.iter().map(|x| x.1).sum::<f32>().max(1e-9);
+        (v.iter().map(|x| seen_color(m(x)) * x.1).sum::<Vec3>() / d, d)
+    };
+    let how = if lib.one_phase(&heavy) {
+        v.sort_by(|a, b| shade(seen_color(m(a))).total_cmp(&shade(seen_color(m(b)))));
+        // 从深浅差得最远的地方分成两边
+        let gap = |k: usize| shade(seen_color(m(&v[k]))) - shade(seen_color(m(&v[k - 1])));
+        let cut = (1..v.len()).max_by(|a, b| gap(*a).total_cmp(&gap(*b)))?;
+        let ((one, a), (two, b)) = (mean(&v[..cut]), mean(&v[cut..]));
+        Swirl { one, two, k: b / (a + b), show: 1.0 - guise::smooth(0.12, 0.64, even), apart: false }
+    } else {
+        // 混不开的分层：轻的浮在上面，薄了就破成一片一片，露出底下的
+        v.sort_by(|a, b| m(b).density.total_cmp(&m(a).density));
+        let top = v.len() - 1;
+        let ((one, _), (two, d)) = (mean(&v[..top]), mean(&v[top..]));
+        Swirl { one, two, k: guise::smooth(0.0, 0.016, d), show: 1.0, apart: true }
+    };
+    (how.one.distance(how.two) > 0.02).then_some(how)
+}
+impl Veins {
+    /// 每帧看一遍还在动的那些格
+    pub fn watch(&mut self, sim: &Sim) {
+        let (f, lib, now) = (&sim.field, sim.lib(), sim.ticks);
+        if self.of.0 != sim.stream.uid || now < self.of.1 {
+            *self = Veins { of: (sim.stream.uid, now), ..Default::default() };
+        }
+        let dt = ((now - self.of.1) as f32 * DT).min(0.1);
+        self.of.1 = now;
+        let pastes: Vec<usize> = (0..f.kinds.len()).filter(|k| !f.liq[*k].is_dry() && guise::paste(lib, f.kinds[*k])).collect();
+        if !pastes.is_empty() {
+            self.stir(sim, &pastes, dt);
+        }
+        self.spots.retain(|_, s| now - s.seen < KEEP);
+        self.grains.retain(|_, g| now - g.seen < KEEP);
+    }
+    fn stir(&mut self, sim: &Sim, pastes: &[usize], dt: f32) {
+        let (f, lib, now) = (&sim.field, sim.lib(), sim.ticks);
+        let key = |i: usize| (f.at.0 + (i % N) as i32, f.at.1 + (i / N) as i32);
+        let mix = |i: usize| -> Vec<(MatId, f32)> { pastes.iter().map(|k| (f.kinds[*k], f.liq[*k].at(i))).filter(|x| x.1 > 1e-5).collect() };
+        // 睡着的区块没有变，记着的还能用
+        let cells = |b: usize| (0..CELLS).map(move |c| (b / NB * B + c / B) * N + b % NB * B + c % B);
+        let (awake, asleep): (Vec<usize>, Vec<usize>) = (0..NB * NB).partition(|b| f.awake[*b] > 0);
+        let wet: Vec<(usize, Vec<(MatId, f32)>)> = awake.into_iter().flat_map(cells).filter(|i| pastes.iter().any(|k| f.liq[*k].at(*i) > 1e-5)).map(|i| (i, mix(i))).collect();
+        if !self.spots.is_empty() {
+            for i in asleep.into_iter().flat_map(cells) {
+                if pastes.iter().any(|k| f.liq[*k].at(i) > 1e-5) {
+                    self.spots.entry(key(i)).and_modify(|s| s.seen = now);
+                }
+            }
+        }
+        let old = std::mem::take(&mut self.spots);
+        let mut new = old.clone();
+        for (i, m) in &wet {
+            let (at, even) = (key(*i), if m.len() > 1 { sim.recipe_at(*i).1 } else { 1.0 });
+            let near = || (0..9).map(|n| (n % 3 - 1, n / 3 - 1)).filter(|d| *d != (0, 0));
+            let how = swirl(lib, m, even).or_else(|| {
+                // 只有一样的一格挨着别样的：两样在当中绞着，不是一片渐变
+                let own = seen_color(lib.get(m[0].0));
+                near().find_map(|(x, z)| {
+                    let (x, z) = ((i % N) as i32 + x, (i / N) as i32 + z);
+                    let inside = (0..N as i32).contains(&x) && (0..N as i32).contains(&z);
+                    let by = if inside { mix(z as usize * N + x as usize) } else { vec![] };
+                    let other = by.iter().find(|q| q.0 != m[0].0 && seen_color(lib.get(q.0)).distance(own) > 0.02)?;
+                    let apart = !lib.one_phase(&[(m[0].0, 1.0), (other.0, 1.0)]);
+                    let by = seen_color(lib.get(other.0));
+                    let last = if apart { lib.get(other.0).density > lib.get(m[0].0).density } else { shade(own) > shade(by) };
+                    Some(if last { Swirl { one: by, two: own, k: 1.0, show: 1.0, apart } } else { Swirl { one: own, two: by, k: 0.0, show: 1.0, apart } })
+                })
+            });
+            let Some(mut how) = how else {
+                new.remove(&at);
+                continue;
+            };
+            let here = f.pos(*i);
+            let spot = match old.get(&at) {
+                Some(s) => {
+                    // 从上游来的：花纹坐标跟着浆走
+                    // 各从各的数起的两摊流到一处：都照编号小的那摊数
+                    let join = near().filter(|d| *d < (0, 0)).find_map(|(x, z)| old.get(&(at.0 + x, at.1 + z)).map(|n| n.at - vec2(x as f32, z as f32) * CELL).filter(|n| nearest(*n - s.at).length() > TORN));
+                    let back = -f.flow[*i] * dt / CELL;
+                    let off = |x: i32, z: i32| old.get(&(at.0 + x, at.1 + z)).map(|n| nearest(n.at - vec2(x as f32, z as f32) * CELL - s.at)).filter(|d| d.length() <= TORN);
+                    let (sx, sz) = (back.x.signum() as i32, back.y.signum() as i32);
+                    let (ax, az) = (off(sx, 0).unwrap_or(Vec2::ZERO), off(0, sz).unwrap_or(Vec2::ZERO));
+                    let round: Vec<Vec2> = near().filter_map(|(x, z)| off(x, z)).collect();
+                    let even = round.iter().sum::<Vec2>() / round.len().max(1) as f32;
+                    let go = back * CELL + ax * back.x.abs().min(1.0) + az * back.y.abs().min(1.0) + even * (EASE * dt).min(1.0);
+                    // 清楚不清楚也慢慢变，不闪
+                    how.show = s.how.show + (how.show - s.how.show).clamp(-dt * 1.5, dt * 1.5);
+                    spin(join.unwrap_or(s.at + go))
+                }
+                // 新湿的一格：跟着旁边的；旁边没有就看是不是哪块带花纹的化出来的
+                None => near()
+                    .find_map(|(x, z)| new.get(&(at.0 + x, at.1 + z)).map(|n| n.at - vec2(x as f32, z as f32) * CELL))
+                    .or_else(|| self.under(vec3(here.x, f.h[*i], here.y)).map(|p| vec2(p.x, p.z)))
+                    .map_or_else(|| start(here), spin),
+            };
+            new.insert(at, Spot { at: spot, how, seen: now });
+        }
+        self.spots = new;
+    }
+    /// 这一点在哪块带花纹的里面（或者刚才还在），那里的花纹坐标
+    fn under(&self, p: Vec3) -> Option<Vec3> {
+        let far = |g: &Grain| g.pose.translation.distance(p);
+        let g = self.grains.values().filter(|g| far(g) < g.r + 0.15).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        Some(g.pose.inverse().transform_point(p) + g.base)
+    }
+    /// 第 i 件带花纹，它的花纹坐标比自己的坐标多多少
+    pub(super) fn grain(&mut self, sim: &Sim, i: usize) -> Vec3 {
+        let (p, pose, now) = (&sim.parts[i], sim.pose(i), sim.ticks);
+        let org = p.lump.as_ref().map(|l| l.org);
+        let r = sim.girth(i).length();
+        let base = match self.grains.get(&i).filter(|g| g.seed == p.seed && g.mat == p.mat) {
+            // 烤得缺了一边，重心挪了，花纹不跟着挪
+            Some(g) => g.base + g.org.zip(org).map_or(Vec3::ZERO, |(a, b)| a - b),
+            None => {
+                let c = pose.translation;
+                let key = ((c.x / CELL).round() as i32, (c.z / CELL).round() as i32);
+                let pool = (0..9).map(|n| (key.0 + [0, 1, -1][n % 3], key.1 + [0, 1, -1][n / 3])).find_map(|k| Some((k, self.spots.get(&k)?)));
+                self.under(c).or_else(|| {
+                    // 面上那一层正好是化着时看到的样子
+                    pool.map(|(k, s)| s.at + vec2(c.x, c.z) - vec2(k.0 as f32, k.1 as f32) * CELL).map(|v| vec3(v.x, -sim.girth(i).y, v.y))
+                }).unwrap_or_else(|| { let s = start(vec2(c.x, c.z)); vec3(s.x, 0.0, s.y) })
+            }
+        };
+        let flat = spin(vec2(base.x, base.z));
+        let base = vec3(flat.x, base.y.clamp(-1.9, 1.9), flat.y);
+        self.grains.insert(i, Grain { seed: p.seed, mat: p.mat, pose, org, base, r, seen: now });
+        base
+    }
+    /// 第 i 格的颜色，编成着色器认得的三个数，见 scene.wgsl 的 duo。没有花纹的没有
+    fn code(&self, at: (i32, i32)) -> Option<Vec3> {
+        let s = self.spots.get(&at)?;
+        let show = (s.how.show * 7.0).round() as u32;
+        let (one, two, k) = (guise::dab(s.how.one), guise::dab(s.how.two), (s.how.k * 15.0).round() as u32);
+        let low = (one & 3) << 10 | (two & 3) << 8 | k << 4 | show << 1 | s.how.apart as u32;
+        let part = |v: f32| ((v / LOOP * 8192.0).floor() / 8192.0).min(0.9998);
+        (show > 0).then(|| vec3((one >> 2) as f32 + part(s.at.x), low as f32, (two >> 2) as f32 + part(s.at.y)) * 2.0)
+    }
+    /// 要画花纹的那些格
+    pub(super) fn codes(&self) -> HashMap<(i32, i32), Vec3> {
+        self.spots.keys().filter_map(|k| Some((*k, self.code(*k)?))).collect()
+    }
+    /// 测试用：这一格的花纹坐标和画法
+    pub fn at(&self, p: Vec2) -> Option<(Vec2, Swirl)> {
+        self.spots.get(&((p.x / CELL).round() as i32, (p.y / CELL).round() as i32)).map(|s| (s.at, s.how))
+    }
+}
+/// 绕圈的坐标，差多少按近的那边算
+fn nearest(d: Vec2) -> Vec2 {
+    let one = |x: f32| (x + LOOP / 2.0).rem_euclid(LOOP) - LOOP / 2.0;
+    vec2(one(d.x), one(d.y))
+}

@@ -812,16 +812,16 @@ fn main() {
             "recipe" => {
                 let (at, r, sim) = (vec2(n(1), -n(2)), n(3), &g.sim);
                 let tell = |v: &[(engine::content::matter::MatId, f32)]| v.iter().map(|x| format!("{} {:.2}", sim.lib().get(x.0).title, x.1)).collect::<Vec<_>>().join("，");
-                for i in 0..N * N {
-                    let p = sim.field.center(i);
-                    if vec2(p.x, p.z).distance(at) < r && !sim.recipe_at(i).0.is_empty() {
+                for i in 0..sim.field.h.len() {
+                    let p = sim.field.pos(i);
+                    if p.distance(at) < r && !sim.recipe_at(i).0.is_empty() {
                         let (mix, even) = sim.recipe_at(i);
-                        println!("格 {:.2} {:.2}：{}　匀 {even:.2}　{:.0} 度", p.x, -p.z, tell(&mix), sim.field.t[i]);
+                        println!("格 {:.2} {:.2}：{}　匀 {even:.2}　{:.0} 度", p.x, -p.y, tell(&mix), sim.field.t[i]);
                     }
                 }
-                for p in sim.parts.iter().filter(|p| p.alive && vec2(p.pos.x, p.pos.z).distance(at) < r) {
+                for (i, p) in sim.parts.iter().enumerate().filter(|(i, p)| p.alive && vec2(sim.pos(*i).x, sim.pos(*i).z).distance(at) < r) {
                     let m = sim.lib().get(p.mat);
-                    println!("块 {} {:.2} 公斤 {:.0} 度 花纹 {}：{}", m.title, p.mass, p.temp, m.veined, tell(&m.blend));
+                    println!("块 {i} {} {:.2} 公斤 {:.0} 度 花纹 {}：{}", m.title, p.mass, p.t, m.veined, tell(&m.blend));
                 }
             }
             // 摆出采集来的东西：木棍、木柴、干草捆、绳卷

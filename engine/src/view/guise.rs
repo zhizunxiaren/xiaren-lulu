@@ -94,20 +94,21 @@ pub fn stamp(wet: f32, tense: f32, rust: f32) -> f32 {
     let q = |x: f32| (x.clamp(0.0, 1.0) * 7.0).ceil();
     wet.clamp(0.0, 1.0) + 2.0 * q(tense) + 16.0 * q(rust)
 }
-/// 没混匀的一块：颜色和别的原料差得最远的那样是哪个颜色、按体积占几成（八分之几），编成一个整数，加在部件的种子上。
-/// 混匀的、只有一样的、几样颜色差不多的是 0。颜色 12 位、份量 3 位，见 scene.wgsl 的 dab
-pub fn veins(lib: &Matter, m: &Material) -> f32 {
+/// 没混匀的一块里，颜色和平均差得最远的是哪样，按体积占几成。混匀的、只有一样的、几样颜色差不多的没有
+pub fn odd_one(lib: &Matter, m: &Material) -> Option<(MatId, f32)> {
     if !m.veined || m.blend.len() < 2 {
-        return 0.0;
+        return None;
     }
     let own = Vec3::from_array(m.color);
-    let all = m.blend.iter().map(|x| x.1 / lib.get(x.0).density).sum::<f32>();
-    let far = |x: &(MatId, f32)| (Vec3::from_array(lib.get(x.0).color).distance(own), x.0, x.1 / lib.get(x.0).density / all);
-    let Some((off, id, k)) = m.blend.iter().map(far).max_by(|a, b| a.0.total_cmp(&b.0)) else { return 0.0 };
-    if off < 0.03 {
-        return 0.0;
-    }
-    (dab(Vec3::from_array(lib.get(id).color)) << 3 | (k * 8.0).round().clamp(1.0, 7.0) as u32) as f32
+    let room = |x: &(MatId, f32)| x.1 / lib.get(x.0).density;
+    let all = m.blend.iter().map(room).sum::<f32>();
+    let far = |x: &(MatId, f32)| (Vec3::from_array(lib.get(x.0).color).distance(own), x.0, room(x) / all);
+    let (off, id, k) = m.blend.iter().map(far).max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (off > 0.03).then_some((id, k.clamp(0.05, 0.95)))
+}
+/// 上面那样编成一个整数，加在部件的种子上：颜色 12 位、份量八分之几 3 位，见 scene.wgsl 的 dab。没有花纹是 0
+pub fn veins(lib: &Matter, m: &Material) -> f32 {
+    odd_one(lib, m).map_or(0.0, |(id, k)| (dab(Vec3::from_array(lib.get(id).color)) << 3 | (k * 8.0).round().clamp(1.0, 7.0) as u32) as f32)
 }
 /// 颜色开方以后每色 4 位
 pub fn dab(c: Vec3) -> u32 {

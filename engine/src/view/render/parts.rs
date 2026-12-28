@@ -41,6 +41,9 @@ impl Renderer {
             if !p.alive {
                 continue;
             }
+            let m = lib.get(p.mat);
+            // 没混匀的带花纹。漆过、锈了的看不出来。背后的也要记着，回头一看还是那样
+            let grain = (m.veined && p.color.is_none() && p.mix.is_none()).then(|| (guise::veins(lib, m), self.veins.grain(sim, i))).filter(|v| v.0 > 0.0);
             let pose = sim.seen(i);
             let r = p.size.length() * p.scale + 0.1;
             let (show, cast) = (f.shows(pose.translation, r), f.casts(pose.translation, r));
@@ -50,7 +53,6 @@ impl Renderer {
             if !show && !cast && !wide {
                 continue;
             }
-            let m = lib.get(p.mat);
             let mut color = p.color.unwrap_or(m.color);
             let (mut pos, mut size) = (pose.translation, half);
             let mut look = m.look;
@@ -133,8 +135,13 @@ impl Renderer {
             };
             // 碎块的外形写在顶点里，尺寸都是 1；它有多大另外告诉着色器：2.15 到 2.45 是半边长 0 到 1 米
             let girth = 2.15 + 0.3 * (p.area.max(0.0) / 24.0).sqrt().min(1.0);
-            // 没混匀的带花纹。漆过、锈了的看不出来
-            let veins = if m.veined && p.color.is_none() && p.mix.is_none() { guise::veins(lib, m) } else { 0.0 };
+            // 花纹钉在哪，写成两倍的整数加在颜色上，见 scene.wgsl 的 unpin
+            let mut veins = 0.0;
+            if let Some((code, at)) = grain {
+                veins = code;
+                let step = vec3(at.x, at.y + 2.0, at.z) * 128.0;
+                color = std::array::from_fn(|k| step[k].round() * 2.0 + color[k].min(0.998));
+            }
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { girth } else { taper }],
                 q: turn.to_array(),

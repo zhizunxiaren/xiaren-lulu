@@ -558,6 +558,7 @@ impl Renderer {
             breeze: Default::default(),
             reveal: None,
             nudge: Default::default(),
+            veins: Default::default(),
             wobble: Default::default(),
             dim: 0.0,
             air: [0.0; 4],

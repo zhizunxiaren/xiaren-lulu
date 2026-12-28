@@ -41,26 +41,6 @@ struct Sent {
     zone: Vec<u32>,
     span: Option<(f32, f32, bool)>,
 }
-/// 一格里几种浆还没混匀：按深浅分成两边，各是什么颜色、第二边占几成、花纹有多清楚，编成三个整数的两倍，
-/// 加在颜色上（颜色都不到 2），着色器先拆开再用，见 scene.wgsl 的 duo。even 是混匀了几成
-fn swirl(mut mix: Vec<(Vec3, f32)>, even: f32) -> Vec3 {
-    let show: f32 = 1.0 - guise::smooth(0.12, 0.64, even);
-    let shade = |c: Vec3| c.dot(vec3(0.3, 0.55, 0.15));
-    mix.sort_by(|a, b| shade(a.0).total_cmp(&shade(b.0)));
-    // 从差得最远的地方分开
-    let Some(cut) = (1..mix.len()).max_by(|a, b| {
-        let gap = |k: usize| shade(mix[k].0) - shade(mix[k - 1].0);
-        gap(*a).total_cmp(&gap(*b))
-    }) else { return Vec3::ZERO };
-    let side = |v: &[(Vec3, f32)]| (v.iter().map(|x| x.0 * x.1).sum::<Vec3>() / v.iter().map(|x| x.1).sum::<f32>().max(1e-9), v.iter().map(|x| x.1).sum::<f32>());
-    let ((one, a), (two, b)) = (side(&mix[..cut]), side(&mix[cut..]));
-    let (k, show) = ((b / (a + b).max(1e-9) * 8.0).round().clamp(1.0, 7.0) as u32, (show * 7.0).round() as u32);
-    if show == 0 || one.distance(two) < 0.02 {
-        return Vec3::ZERO;
-    }
-    let (one, two) = (guise::dab(one), guise::dab(two));
-    vec3((one >> 4) as f32, (k << 7 | show << 4 | one & 15) as f32, two as f32) * 2.0
-}
 impl Renderer {
     /// 世界每秒只变几十次，画面每秒可能要画一百多次，所以变过的区块分几帧传完：
     /// 脚边的当帧就传，其余的轮流，每帧只传一部分。和上次一样的不传。
@@ -76,6 +56,8 @@ impl Renderer {
             _ => 1.0,
         }, guise::paste(lib, *m).then(|| lib.get(*m)), guise::haze(lib, *m))).collect();
         let basin = self.sort_water(sim);
+        self.veins.watch(sim);
+        let veins = self.veins.codes();
         // 一个区块：先高低冷热，每格两个，再是液体，每格一个
         let fill = |b: usize, out: &mut [Vec4], zone: &mut [u32]| {
             let (land, pool) = out.split_at_mut(CELLS * 2);
@@ -85,8 +67,8 @@ impl Renderer {
                 // 十几种液体，一行里多半一种都没有：先挑出有的
                 let mut pools = [(Vec3::ZERO, 0.0); B];
                 let (mut heat, mut haze) = ([0.0; B], [0.0; B]);
-                // 这一格里有几种浆
-                let mut pastes = [0u8; B];
+                // 这一格里有没有浆
+                let mut pastes = [false; B];
                 for ((col, m, paste, murky), l) in cols.iter().zip(&f.liq).filter(|x| !x.1.is_dry()) {
                     let l = &l[from..from + B];
                     if l.iter().any(|d| *d != 0.0) {
@@ -94,7 +76,7 @@ impl Renderer {
                             pools[k].0 += *col * *d;
                             pools[k].1 += *d;
                             haze[k] += *murky * *d;
-                            pastes[k] += paste.is_some() as u8;
+                            pastes[k] |= paste.is_some();
                             // 浆写成负的，和烧红的分开
                             heat[k] += paste.map_or(*m, |p| -guise::curd(p, f.t[from + k], sim.set_share(from + k))) * *d;
                         }
@@ -112,14 +94,12 @@ impl Renderer {
                     // 洒在地上的一摊记成一点点负数，着色器另外给它收边
                     let loose = if heat[k] == 0.0 && !basin[i] { -0.02 } else { 0.0 };
                     // 颜色不到 1，多浑写成两倍的整数加在红上，着色器先拆开再用
-                    let murk = Vec3::X * 2.0 * (haze[k] / s.max(1e-9)).ceil();
-                    let more = if pastes[k] > 1 && murk.x == 0.0 {
-                        let mix: Vec<_> = cols.iter().zip(&f.liq).filter(|x| x.0.2.is_some()).map(|(c, l)| (c.0, l.at(i))).filter(|x| x.1 > 0.0).collect();
-                        swirl(mix, sim.recipe_at(i).1)
-                    } else {
-                        murk
-                    };
-                    pool[to] = if s > 0.0 { (c / s + more).extend(heat[k] / s + loose) } else { Vec4::ZERO };
+                    let mut c = c / s.max(1e-9) + Vec3::X * 2.0 * (haze[k] / s.max(1e-9)).ceil();
+                    // 几种浆没混匀的，见 vein.rs
+                    if pastes[k] {
+                        c = veins.get(&(f.at.0 + (i % N) as i32, f.at.1 + (i / N) as i32)).copied().unwrap_or(c);
+                    }
+                    pool[to] = if s > 0.0 { c.extend(heat[k] / s + loose) } else { Vec4::ZERO };
                 }
             }
         };
