@@ -117,3 +117,36 @@ fn it_can_be_switched_off() {
     let (one, two) = (b.shot(&g.sim, &v, &l, &[], W, H), b.shot(&g.sim, &v, &l, &[], W, H));
     assert!(apart(&one, &two) < (W * H) as usize / 20);
 }
+/// 换内部分辨率时在后台备画布：备好以前照旧的大小画，备好以后和当场换的一样；换来换去也停在最后要的那个大小上
+#[test]
+fn changing_detail_does_not_wait() {
+    let (g, l, v) = scene();
+    let mut now = renderer(false);
+    let mut later = renderer(false);
+    later.smooth = true;
+    let shot = |r: &mut Renderer, scale: f32| {
+        r.scale = scale;
+        // 几档分辨率的效果不一样多，这里只比大小
+        r.tier = Some(2);
+        r.shot(&g.sim, &v, &l, &[], W, H)
+    };
+    let (full, half) = (shot(&mut now, 1.0), shot(&mut now, 0.6));
+    assert!(apart(&full, &half) > 100, "两档分不开，比不出来");
+    // 头一帧没有旧的可用，当场备
+    assert_eq!(shot(&mut later, 1.0), full);
+    for to in [0.8, 0.6] {
+        shot(&mut later, to);
+    }
+    let mut seen = vec![];
+    for _ in 0..200 {
+        seen.push(shot(&mut later, 0.6));
+        if *seen.last().unwrap() == half {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(*seen.last().unwrap() == half, "一直没换上");
+    // 关着的时候当场就换
+    later.smooth = false;
+    assert_eq!(shot(&mut later, 1.0), full);
+}

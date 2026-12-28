@@ -169,35 +169,43 @@ pub(super) struct Still {
     /// 里面还没有前一帧
     pub fresh: bool,
 }
+impl Still {
+    pub(super) fn all(&self) -> [&wgpu::TextureView; 4] {
+        [&self.past[0], &self.past[1], &self.clean, &self.slide]
+    }
+}
+impl Forge {
+    /// 多帧合成要的几张，和 t 一样大
+    pub(super) fn still(&self, t: &Target) -> Still {
+        let new = |f| self.view(t.w, t.h, f);
+        let (past, clean, slide) = ([new(HDR), new(HDR)], new(HDR), new(SLIDE));
+        Still {
+            from: past.each_ref().map(|p| self.bind_tex(&t.hdr, p)),
+            clean_bg: self.bind_tex(&clean, &clean),
+            tone_bg: self.bind_tex(&clean, &t.bloom[0]),
+            deep: self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.slide_l,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.depth) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&slide) },
+                ],
+            }),
+            past,
+            clean,
+            slide,
+            fresh: true,
+        }
+    }
+}
 impl Renderer {
     /// 开着就备好画布，关了就还回去
     pub(super) fn make_still(&mut self) {
-        let Some(t) = &self.target else { return };
-        if self.steady == t.still.is_some() {
-            return;
+        let f = self.forge();
+        let Some(t) = &mut self.target else { return };
+        if self.steady != t.still.is_some() {
+            t.still = self.steady.then(|| f.still(t));
         }
-        let still = self.steady.then(|| {
-            let new = |f| self.dev.create_texture(&tex(t.w, t.h, f)).create_view(&Default::default());
-            let (past, clean, slide) = ([new(HDR), new(HDR)], new(HDR), new(SLIDE));
-            Still {
-                from: past.each_ref().map(|p| self.bind_tex(&t.hdr, p)),
-                clean_bg: self.bind_tex(&clean, &clean),
-                tone_bg: self.bind_tex(&clean, &t.bloom[0]),
-                deep: self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: None,
-                    layout: &self.slide_l,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.depth) },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&slide) },
-                    ],
-                }),
-                past,
-                clean,
-                slide,
-                fresh: true,
-            }
-        });
-        self.target.as_mut().unwrap().still = still;
     }
     /// 把动着的东西挪了多少画下来，再和前面的画面叠起来
     pub(super) fn settle_frame(&self, r: &mut Rec, s: &Still) {
