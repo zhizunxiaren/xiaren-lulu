@@ -246,6 +246,75 @@ fn far_and_fast() {
     println!("飞了 {d:.0} 米，还有 {:.0} 米高", high(&g));
     assert!(d > 700.0, "只飞了 {d}");
 }
+/// 朝着 to 飞：偏了就倾着转，快到头顶就压低
+fn steer(g: &Game, to: Vec2, jump: bool) -> Input {
+    let d = to - vec2(g.me.pos.x, g.me.pos.z);
+    let v = vec2(g.me.vel.x, g.me.vel.z);
+    let off = v.perp_dot(d).atan2(v.dot(d));
+    let steep = high(g) / d.length().max(1.0);
+    let low = high(g) < 3.0;
+    let fwd = if low { -1.0 } else if steep > 0.45 { 1.0 } else { 0.0 };
+    Input { fwd, side: (off * 2.0).clamp(-1.0, 1.0), jump, ..Default::default() }
+}
+/// 剧情里靠滑翔布过的地方：从烬山高处跳下来，张开布越过熔岩，落在大灯的石台上，不受伤
+#[test]
+fn cloth_crosses_the_lava() {
+    let mut g = game("lava");
+    g.sim.happened.insert(lulu::story::GLIDE.into());
+    let to = vec2(490.0, 456.0);
+    g.sim.arrive(vec3(to.x, 0.0, to.y));
+    // 周围六十米里高出石台二十多米的坡顶
+    let floor = g.sim.ground(to.x, to.y);
+    let ring = (0..72).flat_map(|a| [40.0, 50.0, 60.0].map(|r| to + Vec2::from_angle(a as f32 * 0.0873) * r));
+    let from = ring.filter(|p| (18.0..32.0).contains(&(g.sim.ground(p.x, p.y) - floor))).min_by(|a, b| a.distance(to).total_cmp(&b.distance(to))).expect("附近没有高处");
+    g.me.pos = vec3(from.x, g.sim.ground(from.x, from.y) + 0.95, from.y);
+    let d = to - from;
+    g.me.yaw = (-d.x).atan2(-d.y);
+    fly(&mut g, &Input::default(), 0.5, Vec2::ZERO, |_| false);
+    g.me.state = Default::default();
+    println!("从 {from:?} 高出 {:.0} 米，离石台 {:.0} 米", g.me.pos.y - floor, d.length());
+    let (mut open, mut burn) = (0.0, 0.0f32);
+    for k in 0..60 * 30 {
+        let i = if g.me.glide { steer(&g, to, true) } else { Input { fwd: 1.0, run: true, jump: k % 40 > 20 || !g.me.grounded, ..Default::default() } };
+        if g.me.glide { open += DT } else {
+            let d = to - vec2(g.me.pos.x, g.me.pos.z);
+            g.me.yaw = (-d.x).atan2(-d.y);
+        }
+        fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
+        burn = burn.max(g.me.state.burn);
+        if g.me.grounded && vec2(g.me.pos.x, g.me.pos.z).distance(to) < 10.5 {
+            break;
+        }
+    }
+    let far = vec2(g.me.pos.x, g.me.pos.z).distance(to);
+    println!("张着布 {open:.1} 秒，落在离石台中心 {far:.1} 米，伤 {:.2} 烫 {burn:.2}", g.me.state.hurt);
+    assert!(far < 10.5 && open > 1.0 && g.me.state.hurt < 0.1, "没飞过去：离 {far} 米，伤 {}", g.me.state.hurt);
+}
+/// 从白牙峰顶跑下来张开布，一路飞出去几百米
+#[test]
+fn cloth_from_the_summit() {
+    let mut g = game("summit");
+    g.sim.happened.insert(lulu::story::GLIDE.into());
+    let s = g.people.spots.iter().find(|s| s.name == "summit").unwrap().at;
+    g.sim.arrive(vec3(s.x, 0.0, s.y));
+    let mut best = (0.0f32, 0.0);
+    for a in 0..8 {
+        g.me.pos = vec3(s.x, g.sim.ground(s.x, s.y) + 0.95, s.y);
+        g.me.vel = Vec3::ZERO;
+        g.me.yaw = a as f32 * 0.785;
+        g.me.state = Default::default();
+        let from = g.me.pos;
+        for k in 0..60 * 60 {
+            let i = if g.me.glide { Input { jump: true, ..Default::default() } } else { Input { fwd: 1.0, run: true, jump: k % 40 > 20 || !g.me.grounded, ..Default::default() } };
+            fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
+            if g.me.glide { best.1 = f32::max(best.1, g.me.pos.distance(from)); }
+        }
+        let d = g.me.pos.distance(from);
+        println!("朝 {a}：{d:.0} 米，低了 {:.0} 米，伤 {:.2}", from.y - g.me.pos.y, g.me.state.hurt);
+        best.0 = best.0.max(d);
+    }
+    assert!(best.1 > 250.0, "最远只飞了 {} 米", best.1);
+}
 #[test]
 #[ignore]
 fn survey() {

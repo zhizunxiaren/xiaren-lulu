@@ -94,7 +94,7 @@ impl Bot {
     }
     fn note(&self, s: impl AsRef<str>) {
         if self.log {
-            println!("[{:5.0}s {:?}] {}", self.g.story.played, self.g.me.pos, s.as_ref());
+            println!("[{:5.0}s {:?} 伤 {:.2}] {}", self.g.story.played, self.g.me.pos, self.g.me.state.hurt, s.as_ref());
         }
     }
     fn ground(&self, x: f32, y: f32) -> Vec3 {
@@ -2460,8 +2460,8 @@ impl Bot {
             if has("对准圆点那里的熔岩") {
                 // 走到断口跟前，左右各喷一段
                 let d = vec2(p.x - me.x, p.z - me.z);
-                if d.length() > 2.5 {
-                    self.push(p - vec3(d.x, 0.0, d.y).normalize() * 2.0, 4.0);
+                if d.length() > 3.8 {
+                    self.push(p - vec3(d.x, 0.0, d.y).normalize() * 3.3, 4.0);
                 }
                 let side = vec3(-d.y, 0.0, d.x).normalize_or_zero() * 0.8;
                 for o in [-side, side] {
