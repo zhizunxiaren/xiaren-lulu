@@ -329,6 +329,29 @@ fn wind_and_fire_carry_you() {
     };
     assert!(burn(false) < 1.0 && burn(true) > 4.0);
 }
+/// 大侧风里一直往一边飞：身子朝着要去的方向，不跟着阵风左右来回歪
+#[test]
+fn steady_across_the_wind() {
+    for kite in [false, true] {
+        for wind in [6.0, 13.0, -13.0] {
+            let i = Input { fwd: 1.0, ..Default::default() };
+            let mut g = soar(&format!("side{kite}{wind}"), kite, 60.0, &i);
+            let w = vec2(0.0, wind);
+            fly(&mut g, &i, 3.0, w, |_| false);
+            let (mut yaw, mut bank) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
+            fly(&mut g, &i, 6.0, w, |g| {
+                let note = g.fly_note();
+                let b: f32 = note.split(' ').skip_while(|w| *w != "歪").nth(1).unwrap().parse().unwrap();
+                let y = g.flight().yaw;
+                yaw = (yaw.0.min(y), yaw.1.max(y));
+                bank = (bank.0.min(b), bank.1.max(b));
+                false
+            });
+            println!("风筝 {kite} 侧风 {wind}：朝向来回 {:.2}，歪来回 {:.2}", yaw.1 - yaw.0, bank.1 - bank.0);
+            assert!(yaw.1 - yaw.0 < 0.12 && bank.1 - bank.0 < 0.4);
+        }
+    }
+}
 /// 站在草地上点一把火，跑过去跳起来张开，不按键就被托上去；草地上有点风也行
 #[test]
 fn light_the_grass_and_go_up() {
@@ -705,9 +728,9 @@ fn soaring_over_the_sea_cliff() {
     fly(&mut g, &Input::default(), 1.0, Vec2::ZERO, |_| false);
     let (mut most, mut on) = (0.0f32, 0.0);
     for k in 0..60 * 60 {
-        // 四十秒以前待在崖壁前面，之后往回飞到崖上落下
+        // 四十秒以前守在崖口外几步、风往上翻得最厉害的地方，之后往回飞到崖上落下
         let x = g.me.pos.x;
-        let i = if k < 2400 { key((x < 834.0) as u32 as f32, 0.0, leap(&g, k)) } else { key(-1.0, 0.0, false) };
+        let i = if k < 2400 { key((x < 822.0) as u32 as f32, 0.0, leap(&g, k)) } else { key(-1.0, 0.0, false) };
         fly(&mut g, &i, DT * 1.5, Vec2::ZERO, |_| false);
         most = most.max(g.me.pos.y);
         on += (g.flying().unwrap_or(0.0) > 0.0) as u32 as f32 * DT * 1.5;
