@@ -487,6 +487,10 @@ impl Sim {
         let p = &self.parts[i];
         let Some(x) = p.mix.as_ref().filter(|x| !x.open) else { return f32::INFINITY };
         let lib = self.lib();
+        // 离烧开还远，不用细算
+        if x.items.iter().all(|q| p.t < lib.get(q.0).boil - 60.0) {
+            return ((x.items.iter().map(|q| lib.get(q.0).boil).fold(f32::INFINITY, f32::min) - p.t) * self.capacity(i)).max(0.0);
+        }
         let boil = x.boils_at(lib, p.t);
         // 只有湿着的那片壁算数；快烧干了，底上也只剩几洼
         let deep = x.volume(lib) / (std::f32::consts::PI * x.r * x.r);

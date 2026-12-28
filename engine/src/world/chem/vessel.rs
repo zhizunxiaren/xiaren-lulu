@@ -54,12 +54,12 @@ impl Sim {
             }
         }
         // 与容器壁换热
-        for j in self.walls(i) {
+        let walls = self.walls(i);
+        for &j in &walls {
             if (self.parts[j].t - self.parts[i].t).abs() > 1.0 {
                 self.conduct(i, j, ct);
             }
         }
-        let walls = self.walls(i);
         let mut x = self.parts[i].mix.take().unwrap();
         // 木头拼的不严实，慢慢胀出来的热空气从缝里走了；一下子冒出来的一大股气还是来不及走
         x.loose = self.gappy(&walls);

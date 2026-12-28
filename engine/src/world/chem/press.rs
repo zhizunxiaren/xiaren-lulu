@@ -306,7 +306,7 @@ impl Sim {
         }
         x.gases.retain(|g| g.1 > 1e-7);
         self.jets.retain(|j| j.part != i);
-        let stills: Vec<Still> = x.items.iter().filter(|q| q.1 > 0.0).filter_map(|q| lib.still(q.0)).collect();
+        let stills: Vec<Still> = x.items.iter().filter(|q| q.1 > 0.0 && t > lib.get(q.0).boil).filter_map(|q| lib.still(q.0)).collect();
         t = x.boil(&stills, t, x.head(lib, t).room, heat(x));
         if x.vents.is_empty() || x.gas < 1e-6 {
             return t;
