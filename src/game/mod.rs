@@ -453,8 +453,10 @@ impl Game {
         self.since = 0.0;
         // 拽着的那根是临时的，不写进存档；左键还按着，下一帧又攥住
         self.rope.ease(&mut self.sim);
+        // 正吊在半空的，记成站在脚下的地上，读档不会从天上掉下来
+        let pos = if self.me.hoisted() { self.me.pos - Vec3::Y * self.hoist().map_or(0.0, |h| h.0.max(0.0)) } else { self.me.pos };
         let line = self.park();
-        let mut p = save::Player { pos: self.me.pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state, fed: self.me.fed, rest: self.me.life.rest, bag: std::mem::take(&mut self.me.bag), left: std::mem::take(&mut self.me.left) };
+        let mut p = save::Player { pos, yaw: self.me.yaw, pitch: self.me.pitch, tool: self.me.tool, state: self.me.state, fed: self.me.fed, rest: self.me.life.rest, bag: std::mem::take(&mut self.me.bag), left: std::mem::take(&mut self.me.left) };
         let d = save::draft(&mut self.sim, &mut self.people, &mut self.wild, &mut self.story, &mut p);
         (self.me.bag, self.me.left) = (p.bag, p.left);
         self.unpark(line);

@@ -20,6 +20,10 @@ const FLUTTER: f32 = 0.12;
 const SKIN: f32 = 0.02;
 /// 画面上的旗子比真的厚得多，照真的系数在微风里抬不起来，算样子时用大一些的；传给架子的力还是用真的
 const SHOW: f32 = 2.5;
+/// 两头的距离到了绳长的几成就算绷着
+const TAUT: f32 = 0.985;
+/// 吊着人的绳子每一步记进多少新的拉力：约十分之一秒里抹平
+const GIVE: f32 = 0.15;
 /// 一步最多把布推开网眼的几成，再多网就散了。形状绷直以后和风多大无关，多出来的力照样传给系点
 const NUDGE: f32 = 0.05;
 
@@ -198,12 +202,13 @@ impl Sim {
         for e in own {
             self.sag(e);
         }
+        let shares = self.shares();
         let mut k = 0;
         while k < self.softs.len() {
             self.mind_lash(k);
             let mut s = std::mem::take(&mut self.softs[k]);
             self.regrip(&mut s);
-            let broke = self.pull(&mut s);
+            let broke = self.pull(&mut s, &shares);
             let ripped = self.drift(&mut s);
             let (id, n) = (s.id, self.softs.len());
             self.softs[k] = s;
@@ -241,8 +246,27 @@ impl Sim {
             self.phys.remove_impulse_joint(l.joint);
         }
     }
+    /// 吊着人的几根绳子各拉他多大劲（牛）。关节自己报的数在几根绳子互相较劲时差得很远，
+    /// 所以倒过来算：人这一步的动量变了多少是准的，再按各根绷紧的绳子的方向分下去，只有拉、没有推
+    fn shares(&self) -> Vec<(usize, f32)> {
+        let Some((_, total)) = self.hung() else { return vec![] };
+        let at = self.phys.bodies[self.hanger.unwrap().0].translation();
+        let mut all: Vec<(usize, f32, Vec3)> = self.softs.iter().filter(|s| s.w == 1).filter_map(|s| {
+            let k = s.pins.iter().position(|p| p.part.is_none() && p.hand.is_some())?;
+            let next = s.pins.get(if k == 0 { 1 } else { k - 1 })?;
+            let (d, len) = (self.pinned(next) - at, s.span(s.pins[k].k.min(next.k), s.pins[k].k.max(next.k)));
+            (d.length() > len * TAUT).then(|| (s.id, 0.0, d.normalize_or_zero()))
+        }).collect();
+        for _ in 0..60 {
+            for n in 0..all.len() {
+                let rest = total - all.iter().enumerate().filter(|a| a.0 != n).map(|a| a.1.2 * a.1.1).sum::<Vec3>();
+                all[n].1 = rest.dot(all[n].2).max(0.0);
+            }
+        }
+        all.into_iter().map(|a| (a.0, a.1)).collect()
+    }
     /// 绳子上相邻的系点之间拉一个“最长这么远”的关节；太重拉断了，返回断在哪个点
-    fn pull(&mut self, s: &mut Soft) -> Option<usize> {
+    fn pull(&mut self, s: &mut Soft, shares: &[(usize, f32)]) -> Option<usize> {
         if s.w > 1 || s.wound() {
             return None;
         }
@@ -278,9 +302,14 @@ impl Sim {
                 let force = self.phys.impulse_joints.get(l.joint).map(|j| strain(j));
                 match force {
                     Some(f) if (l.a, l.b, l.pa, l.pb) == (a.0, b.0, a.1, b.1) => {
+                        let mine = hanger.is_some_and(|m| m == a.0 || m == b.0);
+                        let f = if !mine { f } else if y == x + 1 { shares.iter().find(|h| h.0 == s.id).map_or(0.0, |h| h.1) } else { 0.0 };
+                        // 吊着人的绳子：绳子会伸一点，胳膊会让一点，一下子的猛扯摊到一小会儿里
+                        let felt = if mine { l.felt + (f - l.felt) * GIVE } else { f };
+                        s.links[n] = Some(Link { felt, ..l });
                         let (from, to) = (s.pins[x].k, s.pins[y].k);
                         let weak = (from..=to).max_by(|a, b| s.char[*a].total_cmp(&s.char[*b])).unwrap();
-                        if f > self.strength(s, weak) {
+                        if felt > self.strength(s, weak) {
                             return Some(if s.char[weak] > 0.0 { weak } else { (from + to) / 2 });
                         }
                         if let Some(m) = hanger.filter(|m| *m == a.0 || *m == b.0) {
@@ -321,7 +350,7 @@ impl Sim {
                     r.wake_up(true);
                 }
             }
-            s.links[n] = Some(Link { joint, a: a.0, b: b.0, pa: a.1, pb: b.1 });
+            s.links[n] = Some(Link { joint, a: a.0, b: b.0, pa: a.1, pb: b.1, felt: 0.0 });
         }
         None
     }

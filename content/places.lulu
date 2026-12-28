@@ -203,8 +203,12 @@ asset cheese_rack "晾奶酪的架子" () {
 place gale_hill "东山的风口" { at = [49, 22]; r = 12; lure = "坡顶几面小旗绷得笔直，南边坡脚的石圈里搁着一只大风筝"; }
 place gale_cliff "沙漠东头的海崖" { at = [798, 294]; r = 16; lure = "东边崖上的小旗绷得笔直，海风撞在崖壁上往上翻。西边背风的坡顶平放着一只大风筝"; }
 
+place gale_flat "东山西边的草滩" { at = [20, 27]; r = 9; lure = "一只大风筝自己飞在天上，四根线拴在一截矮桩上，绷得笔直"; }
+
 scene island {
   // 十
+  at([20, 24], rot = 90) line_kite(w = 8, l = 3.6);
+  for (p = [[14.5, 31], [26, 40]]) at(p, rot = 90) flag();
   at([49, 9], rot = 90) stone_ring(); at([49, 9]) great_kite(); at([55, 12], rot = 40) small_kite();
   for (p = [[42, 48], [41, 33], [60, 51]]) at(p, rot = 180) flag();
   at([784, 302]) stone_ring(); at([784, 302]) great_kite();

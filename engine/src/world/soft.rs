@@ -67,6 +67,8 @@ struct Link {
     b: RigidBodyHandle,
     pa: Vec3,
     pb: Vec3,
+    /// 吊着人的时候抹平了的拉力（牛）
+    felt: f32,
 }
 #[derive(Clone, Default)]
 pub(crate) struct Soft {

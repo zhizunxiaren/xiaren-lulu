@@ -111,7 +111,7 @@ impl Game {
             let c = if self.me.breath < 0.25 { [0.90, 0.34, 0.22, 1.0] } else { [0.62, 0.82, 0.42, 1.0] };
             u.rect(w / 2.0 - bw / 2.0, y, bw * self.me.breath.max(0.0), 6.0, 3.0, c);
         }
-        if !story && self.time < 25.0 && !self.help && !self.menu {
+        if !story && self.time < 25.0 && self.me.line.is_none() && self.me.sail().is_none() && !self.help && !self.menu {
             self.shadow_text(u, y0 - 66.0, 18.0, GOLD, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
         }
         // 现在该做什么：放在画面上方，不挡人物
@@ -194,14 +194,22 @@ impl Game {
     }
     /// 左下角：刚发生了什么
     fn news(&self, u: &mut Ui) {
-        let h = u.h();
+        // 飞着、吊着的时候，中间那几行又宽又高：往上让一截。长句折行，不伸到画面正中去
+        let busy = self.sail_note().is_some() || self.line_note().is_some();
+        let mut y = u.h() - if busy { 176.0 } else { 128.0 };
+        let room = (u.w() / 2.0 - 210.0).max(260.0);
         for (k, t) in self.toasts.iter().rev().enumerate() {
             let a = ((6.0 - t.age) / 1.0).min(1.0) * (1.0 - k as f32 * 0.13);
             let s = if t.n > 1 { format!("{} ×{}", t.text, t.n) } else { t.text.clone() };
-            let tw = u.width(&s, 16.0);
-            let y = h - 128.0 - k as f32 * 30.0;
-            u.rect(18.0, y - 5.0, tw + 24.0, 27.0, 7.0, [0.05, 0.055, 0.065, 0.55 * a]);
-            u.label(30.0, y - 1.0, 16.0, [INK[0], INK[1], INK[2], a], &s);
+            let rows = wrap(u, &s, 16.0, room);
+            let tw = rows.iter().map(|l| u.width(l, 16.0)).fold(0.0, f32::max);
+            let tall = (rows.len() as f32 - 1.0) * 22.0;
+            y -= tall;
+            u.rect(18.0, y - 5.0, tw + 24.0, 27.0 + tall, 7.0, [0.05, 0.055, 0.065, 0.55 * a]);
+            for (n, l) in rows.iter().enumerate() {
+                u.label(30.0, y - 1.0 + n as f32 * 22.0, 16.0, [INK[0], INK[1], INK[2], a], l);
+            }
+            y -= 30.0;
         }
     }
     /// content 写错了，盖在最上面说
