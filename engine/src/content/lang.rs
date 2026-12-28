@@ -461,6 +461,8 @@ pub enum Prim {
 pub struct Fill {
     pub items: Vec<(MatId, f32)>,
     pub open: bool,
+    /// 开着的口子：在哪、朝哪喷、半径
+    pub vents: Vec<(Vec3, Vec3, f32)>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartSpec {
@@ -1052,7 +1054,19 @@ impl Eval<'_> {
                 c.group = cav.group;
                 c.mat = Some(mat);
                 self.emit(Prim::Cyl, vec3(cav.r, cav.h / 2.0, cav.r), 1.0, &c, line)?;
-                self.out.parts.last_mut().unwrap().fill = Some(Fill { items, open });
+                self.out.parts.last_mut().unwrap().fill = Some(Fill { items, open, vents: vec![] });
+                return Ok(());
+            }
+            // 容器上开一个口子，写在 fill 后面：vent(r=半径, aim=[朝哪喷])，位置用 translate
+            "vent" => {
+                let v = a!("r", "aim");
+                let cav = self.cavity.as_ref().map(|k| conv(k.p));
+                let Some(o) = self.out.parts.iter_mut().find(|p| p.fill.is_some() && cav.is_some_and(|k| p.pos.distance(k) < 1e-3)) else {
+                    return self.err(line, "vent 之前要先有装了东西的容器（tube 或 pot，再 inside() fill()）");
+                };
+                let at = conv(c.p);
+                let aim = v[1].as_ref().and_then(|v| v.vec3()).map(|a| conv(c.m * a)).unwrap_or(at - o.pos).normalize_or(Vec3::Y);
+                o.fill.as_mut().unwrap().vents.push((at, aim, num(&v[0], 0.01).clamp(0.001, 0.3)));
                 return Ok(());
             }
             "cube" => {

@@ -4,12 +4,14 @@ pub(crate) mod aero;
 mod assembly;
 mod bury;
 mod ground;
+pub(crate) mod jet;
 pub(crate) mod squeeze;
 pub(crate) mod forces;
 pub(crate) mod fracture;
 mod wind;
 pub use aero::Blow;
 pub use fracture::temper;
+pub use jet::{Jet, Vent};
 
 use rapier3d::parry::query::{DefaultQueryDispatcher, QueryDispatcher};
 use std::collections::{HashMap, HashSet};
@@ -52,8 +54,11 @@ pub struct Mix {
     pub open: bool,
     pub r: f32,
     pub h: f32,
-    /// 密封容器里憋着的气体 kg
+    /// 密封容器里憋着的气体 kg，和各是哪种
     pub gas: f32,
+    pub gases: Vec<(MatId, f32)>,
+    /// 开着的口子
+    pub vents: Vec<Vent>,
 }
 impl Mix {
     pub fn mass(&self) -> f32 {
@@ -271,6 +276,8 @@ pub struct Sim {
     pub(crate) grown: Map<usize, f32>,
     /// 哪儿有火、有熔岩，烘得热气往上走；隔一阵看一次，不存档
     plumes: Vec<crate::world::signs::Blaze>,
+    /// 正往外喷的口子，隔几步重新算，不存档
+    pub(crate) jets: Vec<Jet>,
     pub(crate) aura: crate::world::touch::Aura,
     /// 绳子和布，见 soft.rs
     pub(crate) softs: Vec<crate::world::soft::Soft>,
@@ -367,6 +374,7 @@ impl Sim {
             springs: Default::default(),
             grown: Map::default(),
             plumes: vec![],
+            jets: vec![],
             aura: Default::default(),
             softs: vec![],
             soft_id: 1,
@@ -490,6 +498,8 @@ impl Sim {
                 let mix = s.fill.as_ref().map(|f: &Fill| {
                     let mut x = Mix { open: f.open, r: s.size.x, h: s.size.y * 2.0, ..Default::default() };
                     f.items.iter().for_each(|(m, k)| x.add(*m, *k));
+                    let turn = s.rot.inverse();
+                    x.vents = f.vents.iter().map(|v| Vent { at: turn * (v.0 - s.pos), aim: turn * v.1, r: v.2 }).collect();
                     mass = x.mass().max(0.001);
                     x
                 });
@@ -830,6 +840,7 @@ impl Sim {
         time("·旧裂", || self.crack_on());
         time("·浮力", || self.buoyancy());
         time("·风", || self.aerodynamics());
+        self.thrust();
         time("·磁", || self.magnetism());
         // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
         let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;

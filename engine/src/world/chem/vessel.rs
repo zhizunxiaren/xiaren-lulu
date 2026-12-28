@@ -71,7 +71,11 @@ impl Sim {
             }
             let most = rx.input.iter().map(|(m, k)| have(*m) / k).fold(f32::INFINITY, f32::min);
             let surface = std::f32::consts::PI * r * r;
-            let mut n = if rx.blast {
+            // 开着口子的，火药只从面上往里烧，气有处可去
+            let slow = if rx.blast { self.layer(&x, dt) } else { None };
+            let mut n = if let Some(k) = slow {
+                k
+            } else if rx.blast {
                 most
             } else if rx.input.len() == 1 {
                 rx.rate * surface * ct
@@ -89,7 +93,7 @@ impl Sim {
             for (m, k) in &rx.input {
                 x.add(*m, -n * k);
             }
-            if rx.blast {
+            if rx.blast && slow.is_none() {
                 boom += n * rx.heat;
                 for (m, k) in &rx.out {
                     if lib.get(*m).phase == Phase::Gas {
@@ -105,7 +109,7 @@ impl Sim {
                 } else if open {
                     self.emit(*m, n * k, at, t);
                 } else {
-                    x.gas += n * k;
+                    x.hold_gas(*m, n * k);
                 }
             }
             t = (t + n * rx.heat / c).min(rx.flame.max(t));
@@ -147,17 +151,21 @@ impl Sim {
                 if open {
                     self.emit(to, n, at, limit);
                 } else {
-                    x.gas += n;
+                    x.hold_gas(to, n);
                 }
             } else {
                 x.add(to, n);
             }
         }
+        if !open {
+            t = self.vent(i, &mut x, t, dt);
+        }
         x.items.retain(|q| q.1 > 1e-3);
         let main = x.items.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0);
         let mass = x.mass();
-        // 密封容器憋气，压力够了就炸开
-        let burst = !open && x.gas > 0.25;
+        // 憋着的气撑破了最不结实的一块壁
+        let head = x.head(lib, t);
+        let weak = if open || x.gas < 1e-5 && t < 200.0 { None } else { self.stoutest(i, r).filter(|w| head.p - press::ATM > w.1) };
         let c = cap(&x);
         let air = self.air(at);
         t -= (radiate(t, air) * 0.1 * r * r * ct / c).clamp(-20.0, 20.0);
@@ -169,7 +177,6 @@ impl Sim {
         if x.items.is_empty() {
             self.parts[i].burning = false;
         }
-        let gas = x.gas;
         // 锅里凝住的玻璃也有凉得太急这回事
         let glass = x.items.iter().filter(|q| glassy(lib.get(q.0))).map(|q| q.1 / lib.get(q.0).density).sum::<f32>();
         self.parts[i].mix = Some(x);
@@ -188,13 +195,17 @@ impl Sim {
                 return self.remove(j);
             }
         }
-        if boom > 0.0 || burst {
+        if boom > 0.0 || weak.is_some() {
             let walls: Vec<usize> = self.parts[i].bonds.iter().map(|b| b.0).collect();
-            let e = boom + gas * 2500.0;
-            if burst {
-                self.spill(i);
-            }
+            let e = boom + if weak.is_some() { head.puff.work(head.p, head.room) * 1e-3 } else { 0.0 };
             let p = pose.translation;
+            if let Some((w, _)) = weak {
+                // 壁先裂开，气从裂口冲出去
+                let hole = self.pos(w);
+                self.whoosh(i, hole);
+                self.spill(i);
+                self.damage(w, self.parts[w].hp0, hole);
+            }
             for w in walls {
                 self.damage(w, 200.0 + e * 0.5, p);
             }

@@ -20,6 +20,8 @@ const LEAK: f32 = 0.15;
 const RISING: f32 = 0.7;
 /// 敞着的熔岩每平方米烘热多少空气（kW）
 const LAVA: f32 = 20.0;
+/// 每秒冒一公斤水汽，往上的劲相当于多少千瓦的火
+const VAPOUR: f32 = 290.0;
 /// 热气往上越来越粗：每高一米粗多少米
 const SPREAD: f32 = 0.12;
 /// 火的位置每隔多少步看一次
@@ -52,17 +54,18 @@ impl Sim {
     pub(crate) fn wind_past(&self, p: Vec3, own: &dyn Fn(RigidBodyHandle) -> bool) -> Vec3 {
         let base = self.field.wind_on(vec2(p.x, p.z));
         let heat = self.updraft(p, base);
-        let Some(dir) = base.try_normalize() else { return Vec3::Y * heat };
+        let jets = if self.jets.is_empty() { Vec3::ZERO } else { self.blast_of_jets(p, own) };
+        let Some(dir) = base.try_normalize() else { return jets + Vec3::Y * heat };
         let tall = (p.y - self.roof(p.x, p.z)).max(0.5);
         let (along, up) = self.over_hills(p, dir);
         let k = self.lee(p, dir, own) * gust(p, self.time as f32) * (tall / SHEAR.1).powf(SHEAR.0).clamp(0.8, 1.5);
         let flat = base * (k * (1.0 + along));
-        vec3(flat.x, base.length() * k * up + heat, flat.y)
+        jets + vec3(flat.x, base.length() * k * up + heat, flat.y)
     }
     /// 那一带最大可能刮多大，只往多里估。算得快，用来先筛掉吹不动的
     pub(super) fn breath(&self, p: Vec3) -> f32 {
         let base = self.field.wind_on(vec2(p.x, p.z));
-        base.length() * 1.9 + if self.plumes.is_empty() { 0.0 } else { self.updraft(p, base) }
+        base.length() * 1.9 + if self.jets.is_empty() { 0.0 } else { self.blast_of_jets(p, &|_| false).length() } + if self.plumes.is_empty() { 0.0 } else { self.updraft(p, base) }
     }
     fn updraft(&self, p: Vec3, wind: Vec2) -> f32 {
         // 几处火的热量加在一起，速度按立方根涨
@@ -110,6 +113,8 @@ impl Sim {
         let mut all = self.blazes();
         all.iter_mut().for_each(|b| b.kw *= RISING);
         all.extend(self.field.lava_heat().into_iter().map(|(id, at, kw)| Blaze { id, at, r: 2.0, kw: kw * LAVA }));
+        // 冒出来的水汽比空气轻，也往上走：每公斤汽相当于烘热这么多空气
+        all.extend(self.signs.vapours.iter().map(|v| Blaze { id: (0, 0), at: v.at, r: 0.3, kw: v.rate * VAPOUR }));
         // 几千瓦的小火，几米高处就散了
         all.retain(|b| b.kw > 5.0);
         self.plumes = all;

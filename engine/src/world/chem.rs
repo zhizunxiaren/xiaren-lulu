@@ -14,6 +14,7 @@ pub(crate) mod joule;
 mod lapse;
 mod melt;
 mod pools;
+pub(crate) mod press;
 mod swell;
 mod tools;
 mod vessel;

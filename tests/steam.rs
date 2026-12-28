@@ -1,0 +1,147 @@
+//! 憋着的气：压力看气有多少、多热、空着多大；壁厚的撑得久；开了口就喷，自己往反方向跑；喷完就没劲。
+use std::sync::Arc;
+
+use engine::base::math::*;
+use engine::world::sim::*;
+
+const KIT: &str = r#"
+asset t_boiler "铁罐" (w = 0.02, r = 0.3, h = 0.6, kg = 40) { iron() pot(h = h, r = r, wall = w, staves = 12, lid = true); inside() fill(water, kg = kg); }
+asset t_empty "空铁罐" (w = 0.02) { iron() pot(h = 0.6, r = 0.3, wall = w, staves = 12, lid = true); inside() fill(); }
+asset t_rocket "有口的铁罐" (hole = 0.02) { iron() pot(h = 0.4, r = 0.15, wall = 0.004, staves = 12, lid = true); inside() fill(); translate([0.15, 0, 0.2]) vent(r = hole, aim = [1, 0, 0]); }
+asset t_sheet "薄板" () { wood() cube([0.01, 0.6, 0.6]); }
+"#;
+fn world() -> Sim {
+    let mut f = lulu::content::builtin();
+    f.push(("测试.lulu".into(), KIT.into()));
+    let pg = lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0]));
+    let mut s = Sim::empty(Arc::new(pg));
+    s.focus = vec3(0.0, 1.0, 0.0);
+    s.field.wind = Vec2::ZERO;
+    s
+}
+fn put(s: &mut Sim, name: &str, p: Vec3) -> usize {
+    let e = s.spawn_asset(name, p, 0.0).unwrap();
+    s.parts.iter().position(|p| p.alive && p.ent == e && p.mix.is_some()).unwrap()
+}
+/// 里头憋上 kg 公斤某种气，温度 t
+fn charge(s: &mut Sim, i: usize, gas: &str, kg: f32, t: f32) {
+    let m = s.lib().find(gas).unwrap();
+    s.parts[i].t = t;
+    let x = s.parts[i].mix.as_mut().unwrap();
+    (x.gas, x.gases) = (kg, vec![(m, kg)]);
+}
+const ATM: f32 = 101325.0;
+
+/// 喷多快、推多大，和课本上的一样：两到五个大气压的蒸汽每秒四百八到七百三十米
+#[test]
+fn a_jet_by_the_book() {
+    let mut s = world();
+    let i = put(&mut s, "t_boiler", vec3(0.0, 1.0, 0.0));
+    charge(&mut s, i, "steam", 0.05, 120.0);
+    let puff = s.cooped(i).unwrap().puff;
+    for (atm, t, fast) in [(2.0, 393.0, 480.0), (5.0, 425.0, 730.0)] {
+        let v = puff.speed(atm * ATM, t);
+        let flow = puff.flow(atm * ATM, t);
+        eprintln!("{atm} 个大气压：每秒 {v:.0} 米，每平方厘米口子每秒漏 {:.0} 克，每秒一公斤推 {v:.0} 牛", flow * 0.1);
+        assert!((v / fast - 1.0f32).abs() < 0.08);
+    }
+    assert_eq!(puff.speed(ATM, 400.0), 0.0);
+}
+/// 同样的罐子：装得满的、罐小的先到同样的压力；壁厚的撑得更高才炸
+#[test]
+fn pressure_and_walls() {
+    let mut s = world();
+    let mut at = |name: &str, kg: f32, t: f32, x: f32| {
+        let i = put(&mut s, name, vec3(x, 0.05, 0.0));
+        charge(&mut s, i, "steam", kg, t);
+        (s.pressure(i).unwrap(), i)
+    };
+    let ((full, bar), _) = at("t_boiler", 0.1, 100.0, 0.0);
+    let ((empty, _), _) = at("t_empty", 0.1, 100.0, 3.0);
+    let ((more, _), _) = at("t_empty", 0.2, 100.0, 6.0);
+    let ((hot, _), _) = at("t_empty", 0.1, 300.0, 9.0);
+    eprintln!("个大气压：装了水的 {:.1}，空的 {:.1}，气多一倍 {:.1}，更热 {:.1}；壁撑得住 {:.1}", full / ATM, empty / ATM, more / ATM, hot / ATM, bar / ATM);
+    assert!(full > empty && more > empty * 1.3 && hot > empty * 1.4);
+    for n in ["powder_keg", "oil_barrel", "empty_barrel", "acid_jar"] {
+        let i = put(&mut s, n, vec3(0.0, 0.05, 6.0));
+        eprintln!("{n} 撑得住 {:.1} 个大气压", s.pressure(i).unwrap().1 / ATM);
+    }
+}
+/// 真的拿火烧一罐水：过一会儿自己炸开。薄的比厚的早，炸之前压力一路涨
+#[test]
+fn a_boiler_bursts() {
+    let go = |w: f32| {
+        let mut f = lulu::content::builtin();
+        f.push(("测试.lulu".into(), KIT.replace("t_boiler \"铁罐\" (w = 0.02", &format!("t_boiler \"铁罐\" (w = {w}")).replace("kg = 40", "kg = 25")));
+        let mut s = Sim::empty(Arc::new(lulu::content::compile(&f).unwrap()));
+        s.focus = vec3(0.0, 1.0, 0.0);
+        let i = put(&mut s, "t_boiler", vec3(0.0, 0.05, 0.0));
+        let mut top = 0.0f32;
+        for n in 0..3600 {
+            // 一直往壁上添热，像架在大火里
+            for (j, _) in s.parts[i].bonds.clone() {
+                s.parts[j].t = (20.0 + n as f32 * 0.5).min(400.0);
+            }
+            s.step();
+            match s.pressure(i) {
+                Some(p) if s.parts[i].alive => {
+                    if n % 240 == 0 { eprintln!("{:.0} 秒 {:.1} / {:.1} 个大气压 {:.0} 度", n as f32 / 60.0, p.0 / ATM, p.1 / ATM, s.parts[i].t); }
+                    top = top.max(p.0);
+                }
+                _ => {
+                    eprintln!("罐在 {} 敞着 {:?} 里头 {:?}", s.parts[i].alive, s.parts[i].mix.as_ref().map(|x| (x.open, x.gas)), s.parts[i].t);
+                    eprintln!("壁厚 {:.0} 毫米：{:.1} 秒炸开，最高 {:.1} 个大气压", w * 1000.0, n as f32 / 60.0, top / ATM);
+                    return (n, top);
+                }
+            }
+        }
+        panic!("壁厚 {w} 一分钟没炸，压力 {:.1}", top / ATM);
+    };
+    let (thin, thick) = (go(0.004), go(0.012));
+    assert!(thin.0 < thick.0 && thin.1 < thick.1);
+}
+/// 留了口的往反方向跑，不炸；得到的动能不比气里原有的多；喷完就没劲。前面的薄板被吹开
+#[test]
+fn a_vent_drives_it_the_other_way() {
+    let mut s = world();
+    let i = put(&mut s, "t_rocket", vec3(0.0, 4.0, 0.0));
+    let b = s.parts[i].body;
+    let kg = s.body_mass(i);
+    let sheet = { let e = s.spawn_asset("t_sheet", vec3(1.2, 3.9, 0.3), 0.0).unwrap(); s.parts.iter().position(|p| p.ent == e).unwrap() };
+    charge(&mut s, i, "steam", 0.06, 300.0);
+    let h = s.cooped(i).unwrap();
+    let have = h.puff.work(h.p, h.room);
+    let (mut fast, mut pushed) = (0.0f32, 0.0f32);
+    for _ in 0..40 {
+        s.step();
+        fast = fast.max(-s.phys.bodies[b].linvel().x);
+        pushed = pushed.max(s.phys.bodies[s.parts[sheet].body].linvel().x);
+    }
+    let left = s.parts[i].mix.as_ref().unwrap().gas;
+    eprintln!("{kg:.1} 公斤的罐子，开头 {:.1} 个大气压、能放 {have:.0} 焦：往后最快 {fast:.2} 米/秒（{:.0} 焦），剩 {left:.4} 公斤气，薄板被吹到 {pushed:.2} 米/秒", h.p / ATM, 0.5 * kg * fast * fast);
+    assert!(fast > 0.5 && 0.5 * kg * fast * fast < have * 0.5);
+    assert!(pushed > 0.5);
+    s.run(3.0);
+    assert!(s.jets().is_empty() && s.pressure(i).unwrap().0 < ATM * 1.6);
+}
+/// 氢气、火药的烟走同一条规律；冷下来的蒸汽变回水
+#[test]
+fn any_gas_and_cooling() {
+    let mut s = world();
+    let mut push = vec![];
+    for (n, gas) in ["steam", "hydrogen", "smoke", "co2"].iter().enumerate() {
+        let i = put(&mut s, "t_empty", vec3(n as f32 * 3.0, 0.05, 0.0));
+        charge(&mut s, i, gas, 0.1, 150.0);
+        let h = s.cooped(i).unwrap();
+        push.push((h.p / ATM, h.puff.speed(3.0 * ATM, 423.0)));
+    }
+    eprintln!("各十分之一公斤：{push:.1?}");
+    assert!(push[1].0 > push[0].0 * 4.0 && push[1].1 > push[0].1 * 2.0 && push[3].1 < push[0].1);
+    let i = put(&mut s, "t_empty", vec3(0.0, 0.05, 5.0));
+    charge(&mut s, i, "steam", 0.1, 60.0);
+    s.run(20.0);
+    let x = s.parts[i].mix.as_ref().unwrap();
+    let water = x.items.iter().map(|q| q.1).sum::<f32>();
+    eprintln!("凉了以后剩 {:.3} 公斤气，{water:.3} 公斤水，{:.0} 度", x.gas, s.parts[i].t);
+    assert!((x.gas + water - 0.1).abs() < 0.003 && water > 0.05);
+}
