@@ -5,6 +5,7 @@ use super::render::FxInst;
 use crate::base::math::*;
 use crate::content::matter::Phase;
 use crate::world::sim::{Cloud, Sim};
+use std::collections::HashMap;
 
 /// 一共最多画这么多团
 const MOST: usize = 220;
@@ -16,10 +17,10 @@ const AIR: f32 = 1.2;
 fn puff(p: Vec3, r: f32, c: Vec3, a: f32, s: f32, age: f32) -> FxInst {
     FxInst { ps: [p.x, p.y, p.z, r], c: [c.x, c.y, c.z, a], k: [1.0, s + age * 0.10, (s * 0.71).fract(), age * 0.8], vel: [0.0, 0.0, 0.0, 0.35] }
 }
-/// 扬着的粉和水里的沉淀。一撮粉不是一粒，是一小团尘；化不开的沉到底以前，液里先浑一层
-pub fn motes(sim: &Sim, eye: Vec3) -> Vec<FxInst> {
+/// 扬着的粉和水里的沉淀。silt 是哪几堆粉落进液里多久了。一撮粉不是一粒，是一小团尘；化不开的沉到底以前，液里先浑一层
+pub fn motes(sim: &Sim, eye: Vec3, silt: &HashMap<usize, f32>) -> Vec<FxInst> {
     let mut out = vec![];
-    let lib = sim.lib();
+    let (lib, now) = (sim.lib(), sim.time as f32 % 1000.0);
     for (i, p) in sim.parts.iter().enumerate() {
         if !p.alive || p.mix.is_some() || lib.get(p.mat).phase != Phase::Powder || out.len() > MOST {
             continue;
@@ -35,32 +36,37 @@ pub fn motes(sim: &Sim, eye: Vec3) -> Vec<FxInst> {
         if let Some(h) = guise::aloft(sim, i) {
             let (r, a) = (0.26 + 0.55 * p.mass.cbrt(), 0.34 * smooth(0.1, 0.7, h) * (p.mass / 0.05).sqrt().min(1.2));
             for j in 0..few {
-                let t = s + j as f32 * 2.1 + p.age * 0.5;
+                let t = s + j as f32 * 2.1 + now * 0.5;
                 let o = vec3(t.sin(), (t * 1.7).sin() * 0.5, (t * 2.3).cos()) * r * 0.55;
-                out.push(puff(at + o, r * (0.8 + 0.3 * (s * 3.0 + j as f32).sin().abs()), c * (1.04 + 0.12 * t.cos()), a, t, p.age));
+                out.push(puff(at + o, r * (0.8 + 0.3 * (s * 3.0 + j as f32).sin().abs()), c * (1.04 + 0.12 * t.cos()), a, t, now));
             }
-        } else if far < 18.0 && p.age < SETTLE * 3.0 {
-            let Some((top, _)) = sim.field.level(at.x, at.z).filter(|l| at.y < l.0) else { continue };
-            floc(at, top, p.mass, c, s, p.age, &mut out);
+        } else if let Some(age) = silt.get(&i).filter(|_| far < 18.0) {
+            floc(sim, at, p.mass, c, s, *age, &mut out);
         }
     }
     for (k, (m, at, kg, _)) in sim.crumbs.iter().enumerate() {
-        if let Some((top, _)) = sim.field.level(at.x, at.z).filter(|_| at.distance(eye) < 18.0) {
-            floc(*at, top, *kg, Vec3::from_array(lib.get(*m).color), k as f32 * 1.3, 0.0, &mut out);
+        if at.distance(eye) < 18.0 {
+            floc(sim, *at, *kg, Vec3::from_array(lib.get(*m).color), k as f32 * 1.3, 0.0, &mut out);
         }
     }
     out
 }
-/// 液里的一片絮：从液面看进去，慢慢打转，越来越淡
-fn floc(at: Vec3, top: f32, kg: f32, c: Vec3, s: f32, age: f32, out: &mut Vec<FxInst>) {
-    let a = 0.30 * (kg / 0.05).sqrt().min(1.0) * (-age / SETTLE).exp();
+/// 液里的一片絮：从液面看进去，慢慢打转，越来越淡。只在有液的地方，不漫到岸上
+fn floc(sim: &Sim, at: Vec3, kg: f32, c: Vec3, s: f32, age: f32, out: &mut Vec<FxInst>) {
+    let a = 0.62 * (kg / 0.05).sqrt().min(1.0) * (-age / SETTLE).exp();
     if a < 0.01 {
         return;
     }
-    for j in 0..3 {
-        let t = s + j as f32 * 2.1 + age * 0.12;
-        let o = vec3(t.sin(), 0.0, (t * 1.3).cos()) * (0.14 + 0.02 * age.min(10.0));
-        out.push(puff((at + o).with_y(top + 0.02), 0.20 + 0.012 * age.min(10.0), c, a, t, age));
+    let wide = 0.16 + 0.02 * age.min(10.0);
+    for j in 0..6 {
+        let t = s + j as f32 * 2.4 + age * 0.12;
+        let p = at + vec3(t.cos(), 0.0, t.sin()) * wide * (j as f32 / 5.0).sqrt();
+        let r = 0.14 + 0.02 * (t * 3.0).sin();
+        let wet = |x: f32, z: f32| sim.field.level(p.x + x, p.z + z).filter(|l| l.0 > sim.ground(p.x + x, p.z + z) + 0.02).map(|l| l.0);
+        let Some(top) = wet(0.0, 0.0).filter(|_| [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].iter().all(|o| wet(o.0, o.1).is_some())) else { continue };
+        let mut one = puff(p.with_y(top + 0.012), r * 1.5, c, a, t, age);
+        one.vel[3] = 2.4;
+        out.push(one);
     }
 }
 /// 呛人的气：颜色就是它自己的，提浓一些好认；没颜色的只有淡淡一层影。

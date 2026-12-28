@@ -1346,7 +1346,11 @@ struct PO { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1)
     u = normalize(mix(vec3f(0.0, 1.0, 0.0), G.up.xyz, pow(abs(toe.y), 1.5) * 0.92)); r = normalize(cross(u, toe)); a = r; b = normalize(u + vel.xyz * 0.12);
     sz = vec2f(ps.w * 1.25, ps.w * 2.1);
   } else if (k.x > 4.5) { a = vec3f(1.0, 0.0, 0.0); b = vec3f(0.0, 0.0, 1.0); o.k.y = vel.w; }
-  else if (k.x > 3.5 || (k.x > 0.5 && k.x < 1.5)) { o.k.y = vel.w; }
+  else if (k.x > 3.5 || (k.x > 0.5 && k.x < 1.5)) {
+    o.k.y = vel.w;
+    // 老到 2 以上的是液里的絮：平摊在液面上，不像烟那样立着
+    if (vel.w > 1.5) { a = vec3f(cs, 0.0, sn); b = vec3f(-sn, 0.0, cs); }
+  }
   else if (k.x > 2.5 && sp > 0.01) { b = vel.xyz / sp; a = normalize(cross(b, ps.xyz - G.cam.xyz)); sz = vec2f(ps.w, max(ps.w, sp * vel.w)); }
   o.side = a * q.x + b * q.y;
   o.p = ps.xyz + a * q.x * sz.x + b * q.y * sz.y;
@@ -1385,7 +1389,8 @@ fn puff(o: PO, n: f32, thick: f32) -> vec3f {
 fn mist(o: PO, px: vec2i) -> vec4f {
   let r = length(o.uv); if (r > 1.0) { discard; }
   let zs = eye(textureLoad(depth_tex, px, 0)); let zw = eye(o.clip.z);
-  let gap = select(0.25, 0.7, o.k.x > 0.5);
+  let silt = o.k.x > 0.5 && o.k.x < 1.5 && o.k.y > 1.5;
+  let gap = select(select(0.25, 0.7, o.k.x > 0.5), 0.04, silt);
   let soft = clamp((zs - zw) / gap, 0.0, 1.0) * clamp((zw - 0.15) / 0.4, 0.0, 1.0);
   if (o.c.a * soft < 0.002) { discard; }
   if (o.k.x < 0.5 && o.k.x > -0.5) {
@@ -1410,7 +1415,8 @@ fn mist(o: PO, px: vec2i) -> vec4f {
   if (o.k.x < 1.5) {
     let n = fbm3(vec3f(o.uv * 1.5 + o.k.z * 31.0, o.k.w * 0.35 + o.k.z * 7.0));
     // 越老越散：边缘先化开
-    let body = smoothstep(0.12 + 0.22 * o.k.y, 0.62 + 0.25 * o.k.y, (1.0 - r) + (n - 0.5) * 1.15);
+    let old = select(o.k.y, o.k.y - 2.0, silt);
+    let body = smoothstep(0.12 + 0.22 * old, 0.62 + 0.25 * old, (1.0 - r) + (n - 0.5) * 1.15);
     let m = body * o.c.a * soft;
     if (m < 0.002) { discard; }
     return vec4f(fog(o.c.rgb * puff(o, n, body), o.p) * m, m);

@@ -88,6 +88,8 @@ pub struct Effects {
     gas: Vec<(Vec3, f32, f32)>,
     /// 撞过还在一弹一弹的部件：往哪边扁、起先扁了几成、过去多久、每秒弹几下、多快停
     bobs: HashMap<usize, Bob>,
+    /// 哪几堆粉落进液里多久了
+    silt: HashMap<usize, f32>,
     rng: Rng,
     /// 爆炸带来的镜头震动
     pub shake: f32,
@@ -127,7 +129,7 @@ const FLAME: Vec3 = vec3(4.2, 1.45, 0.32);
 
 impl Effects {
     pub fn new() -> Effects {
-        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), torrent: Torrent::default(), gas: vec![], bobs: HashMap::new(), rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
+        Effects { ps: vec![], bolts: vec![], flashes: vec![], rubble: Rubble::default(), torrent: Torrent::default(), gas: vec![], bobs: HashMap::new(), silt: HashMap::new(), rng: Rng::new(5), shake: 0.0, push: Vec3::ZERO, blaze: Vec3::ZERO, pyre: (0.0, 0.0), tier: 2, hum: (0.0, Vec3::ZERO), fizz: (0.0, Vec3::ZERO), drag: (0.0, Vec3::ZERO), roll: (0.0, Vec3::ZERO), froth: (0.0, Vec3::ZERO), cries: vec![], icy: HashSet::new(), whole: (0, HashMap::new()), pools: HashMap::new() }
     }
     fn add(&mut self, p: P) {
         if self.ps.len() < 4200 {
@@ -840,6 +842,7 @@ impl Effects {
             b.age += dt;
             b.age * b.stop < 5.0 && sim.parts.get(*i).is_some_and(|p| p.alive)
         });
+        self.silt.retain(|i, _| sim.parts.get(*i).is_some_and(|p| p.alive));
         self.gas.iter_mut().for_each(|g| g.1 += dt);
         self.gas.retain(|g| g.1 < 0.35);
         // 正在烧的沼气：记下在哪，照亮四周
@@ -855,6 +858,14 @@ impl Effects {
             let p = &sim.parts[i];
             if !p.alive {
                 continue;
+            }
+            if p.mix.is_none() && lib.get(p.mat).phase == Phase::Powder {
+                let at = sim.seen(i).translation;
+                if sim.field.level(at.x, at.z).is_some_and(|l| at.y < l.0) {
+                    *self.silt.entry(i).or_default() += dt;
+                } else {
+                    self.silt.remove(&i);
+                }
             }
             // 扬着的粉：身后拖一缕，烧得着的记下来，一会儿响了好认
             if p.level > 1 && p.mass < 0.11 && guise::aloft(sim, i).is_some() {
@@ -1167,7 +1178,7 @@ impl Effects {
             put(FxInst { ps: [b.p.x, b.p.y + 0.6, b.p.z, b.r * 1.5], c: [1.6, 1.1, 0.6, w], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
             put(FxInst { ps: [b.p.x, b.p.y + 0.4, b.p.z, b.r * 1.1], c: [1.5, 0.75, 0.25, a], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
         }
-        blaze(sim, eye).into_iter().chain(veil::motes(sim, eye)).for_each(&mut put);
+        blaze(sim, eye).into_iter().chain(veil::motes(sim, eye, &self.silt)).for_each(&mut put);
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()
     }

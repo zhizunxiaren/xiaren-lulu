@@ -139,11 +139,11 @@ fn flung_powder_is_a_cloud() {
     let i = { let (m, at) = (id(&s, "charcoal_dust"), above(&s, 1.5)); s.spawn_loose(m, 1.0, at, Vec3::ZERO, 18.0) };
     s.scatter(i, Vec3::Y);
     s.step();
-    let v = veil::motes(&s, above(&s, 1.6) + Vec3::Z * 5.0);
+    let v = veil::motes(&s, above(&s, 1.6) + Vec3::Z * 5.0, &Default::default());
     assert!(v.len() > 20 && v.iter().all(|i| i.c[0] < 0.3), "{}", v.len());
-    assert!(veil::motes(&s, HERE + Vec3::X * 200.0).is_empty());
+    assert!(veil::motes(&s, HERE + Vec3::X * 200.0, &Default::default()).is_empty());
     s.run(4.0);
-    assert!(veil::motes(&s, above(&s, 1.6) + Vec3::Z * 5.0).is_empty());
+    assert!(veil::motes(&s, above(&s, 1.6) + Vec3::Z * 5.0, &Default::default()).is_empty());
 }
 /// 铁屑只在磁铁边上排开，一根根顺着磁力线；离远了还是一堆
 #[test]
@@ -210,4 +210,25 @@ fn soft_things_squash_when_they_land() {
     };
     let (gum, iron) = (most("gum"), most("iron"));
     assert!((0.05..0.35).contains(&gum.0) && gum.1.abs() < 0.02 && iron.0 == 0.0);
+}
+/// 沉淀落进水里，先浑一片，只在水面上；过一阵沉干净
+#[test]
+fn lees_cloud_the_water_then_clear() {
+    // 实验场里浅坑的位置
+    let pit = vec3(-9.75, 0.0, 13.25);
+    let mut s = world();
+    let (water, lees) = (id(&s, "water"), id(&s, "white_lees"));
+    let low = s.ground(pit.x, pit.z);
+    let pg = s.pg.clone();
+    s.field.add_liquid(&pg.lib, pit.with_y(low), water, 120.0, 18.0);
+    s.run(1.0);
+    let i = s.spawn_loose(lees, 0.4, pit.with_y(low + 0.1), Vec3::ZERO, 18.0);
+    s.run(2.0);
+    assert!(s.parts[i].alive);
+    let eye = pit.with_y(low + 2.0);
+    let look = |s: &Sim, age: f32| veil::motes(s, eye, &[(i, age)].into());
+    let sum = |v: &[engine::view::render::FxInst]| v.iter().map(|i| i.c[3]).sum::<f32>();
+    let (new, old) = (look(&s, 1.0), look(&s, 60.0));
+    assert!(new.len() >= 3 && new.iter().all(|i| s.field.level(i.ps[0], i.ps[2]).is_some()), "{}", new.len());
+    assert!(sum(&old) < sum(&new) * 0.2 && veil::motes(&s, eye, &Default::default()).is_empty());
 }
