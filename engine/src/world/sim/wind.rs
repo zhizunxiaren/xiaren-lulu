@@ -64,6 +64,10 @@ impl Sim {
         let base = self.field.wind_on(vec2(p.x, p.z));
         base.length() * 1.9 + if self.plumes.is_empty() { 0.0 } else { self.updraft(p, base) }
     }
+    /// p 处的热气往上多快（米/秒）：只算火和熔岩的，不算风翻山
+    pub fn hot_draft(&self, p: Vec3) -> f32 {
+        if self.plumes.is_empty() { 0.0 } else { self.updraft(p, self.field.wind_on(vec2(p.x, p.z))) }
+    }
     fn updraft(&self, p: Vec3, wind: Vec2) -> f32 {
         // 几处火的热量加在一起，速度按立方根涨
         self.plumes.iter().map(|b| plume(b, p, wind).powi(3)).sum::<f32>().cbrt()

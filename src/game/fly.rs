@@ -29,14 +29,14 @@ const TRADE: f32 = 0.45;
 /// 想要的速度多久追上（秒），两只手最多吃得住几倍重力那么大的劲（米/秒²）
 const BRISK: f32 = 0.22;
 const GRIP: f32 = 34.0;
-/// 往上的风有这么大（米/秒）就算在热气里；在里头打转每秒转多少弧度
+/// 往上的风有这么大（米/秒）就算在热气里；四周热气偏向一边时，偏得越多靠过去越快
 const HOT: f32 = 0.7;
-const WHEEL: f32 = 1.7;
-/// 不按键时四周这么远（米）的热气都觉得到
+const PULL: f32 = 0.6;
+/// 四周这么远（米）的热气都觉得到
 const FEEL: f32 = 3.0;
-/// 横风比这小才兜得住热气；灌满热气以后往上的劲多出几成
+/// 横风比这小才兜得住热气；灌满以后往上的劲抵得上风再快多少，热气多快算灌满（米/秒）
 const STILL: f32 = 4.0;
-const FULL: f32 = 1.5;
+const FULL: (f32, f32) = (4.0, 1.6);
 /// 掉得比这还快时，布先不全张开（米/秒）
 const REEF: f32 = 7.5;
 /// 布的特性：缝成一格一格、迎风鼓成厚厚一片，兜住的风抵得上这么多倍大的平布
@@ -249,9 +249,20 @@ impl Player {
         } * LOFT.sqrt();
         let at = pos + Vec3::Y * 2.0;
         let wind = part.map_or_else(|| sim.wind_at(at), |p| sim.wind_round(p, at));
+        // 布有好几米宽，热气柱偏在一边也兜得住，越偏越漏
+        let (mut heat, mut pull) = (sim.hot_draft(at), Vec3::ZERO);
+        let own = heat;
+        for (r, k) in [(1.2, 0.9), (FEEL, 0.5)] {
+            for q in 0..8 {
+                let d = Quat::from_rotation_y(q as f32 * std::f32::consts::FRAC_PI_4) * Vec3::NEG_Z;
+                let up = sim.hot_draft(at + d * r);
+                heat = heat.max(up * k);
+                pull += d * up;
+            }
+        }
         // 底下没什么横风、热气直直往上冒：热气灌满布兜，自己也往上拱，托人的劲抵得上更快的风
-        let hot = wind.y > HOT && vec2(wind.x, wind.z).length() < STILL;
-        let wind = if hot { wind + Vec3::Y * (wind.y * FULL) } else { wind };
+        let hot = heat > HOT && vec2(wind.x, wind.z).length() < STILL;
+        let wind = if hot { wind + Vec3::Y * (heat - own + FULL.0 * (heat / FULL.1).min(1.0)) } else { wind };
         let Some(s) = self.wing_mut() else { return };
         s.aloft += dt;
         s.high = pos.y - floor(sim, pos);
@@ -263,35 +274,20 @@ impl Player {
         let facing = Quat::from_rotation_y(s.yaw) * Vec3::NEG_Z;
         let steer = want.length() > 0.1;
         let to = if steer { want.normalize() } else if ahead.length() > 1.0 { ahead.normalize() } else { facing };
-        // 不按键：哪边的热气旺就往哪边靠，已经在最旺处就绕着小圈待在里面，一路被托上去
-        let lift = |q: Vec3| sim.wind_at(q).y;
-        let mut pull = Vec3::ZERO;
-        if !steer {
-            for k in 0..8 {
-                let d = Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_4) * Vec3::NEG_Z;
-                let up = lift(at + d * FEEL);
-                if up > HOT {
-                    pull += d * (up - wind.y.max(0.0) * 0.5).max(0.0);
-                }
-            }
-        }
-        let to = if pull.length() > 0.8 {
-            pull.normalize()
-        } else if !steer && hot {
-            Quat::from_rotation_y(WHEEL * BRISK) * to
-        } else {
-            to
-        };
+        // 不按键：哪边的热气旺就往哪边靠。热气里布平摊着就托得住人，不用往前冲，直直往上升
+        let rest = !steer && hot;
+        let to = if rest && pull.length() > 0.1 { pull.normalize() } else { to };
         let near = (s.high / LOW).clamp(0.0, 1.0);
         let fast = if steer { CRUISE * (0.85 + 0.15 * near) * want.length().min(1.0).max(0.5) } else { DRIFT * (0.8 + 0.2 * near) };
         // 顶着大风时压快一点，不至于一直往后退
         let fast = fast + if steer { (-s.air.dot(to) - HEAD.0).clamp(0.0, HEAD.1) } else { 0.0 };
+        let fast = if rest { fast.min(pull.length() * PULL) } else { fast };
         let now = ahead.length();
         // 快了就顺势往上带，把快劲换成高；慢了就低一低头，把高换成快
         let brim = SURGE.0.max(fast + 1.0);
         let swap = (now.min(brim) - fast) * TRADE + (now - brim).max(0.0) * SURGE.1;
         let climb = s.air.y + swap.clamp(-1.0, SURGE.2) - SINK * (0.6 + 0.4 * near);
-        let flat = if now > 2.5 {
+        let flat = if now > 2.5 && !rest {
             // 拐弯是斜着身子兜过去，不是刹住再走，快劲不丢
             let dir = ahead / now;
             let off = (dir.z * to.x - dir.x * to.z).atan2(dir.dot(to));
@@ -308,7 +304,7 @@ impl Player {
         let lay = |attack: f32, bank: f32| Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-bank) * Quat::from_rotation_x(path + attack);
         let step = dt.max(1e-3);
         // 寻常不抬过头：布还兜着风的时候才拐得动。直直往下掉、要落地时才整面挡着风
-        let most = if go.y < -4.2 || s.high < 0.8 { 1.5 } else { 0.36 };
+        let most = if rest || go.y < -4.2 || s.high < 0.8 { 1.5 } else { 0.36 };
         // 掉得很快时一下子全张开会猛地一拽：先兜住一部分风，慢下来再全放开
         // 离地近了等不得慢慢来，要多大劲就放开多少
         let full = 0.66 * go.length_squared().max(1.0) * size.x * size.y / kg;

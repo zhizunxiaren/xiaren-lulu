@@ -361,6 +361,41 @@ fn light_the_grass_and_go_up() {
         assert!(most > 6.0);
     }
 }
+/// 拿火杖点一处草，等它烧旺，就在边上跳起来张开，也能被托上去
+#[test]
+fn a_small_fire_will_do() {
+    let mut g = game("small");
+    g.sim.happened.insert(lulu::story::GLIDE.into());
+    let (x, z) = (14.0, -43.0);
+    g.sim.arrive(vec3(x, 0.0, z));
+    g.me.pos = vec3(x, g.sim.ground(x, z + 5.0) + 0.95, z + 5.0);
+    g.me.yaw = 0.0;
+    g.me.state = Default::default();
+    let q = vec3(x, g.sim.ground(x, z), z);
+    // 天气照岛上当时的来
+    let mut go = |g: &mut Game, i: &Input, secs: f32, fire: bool| {
+        let mut most = 0.0f32;
+        for _ in 0..(secs / DT) as usize {
+            if fire {
+                g.sim.tool_fire(q, DT);
+            }
+            g.update(i, DT);
+            most = most.max(high(g));
+        }
+        most
+    };
+    go(&mut g, &Input::default(), 2.0, true);
+    go(&mut g, &Input::default(), 2.0, false);
+    let run = Input { fwd: 1.0, run: true, ..Default::default() };
+    go(&mut g, &run, 0.35, false);
+    go(&mut g, &Input { jump: true, ..run.clone() }, 0.05, false);
+    go(&mut g, &run, 0.25, false);
+    go(&mut g, &Input { jump: true, ..run.clone() }, 0.03, false);
+    assert!(g.flight().open);
+    let most = go(&mut g, &Input::default(), 6.0, false);
+    println!("点一处草：升到 {most:.1} 米，伤 {:.2} 烫 {:.2}", g.me.state.hurt, g.me.state.burn);
+    assert!(most > 4.0);
+}
 /// 从高处直着掉下来，离地四米才张开也刹得住，不受伤
 #[test]
 fn a_late_opening_saves_you() {
