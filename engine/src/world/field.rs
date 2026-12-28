@@ -208,6 +208,10 @@ impl Field {
         let (i, j) = ((x / CELL).round() as i32 - self.at.0, (z / CELL).round() as i32 - self.at.1);
         (i >= 0 && j >= 0 && i < N as i32 && j < N as i32).then(|| j as usize * N + i as usize)
     }
+    /// 另添一处常年大风：中心、半径，风往哪吹（世界坐标 x、z，米/秒）。没有地形定义的实验场用它；不存档，读档以后重新添
+    pub fn add_gale(&mut self, at: Vec2, r: f32, wind: Vec2) {
+        self.gales.push(Gale { at, r: r.max(1.0), wind });
+    }
     /// p 处地面上的风（米/秒）：天上的风，加上地形里写的常年大风。不看近旁有没有东西挡着
     pub fn wind_on(&self, p: Vec2) -> Vec2 {
         self.gales.iter().fold(self.wind, |w, g| {
