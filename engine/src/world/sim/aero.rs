@@ -290,7 +290,15 @@ impl Sim {
     /// 同上，但拿的不是世界里的部件，是 at 处一块平布：size 是翼展和前后多宽（米），
     /// turn 是布的朝向（x 右、y 上、负 z 朝前），布自己的重量算在 kg 里
     pub fn ride_sheet(&self, at: Vec3, size: Vec2, turn: Quat, vel: Vec3, kg: f32, dt: f32) -> (Vec3, Blow) {
-        let wind = self.wind_at(at);
+        Sim::ride_in(self.wind_at(at), size, turn, vel, kg, dt)
+    }
+    /// at 处的风，part 那件东西自己不算挡风
+    pub fn wind_round(&self, part: usize, at: Vec3) -> Vec3 {
+        let h = self.parts[part].body;
+        self.wind_past(at, &|b| b == h)
+    }
+    /// 同 `ride_sheet`，风已经量好了：一帧里要拿几十种摆法比一比的，不用每次重新量
+    pub fn ride_in(wind: Vec3, size: Vec2, turn: Quat, vel: Vec3, kg: f32, dt: f32) -> (Vec3, Blow) {
         let (n, area) = (turn * Vec3::Y, size.x * size.y);
         let on = |v: Vec3| {
             let r = turn.inverse() * v;
