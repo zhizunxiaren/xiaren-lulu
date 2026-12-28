@@ -21,7 +21,6 @@ const TALL: f32 = 4.0;
 const TORN: f32 = 2.0;
 /// 一格浆不见以后，花纹还记多少步，等着给凝出来的块用
 const KEEP: u64 = 240;
-const CELLS: usize = B * B;
 
 /// 一格浆怎么画：两边各是什么颜色，第二边占几成，花纹有多清楚；分层的是一层浮在另一层上
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,15 +135,21 @@ impl Veins {
         let key = |i: usize| (f.at.0 + (i % N) as i32, f.at.1 + (i / N) as i32);
         let mix = |i: usize| -> Vec<(MatId, f32)> { pastes.iter().map(|k| (f.kinds[*k], f.liq[*k].at(i))).filter(|x| x.1 > 1e-5).collect() };
         // 睡着的区块没有变，记着的还能用
-        let cells = |b: usize| (0..CELLS).map(move |c| (b / NB * B + c / B) * N + b % NB * B + c % B);
-        let (awake, asleep): (Vec<usize>, Vec<usize>) = (0..NB * NB).partition(|b| f.awake[*b] > 0);
-        let wet: Vec<(usize, Vec<(MatId, f32)>)> = awake.into_iter().flat_map(cells).filter(|i| pastes.iter().any(|k| f.liq[*k].at(*i) > 1e-5)).map(|i| (i, mix(i))).collect();
-        if !self.spots.is_empty() {
-            for i in asleep.into_iter().flat_map(cells) {
-                if pastes.iter().any(|k| f.liq[*k].at(i) > 1e-5) {
-                    self.spots.entry(key(i)).and_modify(|s| s.seen = now);
+        for (k, spot) in self.spots.iter_mut() {
+            let (x, z) = (k.0 - f.at.0, k.1 - f.at.1);
+            if (0..N as i32).contains(&x) && (0..N as i32).contains(&z) {
+                let i = z as usize * N + x as usize;
+                if f.awake[i / N / B * NB + i % N / B] == 0 && pastes.iter().any(|k| f.liq[*k].at(i) > 1e-5) {
+                    spot.seen = now;
                 }
             }
+        }
+        // 醒着的多半是别的液体在动，一行一行地挑
+        let rows = (0..NB * NB).filter(|b| f.awake[*b] > 0).flat_map(|b| (0..B).map(move |r| (b / NB * B + r) * N + b % NB * B));
+        let some = |from: &usize| pastes.iter().any(|k| f.liq[*k][*from..][..B].iter().any(|d| *d > 1e-5));
+        let wet: Vec<(usize, Vec<(MatId, f32)>)> = rows.filter(some).flat_map(|from| from..from + B).map(|i| (i, mix(i))).filter(|x| !x.1.is_empty()).collect();
+        if wet.is_empty() {
+            return;
         }
         let old = std::mem::take(&mut self.spots);
         let mut new = old.clone();
