@@ -172,7 +172,6 @@ impl Player {
     }
     /// 半空里按一下张开，再按一下收起；站稳、落水、没力气了自己收起。tap 是这一帧刚按下空格
     pub(super) fn unfurl(&mut self, sim: &Sim, i: &Input, tap: bool, swim: bool) {
-        let v = vec2(self.vel.x, self.vel.z);
         let mut open = self.wing().is_some_and(|s| s.open);
         if open {
             let off = tap || i.take && self.cloth.is_some();
@@ -181,13 +180,8 @@ impl Player {
             // 眼看就要落地时按的，是想接着再跳一下
             let high = self.pos.y - floor(sim, self.pos);
             open = (high > 0.45 || self.vel.y > 0.0) && (self.sail().is_some() || self.held.is_none() && self.line.is_none() && sim.happened.contains(GLIDE));
-            if open && self.held.is_none() {
-                let yaw = if v.length() > 1.0 { (-v.x).atan2(-v.y) } else { self.yaw };
-                self.cloth = Some(Sail { frame: Quat::IDENTITY, grip: Vec3::ZERO, yaw, nose: 0.0, bank: 0.0, open, air: Vec3::ZERO, aloft: 0.0, high, blow: Blow::default(), snag: None });
-            }
             if open {
-                let air = sim.wind_at(self.pos + Vec3::Y * 2.0);
-                self.wing_mut().unwrap().air = air;
+                self.spread(sim, high);
             }
         }
         if !open || self.held.is_some() {
@@ -201,6 +195,24 @@ impl Player {
             (f.open, f.since) = (open, 0.0);
         }
         self.glide = open && self.cloth.is_some();
+    }
+    /// 半空里张开：手里举着风筝就张它，空着手就张背上的滑翔布
+    fn spread(&mut self, sim: &Sim, high: f32) {
+        let v = vec2(self.vel.x, self.vel.z);
+        if self.held.is_none() {
+            let yaw = if v.length() > 1.0 { (-v.x).atan2(-v.y) } else { self.yaw };
+            self.cloth = Some(Sail { frame: Quat::IDENTITY, grip: Vec3::ZERO, yaw, nose: 0.0, bank: 0.0, open: true, air: Vec3::ZERO, aloft: 0.0, high, blow: Blow::default(), snag: None });
+        }
+        let air = sim.wind_at(self.pos + Vec3::Y * 2.0);
+        self.wing_mut().unwrap().air = air;
+    }
+    /// 在高处松开了别的东西，背上有滑翔布就顺手张开。张开了是真
+    pub(super) fn bail(&mut self, sim: &Sim) -> bool {
+        let can = !self.grounded && self.held.is_none() && self.breath > READY && sim.happened.contains(GLIDE);
+        if can {
+            self.spread(sim, self.pos.y - floor(sim, self.pos));
+        }
+        can
     }
     /// 收起正张着的布；手里举着的还举着
     pub(super) fn fold(&mut self) {

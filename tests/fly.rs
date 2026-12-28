@@ -358,7 +358,7 @@ fn light_the_grass_and_go_up() {
     for wind in [0.0, 1.5] {
         let mut g = game(&format!("up{wind}"));
         g.sim.happened.insert(lulu::story::GLIDE.into());
-        let (x, z) = (40.0, -10.0);
+        let (x, z) = (60.0, -10.0);
         g.sim.arrive(vec3(x, 0.0, z));
         g.me.pos = vec3(x, g.sim.ground(x, z + 7.0) + 0.95, z + 7.0);
         g.me.yaw = 0.0;

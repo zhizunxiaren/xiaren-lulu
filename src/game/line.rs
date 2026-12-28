@@ -1,5 +1,6 @@
 //! 拿住飞在天上那面布的线，让风把人吊起来。认的是“绳子那头是不是一面兜得住风的大布”，不认它叫什么。
-//! 光拿着线，人会一路被拖往下风，风筝跟着人走就借不到风；再拿一根绳子把自己拴在地上，才离得了地。
+//! 光拿着线，人会一路被拖往下风，风筝跟着人走就借不到风；得另有一根绳子把人拴在地上，才离得了地。
+//! 从桩子上拿线时，那根地绳顺手就系好了：按一下拿住，风把人带起来，按住放线、收线，再按一下松手。
 //! 绳子怎么绷、拉力多大由世界算（`Sim::hang`、`Sim::hung`），这里管手上的操作和脚下的支撑。
 use engine::base::math::*;
 use engine::content::matter::MatId;
@@ -16,6 +17,8 @@ use crate::hero::{sail as hero, Deed};
 const SAIL: f32 = 2.5;
 /// 手够得着多远
 const REACH: f32 = 4.2;
+/// 线头离人这么近（米），不用对准也能拿
+const BESIDE: f32 = 2.6;
 /// 手举在身体中心往上多高
 const HOLD: f32 = 0.85;
 /// 地绳最长、最短多少米，每秒放多少、收多少
@@ -23,6 +26,10 @@ const LONGEST: f32 = 14.0;
 const SHORTEST: f32 = 1.5;
 const PAY: f32 = 1.6;
 const REEL: f32 = 2.2;
+/// 刚拿住线时不用按键，地绳自己慢慢放到这么长（米）
+const FIRST: f32 = 9.0;
+/// 离地高过这么多才来得及张开滑翔布
+const JUMP: f32 = 2.5;
 /// 两只手往回收绳子的劲（牛）
 const ARM: f32 = 2200.0;
 /// 风筝线滚一格放多少米，最短多长
@@ -88,6 +95,8 @@ pub(crate) struct Line {
     /// 没拴地，被拖出去多远
     dragged: f32,
     told: bool,
+    /// 还没自己动过绳子：地绳自动放
+    auto: bool,
 }
 fn place(sim: &Sim, (part, at): (Option<usize>, Vec3)) -> Option<Vec3> {
     match part {
@@ -110,7 +119,7 @@ impl Player {
 impl Game {
     /// 准星指着的、或者指着的东西上系着的风筝线：一头是大布，另一头挨在一起的都算一把
     fn kite_lines(&self) -> Option<Vec<Cord>> {
-        if self.me.line.is_some() || self.me.held.is_some() || self.rope.holding() || self.me.tool != 0 {
+        if self.me.line.is_some() || self.me.held.is_some() || self.rope.holding() {
             return None;
         }
         let (o, d) = (self.cam.origin(&self.me), self.me.dir());
@@ -118,10 +127,11 @@ impl Game {
         let far = aim.as_ref().map_or(REACH + 1.5, |a| a.dist + 0.1);
         let near = |p: Vec3| p.distance(self.me.eye()) < REACH + 0.2;
         let on = self.sim.strand_at(o, d, far).filter(|s| near(s.1)).map(|s| s.0);
-        let post = aim.and_then(|a| a.part).map(|p| self.sim.parts[p].ent);
-        if on.is_none() && post.is_none() {
-            return None;
-        }
+        let part = aim.and_then(|a| a.part);
+        let post = part.map(|p| self.sim.parts[p].ent);
+        // 没对准也行：准星上没有别的能拿的东西，线头又在身边几步以内
+        let idle = part.is_none_or(|p| self.sim.is_fixed(p));
+        let beside = |p: Vec3| idle && (p - self.me.pos).with_y(0.0).length() < BESIDE && (p.y - self.me.pos.y).abs() < 2.0;
         // 每根绳子的低头、高头；高头得在一面大布上
         let all: Vec<(Cord, Vec3)> = self.sim.strands().iter().filter_map(|s| {
             let [a, b] = self.sim.ends(s.id)?;
@@ -132,7 +142,8 @@ impl Game {
             lofty.then_some((cord, low.1))
         }).collect();
         let mine = |c: &&(Cord, Vec3)| on.map_or(false, |id| id == c.0.id) || c.0.home.0.is_some_and(|p| Some(self.sim.parts[p].ent) == post);
-        let first = all.iter().find(mine)?;
+        let gap = |c: &&(Cord, Vec3)| c.1.distance(self.me.pos);
+        let first = all.iter().find(mine).or_else(|| all.iter().filter(|c| beside(c.1)).min_by(|a, b| gap(a).total_cmp(&gap(b))))?;
         let body = self.sim.parts[first.0.kite.0].body;
         let area: f32 = self.sim.sail(first.0.kite.0).iter().map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0).sum();
         if area < SAIL {
@@ -159,7 +170,7 @@ impl Game {
     pub(super) fn take_line(&mut self) -> bool {
         let Some(cords) = self.kite_lines() else { return false };
         let Some(mat) = self.sim.strands().iter().find(|s| s.id == cords[0].id).map(|s| s.mat) else { return false };
-        let at = hand(&self.me);
+        let (at, home) = (hand(&self.me), cords[0].home);
         let cords = self.rehang(&cords, mat, |_, _| Some((None, at)));
         if cords.is_empty() {
             return false;
@@ -169,9 +180,14 @@ impl Game {
         let along: Vec<f32> = cords.iter().map(|c| place(&self.sim, (Some(c.kite.0), c.kite.1)).map_or(0.0, |p| p.dot(w))).collect();
         let (lo, hi) = along.iter().fold((f32::MAX, f32::MIN), |a, x| (a.0.min(*x), a.1.max(*x)));
         let cords: Vec<Cord> = cords.iter().zip(&along).map(|(c, x)| Cord { aft: if hi - lo > 0.5 { (x - (lo + hi) / 2.0).signum() } else { 0.0 }, ..*c }).collect();
+        self.me.tool = 0;
         self.do_now(Deed::Lash, 0.4);
         self.cue(Cue::Grab);
-        self.me.line = Some(Line { cords, stake: None, mat, slide: Vec3::ZERO, ahead: Vec3::ZERO, aloft: 0.0, high: 0.0, pull: 0.0, lift: 0.0, trim: 0.0, down: false, sure: false, reel: false, dragged: 0.0, told: false });
+        self.me.line = Some(Line { cords, stake: None, mat, slide: Vec3::ZERO, ahead: Vec3::ZERO, aloft: 0.0, high: 0.0, pull: 0.0, lift: 0.0, trim: 0.0, down: false, sure: false, reel: false, dragged: 0.0, told: false, auto: true });
+        // 线原来系在哪，地绳就系在哪
+        if let Some((part, foot)) = place(&self.sim, home).map(|p| (home.0, p)).filter(|_| home.0.is_none_or(|p| self.holds(p))) {
+            self.root(part, foot);
+        }
         true
     }
     /// 松手。桩子就在跟前就系回去，不然线头落在脚下，绊在地上，随时能再捡起来
@@ -183,11 +199,18 @@ impl Game {
         }
         let me = self.me.pos;
         let floor = vec3(me.x, self.sim.ground(me.x, me.z) + 0.03, me.z);
+        // 几根线绊在同一处，按最远的那根算
+        let tops: Vec<Vec3> = l.cords.iter().filter_map(|c| place(&self.sim, (Some(c.kite.0), c.kite.1))).collect();
+        let far = tops.iter().copied().max_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).unwrap_or(me);
         self.rehang(&l.cords, l.mat, |sim, c| {
             // 拴着地绳的，顺着绳子就能把线送回桩上
-            let top = place(sim, (Some(c.kite.0), c.kite.1))?;
-            let home = place(sim, c.home).filter(|p| c.home.0.is_some() && p.distance(top) < LONG && (l.stake.is_some() || p.distance(me) < 5.0));
-            Some(home.map_or((None, floor), |p| (c.home.0, p)))
+            let Some(home) = place(sim, c.home).filter(|p| c.home.0.is_some() && (l.stake.is_some() || p.distance(me) < 5.0)) else { return Some((None, floor)) };
+            if tops.iter().all(|p| p.distance(home) < LONG) {
+                return Some((c.home.0, home));
+            }
+            // 风筝飞得太远，线够不着桩子：就绊在离桩子最近、够得着的地上
+            let near = (1..20).map(|k| home.lerp(floor, k as f32 / 20.0)).map(|p| p.with_y(sim.ground(p.x, p.z) + 0.03));
+            Some((None, near.into_iter().find(|p| p.distance(far) < LONG - 2.0).unwrap_or(floor)))
         });
         self.me.vel += l.slide;
         self.cue(Cue::Place);
@@ -221,37 +244,46 @@ impl Game {
             self.me.line = Some(Line { cords, stake, ..l });
         }
     }
+    /// 搬不动的东西才拴得住人
+    fn holds(&self, part: usize) -> bool {
+        self.sim.is_fixed(part) || self.sim.body_mass(part) >= 400.0
+    }
+    /// 从 at 拉一根地绳到手上
+    fn root(&mut self, part: Option<usize>, at: Vec3) -> bool {
+        let Some(mat) = self.me.line.as_ref().map(|l| l.mat) else { return false };
+        let to = hand(&self.me);
+        let len = (at.distance(to) + 0.3).max(SHORTEST);
+        let Some(id) = self.sim.tie_with(mat, Knot { part, at }, Knot { part: None, at: to }, len) else { return false };
+        let stake = Stake { id, len, part, at: local(&self.sim, part, at) };
+        let l = self.me.line.as_mut().unwrap();
+        (l.stake, l.dragged) = (Some(stake), 0.0);
+        true
+    }
     /// 拴上、解开地绳
     fn stake(&mut self) {
         let Some(l) = &self.me.line else { return };
         if let Some(s) = l.stake {
             if l.aloft > 0.0 && l.high > 1.5 {
-                return self.say("人还在半空，先按住 S 收绳子下来");
+                return self.say("人还在半空，先按住左键收绳子下来");
             }
             self.sim.untie(s.id);
             self.me.line.as_mut().unwrap().stake = None;
             return self.cue(Cue::Grab);
         }
-        let mat = l.mat;
         let spot = self.sight().spot.filter(|s| s.1.distance(self.me.eye()) < REACH + 0.2);
         let Some((part, at)) = spot else {
             self.refuse();
             return self.say("对准木桩或脚边的地面再按 G");
         };
         // 要拴在搬不动的东西上
-        if part.is_some_and(|p| !self.sim.is_fixed(p) && self.sim.body_mass(p) < 400.0) {
+        if part.is_some_and(|p| !self.holds(p)) {
             self.refuse();
             return self.say("这个太轻，拴不住人，换个扎在地里的");
         }
-        let to = hand(&self.me);
-        let len = (at.distance(to) + 0.3).max(SHORTEST);
-        let Some(id) = self.sim.tie_with(mat, Knot { part, at }, Knot { part: None, at: to }, len) else {
+        if !self.root(part, at) {
             self.refuse();
             return self.say("这里系不住");
-        };
-        let stake = Stake { id, len, part, at: local(&self.sim, part, at) };
-        let l = self.me.line.as_mut().unwrap();
-        (l.stake, l.dragged) = (Some(stake), 0.0);
+        }
         self.sim.event("tie");
         self.do_now(Deed::Lash, 0.4);
         self.cue(Cue::Place);
@@ -280,12 +312,18 @@ impl Game {
         let l = self.me.line.as_mut().unwrap();
         let up = l.aloft > 0.0;
         if i.take {
+            // 高处松手，背上有滑翔布就张开飘下去
+            if up && l.high > JUMP && self.me.bail(&self.sim) {
+                self.drop_line();
+                return true;
+            }
+            let l = self.me.line.as_mut().unwrap();
             if up && l.high > 1.5 && l.stake.is_some() && !l.down {
                 l.down = true;
                 self.say("正收着绳子下来，落地就松手");
                 return true;
             }
-            if l.high > 2.5 && !l.sure {
+            if l.high > JUMP && !l.sure {
                 l.sure = true;
                 let s = format!("离地还有 {:.0} 米，松手会摔。真要松就再按一次 E", l.high);
                 self.say(s);
@@ -298,11 +336,14 @@ impl Game {
             self.drop_line();
             return true;
         }
-        if up && i.fwd > 0.0 {
+        // 按住右键放绳子、按住左键收绳子；吊着的时候前后键也行
+        let drive = (i.rmb as i32 as f32 - i.lmb as i32 as f32 + if up { i.fwd } else { 0.0 }).clamp(-1.0, 1.0);
+        if up && drive > 0.0 {
             (l.down, l.sure) = (false, false);
         }
-        // 吊着的时候前后键管地绳
-        let by = if l.down { -REEL } else if up { i.fwd.signum() * i.fwd.abs().min(1.0) * if i.fwd > 0.0 { PAY } else { REEL } } else { 0.0 };
+        l.auto &= drive == 0.0 && !l.down;
+        let easy = l.auto && up && l.stake.is_some_and(|s| s.len < FIRST);
+        let by = if l.down { -REEL } else if easy { PAY } else if up { drive * if drive > 0.0 { PAY } else { REEL } } else { 0.0 };
         l.reel = by < 0.0;
         let at = self.me.pos + Vec3::Y * HOLD;
         if let Some(s) = l.stake.as_mut().filter(|_| by != 0.0) {
@@ -443,15 +484,16 @@ impl Game {
     pub(super) fn line_keys(&self) -> Option<&'static str> {
         let l = self.me.line.as_ref()?;
         Some(match (l.aloft > 0.0, l.stake.is_some()) {
-            _ if l.down => "正收绳子下来　W 不下了，接着往上飞",
-            (true, true) => "W 放绳子往上升　S 收绳子往下降　滚轮放收风筝线　E 下来松手",
-            (_, false) => "对准木桩或地面按 G，把自己拴在地上　滚轮放收风筝线　E 松手",
-            (false, true) => "等风把人提起来　G 解开地绳　滚轮放收风筝线　E 松手",
+            _ if l.down => "正收绳子下来　按住右键 不下了，接着往上飞",
+            (true, true) if self.sim.happened.contains(crate::story::GLIDE) => "按住右键 放绳子往上升　按住左键 收绳子往下降　E 松手，张开滑翔布",
+            (true, true) => "按住右键 放绳子往上升　按住左键 收绳子往下降　E 下来松手",
+            (false, true) => "站着别动，等风把人提起来　E 松手",
+            (_, false) => "对准木桩或地面按 G，把自己拴在地上　E 松手",
         })
     }
     /// 准星指着能拿的风筝线时的提示
     pub(super) fn line_tip(&self) -> Option<String> {
-        self.kite_lines().map(|_| "E　解下风筝线，攥在手里".into())
+        self.kite_lines().map(|_| "E　拿住风筝线，让风把人带起来".into())
     }
     /// 正拿着风筝线：离地多高、地绳多长（没拴是 0）、拉力多少牛
     pub fn hoist(&self) -> Option<(f32, f32, f32)> {

@@ -125,7 +125,7 @@ impl Game {
                 }
             }
         }
-        if !story && self.time < 25.0 && self.me.line.is_none() && self.me.sail().is_none() && !self.help && !self.menu {
+        if !story && self.time < 25.0 && self.me.line.is_none() && self.me.wing().is_none() && !self.help && !self.menu {
             self.shadow_text(u, y0 - 66.0, 18.0, GOLD, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
         }
         // 现在该做什么：放在画面上方，不挡人物
