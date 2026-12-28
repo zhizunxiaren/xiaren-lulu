@@ -123,6 +123,20 @@ impl Sim {
         let area: f32 = all.iter().map(|c| c.gone.iter().filter(|g| !**g).count() as f32 * c.du * c.dv).sum();
         Some((hi - lo) * (hi - lo) / area.max(0.01))
     }
+    /// 刚体 h 被哪边的绳子绷着：合起来朝哪个方向，那头多重（公斤，拴在不动的东西上是无穷大）。没有绷紧的绳子返回 None
+    pub(crate) fn tether(&self, h: RigidBodyHandle) -> Option<(Vec3, f32)> {
+        let (mut to, mut kg) = (Vec3::ZERO, 0.0f32);
+        for l in self.softs.iter().filter(|s| s.w == 1).flat_map(|s| s.links.iter().flatten()) {
+            let (mine, other, at) = if l.a == h { (l.pa, l.b, l.pb) } else if l.b == h { (l.pb, l.a, l.pa) } else { continue };
+            let (Some(a), Some(b), Some(j)) = (self.phys.bodies.get(h), self.phys.bodies.get(other), self.phys.impulse_joints.get(l.joint)) else { continue };
+            let d = b.position().transform_point(at) - a.position().transform_point(mine);
+            if d.length() > j.data.limits[0].max * 0.995 {
+                to += d.normalize_or_zero();
+                kg = kg.max(if b.is_dynamic() { b.mass() } else { f32::MAX });
+            }
+        }
+        Some((to.try_normalize()?, kg))
+    }
     /// 这块布的系点有几成在刚体 h 上；没系着它返回 None
     pub(crate) fn canvas_share(&self, s: &Soft, h: RigidBodyHandle) -> Option<f32> {
         let n = s.pins.iter().filter(|p| p.part.is_some_and(|i| self.parts[i].body == h)).count();
@@ -174,6 +188,10 @@ impl Sim {
     pub(crate) fn sway(&mut self) {
         if self.softs.is_empty() {
             return;
+        }
+        // 半秒没再说吊着，就是不吊了
+        if self.hanger.is_some_and(|h| self.ticks > h.1 + 30) {
+            self.let_down();
         }
         let mut own: Vec<usize> = self.softs.iter().filter_map(|s| s.ent).collect();
         own.dedup();
@@ -237,14 +255,26 @@ impl Sim {
         s.links.resize(spans.len(), None);
         for (n, (x, y)) in spans.into_iter().enumerate() {
             let ends = [&s.pins[x], &s.pins[y]];
-            if ends.iter().any(|p| p.hand.is_some()) {
+            let hanger = self.hanger.map(|h| h.0);
+            if hanger.is_none() && ends.iter().any(|p| p.hand.is_some()) {
+                if let Some(l) = s.links[n].take() {
+                    self.phys.remove_impulse_joint(l.joint);
+                }
                 continue;
             }
             let [a, b] = ends.map(|p| match p.part {
+                None if p.hand.is_some() => (hanger.unwrap(), Vec3::ZERO),
                 Some(i) => (self.parts[i].body, self.parts[i].local.transform_point(p.at)),
                 None => (self.peg(), p.at),
             });
             if let Some(l) = s.links[n] {
+                // 放过线、收过线的，关节跟着改长短
+                let len = s.span(s.pins[x].k, s.pins[y].k).max(0.02);
+                if self.phys.impulse_joints.get(l.joint).is_some_and(|j| (j.data.limits[0].max - len).abs() > 1e-4) {
+                    if let Some(j) = self.phys.impulse_joints.get_mut(l.joint, true) {
+                        j.data.limits.iter_mut().take(3).for_each(|k| k.max = len);
+                    }
+                }
                 let force = self.phys.impulse_joints.get(l.joint).map(|j| strain(j));
                 match force {
                     Some(f) if (l.a, l.b, l.pa, l.pb) == (a.0, b.0, a.1, b.1) => {
@@ -253,11 +283,18 @@ impl Sim {
                         if f > self.strength(s, weak) {
                             return Some(if s.char[weak] > 0.0 { weak } else { (from + to) / 2 });
                         }
+                        if let Some(m) = hanger.filter(|m| *m == a.0 || *m == b.0) {
+                            let (mine, other) = if m == a.0 { (a, b) } else { (b, a) };
+                            let at = |x: (RigidBodyHandle, Vec3)| self.phys.bodies.get(x.0).map_or(x.1, |b| b.position().transform_point(x.1));
+                            s.tug += (at(other) - at(mine)).normalize_or_zero() * f;
+                        }
                         // 晃着晃着会停
                         if f > 1.0 {
                             for h in [a.0, b.0] {
                                 if let Some(r) = self.phys.bodies.get_mut(h).filter(|r| r.is_dynamic() && !r.is_sleeping()) {
-                                    let (v, w) = (r.linvel() * 0.997, r.angvel() * 0.99);
+                                    // 吊着人飞的一路往前走，不能白白拖慢
+                                    let flying = hanger.is_some_and(|m| m == a.0 || m == b.0);
+                                    let (v, w) = (r.linvel() * if flying { 1.0 } else { 0.997 }, r.angvel() * 0.99);
                                     r.set_linvel(v, false);
                                     r.set_angvel(w, false);
                                 }
@@ -294,6 +331,10 @@ impl Sim {
         for n in 0..s.pins.len() {
             let Some(hand) = s.pins[n].hand else { continue };
             s.pins[n].at = hand;
+            if let Some(b) = self.hanger.and_then(|h| self.phys.bodies.get(h.0)) {
+                s.pins[n].at = b.translation();
+                continue;
+            }
             if s.pins.len() < 2 {
                 continue;
             }

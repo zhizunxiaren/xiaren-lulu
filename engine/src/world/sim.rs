@@ -288,6 +288,8 @@ pub struct Sim {
     pub(crate) soft_id: usize,
     /// 系在地上的绳子拉着的刚体
     pub(crate) ground_peg: Option<RigidBodyHandle>,
+    /// 吊在绳头上的那个人：替他受力的一团重量，最后一次说还吊着是第几步，没有绳子的话这一步以后该多快
+    pub(crate) hanger: Option<(RigidBodyHandle, u64, Vec3)>,
 }
 
 pub fn groups(m: u32, f: u32) -> InteractionGroups {
@@ -384,6 +386,7 @@ impl Sim {
             softs: vec![],
             soft_id: 1,
             ground_peg: None,
+            hanger: None,
         };
         s.recentre((0, 0));
         s.fence();
@@ -846,6 +849,7 @@ impl Sim {
         time("·浮力", || self.buoyancy());
         time("·风", || self.aerodynamics());
         self.thrust();
+        self.hanger_drag();
         time("·磁", || self.magnetism());
         // 刚读档、刚走进新地方时，新摆下的东西要一次找齐碰着谁，醒着的少也算得久
         let new = self.phys.colliders.len().abs_diff(self.settled) > 4 * CROWD;
