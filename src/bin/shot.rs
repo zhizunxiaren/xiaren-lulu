@@ -23,6 +23,7 @@
 //! `icons 文件.png [边长]` 把每样能收进背包的东西的图标拼成一张
 //! `pan 秒 东 北 离地高 键…` 像人一样慢慢把准星转过去，同时按着键，拍片段用
 //! `dolly 秒 东 北 离地高 看向东 北 离地高 东 北 离地高 看向东 北 离地高 键…` 机位从前一处慢慢移到后一处；`free` 还给玩家
+//! `live` 开始盯着 content 文件夹，`edit 文件 旧 新` 改里面的一处（加号当空格），拍边玩边改用
 //! `do 秒 键…` 同时按几个键：w a s d run jump lmb rmb
 use lulu::game::{Game, Goal, Input, Mode};
 use lulu::hero::{self, Deed};
@@ -732,6 +733,14 @@ fn main() {
             }
             "sting" => g.audio.sting(sting(v[1])),
             "ending" => g.story.ending = Some(n(1)),
+            // 开始盯着 content 文件夹；边跑边改里面的一处：edit 文件 旧 新，加号当空格
+            "live" => g.watch(lulu::content::dir()),
+            "edit" => {
+                let f = lulu::content::dir().join(v[1]);
+                let (old, s) = (v[2].replace('+', " "), std::fs::read_to_string(&f).unwrap());
+                assert!(s.contains(&old), "{} 里没有 {old}", v[1]);
+                std::fs::write(&f, s.replace(&old, &v[3].replace('+', " "))).unwrap();
+            }
             "rain" => {
                 g.sim.sky.cloud = n(1);
                 g.sim.field.rain = n(2);

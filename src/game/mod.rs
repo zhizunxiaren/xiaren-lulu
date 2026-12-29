@@ -727,6 +727,14 @@ impl Game {
         self.advise(i, dt);
         let hung = self.me.climb;
         time("·走", || self.walk(i, dt));
+        if let Some((v, at)) = self.me.skids() {
+            // 手脚蹭着崖壁：一路扬灰，一截一截地擦响
+            self.fx.dust(at, 1);
+            if (v * 0.6) as i32 != ((v + self.feel.climb.catch[0] * dt) * 0.6) as i32 {
+                self.fx.dust(at - Vec3::Y * 1.2, 3);
+                self.cue(cues::Cue::Skid((v / 20.0).min(1.0)));
+            }
+        }
         // 绳子在手里时，滚轮和右键归绳子用
         let line = self.line_step(i, dt);
         // 收起绳子的那一下右键也归绳子，不会接着又挖一下地

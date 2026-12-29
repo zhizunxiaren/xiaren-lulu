@@ -326,7 +326,8 @@ impl Gait {
         self.air += dt;
         self.going = false;
         let v = vec2(m.vel.x, m.vel.z).length();
-        self.phase += dt * if m.swim { 0.5 + v * 0.3 } else if m.climb { m.vel.length() * 0.6 } else { 0.0 };
+        // 掉下来抓住崖壁往下蹭时，手脚是撑住不动的
+        self.phase += dt * if m.swim { 0.5 + v * 0.3 } else if m.climb && m.vel.y > -3.5 { m.vel.length() * 0.6 } else { 0.0 };
         // 蹬地：身体先升起来，脚尖最后离开
         let free = if self.jumped && !m.swim && !m.climb { smooth(0.03, 0.11, m.leap) } else { 1.0 };
         // 三段：蹬直，最高点舒展，伸腿找地

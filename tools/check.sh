@@ -33,10 +33,13 @@ cargo test --release --test anything >"$out/anything" 2>&1 || bad=1
 pids=()
 cargo test --release -p lulu-engine --lib -- --skip stone_hammer_points_up_right >"$out/engine" 2>&1 & pids+=($!)
 cargo test --release --lib >"$out/game" 2>&1 & pids+=($!)
+# 剧情最长，头一批就开始；里面乱走乱试的那几项最慢，单独一份，免得排在最后才轮到
+cargo test --release --test story -- wander:: >"$out/story-wander" 2>&1 & pids+=($!)
+cargo test --release --test story -- --skip wander:: >"$out/story" 2>&1 & pids+=($!)
 # tests 里的每个文件都跑，新加的不用在这里登记
 for f in tests/*.rs; do
   t=$(basename "$f" .rs)
-  case $t in world | stress | flow | pace | anything) continue ;; esac
+  case $t in world | stress | flow | pace | anything | story) continue ;; esac
   # 一项就占几百兆，全挤在一起会把内存用光、被系统杀掉
   while [ "$(jobs -rp | wc -l)" -ge 10 ]; do sleep 1; done
   cargo test --release --test $t -- --skip coming_back_is_smooth --skip running_far_is_smooth --skip big_changes_are_quick --skip in_and_out_is_quick --skip a_big_burst_is_quick --skip a_field_of_marsh_gas_burns_cheaply --skip a_big_lake_is_cheap --skip a_pile_settles --skip long_ropes_over_clutter_are_cheap >"$out/$t" 2>&1 & pids+=($!)

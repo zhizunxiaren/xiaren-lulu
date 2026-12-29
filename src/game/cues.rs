@@ -39,6 +39,8 @@ pub(super) enum Cue {
     Let,
     Turn,
     Join,
+    /// 抓着崖壁往下蹭，多猛（0 到 1）
+    Skid(f32),
 }
 impl Game {
     /// 船边的木头、铁件碰一下
@@ -64,6 +66,7 @@ impl Game {
         let crunch = |freq, grains, time, gain| au.crunch(Crunch { freq, grains, time, gain, pan: 0.0, far: 0.6, wait: 0.0 });
         match c {
             Cue::Done => au.done(),
+            Cue::Skid(k) => au.puff(Puff { from: 700.0 + 900.0 * k, to: 420.0, time: 0.12, peak: 0.25, gain: 0.10 + 0.22 * k, pan: 0.0, wait: 0.0, throat: None }),
             Cue::Miss => au.puff(Puff { from: 900.0, to: 380.0, time: 0.14, peak: 0.25, gain: 0.16, pan: 0.0, wait: 0.0, throat: None }),
             // 先碰到，再坐稳
             Cue::Place => {

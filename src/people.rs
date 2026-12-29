@@ -575,8 +575,8 @@ impl People {
     fn stroll(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
         let (deep, swim) = legs::depth(w, pos);
-        // 离得很远又静止的人不用算
-        if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.length() < 0.05 && (w.ticks + k as u64) % 30 != 0 {
+        // 站着没动的人隔几帧才看一次脚下。竖着的速度不算：站在地上时它总是往下压着的
+        if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.with_y(0.0).length() < 0.05 && (w.ticks + k as u64) % 6 != 0 {
             if self.npcs[k].busy > 0.0 {
                 let d = w.focus - pos;
                 let want = (-d.x).atan2(-d.z);

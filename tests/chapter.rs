@@ -30,6 +30,27 @@ fn kg(s: &Sim, v: &[usize]) -> f32 {
 fn lit(s: &Sim, v: &[usize]) -> usize {
     v.iter().filter(|i| s.parts[**i].alive && s.parts[**i].burning).count()
 }
+/// 互不相干的几局分到四个线程上同时跑，结果按原来的次序排好
+fn abreast<T: Send, U: Send>(jobs: Vec<T>, f: impl Fn(T) -> U + Sync) -> Vec<U> {
+    let left = std::sync::Mutex::new(jobs.into_iter().enumerate());
+    let mut out: Vec<(usize, U)> = std::thread::scope(|t| {
+        let v: Vec<_> = (0..4)
+            .map(|_| {
+                t.spawn(|| {
+                    let mut got = vec![];
+                    loop {
+                        let next = left.lock().unwrap().next();
+                        let Some((k, j)) = next else { return got };
+                        got.push((k, f(j)));
+                    }
+                })
+            })
+            .collect();
+        v.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
+}
 /// 一直做一件事，直到 done。返回用了几秒
 fn until(s: &mut Sim, most: f32, mut act: impl FnMut(&mut Sim, usize), done: impl Fn(&Sim) -> bool) -> f32 {
     for k in 0..(most * 60.0) as usize {
@@ -222,8 +243,8 @@ fn hays(s: &Sim) -> Vec<usize> {
 #[test]
 fn q5_hay_fire() {
     // 火往哪边烧每次差一点：寒气换三个紧挨着的起火点，看用时居中的那次
-    let mut cold = vec![];
-    for (what, tool, off) in [("不管", 0, 0.0), ("水", 1, 0.0), ("寒气", 2, 0.0), ("寒气", 2, 0.05), ("寒气", 2, 0.1)] {
+    let mut cold = abreast(vec![("不管", 0, 0.0), ("水", 1, 0.0), ("寒气", 2, 0.0), ("寒气", 2, 0.05), ("寒气", 2, 0.1)], |(what, tool, off)| {
+        let mut say = format!("5 {what}");
         let mut s = isle(47.0, -8.0);
         s.set_sky(engine::world::weather::Sky::Cloudy, true);
         let v = hays(&s);
@@ -232,7 +253,7 @@ fn q5_hay_fire() {
             let q = at(&s, p.0 + off, p.1, 0.6);
             s.thunder(q, true);
         }
-        eprint!("5 {what}：{} 垛 {all:.0} 公斤", v.len());
+        say += &format!("：{} 垛 {all:.0} 公斤", v.len());
         let mut used = 0.0;
         for k in 1..=120 {
             for _ in 0..60 {
@@ -249,23 +270,23 @@ fn q5_hay_fire() {
             }
             if [1, 5, 10, 15, 20, 30, 45, 60, 90, 120].contains(&k) {
                 let g = s.field.around(vec2(47.0, 17.0), 11.0).into_iter().filter(|c| s.field.fire[*c] > 0.0).count();
-                eprint!("；{k}秒 {}垛在烧 草火{g} 剩{:.0}", lit(&s, &v), kg(&s, &v));
+                say += &format!("；{k}秒 {}垛在烧 草火{g} 剩{:.0}", lit(&s, &v), kg(&s, &v));
             }
         }
-        eprintln!("；喷了 {used:.0} 秒");
+        eprintln!("{say}；喷了 {used:.0} 秒");
         if tool == 2 {
-            cold.push((used, kg(&s, &v) / all));
-            continue;
+            return Some((used, kg(&s, &v) / all));
         }
         assert!(tool == 0 || (8.0..45.0).contains(&used) && kg(&s, &v) > all * 0.5, "{what} 灭火用了 {used} 秒，剩 {}", kg(&s, &v));
-    }
+        None
+    }).into_iter().flatten().collect::<Vec<_>>();
     cold.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert!((8.0..45.0).contains(&cold[1].0) && cold.iter().all(|c| c.1 > 0.5), "寒气灭火：{cold:?}");
 }
 #[test]
 fn q6_beacon() {
     // 雨里塔顶烧干草、木箱
-    for n in ["hay", "crate"] {
+    abreast(vec!["hay", "crate"], |n| {
         let mut s = isle(5.0, 64.0);
         s.set_sky(engine::world::weather::Sky::Storm, true);
         s.run(5.0);
@@ -281,7 +302,7 @@ fn q6_beacon() {
         let out = until(&mut s, 300.0, |_, _| (), |s| lit(s, &v) == 0);
         eprintln!("6 暴雨里塔顶烧{n}（{all:.0} 公斤）：{t:.1} 秒点着，两秒后 {l} 处火，再 {out:.0} 秒灭，剩 {:.0} 公斤", kg(&s, &v));
         assert!(t < 5.0 && l > 0 && out > 20.0);
-    }
+    });
     // 铁条接铜缆
     let mut s = isle(11.0, 63.0);
     let lamp = (0..s.parts.len()).find(|i| s.parts[*i].lamp).unwrap();

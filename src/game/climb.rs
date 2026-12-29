@@ -68,6 +68,10 @@ impl Player {
     pub(super) fn slides(&self, sim: &Sim) -> bool {
         sim.ray(self.pos, -Vec3::Y, 1.6).is_some_and(|h| h.2.y < SHEER)
     }
+    /// 正贴着墙往下蹭：多快、手按在墙上哪一点
+    pub(super) fn skids(&self) -> Option<(f32, Vec3)> {
+        self.cling.filter(|c| c.skid > 0.0).map(|c| (c.skid, self.pos + Vec3::Y * 0.6 - c.out * 0.35))
+    }
     /// 松开墙。过一会儿才会再贴上去
     fn unhand(&mut self, f: &Climb) {
         self.cling = None;
