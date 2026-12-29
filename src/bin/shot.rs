@@ -8,7 +8,7 @@
 //! `folk 文件 从哪边看 [距离]`：主角和全部人物各拍一格，加新角色时用它看长相
 //! `zoo 文件 从哪边看 [距离]`：羊和全部野生动物各拍三格：站着、低头、跑
 //! `meet 名字 [距离]`：站到这个人面前
-//! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|birch|peak|night|danger|ending|quiet` 换音乐，`stop` 存盘
+//! `rec 文件.wav` 开始录音（画面推进多少就录多少），`mix 音乐 音效` 调两边的音量，`tune calm|birch|peak|night|danger|ending|quiet` 换音乐，`made 音乐 环境` 写 1 的不用录音、现场合成，`stop` 存盘
 //! `reel 文件夹 每几帧一张 [宽 高]` 从玩家自己的画面连续截图，并把镜头每帧的位置和朝向记进 track.csv，`wrap` 结束
 //! `soft 东 北 秒` 摆出一排样品绳子和布：干的、湿的、冻的、烧焦的、烧出洞的
 //! `dose 物体 东 北 温度 湿 焦 蚀 电` 摆一件东西，把它的每个部件设成这个状态，看材料的样子
@@ -732,6 +732,7 @@ fn main() {
                 g.roll(lulu::game::film::Reel::of(v[1]).unwrap());
                 g.audio.sting(sting(if v[1] == "great" { "light" } else { v[1] }));
             }
+            "made" => g.audio.made(n(1) > 0.5, n(2) > 0.5),
             "sting" => g.audio.sting(sting(v[1])),
             "ending" => g.story.ending = Some(n(1)),
             // 开始盯着 content 文件夹；边跑边改里面的一处：edit 文件 旧 新，加号当空格

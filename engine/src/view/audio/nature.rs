@@ -1,5 +1,6 @@
 //! 环境声：风、树叶、海浪、溪水、雨、火，和鸟、虫、蛙的叫声。
 //! 游戏每帧告诉这里“耳朵周围有什么”（Ambient），声音自己慢慢跟上。
+use super::bank::{Bank, RATE};
 use super::dsp::*;
 use super::struck::dull;
 use crate::base::math::Rng;
@@ -188,6 +189,33 @@ struct Wave {
     cut: Soft,
     fizz: Soft,
 }
+/// 几段录音各放大多少，和原来合成的差不多响
+const WIND: f32 = 0.8;
+const SEA: f32 = 0.48;
+const BROOK: f32 = 0.5;
+const RAIN: f32 = 0.5;
+const BIRDS: f32 = 0.2;
+const CRICKETS: f32 = 0.1;
+/// 有左右的录音偏到一边去：越偏，两边越合成一个
+fn pan2(s: [f32; 2], pan: f32) -> [f32; 2] {
+    let (p, k, mid) = (spread(pan), pan.abs().min(1.0), (s[0] + s[1]) * 0.5);
+    [0, 1].map(|i| (s[i] + (mid - s[i]) * k) * p[i])
+}
+/// 几段录音各放到了哪里
+#[derive(Default)]
+struct Beds {
+    /// 同一段风用两个不同的快慢放，跟着两股阵风起落，听不出十几秒一圈
+    wind: [f64; 2],
+    sea: f64,
+    brook: f64,
+    rain: f64,
+    birds: f64,
+    crickets: f64,
+    /// 远了、隔着屋顶就发闷
+    dull: [[Soft; 2]; 3],
+    /// 鸟现在愿意叫多大声
+    sing: Glide,
+}
 pub(super) struct Nature {
     now: Ambient,
     calls: Vec<Call>,
@@ -225,6 +253,7 @@ pub(super) struct Nature {
     clap: (f32, f32, f32),
     cloth: [Soft; 2],
     shiver: f32,
+    bed: Beds,
 }
 impl Nature {
     pub fn new() -> Nature {
@@ -259,10 +288,11 @@ impl Nature {
             clap: (9.0, 0.0, 0.0),
             cloth: Default::default(),
             shiver: 0.0,
+            bed: Beds::default(),
         }
     }
     /// 每 256 个采样调用一次：跟上周围的变化，决定谁该叫了
-    pub fn tick(&mut self, to: Ambient, secs: f32, rng: &mut Rng) {
+    pub fn tick(&mut self, to: Ambient, secs: f32, real: bool, rng: &mut Rng) {
         self.now.follow(to, (secs / 0.7).min(1.0));
         // 火和法杖要跟得快
         let k = (secs / 0.09).min(1.0);
@@ -276,11 +306,12 @@ impl Nature {
                 self.gust[i].to = rng.r(0.25, 1.0);
             }
         }
+        let n = self.now;
+        let hush = (1.0 - n.rain * 1.6).max(0.0) * (1.0 - (n.wind - 4.0).max(0.0) * 0.25).max(0.0);
+        self.bed.sing.to = if real { n.birds * hush } else { 0.0 };
         if self.calls.len() >= 6 {
             return;
         }
-        let n = self.now;
-        let hush = (1.0 - n.rain * 1.6).max(0.0) * (1.0 - (n.wind - 4.0).max(0.0) * 0.25).max(0.0);
         let mut call = |rng: &mut Rng, rate: f32, notes: &mut dyn FnMut(&mut Rng) -> Vec<Note>, gain: f32, rough: f32, near: f32| {
             // 这里没有的不去抽，免得打乱别的声音
             if rate > 0.0 && rng.f() < rate * secs {
@@ -289,7 +320,8 @@ impl Nature {
                 self.calls.push(Call { notes: v, t: 0.0, phase: 0.0, gain: gain * near / (near + far * 0.6), pan, far, rough });
             }
         };
-        call(rng, n.birds * hush * 0.75, &mut |r| { let k = (r.f() * 7.0) as usize; bird(match k { 0 | 1 => 0, 2 => 1, 3 | 4 => 2, 5 if r.f() < 0.4 => 3, _ => 4 }, r) }, 0.085, 0.05, 14.0);
+        // 林子里的鸟有录音时就不再合成
+        call(rng, if real { 0.0 } else { n.birds * hush * 0.75 }, &mut |r| { let k = (r.f() * 7.0) as usize; bird(match k { 0 | 1 => 0, 2 => 1, 3 | 4 => 2, 5 if r.f() < 0.4 => 3, _ => 4 }, r) }, 0.085, 0.05, 14.0);
         call(rng, n.gulls * hush * 0.13, &mut |r| {
             let (p, m) = (r.r(0.9, 1.1), 2 + (r.f() * 4.0) as usize);
             (0..m).map(|i| Note { at: i as f32 * 0.42, len: 0.33, from: 1500.0 * p, to: 980.0 * p, trill: (17.0, 0.02) }).collect()
@@ -341,7 +373,7 @@ impl Nature {
     pub fn walls(&self) -> [f32; 3] {
         [self.now.room, self.now.vale, self.now.gap]
     }
-    pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
+    pub fn next(&mut self, bank: Option<&Bank>, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
         let a = self.now;
         let (mut o, mut wet) = ([0.0f32; 2], 0.0);
         let n = [rng.r(-1.0, 1.0), rng.r(-1.0, 1.0)];
@@ -350,11 +382,23 @@ impl Nature {
         let inside = 1.0 - 0.55 * a.roof;
         // ── 风 ──
         let blow = (a.wind.min(1.0) * 0.10 + a.wind * 0.085) * (1.0 + 0.7 * a.snow + 0.3 * a.sand) * inside;
+        if let Some(b) = bank.filter(|_| a.wind > 0.01) {
+            // 风越大，声音越尖
+            let fast = RATE * dt * (0.82 + a.wind.min(20.0) * 0.022);
+            for (i, k) in [1.0, 0.83].into_iter().enumerate() {
+                let s = b.wind.read(&mut self.bed.wind[i], fast * k);
+                let g = blow * gust[i] * WIND;
+                // 两股风各靠一边
+                (o[0], o[1]) = (o[0] + s[0] * g * [1.0, 0.6][i], o[1] + s[1] * g * [0.6, 1.0][i]);
+            }
+        }
         for i in 0..2 {
             let g = gust[i];
             let x = self.low[i].go(n[i], 900.0, dt);
-            let body = self.wind[i][0].go(x, 150.0 + 190.0 * g + a.wind * 14.0, 0.75, dt);
-            o[i] += body * blow * g * 1.05;
+            if bank.is_none() {
+                let body = self.wind[i][0].go(x, 150.0 + 190.0 * g + a.wind * 14.0, 0.75, dt);
+                o[i] += body * blow * g * 1.05;
+            }
             if a.snow > 0.01 {
                 o[i] += self.wind[i][1].go(x, 520.0 + 420.0 * whistle, 0.09, dt) * blow * a.snow * whistle * whistle * 0.55;
             }
@@ -389,7 +433,14 @@ impl Nature {
             }
         }
         // ── 海浪 ──
-        if a.sea.gain > 1e-3 {
+        if let Some(b) = bank.filter(|_| a.sea.gain > 1e-3) {
+            let s = b.sea.read(&mut self.bed.sea, RATE * dt);
+            // 远处的浪只剩低的那一半
+            let cut = 1100.0 + 13000.0 * a.sea.gain.clamp(0.0, 1.0);
+            let s = [0, 1].map(|i| self.bed.dull[0][i].go(s[i], cut, dt) * a.sea.gain * SEA * inside);
+            let side = pan2(s, a.sea.pan * 0.8);
+            (o[0], o[1]) = (o[0] + side[0], o[1] + side[1]);
+        } else if a.sea.gain > 1e-3 {
             for w in &mut self.waves {
                 w.t += dt;
                 if w.t > w.len {
@@ -410,8 +461,19 @@ impl Nature {
         // ── 溪水：许多大小不一的气泡 ──
         if a.brook.gain > 1e-3 {
             let (wide, rapid) = (a.wide.clamp(0.0, 1.0), a.rapid.clamp(0.0, 1.0));
-            let mut s = self.brook.go(n[0], 900.0 - 450.0 * wide, dt) * (0.10 + 0.13 * wide + 0.16 * rapid);
-            for b in &mut self.bubble {
+            let mut s = 0.0;
+            if let Some(b) = bank {
+                // 大河放得慢，声音就沉；急水放得快
+                let fast = RATE * dt * (1.0 - 0.38 * wide + 0.12 * rapid);
+                let w = b.brook.read(&mut self.bed.brook, fast);
+                let cut = (9000.0 - 6500.0 * wide) * (0.12 + 0.88 * a.brook.gain.clamp(0.0, 1.0));
+                let w = [0, 1].map(|i| self.bed.dull[1][i].go(w[i], cut, dt) * a.brook.gain * BROOK * (1.0 + 0.5 * wide + 0.9 * rapid));
+                let side = pan2(w, a.brook.pan * (1.0 - 0.4 * wide));
+                (o[0], o[1]) = (o[0] + side[0], o[1] + side[1]);
+            } else {
+                s = self.brook.go(n[0], 900.0 - 450.0 * wide, dt) * (0.10 + 0.13 * wide + 0.16 * rapid);
+            }
+            for b in self.bubble.iter_mut().filter(|_| bank.is_none()) {
                 if rng.f() < (11.0 + 16.0 * rapid) * dt {
                     *b = (0.0, rng.r(0.3, 1.0), rng.r(420.0, 1350.0) * (1.0 - 0.45 * wide), rng.r(0.018, 0.055) * (1.0 + wide));
                 }
@@ -433,10 +495,17 @@ impl Nature {
         }
         // ── 雨：外面是一片沙沙声，屋檐下变成顶上的闷响和滴答 ──
         if a.rain > 1e-3 {
+            let wet = bank.map(|b| b.rain.read(&mut self.bed.rain, RATE * dt * (0.92 + 0.16 * a.rain)));
             for i in 0..2 {
-                let l = self.rain[i].go(n[i], 5200.0, dt);
-                let m = self.rain[i + 2].go(n[i], 700.0, dt);
-                o[i] += ((l - m) * (0.125 * (1.0 - 0.62 * a.roof)) + m * (0.10 + 0.42 * a.roof)) * a.rain;
+                if let Some(w) = wet {
+                    // 屋檐下高的那一半进不来，顶上多一层闷响
+                    let m = self.bed.dull[2][i].go(w[i], 700.0, dt);
+                    o[i] += ((w[i] - m) * (1.0 - 0.72 * a.roof) + m * (1.0 + 2.2 * a.roof)) * a.rain * RAIN;
+                } else {
+                    let l = self.rain[i].go(n[i], 5200.0, dt);
+                    let m = self.rain[i + 2].go(n[i], 700.0, dt);
+                    o[i] += ((l - m) * (0.125 * (1.0 - 0.62 * a.roof)) + m * (0.10 + 0.42 * a.roof)) * a.rain;
+                }
                 let d = &mut self.drip[i];
                 if rng.f() < (10.0 + 26.0 * a.roof) * a.rain * dt {
                     *d = (0.0, rng.r(0.2, 1.0), if a.roof > 0.5 { rng.r(320.0, 900.0) } else { rng.r(1400.0, 4200.0) });
@@ -528,7 +597,20 @@ impl Nature {
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
         }
         // ── 虫：左右两群，快慢略微不同 ──
-        if a.crickets > 1e-3 && a.rain < 0.3 {
+        if let Some(b) = bank {
+            let night = a.crickets * (1.0 - a.rain * 3.3).max(0.0);
+            if night > 1e-3 {
+                let s = b.crickets.read(&mut self.bed.crickets, RATE * dt).map(|s| s * night * CRICKETS);
+                (o[0], o[1]) = (o[0] + s[0], o[1] + s[1]);
+                wet += (s[0] + s[1]) * 0.2;
+            }
+            let sing = self.bed.sing.go(0.8, dt);
+            if sing > 1e-3 {
+                let s = b.birds.read(&mut self.bed.birds, RATE * dt).map(|s| s * sing * BIRDS);
+                (o[0], o[1]) = (o[0] + s[0], o[1] + s[1]);
+                wet += (s[0] + s[1]) * 0.2;
+            }
+        } else if a.crickets > 1e-3 && a.rain < 0.3 {
             for (i, (f, r, slow)) in [(4350.0, 15.2, 0.37), (4720.0, 13.4, 0.29)].into_iter().enumerate() {
                 let [tone, wing, rest] = &mut self.bugs[i];
                 for (p, f) in [(&mut *tone, f), (&mut *wing, r), (&mut *rest, slow)] {

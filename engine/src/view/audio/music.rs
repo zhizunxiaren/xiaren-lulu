@@ -1,6 +1,7 @@
-//! 音乐：谱子写在这里，乐器现场合成。
+//! 音乐：谱子写在这里，每个音用真乐器的录音来放（见 bank.rs），录音用不了时现场合成。
 //! 换曲在小节线上接；危险踩着半拍闯进来，走的时候留一个悬着的和弦慢慢松开；短曲跟着正在放的曲子换调。
 //! 同一首回来时从上次离开的段落接着走；每一遍的配器和伴奏都会换。
+use super::bank::{Bank, Take, RATE};
 use super::dsp::*;
 use crate::base::math::Rng;
 use std::f32::consts::TAU;
@@ -54,15 +55,52 @@ struct Tone {
     pan: f32,
     phase: [f32; 2],
     lp: [Soft; 2],
+    /// 用的哪段录音、放到哪里、每秒走多少个采样。响起来的那一刻才挑
+    take: Option<(Take, f64, f32)>,
+}
+impl Tool {
+    /// 录音里叫什么；和合成的一样响要放大多少；起音、收尾各几秒
+    fn real(self) -> (&'static str, f32, f32, f32) {
+        match self {
+            Tool::Thumb => ("thumb", 3.6, 0.0, 0.0),
+            Tool::Chime => ("chime", 3.0, 0.0, 0.0),
+            Tool::Flute => ("flute", 3.4, 0.02, 0.18),
+            Tool::Strings => ("strings", 2.3, 0.16, 0.7),
+            Tool::Pad => ("pad", 2.4, 0.8, 1.6),
+            Tool::Bass => ("bass", 4.0, 0.0, 0.35),
+            Tool::Pulse => ("pulse", 1.4, 0.0, 0.12),
+            Tool::Horn => ("horn", 2.5, 0.03, 0.30),
+            Tool::Drum => ("drum", 3.6, 0.0, 0.0),
+            Tool::Tick => ("tick", 0.5, 0.0, 0.0),
+        }
+    }
 }
 impl Tone {
-    fn next(&mut self, rng: &mut Rng, dt: f32) -> f32 {
+    fn new(tool: Tool, f: f32, wait: f32, len: f32, gain: f32, pan: f32) -> Tone {
+        Tone { tool, f, t: -wait, len, gain, pan, phase: [0.0, 0.37], lp: Default::default(), take: None }
+    }
+    /// 有录音就放录音，没有就现场合成
+    fn next(&mut self, bank: Option<&Bank>, rng: &mut Rng, dt: f32) -> f32 {
+        let first = self.t < 0.0 || self.t == 0.0;
         self.t += dt;
         let t = self.t;
         if t < 0.0 {
             return 0.0;
         }
         let f = self.f;
+        if let Some(b) = bank {
+            let (name, loud, up, down) = self.tool.real();
+            if first {
+                let note = 69.0 + 12.0 * (f / 440.0).log2();
+                // 同一个音每次差一点点，不像机器
+                self.take = b.pick(name, note, rng.f()).map(|k| (k, 0.0, ((note - k.root + rng.r(-0.04, 0.04)) / 12.0).exp2() * RATE));
+            }
+            if let Some((k, pos, speed)) = &mut self.take {
+                let on = if up > 0.0 { (t / up).min(1.0) } else { 1.0 };
+                let off = if down > 0.0 { (1.0 - (t - self.len) / down).clamp(0.0, 1.0) } else { 1.0 };
+                return b.read(k, pos, *speed * dt) * loud * on * off * off * self.gain;
+            }
+        }
         for (p, d) in self.phase.iter_mut().zip([1.0, 1.0045]) {
             *p = (*p + f * d * dt).fract();
         }
@@ -579,7 +617,7 @@ impl Deck {
     }
     fn add(&mut self, tool: Tool, note: f32, wait: f32, len: f32, gain: f32, pan: f32) {
         if self.tones.len() < 64 {
-            self.tones.push(Tone { tool, f: hz(note), t: -wait.max(0.0), len, gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+            self.tones.push(Tone::new(tool, hz(note), wait.max(0.0), len, gain, pan));
         }
     }
     /// 把下一小节的音都排好
@@ -763,7 +801,7 @@ impl Music {
                 self.tail.clear();
                 self.ease = Glide { now: 1.0, to: 1.0 };
                 for (tool, note, len, gain, pan) in [(Drum, "A1", 0.5, 0.30, 0.0), (Bass, "G2", 3.0, 0.17, 0.0), (Strings, "G3", 2.6, 0.085, -0.4), (Strings, "D4", 3.0, 0.085, 0.4), (Pad, "D4", 3.4, 0.055, -0.3), (Pad, "G4", 3.4, 0.050, 0.3), (Pad, "A4", 3.8, 0.050, 0.0)] {
-                    self.tail.push(Tone { tool, f: hz(pitch(note).unwrap()), t: -at, len, gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+                    self.tail.push(Tone::new(tool, hz(pitch(note).unwrap()), at, len, gain, pan));
                 }
             }
             // 没走完的那一小节，回来时重新走
@@ -815,7 +853,7 @@ impl Music {
             while let (Some(at), Some(len), Some(note)) = (w.next(), w.next(), w.next()) {
                 let (Ok(at), Ok(len), Some(f)) = (at.parse::<f32>(), len.parse::<f32>(), pitch(note)) else { continue };
                 let pan = if matches!(tool, Bass | Drum | Pulse) { 0.0 } else { [-0.3, 0.1, 0.3, -0.1][n % 4] };
-                self.sting.push(Tone { tool: *tool, f: hz(if free || *tool == Drum { f } else { blend(now, f) + up }), t: -at, len, gain: *gain, pan, phase: [0.0, 0.37], lp: Default::default() });
+                self.sting.push(Tone::new(*tool, hz(if free || *tool == Drum { f } else { blend(now, f) + up }), at, len, *gain, pan));
                 n += 1;
             }
         }
@@ -848,7 +886,7 @@ impl Music {
         }
     }
     /// 返回左右声道和送去混响的量
-    pub fn next(&mut self, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
+    pub fn next(&mut self, bank: Option<&Bank>, rng: &mut Rng, dt: f32) -> ([f32; 2], f32) {
         let (mut o, mut wet) = ([0.0; 2], 0.0);
         // 让得快，回来得慢：完成的那句余音里，音乐一点点浮上来
         let duck = self.duck.go(if self.duck.to < self.duck.now { 0.12 } else { 0.9 }, dt);
@@ -856,7 +894,7 @@ impl Music {
             let secs = if d.gain.to > d.gain.now { d.score.fade.0 } else { d.out.unwrap_or(d.score.fade.1) } * 0.4;
             let g = d.gain.go(secs, dt) * d.score.gain * duck;
             for t in &mut d.tones {
-                let s = t.next(rng, dt) * g;
+                let s = t.next(bank, rng, dt) * g;
                 if s != 0.0 {
                     let p = spread(t.pan);
                     (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
@@ -866,13 +904,13 @@ impl Music {
         }
         let ease = self.ease.go(0.15, dt) * duck * DANGER.gain;
         for t in &mut self.tail {
-            let s = t.next(rng, dt) * ease;
+            let s = t.next(bank, rng, dt) * ease;
             let p = spread(t.pan);
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
             wet += s * 0.34;
         }
         for t in &mut self.sting {
-            let s = t.next(rng, dt) * 0.75;
+            let s = t.next(bank, rng, dt) * 0.75;
             let p = spread(t.pan);
             (o[0], o[1]) = (o[0] + s * p[0], o[1] + s * p[1]);
             wet += s * 0.3;
@@ -925,5 +963,22 @@ mod tests {
     }
     fn pitch_like(w: &str) -> Option<f32> {
         w.as_bytes()[0].is_ascii_uppercase().then(|| pitch(w)).flatten()
+    }
+    /// 每件乐器的录音和合成的差不多响，曲子里谁主谁次不变
+    #[test]
+    fn takes_are_as_loud_as_before() {
+        let b = super::super::bank::get();
+        for (tool, notes, len) in [(Thumb, "D4 A4 D5 F#5 D6", 0.5), (Chime, "A4 D5 F#5 A5 D6", 0.5), (Flute, "A4 D5 F#5 A5 D6", 1.0), (Strings, "D4 F#4 A4 D5 B5", 2.0), (Pad, "A3 D4 F#4 A4 D5", 3.0), (Bass, "E2 G2 A2 D3 E3", 2.0), (Pulse, "C2 G2 B2 C3 D3", 0.2), (Horn, "A3 D4 F#4 A4 D5", 1.0), (Drum, "A1 A#1 C2 E2 F#2", 0.5), (Tick, "C4", 0.1)] {
+            for note in notes.split_whitespace() {
+                // 最响的 0.15 秒
+                let [made, real] = [None, b].map(|b| {
+                    let (mut t, mut rng) = (Tone::new(tool, hz(pitch(note).unwrap()), 0.0, len, 1.0, 0.0), Rng::new(3));
+                    let v: Vec<f32> = (0..96000).map(|_| t.next(b, &mut rng, 1.0 / 48000.0)).collect();
+                    v.chunks(7200).map(|c| (c.iter().map(|x| x * x).sum::<f32>() / 7200.0).sqrt()).fold(0.0, f32::max)
+                });
+                let name = tool.real().0;
+                assert!((0.5..1.7).contains(&(real / made)), "{name} {note}：合成 {made:.3}，录音 {real:.3}");
+            }
+        }
     }
 }
