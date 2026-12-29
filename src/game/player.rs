@@ -9,6 +9,7 @@ use engine::world::touch::Touch;
 use rapier3d::prelude::{QueryFilter, RigidBodyHandle};
 
 use super::life::Life;
+use super::feel::Feel;
 use super::Input;
 use crate::bag::{Bag, Left};
 use crate::body::{Body, Pang};
@@ -16,13 +17,6 @@ use crate::hero::{Act, Deed, Hero, Plight, Push};
 use crate::people::People;
 
 const EYE: f32 = 0.72;
-/// 走、跑和跑开以后再加的速度（米每秒）
-const WALK: f32 = 4.2;
-const RUN: f32 = 7.0;
-const SPRINT: f32 = 1.4;
-/// 比这快时往回跑，要先刹住再转身；刹步每秒减多少速度
-const RUSH: f32 = 5.0;
-const BRAKE: f32 = 45.0;
 
 /// 推东西使得出的最大力气（牛）
 const SHOVE: f32 = 1500.0;
@@ -95,7 +89,13 @@ pub struct Player {
     pub tire: f32,
     /// 吃饱了，这么多秒内体力用得慢
     pub fed: f32,
+    /// 累垮了：要等体力全满才能再冲刺、攀爬
+    pub spent: bool,
     pub climb: bool,
+    /// 贴着的墙；顶着墙走了多久；松手以后还要多久才会再贴上去
+    pub(crate) cling: Option<super::climb::Cling>,
+    pub(super) lean_on: f32,
+    pub(super) off: f32,
     pub glide: bool,
     pub(crate) flight: super::fly::Flight,
     /// 张开着的滑翔布
@@ -174,7 +174,11 @@ impl Player {
             breath: 1.0,
             tire: 1.0,
             fed: 0.0,
+            spent: false,
             climb: false,
+            cling: None,
+            lean_on: 0.0,
+            off: 0.0,
             glide: false,
             flight: Default::default(),
             cloth: None,
@@ -278,7 +282,8 @@ impl Player {
         pang
     }
     /// 走一帧：移动、跳、游泳、推东西。落地的那一帧返回 true。shove 是爆炸之类推来的速度
-    pub fn walk(&mut self, sim: &mut Sim, people: &People, i: &Input, shove: Vec3, dt: f32) -> bool {
+    pub fn walk(&mut self, sim: &mut Sim, people: &People, i: &Input, feel: &Feel, shove: Vec3, dt: f32) -> bool {
+        let w = &feel.walk;
         let f = vec3(-self.yaw.sin(), 0.0, -self.yaw.cos());
         let want = (f * i.fwd + self.right() * i.side).clamp_length_max(1.0) * if self.state.stiff() { 0.0 } else { 1.0 };
         let (deep, swim) = legs::depth(sim, self.pos);
@@ -286,27 +291,25 @@ impl Player {
         if self.out_of_ice(sim, want, swim, dt) {
             return false;
         }
-        // 面朝陡壁按住空格：往上爬
-        let to = want.normalize_or_zero();
-        let wall = |h: f32| {
-            let hit = sim.ray(self.pos + Vec3::Y * h, to, 0.85)?;
-            let still = hit.0.is_none_or(|p| sim.is_fixed(p));
-            (still && hit.2.y < 0.62 && hit.2.dot(to) < -0.3).then_some(hit.2)
-        };
-        let tired = self.breath < if self.climb { 0.0 } else { 0.12 };
-        let free = i.jump && !tired && !swim && self.held.is_none() && self.line.is_none() && to != Vec3::ZERO && self.vel.y < 3.4;
-        let (low, high) = if free { (wall(-0.45), wall(0.45)) } else { (None, None) };
-        self.climb = high.is_some() || low.is_some() && (self.climb || self.pace < 0.6);
-        let tap = i.jump && !self.press;
+        let mut tap = i.jump && !self.press;
         self.press = i.jump;
+        let hang = self.scale(sim, i, want, &mut tap, swim, &feel.climb, dt);
+        self.climb = hang.is_some();
         self.unfurl(sim, i, tap, swim);
-        if self.climb {
-            self.breath -= self.tire * (1.0 - self.bag.guard.climb) * dt / if self.fed > 0.0 { 16.0 } else { 8.0 };
-        } else if (self.grounded || swim) && self.push.is_none() {
-            self.breath = (self.breath + dt / 2.5 * self.state.wind()).min(1.0);
+        // 冲刺、在水里猛划都费体力；站稳或漂着不使劲就慢慢缓过来
+        let hard = i.run && !self.spent && want.length() > 0.5 && (self.grounded || swim) && self.push.is_none() && self.held.is_none();
+        if hard && (swim || self.pace > w.speed) {
+            let long = if self.fed > 0.0 { 2.0 } else { 1.0 };
+            self.breath -= self.tire * dt / (if swim { w.stroke } else { w.wind } * long);
+        } else if (self.grounded || swim) && !self.climb && self.push.is_none() {
+            self.breath = (self.breath + dt / w.rest * self.state.wind()).min(1.0);
         }
+        // 用光了就累垮，全缓过来才能再使劲
+        self.breath = self.breath.max(0.0);
+        self.spent = self.breath <= 0.0 || self.spent && self.breath < 1.0;
+        let running = i.run && !self.spent;
         // 站稳了一直跑，两三秒后放开步子；停下、拐急弯就从头来
-        let steady = i.run && want.length() > 0.5 && self.pace > RUN * 0.55 && want.dot(self.vel) > -0.1;
+        let steady = running && want.length() > 0.5 && self.pace > w.run * 0.55 && want.dot(self.vel) > -0.1;
         if self.grounded || !steady {
             self.stride = (self.stride + if steady { dt / 2.5 } else { -dt * 3.0 }).clamp(0.0, 1.0);
         }
@@ -314,19 +317,19 @@ impl Player {
         let sail = !swim && self.wing().is_some_and(|s| s.open);
         let line = !swim && self.line.is_some();
         let aloft = (sail || line) && !self.grounded;
-        let sp = if swim { 2.0 } else if i.run { RUN + SPRINT * self.stride } else { WALK } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace() * self.bag.pace();
+        let sp = if swim { if running { w.dash } else { w.swim } } else if running { w.run + w.sprint * self.stride } else { w.speed * if self.spent { w.spent } else { 1.0 } } * (1.0 - (deep * 0.4).clamp(0.0, 0.4)) * self.state.pace() * self.bag.pace();
         self.swim = swim;
         // 起步快、收步更快，空中只能微调
-        let k = if !self.grounded && !swim { if want.length() > 0.1 { 4.5 } else { 1.5 } } else if want.length() > 0.1 { 11.0 } else { 16.0 };
+        let k = if !self.grounded && !swim { if want.length() > 0.1 { w.air } else { 1.5 } } else if want.length() > 0.1 { w.start } else { w.stop };
         let k = if aloft { 1e-3 } else { k };
         let (rate, k) = (k, 1.0 - (-dt * k).exp());
         let was = self.vel;
         // 刚离开边缘还能跳；落地前一瞬按跳也算数
-        self.coyote = if self.grounded { 0.12 } else { self.coyote - dt };
-        self.jump = if i.jump { if self.jump > -1.0 { self.jump - dt } else { self.jump } } else { 0.13 };
+        self.coyote = if self.grounded { w.late } else { self.coyote - dt };
+        self.jump = if i.jump { if self.jump > -1.0 { self.jump - dt } else { self.jump } } else { w.early };
         let run = vec3(was.x, 0.0, was.z);
         let speed = run.length();
-        self.rush = if speed.min(self.pace) > RUSH { 0.0 } else { self.rush + dt };
+        self.rush = if speed.min(self.pace) > w.rush { 0.0 } else { self.rush + dt };
         // 高速掉头：脚先蹬住，沿原方向匀减速滑一小步，刹停了才朝新方向加速。慢走和拐弯不受影响
         let hold = self.grounded && !swim && !self.climb && !self.glide && !i.jump && want.length() > 0.5;
         let back = want.dot(run) < -0.5 * want.length() * speed;
@@ -334,10 +337,10 @@ impl Player {
             self.brake = 0.0;
         } else if self.brake == 0.0 && back && self.rush < 0.1 && speed > 2.0 {
             // 滑出去会踩空就记成负数，这次掉头从头到尾都不滑
-            self.brake = if self.firm(sim, run / speed, speed * speed / (2.0 * BRAKE)) { speed } else { -1.0 };
+            self.brake = if self.firm(sim, run / speed, speed * speed / (2.0 * w.brake)) { speed } else { -1.0 };
         }
-        let stop = if self.brake > 0.0 { (speed / BRAKE).min(dt) } else { 0.0 };
-        let slow = run * (1.0 - BRAKE * stop / speed.max(1e-3));
+        let stop = if self.brake > 0.0 { (speed / w.brake).min(dt) } else { 0.0 };
+        let slow = run * (1.0 - w.brake * stop / speed.max(1e-3));
         let slid = (run + slow) * 0.5 * stop;
         // 刹停后这一帧剩下的时间照常加速
         let (rest, k) = if stop > 0.0 { (dt - stop, 1.0 - (-(dt - stop) * rate).exp()) } else { (dt, k) };
@@ -371,8 +374,8 @@ impl Player {
         if swim {
             let up = if i.jump { 2.0 } else { legs::float(deep) };
             self.vel.y += (up - self.vel.y) * (1.0 - (-dt * 5.0).exp());
-        } else if self.coyote > 0.0 && i.jump && self.jump > 0.0 {
-            self.vel.y = 5.2;
+        } else if self.coyote > 0.0 && !self.climb && i.jump && self.jump > 0.0 {
+            self.vel.y = w.jump;
             self.jump = -2.0;
             self.coyote = 0.0;
         } else if self.grounded {
@@ -386,22 +389,16 @@ impl Player {
             }
         } else if !swim && !self.climb {
             // 下落比上升快，松开跳跃键就跳得矮
-            let g = if self.vel.y < 0.0 { 18.0 } else if i.jump { 13.0 } else { 24.0 };
+            let g = if self.vel.y < 0.0 { w.gravity[2] } else if i.jump { w.gravity[0] } else { w.gravity[1] };
             self.vel.y -= g * dt;
             slip.y = if self.grounded && self.vel.y < 0.0 { 0.0 } else { g * dt * dt * 0.5 };
         }
         if !aloft {
             self.bear(sim, want, dt);
         }
-        if self.climb {
+        if let Some(h) = &hang {
             slip = Vec3::ZERO;
-            let k = 1.0 - (-dt * 12.0).exp();
-            // 快到顶时多给一把劲，翻上去
-            let up = if high.is_some() { 2.1 } else { 2.9 };
-            self.vel.y += (up - self.vel.y) * k;
-            let v = to * if high.is_some() { 0.8 } else { 1.8 };
-            self.vel.x += (v.x - self.vel.x) * k;
-            self.vel.z += (v.z - self.vel.z) * k;
+            self.vel = self.vel.lerp(h.vel, 1.0 - (-dt * 18.0).exp());
         }
         self.vel += shove;
         // 手里的东西不挡自己
@@ -410,7 +407,7 @@ impl Player {
             q = q.exclude_rigid_body(sim.parts[h.part].body);
         }
         let drag = self.line.as_ref().map_or(Vec3::ZERO, |l| l.slide);
-        let mv = HERO.step(sim, self.pos, (self.vel + drag) * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide && !aloft, dt, q);
+        let mv = HERO.step(sim, self.pos, (self.vel + drag) * dt + slip, self.vel.y <= 0.0 && !swim && !self.glide && !aloft && !self.climb, dt, q);
         // 正在推的那件有自己的推法，不再吃碰撞这一下
         legs::shove(sim, &mv.hits, self.pos, self.vel, dt, self.lean.body.filter(|_| self.push.is_some()));
         if mv.by.y.abs() < (self.vel.y * dt).abs() * 0.5 && self.vel.y > 0.0 {
@@ -438,7 +435,7 @@ impl Player {
         self.pace += (real - self.pace) * (1.0 - (-14.0 * dt).exp());
         // 张着布正往上走时蹭到树枝、屋檐，不算落了地
         self.grounded = mv.grounded && !(self.vel.y > 0.8 && self.wing().is_some_and(|s| s.open));
-        self.jam = if want.length() > 0.1 && mv.by.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
+        self.jam = if want.length() > 0.1 && !self.climb && mv.by.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
         if self.jam > 0.25 {
             self.pos += legs::squeeze(sim, self.pos, want, dt, q).unwrap_or(Vec3::ZERO);
         }
@@ -674,6 +671,7 @@ impl Player {
             target,
             glide: self.glide,
             climb: self.climb,
+            wall: self.cling.map(|c| c.out),
             brake: (self.brake > 0.0).then(|| (1.0 - v / self.brake).clamp(0.0, 1.0)),
             push: self.push.map(|p| p.1),
             plight: plight(&self.state),

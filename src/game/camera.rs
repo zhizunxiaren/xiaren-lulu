@@ -132,7 +132,7 @@ impl Camera {
         let hurry = i.look.length() > 1e-4 || i.fwd != 0.0 || i.side != 0.0 || i.jump || i.lmb || i.take;
         self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.4 }).min(1.0);
         // 飞着的时候镜头只归人管，往旁边飞也不自己转
-        let busy = !self.third || !self.auto || me.aloft() || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
+        let busy = !self.third || !self.auto || me.aloft() || me.climb || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
         let v = (me.pace / 6.0).clamp(0.0, 1.0);
         let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * TURN };
         // 起得慢，收得快

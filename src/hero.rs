@@ -58,6 +58,7 @@ impl Act {
             target: feet,
             glide: false,
             climb: false,
+            wall: None,
             brake: None,
             push: None,
             plight: Plight::default(),
@@ -129,6 +130,8 @@ pub struct Act {
     /// 张着滑翔布、贴着石壁攀爬
     pub glide: bool,
     pub climb: bool,
+    /// 贴着的墙朝外的方向
+    pub wall: Option<Vec3>,
     /// 高速掉头正在刹步：0 是刚蹬住，1 是刹停。这时 vel 仍沿原方向，刹停后才朝新方向加速
     pub brake: Option<f32>,
     /// 正推着沉东西。推不动时 vel 接近 0、hard 是 1
@@ -631,6 +634,8 @@ impl Hero {
         let want = if let Some(s) = &self.sail {
             // 布朝哪边人就朝哪边，被风吹着倒退时也不转身
             Some(s.yaw())
+        } else if let Some(n) = a.wall {
+            Some(n.x.atan2(n.z))
         } else if let Some(p) = shoving {
             Some(p.out.x.atan2(p.out.z))
         } else if let (Some(d), false) = (to, aiming) {

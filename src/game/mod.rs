@@ -23,6 +23,8 @@
 //! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
 pub mod badge;
 mod brief;
+mod climb;
+pub mod feel;
 pub mod camera;
 mod craft;
 mod crops;
@@ -162,6 +164,8 @@ pub struct Game {
     pub me: Player,
     pub cam: Camera,
     pub rope: rope::Rope,
+    /// 手感的数值
+    pub feel: feel::Feel,
     /// 实验场里做完的实验
     pub(crate) done: HashSet<String>,
     pub(crate) time: f32,
@@ -274,6 +278,7 @@ impl Game {
             me: Player::new(Vec3::ZERO),
             cam: Camera::new(true),
             rope: Default::default(),
+            feel: Default::default(),
             done: HashSet::new(),
             time: 0.0,
             acc: 0.0,
@@ -689,15 +694,18 @@ impl Game {
         }
         self.cam.trail(&mut self.me, &self.sim, i, dt);
         self.advise(i, dt);
+        let hung = self.me.climb;
         time("·走", || self.walk(i, dt));
         // 绳子在手里时，滚轮和右键归绳子用
         let line = self.line_step(i, dt);
         // 收起绳子的那一下右键也归绳子，不会接着又挖一下地
-        let busy = line || self.rope.holding();
+        // 贴在墙上腾不出手，E 是松手
+        let hung = hung || self.me.climb;
+        let busy = line || self.rope.holding() || hung;
         if !line {
             self.rope_step(i);
         }
-        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, take: i.take && !line, stow: i.stow && !line, ..i.clone() };
+        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, take: i.take && !line && !hung, stow: i.stow && !line && !hung, ..i.clone() };
         time("·用工具", || self.use_tool(if busy { &spare } else { i }));
         let jet = (i.lmb && !busy && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
@@ -865,7 +873,7 @@ impl Game {
         self.feel(shove.length(), dt);
         self.audio.music(self.tune());
         if !self.gm_fly(i, dt) {
-            self.me.walk(&mut self.sim, &self.people, i, shove, dt);
+            self.me.walk(&mut self.sim, &self.people, i, &self.feel, shove, dt);
         }
         if self.me.beaten(dt) {
             self.say("太沉了，推不动");

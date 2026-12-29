@@ -12,7 +12,7 @@ fn act(feet: Vec3, vel: Vec3, grounded: bool) -> Act {
     Act {
         feet, vel, grounded,
         swim: false, look_yaw: 0.0, pitch: 0.0, tool: 0, using: false, swing: 1.0, held: None, grip: None, wield: false, load: 0.0,
-        target: vec3(0.0, 1.4, -3.0), glide: false, climb: false, brake: None, push: None, plight: Default::default(), deed: None,
+        target: vec3(0.0, 1.4, -3.0), glide: false, climb: false, wall: None, brake: None, push: None, plight: Default::default(), deed: None,
     }
 }
 fn sail(feet: Vec3, turn: Quat, air: Vec3, high: f32) -> Sail {

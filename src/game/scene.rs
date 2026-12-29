@@ -335,6 +335,7 @@ impl Game {
                 target: m.swing.map(|s| s.1).or(smith.map(|s| s.0 + vec3(1.08, 0.7, 0.0))).unwrap_or_default(),
                 glide: false,
                 climb: false,
+                wall: None,
                 brake: None,
                 push: None,
                 plight: super::player::plight(&n.body),
