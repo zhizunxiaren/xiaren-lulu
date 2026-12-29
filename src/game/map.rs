@@ -76,10 +76,10 @@ impl Game {
         self.sim.hour = (self.sim.hour + hours) % 24.0;
         self.cam.pivot = self.me.pos.y;
         self.aim_camera();
-        self.veil = 1.0;
+        self.front.veil = 1.0;
     }
     fn chart(&mut self) -> &[Strip] {
-        if self.chart.is_empty() {
+        if self.front.chart.is_empty() {
             let t = self.sim.terrain();
             let far = &t.wide().far;
             let half = t.bound() + 20.0;
@@ -96,15 +96,15 @@ impl Game {
                     match &mut last {
                         Some(l) if l.3 == col => l.2 += 1.0,
                         _ => {
-                            self.chart.extend(last.take());
+                            self.front.chart.extend(last.take());
                             last = Some((c as f32, r as f32, 1.0, col));
                         }
                     }
                 }
-                self.chart.extend(last);
+                self.front.chart.extend(last);
             }
         }
-        &self.chart
+        &self.front.chart
     }
     /// 整页地图。点一个亮着的路碑就过去
     pub(super) fn map_page(&mut self, u: &mut Ui, input: &Input) {
@@ -181,12 +181,12 @@ impl Game {
             u.rect(q.x - r, q.y - r, r * 2.0, r * 2.0, r, [0.86, 0.26, 0.18, 1.0]);
         }
         if let Some(s) = go {
-            self.map = false;
+            self.front.map = false;
             self.travel(&s);
         }
     }
     pub(super) fn can_map(&self) -> bool {
-        self.mode == Mode::Island && self.story.talk.is_none() && self.cine().is_none() && !self.paused
+        self.mode == Mode::Island && self.story.talk.is_none() && self.cine().is_none() && !self.front.paused
     }
 }
 /// 一格的颜色：高低、草、树、地貌和向阳背阴

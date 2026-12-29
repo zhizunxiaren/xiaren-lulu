@@ -98,7 +98,7 @@ fn main() {
         }
         // 每六分钟存一次、回主菜单、再读回来
         if !lab && n % (6 * 3600) == 6 * 3600 - 1 {
-            g.paused = false;
+            g.front.paused = false;
             g.to_title();
             g.resume();
             assert!(g.mode == Mode::Island, "存好的档读不回来");
@@ -114,7 +114,7 @@ fn main() {
         if left == 0 {
             act = DEEDS[near(DEEDS.len())];
             left = 40 + near(200);
-            i.esc = g.menu || g.packing || g.map || g.paused;
+            i.esc = g.front.menu || g.front.packing || g.front.map || g.front.paused;
             let here = g.me.pos;
             // 要动手的话，挑一件近处的东西
             let close: Vec<usize> = (0..g.sim.parts.len()).filter(|k| g.sim.parts[*k].alive && g.sim.pos(*k).distance(here) < 5.0).collect();

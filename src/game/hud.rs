@@ -31,7 +31,7 @@ impl Game {
         if self.mode == Mode::Title {
             return self.title(u, input);
         }
-        if !self.hud {
+        if !self.front.hud {
             return;
         }
         let story = self.mode == Mode::Island;
@@ -62,7 +62,7 @@ impl Game {
             return self.wrong(u);
         }
         // 准星
-        if !self.menu && !self.packing {
+        if !self.front.busy() {
             u.rect(w / 2.0 - 3.0, h / 2.0 - 3.0, 6.0, 6.0, 3.0, [0.0, 0.0, 0.0, 0.45]);
             u.rect(w / 2.0 - 2.0, h / 2.0 - 2.0, 4.0, 4.0, 2.0, [1.0, 1.0, 1.0, 0.9]);
         }
@@ -101,7 +101,7 @@ impl Game {
             tip = "W A S D 上下左右爬　空格 往上蹿　S 加空格 蹬开往后跳　E 松手".into();
         }
         if self.me.tool == 6 {
-            tip = format!("{}　{}", self.placeable[self.place].1, tip);
+            tip = format!("{}　{}", self.front.placeable[self.front.place].1, tip);
         }
         if let (Some(s), true) = (self.rope_tip(), self.rope.holding()) {
             tip = s;
@@ -131,11 +131,11 @@ impl Game {
                 }
             }
         }
-        if !story && self.time < 25.0 && self.me.line.is_none() && self.me.wing().is_none() && !self.help && !self.menu {
+        if !story && self.time < 25.0 && self.me.line.is_none() && self.me.wing().is_none() && !self.front.help && !self.front.menu {
             self.shadow_text(u, y0 - 66.0, 18.0, GOLD, "W A S D 走动　鼠标转头　左键拿东西　数字键换工具　F1 看全部操作");
         }
         // 现在该做什么：放在画面上方，不挡人物
-        if story && !self.help && !self.menu && !self.guide().is_empty() {
+        if story && !self.front.help && !self.front.menu && !self.guide().is_empty() {
             // 太长就折行，两行差不多长；左上角留给任务栏
             let (px, room) = (21.0, (w - 680.0).max(420.0));
             let rows = (u.width(self.guide(), px) / room).ceil().max(1.0);
@@ -150,24 +150,24 @@ impl Game {
             self.trials(u);
         }
         // 能说话的人
-        if let Some(k) = self.facing().filter(|_| !self.menu && !self.paused) {
+        if let Some(k) = self.facing().filter(|_| !self.front.menu && !self.front.paused) {
             let s = format!("E　和{}说话", self.people.npcs[k].title);
             self.shadow_text(u, h * 0.62, 18.0, GOLD, &s);
         }
         // 身上怎么样了
         self.plight(u, y0 - 74.0);
-        let rope = if self.menu || self.packing || self.paused { None } else { self.line_tip().or(self.rope_tip().filter(|_| self.me.line.is_none())) };
+        let rope = if self.front.busy() || self.front.paused { None } else { self.line_tip().or(self.rope_tip().filter(|_| self.me.line.is_none())) };
         if let (Some(s), false) = (&rope, self.rope.holding()) {
             self.shadow_text(u, h * 0.62, 17.0, GOLD, s);
         }
-        if let (Some((s, warn)), false) = (self.sail_note().or(self.line_note()), self.menu || self.packing || self.paused) {
+        if let (Some((s, warn)), false) = (self.sail_note().or(self.line_note()), self.front.busy() || self.front.paused) {
             self.shadow_text(u, y0 - 56.0, 18.0, GOLD, &s);
             if let Some(l) = warn {
                 self.shadow_text(u, h * 0.62, 21.0, HOT, l);
             }
         }
         // 眼前物体
-        if !self.menu && !self.packing && self.me.held.is_none() && self.reached().is_none() {
+        if !self.front.busy() && self.me.held.is_none() && self.reached().is_none() {
             if let Some(a) = self.pointed(if self.reach.on { self.feel.hand.reach } else { 6.0 }) {
                 let v = match a.part {
                     Some(p) => self.sim.describe(p),
@@ -191,26 +191,26 @@ impl Game {
             }
         }
         self.news(u);
-        let r = format!("{}　F1 帮助", self.stats);
+        let r = format!("{}　F1 帮助", self.front.stats);
         let tw = u.width(&r, SMALL);
         u.rect(w - tw - 40.0, 18.0, tw + 22.0, 27.0, 7.0, PLATE);
         u.label(w - tw - 29.0, 23.0, SMALL, DIM, &r);
-        if let Some((t, age)) = self.cheer.clone() {
+        if let Some((t, age)) = self.front.cheer.clone() {
             let a = (age * 4.0).min(1.0) * (4.0 - age).min(1.0);
             let tw = u.width(&t, 28.0);
             u.rect(w / 2.0 - tw / 2.0 - 30.0, h * 0.18, tw + 60.0, 58.0, 12.0, [0.05, 0.055, 0.065, 0.78 * a]);
             u.label(w / 2.0 - tw / 2.0, h * 0.18 + 14.0, 28.0, [GOLD[0], GOLD[1], GOLD[2], a], &t);
         }
         self.over(u, input);
-        if !self.notice.is_empty() {
-            let n = self.notice.clone();
+        if !self.front.notice.is_empty() {
+            let n = self.front.notice.clone();
             self.shadow_text(u, h * 0.11, 18.0, GOLD, &n);
         }
         self.wrong(u);
     }
     /// 有一页开着
     fn busy(&self) -> bool {
-        self.menu || self.packing || self.map || self.help || self.paused || self.page.open || self.gm.open
+        self.front.open() || self.front.help || self.front.page.open || self.gm.open
     }
     /// 左下角：刚发生了什么
     fn news(&self, u: &mut Ui) {
@@ -218,7 +218,7 @@ impl Game {
         let busy = self.sail_note().is_some() || self.line_note().is_some();
         let mut y = u.h() - if busy { 176.0 } else { 128.0 };
         let room = (u.w() / 2.0 - 210.0).max(260.0);
-        for (k, t) in self.toasts.iter().rev().enumerate() {
+        for (k, t) in self.front.toasts.iter().rev().enumerate() {
             let a = ((6.0 - t.age) / 1.0).min(1.0) * (1.0 - k as f32 * 0.13);
             let s = if t.n > 1 { format!("{} ×{}", t.text, t.n) } else { t.text.clone() };
             let rows = wrap(u, &s, 16.0, room);
@@ -298,21 +298,21 @@ impl Game {
     }
     /// 盖在最上面的菜单
     fn over(&mut self, u: &mut Ui, input: &Input) {
-        let dark = self.veil.max(self.dim()).max(self.blink());
+        let dark = self.front.veil.max(self.dim()).max(self.blink());
         if dark > 0.0 {
             u.rect(0.0, 0.0, u.w(), u.h(), 0.0, [0.0, 0.0, 0.0, dark.min(1.0)]);
         }
-        if self.page.open {
+        if self.front.page.open {
             self.settings_page(u, input);
-        } else if self.paused {
+        } else if self.front.paused {
             self.pause_menu(u, input);
-        } else if self.map {
+        } else if self.front.map {
             self.map_page(u, input);
-        } else if self.menu {
+        } else if self.front.menu {
             self.palette(u, input);
-        } else if self.packing {
-            if self.reading { self.journal_page(u, input.wheel, input.lmb_down) } else { self.bag_page(u, input) }
-        } else if self.help {
+        } else if self.front.packing {
+            if self.front.reading { self.journal_page(u, input.wheel, input.lmb_down) } else { self.bag_page(u, input) }
+        } else if self.front.help {
             self.help_box(u);
         } else if self.story.ending.is_some_and(|t| t > film::CARD && t < 900.0) {
             self.finale(u);
@@ -336,10 +336,10 @@ impl Game {
     }
     fn title(&mut self, u: &mut Ui, input: &Input) {
         let (w, h) = (u.w(), u.h());
-        if self.page.open {
+        if self.front.page.open {
             return self.settings_page(u, input);
         }
-        if self.picking {
+        if self.front.picking {
             return self.chapters(u, input);
         }
         skin::fade(u, w * 0.62, 0.62, false);
@@ -351,7 +351,7 @@ impl Game {
         if self.has_save() {
             list.push(("go", "继续自己的进度".into()));
         }
-        list.push(("new", if self.new_ask > 0.0 { "会覆盖旧存档，再点确认".into() } else { "新游戏".into() }));
+        list.push(("new", if self.front.new_ask > 0.0 { "会覆盖旧存档，再点确认".into() } else { "新游戏".into() }));
         list.push(("pick", "选章节".into()));
         list.push(("test", "功能测试".into()));
         list.push(("lab", "物性实验场".into()));
@@ -369,26 +369,26 @@ impl Game {
         if let Some(i) = self.buttons(u, input, x, h * 0.17 + 156.0, &names) {
             match list[i].0 {
                 "go" => self.begin(Goal::Resume),
-                "new" if going != "new" && self.has_save() && self.new_ask <= 0.0 => {
+                "new" if going != "new" && self.has_save() && self.front.new_ask <= 0.0 => {
                     self.stay();
-                    self.new_ask = 4.0;
+                    self.front.new_ask = 4.0;
                 }
                 "new" => self.begin(Goal::New),
                 "pick" => {
                     self.stay();
-                    self.new_ask = 0.0;
-                    self.picking = true;
+                    self.front.new_ask = 0.0;
+                    self.front.picking = true;
                 }
                 "lab" => self.begin(Goal::Lab),
                 "test" => self.begin(Goal::Test),
                 "set" => {
                     self.stay();
-                    self.page.open = true;
+                    self.front.page.open = true;
                 }
                 _ => self.quit = true,
             }
         }
-        for (k, t) in self.toasts.iter().rev().enumerate() {
+        for (k, t) in self.front.toasts.iter().rev().enumerate() {
             u.label(x, h - 60.0 - k as f32 * 26.0, 16.0, [1.0, 0.86, 0.6, 1.0], &t.text);
         }
         let wrongs = self.wrongs();
@@ -398,7 +398,7 @@ impl Game {
         for (k, e) in wrongs.iter().take(6).enumerate() {
             u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);
         }
-        u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.stats);
+        u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.front.stats);
         u.label(x, h - 34.0, 14.0, [0.93, 0.90, 0.86, 0.75], concat!("版本 ", env!("CARGO_PKG_VERSION")));
     }
     /// 选章节：从哪一章开头玩都行，另存一份
@@ -423,11 +423,11 @@ impl Game {
                 Some(g) => self.begin(g),
                 None => {
                     self.stay();
-                    self.picking = false;
+                    self.front.picking = false;
                 }
             }
         }
-        for (k, t) in self.toasts.iter().rev().enumerate() {
+        for (k, t) in self.front.toasts.iter().rev().enumerate() {
             u.label(x + 360.0, h - 60.0 - k as f32 * 26.0, 16.0, [1.0, 0.86, 0.6, 1.0], &t.text);
         }
     }
@@ -442,15 +442,15 @@ impl Game {
         match self.buttons(u, input, x, h * 0.24 + 72.0, &names) {
             Some(0) => {
                 self.stay();
-                self.paused = false;
+                self.front.paused = false;
             }
             Some(1) => {
                 self.stay();
-                self.page.open = true;
+                self.front.page.open = true;
             }
             Some(2) => {
                 self.stay();
-                (self.paused, self.help) = (false, true);
+                (self.front.paused, self.front.help) = (false, true);
             }
             // 从实验场回去要重新建岛，放到后台
             Some(3) if self.sim.land != "island" => self.begin(Goal::Title),
@@ -734,8 +734,8 @@ impl Game {
         // 列数跟着东西的多少走，整页都放得下
         let (cw, ch) = (146.0, 42.0);
         let most = ((u.h() - 150.0) / ch) as usize;
-        let cols = self.placeable.len().div_ceil(most).max(6);
-        let n = self.placeable.len();
+        let cols = self.front.placeable.len().div_ceil(most).max(6);
+        let n = self.front.placeable.len();
         let rows = n.div_ceil(cols);
         let (bw, bh) = (cols as f32 * cw + 32.0, rows as f32 * ch + 78.0);
         let (x0, y0) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0);
@@ -743,10 +743,10 @@ impl Game {
         skin::page(u, x0, y0, bw, bh, "选一个物体放进世界");
         let m = input.mouse / u.scale;
         let mut pick = None;
-        for (i, (_, t)) in self.placeable.iter().enumerate() {
+        for (i, (_, t)) in self.front.placeable.iter().enumerate() {
             let (x, y) = (x0 + 16.0 + (i % cols) as f32 * cw, y0 + 62.0 + (i / cols) as f32 * ch);
             let hot = m.x >= x && m.x < x + cw && m.y >= y && m.y < y + ch;
-            let c = skin::cell(u, (x + 3.0, y + 3.0, cw - 6.0, ch - 6.0), hot, i == self.place);
+            let c = skin::cell(u, (x + 3.0, y + 3.0, cw - 6.0, ch - 6.0), hot, i == self.front.place);
             let tw = u.width(t, 16.0);
             u.label(x + cw / 2.0 - tw / 2.0, y + 11.0, 16.0, c, t);
             if hot && input.lmb_down {
@@ -754,9 +754,9 @@ impl Game {
             }
         }
         if let Some(i) = pick {
-            self.place = i;
+            self.front.place = i;
             self.me.tool = 6;
-            self.menu = false;
+            self.front.menu = false;
         }
     }
     fn help_box(&self, u: &mut Ui) {

@@ -949,7 +949,7 @@ impl Game {
         self.answer(v.eye, &mut fx);
         self.glint(v.eye, &mut fx);
         self.halos(&mut fx);
-        if self.me.tool == 6 && self.hud && !self.menu {
+        if self.me.tool == 6 && self.front.hud && !self.front.menu {
             if let Some(a) = self.aim(9.0) {
                 let p = a.at + Vec3::Y * 0.05;
                 fx.push(FxInst { ps: [p.x, p.y, p.z, 0.35], c: [1.2, 0.9, 0.4, 0.7], k: [2.0, 0.0, 0.0, 0.0], vel: [0.0; 4] });
@@ -960,7 +960,7 @@ impl Game {
     /// 把当前画面连同界面存成图片（检查用）
     pub fn snap(&mut self, r: &mut Renderer, w: u32, h: u32, path: &str, input: &Input) {
         // 主菜单会拿去拍宣传画面，不写这行字
-        self.stats = if self.mode == Mode::Title { String::new() } else { "检查截图".into() };
+        self.front.stats = if self.mode == Mode::Title { String::new() } else { "检查截图".into() };
         r.ui.size = vec2(w as f32, h as f32);
         r.ui.scale = h as f32 / 900.0;
         let (view, l, fx) = self.render(r);

@@ -416,12 +416,12 @@ impl Game {
             }
             6 => {
                 if i.wheel != 0.0 {
-                    let n = self.placeable.len() as i32;
-                    self.place = (self.place as i32 - i.wheel.signum() as i32).rem_euclid(n) as usize;
+                    let n = self.front.placeable.len() as i32;
+                    self.front.place = (self.front.place as i32 - i.wheel.signum() as i32).rem_euclid(n) as usize;
                 }
                 if i.lmb_down {
                     if let Some(a) = self.aim(9.0) {
-                        let n = self.placeable[self.place].0.clone();
+                        let n = self.front.placeable[self.front.place].0.clone();
                         // 对着墙放时往外让开，免得嵌进墙里
                         let mut p = a.at + Vec3::Y * 0.03;
                         if a.n.y < 0.6 {

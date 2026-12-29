@@ -214,7 +214,7 @@ impl Game {
             let t = *t;
             if press && t > GRACE || holding && t > 2.5 || t > CODA || !self.fit() {
                 self.film.coda = None;
-                self.veil = self.veil.max(0.5);
+                self.front.veil = self.front.veil.max(0.5);
                 let (got, all) = self.tale_of_notes();
                 if got < all {
                     self.say(format!("还有 {} 样反应没见过，见闻本里各留了一句线索（按 N 看）", all - got));
@@ -236,9 +236,9 @@ impl Game {
                 if reel == Reel::Great && self.fit() {
                     // 画面不断，直接接片尾
                     self.film.coda = Some((0.0, side));
-                    self.veil = self.veil.max(if cut { 0.3 } else { 0.0 });
+                    self.front.veil = self.front.veil.max(if cut { 0.3 } else { 0.0 });
                 } else {
-                    self.veil = self.veil.max(if cut { 0.3 } else { 0.7 });
+                    self.front.veil = self.front.veil.max(if cut { 0.3 } else { 0.7 });
                 }
             } else if reel == Reel::Cast {
                 self.forge(was, t);
@@ -289,7 +289,7 @@ impl Game {
     }
     /// 现在适不适合把镜头拿走：没在说话看地图，人站得稳，身上没事，旁边没有狼
     fn fit(&self) -> bool {
-        let busy = self.story.talk.is_some() || self.menu || self.packing || self.map || self.help || self.fainted() || self.story.ending.is_some_and(|t| t < 900.0);
+        let busy = self.story.talk.is_some() || self.front.busy() || self.front.map || self.front.help || self.fainted() || self.story.ending.is_some_and(|t| t < 900.0);
         let b = &self.me.state;
         let steady = self.me.grounded && !self.me.climb && !self.me.swim;
         !busy && steady && b.burn < 0.05 && b.shock == 0.0 && b.hurt < 0.6 && !self.wild.stalks(vec2(self.me.pos.x, self.me.pos.z))

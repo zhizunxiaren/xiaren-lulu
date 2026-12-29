@@ -64,7 +64,7 @@ table='
 ^src/game/(craft|lay|freight|pack|crops) craft tools lash pocket flow loop
 ^src/game/(life|vigil|mood|clime) life clime body
 ^src/game/(cues|fete|film|harbor|folk) film folk harbor ears
-^src/game/(hud|badge|map|keys|pad|settings) keys pad gm look
+^src/game/(front|hud|badge|map|keys|pad|settings) keys pad gm look
 ^src/game/(load|renew|mod) renew mend world ai loop
 ^src/game/(scene|skin) motion steady seen look
 ^content/feel feel camera scale fly

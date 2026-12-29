@@ -13,14 +13,13 @@ impl Game {
     pub(super) fn wait(&mut self, dt: f32) {
         self.arrive(dt);
         self.renew();
-        self.toasts.iter_mut().for_each(|t| t.age += dt);
-        self.toasts.retain(|t| t.age < 6.0);
+        self.front.age(dt);
     }
     /// 站到这里来，脚踩在最近的空地上
     pub fn stand_at(&mut self, to: Vec2) {
         (self.me.held, self.sim.held) = (None, None);
         self.put_down(to, 0.0);
-        self.veil = 0.0;
+        self.front.veil = 0.0;
     }
     /// 把这一刻整个收起来：世界、人物、任务、身上的东西、镜头。和存档不同，用过 GM 指令的、实验场里的也收
     pub fn freeze(&mut self) -> Result<Vec<u8>, String> {
@@ -57,13 +56,13 @@ impl Game {
         super::load::blow(&mut sim);
         let _ = self.desk.finish();
         self.stay();
-        let hud = self.hud;
+        let hud = self.front.hud;
         let goal = if lab > 0.0 { Goal::Lab } else if apart > 0.0 { Goal::Again } else { Goal::Resume };
         self.land(goal, Ok(World { sim, people, wild, story, me: Some(me), note: None }));
-        self.toasts.clear();
+        self.front.toasts.clear();
         self.done = v.get(3).unwrap_or(&"").split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
         (self.gm.used, self.gm.god, self.gm.fly) = (used > 0.0, god > 0.0, fly > 0.0);
-        (self.cam.third, self.since, self.hud) = (third > 0.0, since, hud);
+        (self.cam.third, self.since, self.front.hud) = (third > 0.0, since, hud);
         self.me.vel = vec3(x, y, z);
         self.apply_settings();
         self.aim_camera();

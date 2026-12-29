@@ -181,7 +181,7 @@ impl Fool {
         while b.g.story.played < end {
             same = if b.g.story.played == last { same + 1 } else { 0 };
             last = b.g.story.played;
-            assert!(same < 40, "时间不走了：{}，菜单 {} 晕 {} 片 {} 说话 {} 在 {:?} 提示 {}", b.g.story.played, b.g.menu, b.g.fainted(), b.g.rolling(), b.g.story.talk.is_some(), b.g.me.pos, b.g.guide());
+            assert!(same < 40, "时间不走了：{}，菜单 {} 晕 {} 片 {} 说话 {} 在 {:?} 提示 {}", b.g.story.played, b.g.front.menu, b.g.fainted(), b.g.rolling(), b.g.story.talk.is_some(), b.g.me.pos, b.g.guide());
             if b.g.fainted() || b.g.rolling() {
                 self.wait(b, 0.5);
                 continue;

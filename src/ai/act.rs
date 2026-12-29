@@ -114,7 +114,7 @@ impl Act {
                 Some(Record { every, next: 0.0, things, rows: vec![] })
             }
         };
-        Ok(Act { steps, k: 0, t: 0.0, all: 0.0, fresh: true, was: (g.paused, g.still), from: g.me.pos, began: g.sim.time, rec, notes: vec![] })
+        Ok(Act { steps, k: 0, t: 0.0, all: 0.0, fresh: true, was: (g.front.paused, g.still), from: g.me.pos, began: g.sim.time, rec, notes: vec![] })
     }
     /// 做一帧：把这一帧的按键写进 i。做完了给出结果
     pub fn step(&mut self, g: &mut Game, i: &mut Input, dt: f32, human: bool) -> Option<Said> {
@@ -130,7 +130,7 @@ impl Act {
                 return Some(Ok(self.told(g, true)));
             }
         }
-        (g.paused, g.still) = (g.paused && self.steps[self.k].on("esc"), false);
+        (g.front.paused, g.still) = (g.front.paused && self.steps[self.k].on("esc"), false);
         *i = self.keys(g, dt);
         self.fresh = false;
         self.t += dt;
@@ -237,7 +237,7 @@ impl Act {
         // 做完了，世界回到做之前那样停着或者走着
         g.still = self.was.1;
         if done {
-            g.paused |= self.was.0;
+            g.front.paused |= self.was.0;
         }
         let mut s = format!("{:.2} 秒，走开 {:.1} 米。{}", self.all, self.from.distance(g.me.pos), look::state(g));
         self.notes.iter().for_each(|n| s += &format!("\n{n}"));

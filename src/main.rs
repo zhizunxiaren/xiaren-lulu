@@ -153,7 +153,7 @@ impl App {
     fn fell(&mut self, f: Fault) {
         self.panel.say(&format!("\n显卡停了：{}", f.why));
         self.game.save_now();
-        self.game.paused |= self.game.mode != Mode::Title;
+        self.game.front.paused |= self.game.mode != Mode::Title;
         self.grab(false);
         if let (Some(g), Some(_)) = (&self.glass, &self.load) {
             self.skip |= g.kind;
@@ -318,7 +318,7 @@ impl App {
         r.steady = self.game.settings.steady;
         r.smooth = true;
         self.shades.step(&mut self.game, r);
-        self.game.stats = format!(
+        self.game.front.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
             self.sim,
@@ -435,7 +435,7 @@ impl App {
                 w.focus_window();
                 self.grace = Some((Instant::now() + Duration::from_millis(500), again - 1));
             }
-            _ => self.game.paused |= self.game.mode != Mode::Title,
+            _ => self.game.front.paused |= self.game.mode != Mode::Title,
         }
     }
     /// 从旧版接手：都准备好了，把那边此刻的世界拿过来。拿不到就和平常打开一样
@@ -511,7 +511,7 @@ impl App {
                     if self.relay.busy() {
                         self.grace.get_or_insert((Instant::now() + Duration::from_millis(300), 2));
                     } else if self.grace.is_none() {
-                        self.game.paused |= self.game.mode != Mode::Title;
+                        self.game.front.paused |= self.game.mode != Mode::Title;
                     }
                 }
             }
@@ -598,7 +598,7 @@ impl App {
         // 还在开机、显卡刚掉的时候都有活要干
         let busy = self.boot.is_some() || self.hurt.is_some() || self.mind.as_ref().is_some_and(|m| m.busy());
         let r = self.r.as_mut().filter(|_| !busy)?;
-        match self.rest.check(now, self.focused, self.game.paused) {
+        match self.rest.check(now, self.focused, self.game.front.paused) {
             Some(Turn::Down) => self.panel.rest(r),
             Some(Turn::Up(t)) => {
                 self.slept = true;

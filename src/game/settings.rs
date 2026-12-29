@@ -162,13 +162,13 @@ impl Game {
                 self.settings.sense = Settings::read(&format!("mouse={s}")).sense;
             }
         }
-        self.page.path = Some(path.into());
+        self.front.page.path = Some(path.into());
         self.apply_settings();
     }
     /// 设置改过以后：立即生效，并写进文件
     pub fn keep_settings(&mut self) {
         self.apply_settings();
-        let Some(p) = &self.page.path else { return };
+        let Some(p) = &self.front.page.path else { return };
         let dir = std::path::Path::new(p).parent().map_or(Ok(()), std::fs::create_dir_all);
         if let Err(e) = dir.and_then(|_| std::fs::write(p, self.settings.write())) {
             self.say(format!("设置没存成：{}", crate::save::plain(&e)));
@@ -194,7 +194,7 @@ impl Game {
         self.keep_settings();
     }
     pub(super) fn settings_page(&mut self, u: &mut Ui, input: &Input) {
-        if self.keypage.open {
+        if self.front.keypage.open {
             return self.keys_page(u, input);
         }
         let m = input.mouse / u.scale;
@@ -240,7 +240,7 @@ impl Game {
         skin::shade(u);
         skin::page(u, all.x, all.y, all.w, all.h, "设置");
         if !input.lmb {
-            self.page.drag = None;
+            self.front.page.drag = None;
         }
         for (part, a) in parts {
             let hot = a.has(m);
@@ -263,9 +263,9 @@ impl Game {
                     let (_, v, (lo, hi)) = bars[k];
                     // 边上宽出一点，拖到头不费劲
                     if input.lmb_down && (Area { x: a.x - 10.0, w: a.w + 20.0, ..a }).has(m) {
-                        self.page.drag = Some(k);
+                        self.front.page.drag = Some(k);
                     }
-                    let held = self.page.drag == Some(k);
+                    let held = self.front.page.drag == Some(k);
                     if held {
                         let v = lo + ((m.x - a.x) / a.w).clamp(0.0, 1.0) * (hi - lo);
                         // 音量一格 5%，灵敏度一格 0.1
@@ -304,7 +304,7 @@ impl Game {
                 Part::Go(name, keys) => {
                     u.rect(a.x - 1.5, a.y - 1.5, a.w + 3.0, a.h + 3.0, 10.0, CELL);
                     if self.buttons(u, input, a.x, a.y, &[name.into()]).is_some() {
-                        (self.keypage.open, self.page.open) = (keys, keys);
+                        (self.front.keypage.open, self.front.page.open) = (keys, keys);
                     }
                 }
             }

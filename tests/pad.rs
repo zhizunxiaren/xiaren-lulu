@@ -129,7 +129,7 @@ fn far_hand_follows_the_same_buttons() {
     step(&mut g, hold(0));
     step(&mut g, hold(UP));
     step(&mut g, hold(0));
-    assert!(g.packing && !g.reading);
+    assert!(g.front.packing && !g.front.reading);
     step(&mut g, hold(WEST));
-    assert!(g.packing && g.reading, "没翻到见闻本");
+    assert!(g.front.packing && g.front.reading, "没翻到见闻本");
 }

@@ -262,7 +262,7 @@ pub(super) fn plain<T>(u: &mut Ui, f: impl FnOnce(&mut Ui) -> T) -> T {
 impl Game {
     /// 换键页正等着：下一个键不当操作用，原样放进 `Input::key`
     pub fn asking_key(&self) -> bool {
-        self.keypage.open && self.keypage.wait.is_some()
+        self.front.keypage.open && self.front.keypage.wait.is_some()
     }
     /// 字画出来之前换成玩家自己的键名
     pub(super) fn wording(&self, u: &mut Ui) {
@@ -282,8 +282,8 @@ impl Game {
         u.words.map_or(s.into(), |w| w(s))
     }
     fn rebind(&mut self, k: usize, key: &str) {
-        self.keypage.wait = None;
-        self.keypage.note = match cap(key) {
+        self.front.keypage.wait = None;
+        self.front.keypage.note = match cap(key) {
             _ if key == "Escape" => "没有换".into(),
             None => "这个键不能用，换一个试试".into(),
             Some(c) => match self.settings.keys.bind(ACTS[k].0, key) {
@@ -296,7 +296,7 @@ impl Game {
     pub(super) fn keys_page(&mut self, u: &mut Ui, input: &Input) {
         // 这一页写的就是键名本身，不再换
         u.words = None;
-        if let (Some(k), Some(key)) = (self.keypage.wait, &input.key) {
+        if let (Some(k), Some(key)) = (self.front.keypage.wait, &input.key) {
             self.rebind(k, key);
         }
         let m = input.mouse / u.scale;
@@ -308,19 +308,19 @@ impl Game {
         u.label(x + 24.0, y + 60.0, SMALL, DIM, "点一格，再按想用的键。鼠标的键也行，Esc 不换。滚轮、方向键转镜头、F1 到 F11 是固定的");
         for (k, a) in ACTS.iter().enumerate() {
             let (cx, cy) = (x + 24.0 + (k / ROWS) as f32 * 352.0, y + 90.0 + (k % ROWS) as f32 * 37.0);
-            let (hot, wait) = (over(cx, cy, 340.0, 34.0), self.keypage.wait == Some(k));
-            let ink = skin::cell(u, (cx, cy, 340.0, 34.0), hot && self.keypage.wait.is_none(), wait);
+            let (hot, wait) = (over(cx, cy, 340.0, 34.0), self.front.keypage.wait == Some(k));
+            let ink = skin::cell(u, (cx, cy, 340.0, 34.0), hot && self.front.keypage.wait.is_none(), wait);
             u.label(cx + 14.0, cy + 7.0, 17.0, ink, a.1);
             let own = self.settings.keys.0[k] != a.2;
             let t = if wait { "按下新的键".into() } else { self.settings.keys.name(k) };
             let tw = u.width(&t, 17.0);
             u.label(cx + 326.0 - tw, cy + 7.0, 17.0, if wait || own && !hot { GOLD } else { ink }, &t);
-            if hot && input.lmb_down && self.keypage.wait.is_none() {
-                self.keypage.wait = Some(k);
-                self.keypage.note.clear();
+            if hot && input.lmb_down && self.front.keypage.wait.is_none() {
+                self.front.keypage.wait = Some(k);
+                self.front.keypage.note.clear();
             }
         }
-        u.label(x + 24.0, y + bh - 108.0, 17.0, GOLD, &self.keypage.note);
+        u.label(x + 24.0, y + bh - 108.0, 17.0, GOLD, &self.front.keypage.note);
         let mut chosen = None;
         for (k, (bx, t)) in [(x + 40.0, "全部还原"), (x + bw - 340.0, "返回")].into_iter().enumerate() {
             u.rect(bx - 1.5, y + bh - 69.5, 303.0, 51.0, 10.0, CELL);
@@ -332,9 +332,9 @@ impl Game {
             Some(0) => {
                 self.settings.keys = Keys::default();
                 self.keep_settings();
-                (self.keypage.wait, self.keypage.note) = (None, "都换回原来的键了".into());
+                (self.front.keypage.wait, self.front.keypage.note) = (None, "都换回原来的键了".into());
             }
-            Some(_) => self.keypage = Page::default(),
+            Some(_) => self.front.keypage = Page::default(),
             None => {}
         }
     }

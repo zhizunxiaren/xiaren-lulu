@@ -80,7 +80,7 @@ fn a_full_disk_is_told_before_leaving() {
     let wall = std::env::temp_dir().join(format!("lulu-mend-wall-{}", std::process::id()));
     std::fs::write(&wall, b"x").unwrap();
     g.save_path = wall.join("a.sav").to_string_lossy().into();
-    assert!(!g.leave() && g.paused && g.said("存档没写成"), "没存成就让人走了");
+    assert!(!g.leave() && g.front.paused && g.said("存档没写成"), "没存成就让人走了");
     assert!(g.leave(), "第二次还拦着");
     g.save_path = good;
     g.save_now();

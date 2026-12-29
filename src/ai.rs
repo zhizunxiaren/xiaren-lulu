@@ -287,7 +287,7 @@ impl Mind {
                         "世界停住了。改内容照样换上；act 时会走，做完又停".into()
                     }
                     "run" => {
-                        (g.still, g.paused) = (false, false);
+                        (g.still, g.front.paused) = (false, false);
                         if self.alone { "这个世界只在 act 和 time step 的时候走".into() } else { "世界照常走了".into() }
                     }
                     "step" => {
@@ -325,7 +325,7 @@ impl Mind {
                     return Err("还没有存档".into());
                 }
                 g.save_now();
-                g.paused = false;
+                g.front.paused = false;
                 g.begin(goal);
                 return Ok(Err(Job::Trip(goal, Instant::now())));
             }
@@ -361,10 +361,10 @@ impl Mind {
             }
             "back" => {
                 let d = self.moments.iter().find(|m| m.0 == name).map(|m| m.1.clone()).ok_or(format!("没有时刻“{name}”，有：{}", self.names()))?;
-                let paused = g.paused;
+                let paused = g.front.paused;
                 let still = g.still;
                 g.thaw(&d)?;
-                (g.paused, g.still) = (paused, still);
+                (g.front.paused, g.still) = (paused, still);
                 format!("回到了“{name}”。东西的编号变了，要重新看。{}", look::state(g))
             }
             "list" => self.names(),
@@ -383,8 +383,8 @@ impl Mind {
         }
         v.push(format!("存档和记录放在 {}（耗时记录 lulu-speed.log，出错记录 lulu-error.log）", crate::home::full("")));
         v.push(if g.errors().is_empty() && g.shades.1.is_empty() { "内容没有错".into() } else { format!("内容有错：\n{}", [g.errors(), &g.shades.1].concat().join("\n")) });
-        if !g.stats.is_empty() {
-            v.push(g.stats.clone());
+        if !g.front.stats.is_empty() {
+            v.push(g.front.stats.clone());
         }
         let s = &g.sim;
         v.push(format!("世界里 {} 块东西，走到第 {} 步，时刻：{}", s.parts.iter().filter(|p| p.alive).count(), s.ticks, self.names()));

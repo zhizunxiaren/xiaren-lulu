@@ -67,7 +67,7 @@ pub fn state(g: &Game) -> String {
     if let Some(i) = g.held_part() {
         let _ = write!(s, "，手里拿着 {} {}", Id::of(g, g.sim.parts[i].ent), g.sim.ents[g.sim.parts[i].ent].title);
     }
-    for (on, t) in [(g.paused, "停在暂停页"), (g.still, "世界停着"), (g.free() && !g.paused, "开着一个页面")] {
+    for (on, t) in [(g.front.paused, "停在暂停页"), (g.still, "世界停着"), (g.free() && !g.front.paused, "开着一个页面")] {
         if on {
             let _ = write!(s, "，{t}");
         }

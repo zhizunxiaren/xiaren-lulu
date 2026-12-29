@@ -142,7 +142,7 @@ fn keys_page_changes_and_remembers() {
     // Esc 一层一层退：按键、设置、暂停
     for paused in [true, true, false] {
         g.update(&Input { esc: true, ..Default::default() }, 0.017);
-        assert_eq!(g.paused, paused);
+        assert_eq!(g.front.paused, paused);
     }
     // 设置文件被改坏：不认得的跳过，重复的对调，不会有动作没有键
     std::fs::write(&path, "key.take = 乱写\nkey.nothing = KeyP\nkey.stow = KeyE\nkey.bag = KeyE").unwrap();

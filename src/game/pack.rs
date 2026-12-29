@@ -164,7 +164,7 @@ impl Game {
             self.cue(Cue::Grab);
         } else if let Some((k, hold)) = pick {
             self.draw_out(k, hold);
-            self.packing = !hold && !self.me.bag.items.is_empty();
+            self.front.packing = !hold && !self.me.bag.items.is_empty();
         }
     }
 }

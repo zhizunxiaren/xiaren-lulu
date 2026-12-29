@@ -79,9 +79,9 @@ impl Game {
             i.lmb |= down(EAST);
             i.lmb_down |= tap(EAST);
             i.esc |= tap(SOUTH);
-            i.map |= tap(SELECT) && self.map;
+            i.map |= tap(SELECT) && self.front.map;
             // 背包和见闻本来回翻
-            (i.bag, i.notes) = (i.bag || tap(WEST) && self.packing && self.reading, i.notes || tap(WEST) && self.packing && !self.reading);
+            (i.bag, i.notes) = (i.bag || tap(WEST) && self.front.packing && self.front.reading, i.notes || tap(WEST) && self.front.packing && !self.front.reading);
             i.wheel += right.y * dt * 8.0;
             let step = |a: u32, b: u32| tap(a) as i32 as f32 - tap(b) as i32 as f32;
             let nudge = vec2(step(RIGHT, LEFT) * 90.0, step(DOWN, UP) * 58.0) * (high / 900.0).max(0.6);

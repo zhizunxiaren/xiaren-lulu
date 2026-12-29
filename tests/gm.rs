@@ -206,12 +206,12 @@ fn pages_do_not_cover_each_other() {
     type Turn = fn(&mut Game, bool);
     let pages: [(&str, Turn); 7] = [
         ("GM 面板", |g, on| g.gm.open = on),
-        ("物体清单", |g, on| g.menu = on),
-        ("背包", |g, on| g.packing = on),
-        ("见闻本", |g, on| (g.packing, g.reading) = (on, on)),
-        ("地图", |g, on| g.map = on),
-        ("操作", |g, on| g.help = on),
-        ("暂停", |g, on| g.paused = on),
+        ("物体清单", |g, on| g.front.menu = on),
+        ("背包", |g, on| g.front.packing = on),
+        ("见闻本", |g, on| (g.front.packing, g.front.reading) = (on, on)),
+        ("地图", |g, on| g.front.map = on),
+        ("操作", |g, on| g.front.help = on),
+        ("暂停", |g, on| g.front.paused = on),
     ];
     for (name, turn) in pages {
         turn(&mut g, true);

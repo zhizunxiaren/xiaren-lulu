@@ -113,7 +113,7 @@ impl Relay {
         let at = win.outer_position().map(|p| [p.x, p.y]).ok();
         let size = win.inner_size();
         let head = json!({
-            "paused": g.paused, "still": g.still, "focused": focused, "at": at, "size": [size.width, size.height], "maximized": win.is_maximized(),
+            "paused": g.front.paused, "still": g.still, "focused": focused, "at": at, "size": [size.width, size.height], "maximized": win.is_maximized(),
             "world": world.len(), "undo": undo, "moments": moments.iter().map(|m| json!([m.0, m.1.len()])).collect::<Vec<_>>()
         });
         let mut d = format!("{head}\n").into_bytes();
@@ -198,7 +198,7 @@ impl Heir {
         }
         let moments = v["moments"].as_array().into_iter().flatten().filter_map(|m| Some((m[0].as_str()?.to_string(), Arc::new(next(&m[1])?.to_vec())))).collect();
         let on = |k: &str| v[k].as_bool().unwrap_or(false);
-        (g.paused, g.still) = (on("paused"), on("still"));
+        (g.front.paused, g.still) = (on("paused"), on("still"));
         let n = |k: &str, i: usize| v[k][i].as_i64().map(|n| n as i32);
         if win.fullscreen().is_none() {
             if let (Some(w), Some(h)) = (n("size", 0), n("size", 1)) {

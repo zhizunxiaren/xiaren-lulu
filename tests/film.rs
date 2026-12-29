@@ -76,7 +76,7 @@ fn never_traps_the_player() {
         g.roll(Reel::Gate);
         run(&mut g, 0.5, &idle);
         run(&mut g, HZ, &key);
-        assert!(g.reel().is_none() && !g.paused, "按键没有跳过");
+        assert!(g.reel().is_none() && !g.front.paused, "按键没有跳过");
         run(&mut g, 0.3, &idle);
     }
     let walk = Input { fwd: 1.0, ..idle.clone() };

@@ -160,10 +160,10 @@ impl Game {
         let mut old: Vec<String> = self.diary.0.iter().rev().take(ROWS).map(|n| format!("{:.0} 秒前：{}{}", s.time - n.at, n.what, if n.n > 1 { format!(" ×{}", n.n) } else { String::new() })).collect();
         old.reverse();
         section(&mut out, "最近发生的事，从早到晚", old);
-        if !self.errors.is_empty() {
-            section(&mut out, "content 里的错误", self.errors.clone());
+        if !self.front.errors.is_empty() {
+            section(&mut out, "content 里的错误", self.front.errors.clone());
         }
-        out + &format!("\n{}\n", self.stats)
+        out + &format!("\n{}\n", self.front.stats)
     }
     /// 在哪、哪个方向、多远
     fn whence(&self, p: Vec3) -> String {

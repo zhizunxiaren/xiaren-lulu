@@ -166,9 +166,7 @@ impl Game {
             self.me.held = None;
             self.me.strike = false;
             self.me.deed = None;
-            self.menu = false;
-            self.map = false;
-            self.packing = false;
+            self.front.shut();
             self.say("撑不住，昏过去了");
         }
     }

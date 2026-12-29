@@ -186,9 +186,9 @@ fn clues_for_what_is_left() {
     if let Ok(dir) = std::env::var("PIC") {
         use engine::view::render::{all, instance, shot_format, Renderer};
         let mut r = Renderer::new(None, &instance(None, all()), Some(shot_format())).unwrap();
-        (g.packing, g.reading) = (true, true);
+        (g.front.packing, g.front.reading) = (true, true);
         g.snap(&mut r, 1280, 720, &format!("{dir}/notes.png"), &Input::default());
-        (g.packing, g.reading) = (false, false);
+        (g.front.packing, g.front.reading) = (false, false);
         g.roll(Reel::Great);
         for (name, secs) in [("one", 17.0), ("two", 11.0)] {
             for _ in 0..(secs * 60.0) as u32 {

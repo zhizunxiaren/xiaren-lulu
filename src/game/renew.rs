@@ -61,16 +61,16 @@ impl Game {
         match self.news.watch.as_ref().and_then(|w| w.take()) {
             Some(Ok(pg)) => {
                 let bad = fits(&self.sim.pg, &pg, &self.sim.land);
-                self.errors = show(bad);
-                self.news.turns += !self.errors.is_empty() as u32;
-                if self.errors.is_empty() {
+                self.front.errors = show(bad);
+                self.news.turns += !self.front.errors.is_empty() as u32;
+                if self.front.errors.is_empty() {
                     self.draft(Arc::new(pg));
                 }
             }
             Some(Err(e)) => {
                 // 前一次改对的还没换上也不换了，等这次改好
                 self.news.draft = None;
-                self.errors = show(e);
+                self.front.errors = show(e);
                 self.news.turns += 1;
             }
             None => {}
@@ -128,7 +128,7 @@ impl Game {
         }
         self.wild.renew(&mut self.sim);
         self.stock();
-        self.chart.clear();
+        self.front.chart.clear();
         // 换下来的旧内容让后台去拆
         let _ = std::thread::Builder::new().name("scrap".into()).spawn(move || {
             engine::base::os::later();

@@ -72,7 +72,8 @@ impl Game {
         if i.gm && self.mode != Mode::Title {
             self.gm.open = !self.gm.open;
             self.gm.line.clear();
-            (self.menu, self.packing, self.map, self.help, self.paused) = (false, false, false, false, false);
+            self.front.shut();
+            (self.front.help, self.front.paused) = (false, false);
             return;
         }
         if !self.gm.open {
@@ -417,7 +418,7 @@ impl Game {
                 l.sort_by_key(|s| !s.way);
                 l.into_iter().map(|s| (format!("tp {}", s.name), s.title.clone(), s.way)).collect()
             }
-            3 => self.placeable.iter().map(|a| (format!("item {}", a.0), a.1.clone(), false)).collect(),
+            3 => self.front.placeable.iter().map(|a| (format!("item {}", a.0), a.1.clone(), false)).collect(),
             _ => vec![],
         }
     }

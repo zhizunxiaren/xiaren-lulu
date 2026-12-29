@@ -33,11 +33,11 @@ impl Game {
             return;
         }
         let n = self.sim.happened.len();
-        if self.told.as_ref().is_some_and(|t| t.0 == n) {
+        if self.front.told.as_ref().is_some_and(|t| t.0 == n) {
             return;
         }
         let now = self.noted();
-        let old = self.told.replace((n, now.clone()));
+        let old = self.front.told.replace((n, now.clone()));
         let Some((_, old)) = old else { return };
         let pg = self.sim.pg.clone();
         for name in now.iter().filter(|x| !old.contains(x)) {
@@ -55,11 +55,11 @@ impl Game {
         let rows: Vec<(&str, &str, bool)> = known.iter().map(|d| (d.title.as_str(), d.str("text"), true)).chain(rest.iter().map(|d| ("还没见过", d.str("clue"), false))).collect();
         let pages = rows.len().div_ceil(ROWS).max(1);
         if lmb || wheel < 0.0 {
-            self.leaf += 1;
+            self.front.leaf += 1;
         } else if wheel > 0.0 {
-            self.leaf += pages - 1;
+            self.front.leaf += pages - 1;
         }
-        self.leaf %= pages;
+        self.front.leaf %= pages;
         let (bw, bh) = (720.0, ROWS as f32 * 74.0 + 108.0);
         let (x, y) = (u.w() / 2.0 - bw / 2.0, u.h() / 2.0 - bh / 2.0 - 10.0);
         skin::shade(u);
@@ -70,7 +70,7 @@ impl Game {
         if rows.is_empty() {
             u.label(x + 24.0, y + 72.0, 16.0, DIM, "还是空的。烧一烧、浇一浇、绑一绑，见到什么就记下什么");
         }
-        for (k, (title, text, got)) in rows.iter().skip(self.leaf * ROWS).take(ROWS).enumerate() {
+        for (k, (title, text, got)) in rows.iter().skip(self.front.leaf * ROWS).take(ROWS).enumerate() {
             let y = y + 62.0 + k as f32 * 74.0;
             u.rect(x + 18.0, y, bw - 36.0, 68.0, 8.0, CELL);
             u.label(x + 32.0, y + 9.0, 17.0, if *got { GOLD } else { DIM }, title);
@@ -78,7 +78,7 @@ impl Game {
                 u.label(x + 190.0, y + 8.0 + j as f32 * 19.0, 15.0, if *got { INK } else { DIM }, l);
             }
         }
-        let foot = if pages > 1 { format!("第 {} 页，共 {pages} 页，滚轮翻页　N 或 Esc 合上", self.leaf + 1) } else { "N 或 Esc 合上".into() };
+        let foot = if pages > 1 { format!("第 {} 页，共 {pages} 页，滚轮翻页　N 或 Esc 合上", self.front.leaf + 1) } else { "N 或 Esc 合上".into() };
         u.label(x + 24.0, y + bh - 34.0, SMALL, DIM, &foot);
     }
 }

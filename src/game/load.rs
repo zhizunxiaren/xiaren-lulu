@@ -219,7 +219,7 @@ impl Game {
             Goal::Title => Mode::Title,
             _ => Mode::Island,
         };
-        self.picking = false;
+        self.front.picking = false;
         if goal == Goal::Test {
             self.gm_begin();
         }

@@ -339,7 +339,7 @@ fn main() {
     let script = std::env::args().nth(1).expect("缺少脚本");
     let mut g = if script.contains("island") || script.contains("title") { Game::new(false) } else { Game::lab(false) };
     g.save_path = std::env::temp_dir().join("lulu-shot.sav").to_string_lossy().into();
-    g.help = false;
+    g.front.help = false;
     g.cam.third = false;
     g.update(&Input::default(), 0.1);
     let mut r = Renderer::new(None, &instance(None, all()), Some(shot_format())).unwrap();
@@ -695,7 +695,7 @@ fn main() {
             "tool" => g.me.tool = n(1) as usize - 1,
             "hour" => g.sim.hour = n(1),
             "title" => {}
-            "chapters" => g.picking = true,
+            "chapters" => g.front.picking = true,
             "island" => {
                 g.start_new();
                 g.cam.third = true;
@@ -792,7 +792,7 @@ fn main() {
                 (r.ui.size, r.ui.scale) = (vec2(w as f32, h as f32), h as f32 / 900.0);
                 g.ui(&mut r.ui, &Input { mouse: vec2(n(1), n(2)), lmb: true, lmb_down: true, ..idle.clone() });
             }
-            "hud" => g.hud = n(1) > 0.0,
+            "hud" => g.front.hud = n(1) > 0.0,
             "size" => (w, h) = (n(1) as u32, n(2) as u32),
             "spawn" => {
                 g.sim.spawn_asset(v[1], vec3(n(2), g.sim.field.ground(n(2), -n(3)) + n(4), -n(3)), 0.0).unwrap();

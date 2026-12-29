@@ -341,7 +341,7 @@ fn settings_page_changes_and_remembers() {
     assert_eq!(g.settings.sense, 1.7);
     let mut u = Ui { text: Text::new(), size: vec2(1600.0, 900.0), ..Ui::empty() };
     tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
-    assert!(g.paused);
+    assert!(g.front.paused);
     // 暂停菜单第二个按钮进设置
     poke(&mut g, &mut u, 700.0, 216.0 + 76.0 + 58.0 + 20.0, true);
     let (x, y) = (480.0, 72.0);
@@ -368,9 +368,9 @@ fn settings_page_changes_and_remembers() {
     assert_eq!(g.settings, want);
     // Esc 先回暂停菜单，再按才回到游戏
     tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
-    assert!(g.paused);
+    assert!(g.front.paused);
     tick(&mut g, &Input { esc: true, ..Default::default() }, 0.017);
-    assert!(!g.paused);
+    assert!(!g.front.paused);
     // 换一局、重开程序都还在
     g.start_new();
     assert_eq!(g.settings, want);
