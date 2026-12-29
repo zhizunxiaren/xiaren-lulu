@@ -217,8 +217,9 @@ impl Mind {
         }
     }
     /// 画面上说一声 AI 在不在、在做什么
-    pub fn sign(&self, g: &Game, u: &mut Ui) {
-        if self.alone || self.guests() == 0 {
+    /// swap：新版正连着这边等接手，它不算 AI；held：世界是为换版停的，不是 AI 停的
+    pub fn sign(&self, g: &Game, u: &mut Ui, swap: bool, held: bool) {
+        if self.alone || held || self.guests() <= swap as usize {
             return;
         }
         let s = match &self.job {

@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// 一问最长多少字节。改内容时会带上整个文件
@@ -21,6 +21,8 @@ pub struct Link {
     rx: Receiver<Ask>,
     /// 现在连着几个
     guests: Arc<AtomicUsize>,
+    /// 连着的线。关门时要亲手挂断：这个程序开过别的程序的话，线可能被那边也攥着，光退出那头听不到断
+    wires: Arc<Mutex<Vec<TcpStream>>>,
     _open: Arc<()>,
     file: PathBuf,
     key: String,
@@ -44,6 +46,8 @@ impl Link {
         let (tx, rx) = channel();
         let (open, guests) = (Arc::new(()), Arc::new(AtomicUsize::new(0)));
         let (alive, count, pass) = (Arc::downgrade(&open), guests.clone(), key.clone());
+        let wires = Arc::new(Mutex::new(Vec::<TcpStream>::new()));
+        let kept = wires.clone();
         let job = move || {
             crate::base::os::later();
             while alive.strong_count() > 0 {
@@ -51,18 +55,26 @@ impl Link {
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 };
+                let (who, kept) = (s.peer_addr().ok(), kept.clone());
+                if let (Ok(mut v), Ok(w)) = (kept.lock(), s.try_clone()) {
+                    v.push(w);
+                }
                 let (tx, count, pass, alive) = (tx.clone(), count.clone(), pass.clone(), alive.clone());
                 let talk = move || {
                     crate::base::os::later();
                     count.fetch_add(1, Ordering::Relaxed);
                     let _ = serve(s, &pass, &tx, &alive);
                     count.fetch_sub(1, Ordering::Relaxed);
+                    // 断了的不留着
+                    if let Ok(mut v) = kept.lock() {
+                        v.retain(|w| w.peer_addr().is_ok_and(|p| Some(p) != who));
+                    }
                 };
                 let _ = std::thread::Builder::new().name("guest".into()).spawn(talk);
             }
         };
         std::thread::Builder::new().name("door".into()).spawn(job)?;
-        Ok(Link { rx, guests, _open: open, file: std::path::absolute(file)?, key })
+        Ok(Link { rx, guests, wires, _open: open, file: std::path::absolute(file)?, key })
     }
     /// 等着回答的下一问
     pub fn take(&self) -> Option<Ask> {
@@ -74,6 +86,9 @@ impl Link {
 }
 impl Drop for Link {
     fn drop(&mut self) {
+        for w in self.wires.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
+            let _ = w.shutdown(std::net::Shutdown::Both);
+        }
         // 后开的那个游戏会写上它自己的，别把人家的删了
         if std::fs::read_to_string(&self.file).is_ok_and(|s| s.contains(&self.key)) {
             let _ = std::fs::remove_file(&self.file);
@@ -186,9 +201,18 @@ mod tests {
         std::fs::write(&bad, format!("{port} 0000\n")).unwrap();
         assert!(Call::dial(&bad).is_none() && l.take().is_none());
         std::fs::remove_file(bad).unwrap();
+        // 门关了，连着的马上知道，哪怕还有别人攥着这根线
+        let mut c = {
+            let f = file.clone();
+            let t = std::thread::spawn(move || Call::dial(&f));
+            t.join().unwrap().expect("连不上")
+        };
+        let held = l.wires.lock().unwrap().iter().map(|w| w.try_clone().unwrap()).collect::<Vec<_>>();
+        assert!(!held.is_empty());
         // 后开的占了门牌，先关的不删它
         let two = Link::open(&file).unwrap();
         drop(l);
+        assert!(c.ask("还在吗").is_err());
         assert!(file.is_file());
         drop(two);
         assert!(!file.exists());

@@ -85,6 +85,19 @@ impl Relay {
             Err(_) => g.say("新版打不开，接着玩现在这一版"),
         }
     }
+    /// 新的那边正在后台打开，或者正在接手
+    pub fn busy(&self) -> bool {
+        self.child.is_some()
+    }
+    /// 东西交出去了，世界是为换版停的
+    pub fn passing(&self) -> bool {
+        self.gave.is_some()
+    }
+    /// 现在最前面的是自己，或者是正在打开的新的那边
+    pub fn ours(&self) -> Option<bool> {
+        let pid = front()?;
+        Some(pid == std::process::id() || self.child.as_ref().is_some_and(|c| c.0.id() == pid))
+    }
     fn drop_child(&mut self) {
         if let Some((mut c, _)) = self.child.take() {
             let _ = c.kill();
@@ -114,6 +127,24 @@ impl Relay {
         g.still = true;
         Ok(FILE.into())
     }
+}
+/// 最前面那个窗口是哪个程序的。问不出来、只剩桌面时是 None
+#[cfg(windows)]
+pub fn front() -> Option<u32> {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetDesktopWindow() -> isize;
+        fn GetShellWindow() -> isize;
+        fn GetWindowThreadProcessId(win: isize, pid: *mut u32) -> u32;
+    }
+    let mut pid = 0;
+    let (win, bare) = unsafe { (GetForegroundWindow(), [0, GetDesktopWindow(), GetShellWindow()]) };
+    (!bare.contains(&win) && unsafe { GetWindowThreadProcessId(win, &mut pid) } != 0).then_some(pid)
+}
+#[cfg(not(windows))]
+pub fn front() -> Option<u32> {
+    None
 }
 /// 系统不让后台的程序自己跳到最前面，要现在最前面的这个点头
 #[cfg(windows)]

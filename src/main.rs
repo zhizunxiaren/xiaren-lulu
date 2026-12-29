@@ -85,8 +85,8 @@ struct App {
     /// 有新版就换过去；heir 是正要从旧版接手
     relay: Relay,
     heir: Option<Heir>,
-    /// 刚接手时两个窗口一开一关，焦点会晃一下，这一小会儿不当成切走
-    grace: Option<Instant>,
+    /// 换新版时两个窗口一开一关，焦点会晃一下。先不当成切走，到这个时候再看最前面的到底是谁
+    grace: Option<(Instant, u8)>,
     input: Input,
     /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
     keys: std::collections::HashSet<String>,
@@ -246,10 +246,8 @@ impl App {
             return;
         }
         self.inherit();
-        if self.grace.take_if(|t| t.elapsed() > Duration::from_millis(1500)).is_some() && !self.focused {
-            self.game.paused |= self.game.mode != Mode::Title;
-            self.grab(false);
-        }
+        self.refit();
+        self.settle_focus();
         self.look_around();
         // 第一帧之前的等待算启动，不算一帧
         let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
@@ -288,7 +286,7 @@ impl App {
         if let Some(m) = &mut self.mind {
             m.before(&mut self.game, &mut i, dt.min(0.1), human);
             if let (true, Some(w)) = (m.parting(), &self.win) {
-                let r = self.relay.give(&mut self.game, m, w, self.focused);
+                let r = self.relay.give(&mut self.game, m, w, self.focused || self.relay.ours().unwrap_or(self.grace.is_some()));
                 m.part(r);
                 let _ = w.set_cursor_grab(CursorGrabMode::None);
                 self.grabbed = false;
@@ -352,7 +350,7 @@ impl App {
         self.panel.draw(&mut u, &r.gpu, r.timed());
         if let Some(m) = &mut self.mind {
             m.screen = u.size;
-            m.sign(&self.game, &mut u);
+            m.sign(&self.game, &mut u, self.relay.busy(), self.relay.passing());
         }
         r.ui = u;
         let sim = &self.game.sim;
@@ -423,11 +421,32 @@ impl App {
         }
         self.own += self.left.elapsed().as_secs_f32() * 1000.0;
     }
+    /// 换新版前后丢了焦点：过一会儿看最前面的到底是谁，真去了别的程序才算切走
+    fn settle_focus(&mut self) {
+        let Some((_, again)) = self.grace.take_if(|g| g.0 < Instant::now()) else { return };
+        if self.focused {
+            return;
+        }
+        match (self.relay.ours(), &self.win) {
+            // 问不出来时，新版还没打开就当是它碰的
+            (None, _) if self.relay.busy() => {}
+            // 旧窗口关了，系统没把焦点给谁，或者给了还没露面的那个：要回来，再等一会儿看要到没有
+            (Some(true) | None, Some(w)) if again > 0 => {
+                w.focus_window();
+                self.grace = Some((Instant::now() + Duration::from_millis(500), again - 1));
+            }
+            _ => self.game.paused |= self.game.mode != Mode::Title,
+        }
+    }
     /// 从旧版接手：都准备好了，把那边此刻的世界拿过来。拿不到就和平常打开一样
     fn inherit(&mut self) {
         let (Some(h), Some(win)) = (self.heir.as_mut().filter(|h| !h.taken()), &self.win) else { return };
         let got = h.take(&mut self.game, win);
         self.mind = Mind::open(ai::DOOR, false).ok();
+        if self.game.settings.full {
+            win.set_fullscreen(Some(Fullscreen::Borderless(None)));
+            self.moved = true;
+        }
         win.set_visible(true);
         match got {
             Ok(w) => {
@@ -437,7 +456,7 @@ impl App {
                 self.focused = w.focused;
                 if w.focused {
                     win.focus_window();
-                    self.grace = Some(Instant::now());
+                    self.grace = Some((Instant::now() + Duration::from_millis(1500), 2));
                 } else {
                     self.rest.leave();
                 }
@@ -487,9 +506,13 @@ impl App {
             WindowEvent::Resized(_) => self.moved = true,
             WindowEvent::Focused(on) => {
                 self.focused = on;
-                if !on && self.grace.is_none() {
-                    self.game.paused |= self.game.mode != Mode::Title;
+                if !on {
                     self.grab(false);
+                    if self.relay.busy() {
+                        self.grace.get_or_insert((Instant::now() + Duration::from_millis(300), 2));
+                    } else if self.grace.is_none() {
+                        self.game.paused |= self.game.mode != Mode::Title;
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => self.input.mouse = vec2(position.x as f32, position.y as f32),
@@ -619,10 +642,11 @@ impl ApplicationHandler for App {
         let a = Window::default_attributes()
             .with_title("灰湾岛")
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
-            // 从旧版接手的，准备好了才露面
+            // 从旧版接手的，准备好了才露面，也才铺满屏幕：一建好就全屏的话，系统会把它推到最前面，抢走旧窗口的键鼠
             .with_visible(self.heir.is_none())
+            .with_active(self.heir.is_none())
             .with_window_icon(icon(32))
-            .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
+            .with_fullscreen((self.game.settings.full && self.heir.is_none()).then_some(Fullscreen::Borderless(None)));
         #[cfg(windows)]
         let a = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(a, icon(64));
         let win = Arc::new(el.create_window(a).expect("无法创建窗口"));
