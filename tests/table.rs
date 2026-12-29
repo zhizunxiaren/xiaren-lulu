@@ -105,6 +105,7 @@ const TABLE: &[Row] = &[
     ("earthenware", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Soaks, "吸一点水；烧透了再泼会裂"), (Chills, "变冷，烧透了再冻会裂"), (Same, "没事")]),
     ("granite_rock", [(Breaks, "碎成几块"), (Heats, "烧红，不化"), (Sheds, "常温没变化，烧红了再泼会裂"), (Chills, "变冷，烧红了再冻会裂"), (Same, "没事")]),
     ("meal", [(Same, "砸不散，还是一堆"), (Burns, "堆着慢慢烧，扬在空中见火就炸"), (Soaks, "吸水"), (Chills, "变冷"), (Same, "没事")]),
+    ("glue", [(Same, "很韧，砸不坏"), (Turns("glue~melt"), "九十度就软，再烤化成一摊"), (Sheds, "没变化"), (Chills, "变冷"), (Same, "没事")]),
 ];
 /// 拴着的绳子和张开的布，和成捆的不一样
 const SOFT: &[Row] = &[
