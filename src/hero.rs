@@ -99,8 +99,7 @@ const SCARF: [f32; 3] = [0.78, 0.26, 0.16];
 
 /// 四根法杖头上的宝石：颜色、多亮
 const GEMS: [([f32; 3], f32); 4] = [([1.0, 0.42, 0.10], 0.9), ([0.20, 0.55, 0.95], 0.25), ([0.70, 0.92, 1.0], 0.4), ([0.55, 0.65, 1.0], 0.6)];
-/// 站久了的小动作，前两个拿着工具也能做；隔多少秒做一个，再多等零到几秒
-const FIDGETS: [&str; 4] = ["around", "scratch", "stretch", "dust"];
+/// 站久了的小动作（moves.lulu 里写了 when 的那些）隔多少秒做一个，再多等零到几秒
 const IDLE: (f32, f32) = (8.0, 9.0);
 /// 本帧的动作依据
 #[derive(Clone, Copy)]
@@ -409,6 +408,10 @@ pub struct Hero {
     pub clips: clip::Playing,
     /// 站久了会不会自己做点小动作；拍片子、摆姿势时不要
     pub lively: bool,
+    /// 正听人说话
+    pub heed: bool,
+    /// 周围是什么样，闲下来的小动作看着它挑
+    pub around: clip::Around,
     /// 站久了的小动作：下一回等到几时，做到第几个了
     idle: (f32, usize),
     /// 连着抡时，上一下收到一半的身子
@@ -543,6 +546,8 @@ impl Hero {
             mood: Mood::new(),
             clips: Default::default(),
             lively: false,
+            heed: false,
+            around: Default::default(),
             idle: (IDLE.0, 0),
             left: (0.0, 0.0, 0.0),
             food: [0.72, 0.45, 0.20],
@@ -817,9 +822,16 @@ impl Hero {
         }
         // 用片段做的几件事。坐下和起身各放一遍，坐着的时候隔一会儿烤烤手
         let (now, sat) = (a.deed.map(|d| d.0).or(self.doing.force.map(|f| f.0)), self.doing.sat());
-        for (d, name) in [(Deed::Wave, "wave"), (Deed::Cheer, "cheer"), (Deed::Talk, "talk"), (Deed::Rest, "lap")] {
-            self.clips.hold(name, now == Some(d));
-        }
+        self.clips.hold("wave", now == Some(Deed::Wave));
+        let what = match now {
+            Some(Deed::Talk) => Some("talk"),
+            Some(Deed::Cheer) => Some("cheer"),
+            Some(Deed::Rest) => Some("sit"),
+            _ => self.heed.then_some("listen"),
+        };
+        // 一群人不会一齐做同一个
+        let first = if self.lively { (self.own() * 97.0) as usize } else { 0 };
+        self.clips.act(what, first, dt);
         self.clips.hold("warm", now == Some(Deed::Rest) && (5.0..8.0).contains(&self.doing.span().rem_euclid(9.0)));
         if (now == Some(Deed::Rest)) != self.seated {
             self.seated = !self.seated;
@@ -832,6 +844,10 @@ impl Hero {
         self.fidget(a, dt);
         self.clips.update(dt);
     }
+    /// 每个人自己的一个数，0 到 1，按长相来
+    fn own(&self) -> f32 {
+        (self.look.coat[0] * 7.3 + self.look.hair[1] * 11.9 + self.look.size * 5.1).fract()
+    }
     /// 站久了伸个懒腰、挠挠头、往两边看看。一有事就收住
     fn fidget(&mut self, a: &Act, dt: f32) {
         if !self.lively {
@@ -839,20 +855,18 @@ impl Hero {
         }
         let hands = a.deed.is_some() || self.doing.on > 0.0 || a.using || a.held.is_some() || a.swing < 1.0 || self.aim > 0.05 || self.shove > 0.05;
         // 站在地上的人也带着一点往下压的速度，只看水平的
-        let body = a.vel.x.hypot(a.vel.z) > 0.1 || !a.grounded || a.swim || a.climb || self.ail.any() || self.mood.mien != Mien::Calm;
+        let body = a.vel.x.hypot(a.vel.z) > 0.1 || !a.grounded || a.swim || a.climb || self.heed || self.ail.busy() || self.mood.mien != Mien::Calm;
         if hands || body {
             // 每个人等的长短不一样，不会一起伸懒腰
-            let own = (self.look.coat[0] * 7.3 + self.look.hair[1] * 11.9 + self.look.size * 5.1).fract();
-            self.idle.0 = IDLE.0 + IDLE.1 * own;
-            return FIDGETS.iter().for_each(|n| self.clips.stop(n));
+            self.idle.0 = IDLE.0 + IDLE.1 * self.own();
+            return self.clips.rest();
         }
         self.idle.0 -= dt;
         if self.idle.0 > 0.0 {
             return;
         }
-        // 拿着工具时只做一只手就够的；主角本来就会往两边看，见 glance
-        let some = &FIDGETS[self.look.pack as usize..if a.tool > 0 { 2 } else { FIDGETS.len() }];
-        self.clips.play(some[self.idle.1 % some.len()]);
+        // 主角本来就会往两边看，见 glance
+        self.clips.spare(&self.around, self.idle.1, self.look.pack, a.tool > 0);
         self.idle = (IDLE.0 + IDLE.1 * (self.time * 0.618).fract(), self.idle.1 + 1);
     }
     /// 抡锤时的身子。连着抡时从上一下没收完的地方接着来
@@ -865,7 +879,7 @@ impl Hero {
         let mut to = [0.0, gap.clamp(-1.0, 1.0) * 0.75];
         if self.look.pack && self.calm > 0.0 {
             to = [(gap * 0.42).clamp(-0.50, 0.50), gap.clamp(-1.25, 1.25)];
-            if self.calm > 3.0 && !FIDGETS.iter().any(|n| self.clips.busy(n)) {
+            if self.calm > 3.0 && !self.clips.sparing() {
                 // 每五秒多挑一个方向看一会儿，再转回来
                 let n = ((self.calm - 3.0) / 5.3).floor();
                 let t = (self.calm - 3.0) / 5.3 - n;

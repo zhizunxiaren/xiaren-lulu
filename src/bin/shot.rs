@@ -559,13 +559,14 @@ fn main() {
                 let vel = if who == "walk" { Quat::from_rotation_y(yaw) * vec3(0.0, 0.0, -1.6) } else { Vec3::ZERO };
                 let mut h = hero::Hero::new();
                 h.yaw = yaw;
-                let deed = [("wave", Deed::Wave), ("cheer", Deed::Cheer), ("talk", Deed::Talk), ("sit", Deed::Rest)].into_iter().find(|d| d.0 == name).map(|d| (d.1, 0.5));
+                let deed = [("wave", Deed::Wave), ("cheer", Deed::Cheer), ("talk", Deed::Talk), ("sit", Deed::Rest), ("lean", Deed::Rest), ("hum", Deed::Rest)].into_iter().find(|d| d.0 == name).map(|d| (d.1, 0.5));
                 let (tiles, total) = (n(5) as usize, (n(6) * 60.0) as usize);
                 let mut at = feet;
                 for k in -60..=total as i32 {
                     at += vel / 60.0;
                     let on = k >= 0 && k < total as i32 - 40;
-                    if k == 0 && deed.is_none() {
+                    // 坐稳了再做坐着的动作
+                    if k == 0 && deed.is_none() || k == 70 && matches!(name, "lean" | "hum") {
                         h.clips.play(name);
                     }
                     let act = hero::Act { deed: deed.filter(|_| on), ..hero::Act::plain(at, vel, yaw) };

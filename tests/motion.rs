@@ -1084,13 +1084,13 @@ fn standing_still_is_not_frozen() {
         p.sort_by(|a, b| a.x.total_cmp(&b.x));
         p
     };
-    let names = ["around", "scratch", "stretch", "dust", "refuse"];
+    let names = ["around", "scratch", "stretch", "dust", "refuse", "hips", "think", "neck", "shade", "fan", "palm", "cover", "brace", "huddle", "breath", "swat", "yawn", "stars", "point", "count", "shrug", "laugh", "fold", "clap", "pump"];
     for name in names {
         let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
         let (mut rest, mut last, mut quick, mut far) = (vec![], vec![], 0.0f32, 0.0f32);
         play(&mut h, &mut at, 60, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| rest = palms(b, at));
         h.clips.play(name);
-        play(&mut h, &mut at, 280, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| {
+        play(&mut h, &mut at, 370, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| {
             let p = palms(b, at);
             if last.len() == 2 {
                 quick = p.iter().zip(&last).map(|(a, b): (&Vec3, &Vec3)| a.distance(*b)).fold(quick, f32::max);
@@ -1099,14 +1099,14 @@ fn standing_still_is_not_frozen() {
             last = p;
         });
         // 和一直闲着的人在同一时刻比，站着本来就会轻轻晃
-        play(&mut Hero::new(), &mut at, 340, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| rest = palms(b, at));
+        play(&mut Hero::new(), &mut at, 430, |_| act(Vec3::ZERO, Vec3::ZERO), |_, b, at| rest = palms(b, at));
         let off = last.iter().zip(&rest).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
         println!("{name}：手最远挪 {far:.2} 米，一帧最多 {quick:.3}，做完差 {off:.3}");
         assert!(quick < 0.16 && off < 0.02, "{name}：一帧 {quick:.3}，做完差 {off:.3}");
-        assert!(name == "around" || far > 0.3, "{name} 看不出来");
+        assert!(name == "around" || far > if name == "neck" || name == "hips" { 0.1 } else { 0.3 }, "{name} 看不出来");
     }
     // 站在地上的人带着往下压的速度，和游戏里一样
-    let doing = |h: &Hero| names[..4].iter().any(|n| h.clips.busy(n));
+    let doing = |h: &Hero| h.clips.sparing();
     let (mut h, mut at, mut seen) = (Hero::new(), Vec3::ZERO, 0);
     h.lively = true;
     play(&mut h, &mut at, 6 * 60, |_| act(Vec3::ZERO, vec3(0.0, -1.3, 0.0)), |h, _, _| assert!(!doing(h), "才站住就动"));
@@ -1116,4 +1116,57 @@ fn standing_still_is_not_frozen() {
     h.clips.play("stretch");
     play(&mut h, &mut at, 40, |_| act(Vec3::ZERO, vec3(0.0, 0.0, -2.0)), |_, _, _| {});
     assert!(!doing(&h), "走起来了还在伸懒腰");
+}
+/// 闲下来做什么看天气和地方；说话时换着手势；一群人不会一齐做同一个
+#[test]
+fn spare_moves_suit_the_place() {
+    use lulu::hero::clip::Around;
+    let still = |_: usize| act(Vec3::ZERO, vec3(0.0, -1.3, 0.0));
+    let seen = |around: Around, tool: usize, wet: f32| {
+        let (mut h, mut at, mut all) = (Hero::new(), Vec3::ZERO, std::collections::BTreeSet::new());
+        (h.lively, h.around) = (true, around);
+        play(&mut h, &mut at, 110 * 60, |n| Act { tool, plight: Plight { wet, ..Default::default() }, ..still(n) }, |h, _, _| if h.clips.sparing() { all.extend(h.clips.names()) });
+        all
+    };
+    let none = seen(Around::default(), 0, 0.0);
+    println!("平常：{none:?}");
+    assert!(none.len() >= 4 && ["palm", "cover", "brace", "huddle", "stars", "yawn", "shade", "swat"].iter().all(|n| !none.contains(*n)));
+    for (say, a, wet, want) in [
+        ("下雨", Around { rain: true, ..Default::default() }, 0.5, ["palm", "cover"]),
+        ("雪地", Around { snow: true, ..Default::default() }, 0.0, ["huddle", "breath"]),
+        ("夜里", Around { night: true, ..Default::default() }, 0.0, ["yawn", "stars"]),
+        ("大太阳", Around { sun: true, ..Default::default() }, 0.0, ["shade", "fan"]),
+    ] {
+        let got = seen(a, 0, wet);
+        println!("{say}：{got:?}");
+        assert!(want.iter().all(|n| got.contains(*n)), "{say}时没有做 {want:?}");
+        assert!(got.iter().any(|n| none.contains(n)), "{say}时平常的动作都不做了");
+    }
+    // 右手拿着工具，只做一只手就够的
+    let busy = seen(Around { rain: true, snow: true, ..Default::default() }, 1, 0.0);
+    println!("拿着工具：{busy:?}");
+    assert!(busy.contains("palm") && !busy.contains("cover") && !busy.contains("stretch") && !busy.contains("huddle"));
+    // 一直说下去，手势会换；停下来就收住
+    let (mut h, mut at, mut said) = (Hero::new(), Vec3::ZERO, vec![]);
+    play(&mut h, &mut at, 24 * 60, |n| Act { deed: Some((Deed::Talk, 0.5)), ..still(n) }, |h, _, _| {
+        for n in h.clips.names() {
+            if said.last() != Some(&n) {
+                said.push(n);
+            }
+        }
+    });
+    println!("说话：{said:?}");
+    assert!(said.iter().collect::<std::collections::BTreeSet<_>>().len() >= 4 && said[0] == "talk");
+    play(&mut h, &mut at, 60, still, |_, _, _| {});
+    assert!(h.clips.names().is_empty(), "说完了还在比划 {:?}", h.clips.names());
+    // 长得不一样的人，同时听人说话，做的不全一样
+    let folk: std::collections::BTreeSet<_> = (0..6).map(|k| {
+        let (mut h, mut at) = (Hero::new(), Vec3::ZERO);
+        h.look.coat[0] = 0.1 + 0.13 * k as f32;
+        (h.lively, h.heed) = (true, true);
+        play(&mut h, &mut at, 60, still, |_, _, _| {});
+        h.clips.names()
+    }).collect();
+    println!("听着：{folk:?}");
+    assert!(folk.len() > 1);
 }

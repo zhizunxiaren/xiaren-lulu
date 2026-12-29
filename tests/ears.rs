@@ -94,3 +94,30 @@ fn a_pier_sounds_hollow_and_a_board_on_the_grass_does_not() {
     println!("草地上的木板：{on}");
     assert_eq!(on, "On(Wood)");
 }
+/// 闲着的人知道眼前是什么天气、什么地方，小动作才挑得对
+#[test]
+fn idlers_know_the_weather() {
+    let mut g = island();
+    at(&mut g, 9.0, 28.0);
+    let sees = |g: &mut Game| {
+        g.update(&Input::default(), DT);
+        g.me.hero.around
+    };
+    let noon = sees(&mut g);
+    assert!(!noon.rain && !noon.night && !noon.snow, "{noon:?}");
+    (g.sim.sky.cloud, g.sim.field.rain) = (1.0, 0.9);
+    wait(&mut g, 0.3);
+    let wet = sees(&mut g);
+    assert!(wet.rain && !wet.sun, "{wet:?}");
+    // 躲进屋里就淋不着了
+    at(&mut g, 73.0, 397.0);
+    g.sim.field.rain = 0.9;
+    wait(&mut g, 0.3);
+    let home = sees(&mut g);
+    assert!(!home.rain, "{home:?}");
+    g.sim.field.rain = 0.0;
+    g.sim.hour = 22.0;
+    at(&mut g, -20.0, 651.0);
+    let peak = sees(&mut g);
+    assert!(peak.night && peak.snow && !peak.sun, "{peak:?}");
+}

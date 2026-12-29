@@ -86,6 +86,11 @@ impl Ail {
         let p = &self.now;
         p.burn.max(p.wet).max(p.cold).max(p.hot).max(p.shock).max(p.choke).max(self.soot) > LEAST * 0.5 || p.hurt > SCRATCH || self.low > 0.0
     }
+    /// 难受得顾不上别的。只是淋湿了不算
+    pub fn busy(&self) -> bool {
+        let p = &self.now;
+        p.burn.max(p.cold).max(p.hot).max(p.shock).max(p.choke) > LEAST * 0.5 || p.hurt > SCRATCH || self.low > 0.0
+    }
     pub fn update(&mut self, to: &Plight, dt: f32, beats: &mut Vec<Beat>) {
         let to = self.force.unwrap_or(*to);
         self.time += dt;
