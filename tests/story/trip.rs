@@ -32,6 +32,11 @@ impl Trip {
         let want = v.trim_end_matches("..").split_whitespace().map(String::from).collect::<Vec<_>>();
         // 只走后面几段时，开头那一局用不着摆好
         let b = if want.is_empty() { start() } else { Bot::new(name) };
+        // 记下是哪一项检查存的，tools/quick.sh 照着找
+        if let Some(t) = std::env::var("NEXTEST_TEST_NAME").ok().or_else(|| std::thread::current().name().map(String::from)).filter(|t| t != "main") {
+            let dir = shelf().join(name);
+            std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("test"), t)).unwrap();
+        }
         Trip { b, name: name.into(), want, on, back: false, walked: 0 }
     }
     /// 走一段。没点到名的跳过去

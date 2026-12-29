@@ -1,0 +1,39 @@
+# 检查怎么排队。用 cargo-nextest 跑：tools/quick.sh 平时用，tools/check.sh 出版前用。
+[store]
+dir = "target/nextest"
+
+[profile.default]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+failure-output = "final"
+success-output = "never"
+slow-timeout = { period = "60s", terminate-after = 15 }
+
+# 量快慢的：一个一个来，跑的时候别的都不开，免得被拖慢。先跑
+[[profile.default.overrides]]
+filter = '''
+binary(=stress) | binary(=pace) | binary(=anything) | binary(=flow)
+| binary(=world) & test(=travel_is_smooth)
+| binary(=rules) & test(=coming_back_is_smooth)
+| binary(=renew) & test(=big_changes_are_quick)
+| binary(=stride) & test(=running_far_is_smooth)
+| binary(=pocket) & test(=in_and_out_is_quick)
+| binary(=marsh) & test(=a_big_burst_is_quick)
+| binary(=look) & test(=a_field_of_marsh_gas_burns_cheaply)
+| binary(=lava) & test(=a_big_lake_is_cheap)
+| binary(=line) & test(=long_ropes_over_clutter_are_cheap)
+| binary(=magnet) & test(=a_pile_settles)
+| binary(=carve) & test(=a_heap_of_bowls_is_cheap)
+| test(/stone_hammer_points_up_right$/)
+'''
+threads-required = "num-test-threads"
+priority = 100
+
+# 剧情里从头玩到尾的那些最久，头一批就开始，免得排在最后才轮到
+[[profile.default.overrides]]
+filter = 'binary(=story) & test(/^(wander::wander_|whole_|chapters_in_a_row|guide_leads)/)'
+priority = 50
+[[profile.default.overrides]]
+filter = 'binary(=story) | binary(=away) | binary(=astray)'
+priority = 20
