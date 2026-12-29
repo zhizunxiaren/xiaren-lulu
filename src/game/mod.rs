@@ -25,6 +25,7 @@ pub mod badge;
 mod brief;
 mod climb;
 pub mod feel;
+mod pad;
 pub mod camera;
 mod craft;
 mod crops;
@@ -131,6 +132,8 @@ pub struct Input {
     pub brief: bool,
     /// 切换第一、第三人称
     pub camera: bool,
+    /// 镜头转回身后
+    pub center: bool,
     /// 暂停菜单
     pub esc: bool,
     /// 打开、关上 GM 控制台
@@ -203,6 +206,7 @@ pub struct Game {
     pub settings: settings::Settings,
     page: settings::Page,
     keypage: keys::Page,
+    pads: pad::Hold,
     pub paused: bool,
     /// 玩家选了退出
     pub quit: bool,
@@ -309,6 +313,7 @@ impl Game {
             settings: Default::default(),
             page: Default::default(),
             keypage: Default::default(),
+            pads: Default::default(),
             paused: false,
             quit: false,
             menu: false,
@@ -692,7 +697,7 @@ impl Game {
         if (1..=5).contains(&self.me.tool) && (i.lmb || i.lmb_down) && !self.rope.holding() || self.me.strike {
             self.me.using = 0.25;
         }
-        self.cam.trail(&mut self.me, &self.sim, i, dt);
+        self.cam.trail(&mut self.me, &self.sim, i, &self.feel.camera, dt);
         self.advise(i, dt);
         let hung = self.me.climb;
         time("·走", || self.walk(i, dt));
@@ -715,7 +720,7 @@ impl Game {
             self.fx.jet(k, from, to, dt);
         }
         let sprint = i.run && self.me.grounded && vec2(self.me.vel.x, self.me.vel.z).length() > 4.5;
-        let fov = if sprint { 66.0 } else { 60.0 };
+        let fov = self.feel.camera.fov[sprint as usize];
         self.cam.fov += (fov - self.cam.fov) * (1.0 - (-6.0 * dt).exp());
         let fdt = dt * if self.slow { 0.2 } else { 1.0 };
         self.acc += fdt;
@@ -878,7 +883,7 @@ impl Game {
         if self.me.beaten(dt) {
             self.say("太沉了，推不动");
         }
-        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
+        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), &self.feel.camera, dt);
         self.rig();
         let act = self.act();
         self.me.hero.ail.haste = self.me.pace > 0.5;
@@ -901,7 +906,7 @@ impl Game {
     }
     /// 立即把镜头放到位
     pub fn aim_camera(&mut self) {
-        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), 0.0);
+        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), &self.feel.camera, 0.0);
     }
     pub fn target(&self) -> Option<(Vec3, Vec<String>)> {
         self.aim(3.4).map(|a| (a.at, a.part.map(|p| self.sim.describe(p)).unwrap_or_default()))

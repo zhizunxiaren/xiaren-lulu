@@ -350,7 +350,7 @@ impl Game {
         // 反过来，人自己站在坑里：火全打在跟前的坑壁上
         if p.y > feet + 0.6 && hit.is_some_and(|h| h.1.distance(eye) < 3.0) {
             self.guide.at = Some(p);
-            return Some(format!("你站在坑里，火全打在坑壁上。面朝坑壁按住空格往上爬：{way}"));
+            return Some(format!("你站在坑里，火全打在坑壁上。朝着坑壁一直走就能爬上去：{way}"));
         }
         if p.y > feet - 0.8 {
             return None;

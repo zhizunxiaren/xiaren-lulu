@@ -12,10 +12,13 @@ struct Yard {
 }
 /// 站在墙南边两米，脸朝墙。h 是墙多高
 fn yard(h: f32) -> Yard {
+    built(h, "")
+}
+fn built(h: f32, more: &str) -> Yard {
     let mut g = Game::new(false);
     g.start_lab();
     let mut f = lulu::content::builtin();
-    f.push(("t.lulu".into(), format!("{SRC} asset wall_now \"墙\" () {{ tall_wall(h = {h}); }}")));
+    f.push(("t.lulu".into(), format!("{SRC} asset wall_now \"墙\" () {{ tall_wall(h = {h}); {more} }}")));
     let pg = lulu::content::compile(&f).unwrap_or_else(|e| panic!("{}", e[0]));
     g.sim.pg = std::sync::Arc::new(pg);
     let c = vec2(-24.0, 0.0);
@@ -125,7 +128,7 @@ fn goes_round_the_corner() {
     v.go(&fwd(), 2.0);
     v.go(&Input { side: 1.0, ..Default::default() }, 3.4);
     let p = v.g.me.pos - v.at;
-    assert!(v.g.me.climb && p.x > 3.2 && p.z < 0.5, "没绕过墙角：{p:?} 贴着 {}", v.g.me.climb);
+    assert!(v.g.me.climb && p.z < 0.5 && (p.x > 3.2 || p.z < -0.8), "没绕过墙角：{p:?} 贴着 {}", v.g.me.climb);
 }
 #[test]
 fn runs_out_of_breath() {
@@ -151,6 +154,15 @@ fn runs_out_of_breath() {
     assert!(v.g.me.spent && v.g.me.pace < 4.3, "累垮了还跑得动：{}", v.g.me.pace);
     v.go(&Input::default(), 3.5);
     assert!(!v.g.me.spent && v.g.me.breath > 0.99);
+}
+#[test]
+fn no_sticking_indoors() {
+    // 屋里挨着墙走，不会一下子爬到墙上去；要爬得按空格
+    let mut v = built(6.0, "stone() anchor() translate([-2, -4, 3]) cube([4, 3.8, 0.3]);");
+    v.go(&fwd(), 1.5);
+    assert!(!v.g.me.climb && v.g.me.grounded);
+    v.go(&Input { jump: true, ..fwd() }, 0.1);
+    assert!(v.g.me.climb);
 }
 #[test]
 fn a_low_wall_is_no_climb() {

@@ -15,6 +15,8 @@ const FAR: f32 = 1.0;
 const LEAST: f32 = 0.12;
 /// 比这陡才算墙：法线往上的分量
 const STEEP: f32 = 0.62;
+/// 头顶这么近有东西盖着就算在屋里（米）
+const INDOORS: f32 = 3.5;
 /// 掉得比这还快就抓不住了（米每秒）
 const FAST: f32 = -13.0;
 
@@ -49,6 +51,10 @@ fn wall(sim: &Sim, o: Vec3, to: Vec3, far: f32) -> Option<(f32, Vec3)> {
 }
 
 impl Player {
+    /// 脚底下真有站得住的地方；身子蹭着陡壁不算
+    fn footing(&self, sim: &Sim) -> bool {
+        self.grounded && sim.ray(self.pos, -Vec3::Y, 1.05).is_some_and(|h| h.2.y > STEEP)
+    }
     /// 松开墙。过一会儿才会再贴上去
     fn unhand(&mut self, f: &Climb) {
         self.cling = None;
@@ -61,6 +67,8 @@ impl Player {
         let able = want.length() > 0.5 && self.off <= 0.0 && !swim && !self.spent && self.breath > LEAST && self.held.is_none() && self.line.is_none() && self.leash.is_none() && self.using <= 0.0 && !self.state.stiff();
         let see = |h: f32| wall(sim, self.pos + Vec3::Y * h, to, FAR);
         let near = |w: Option<(f32, Vec3)>, far: f32| w.filter(|w| w.0 < far);
+        // 头顶盖着东西就是在屋里、洞里：走路蹭到墙不贴，要爬得按空格
+        let under = || sim.ray(self.pos + Vec3::Y * 0.8, Vec3::Y, INDOORS).is_some();
         let hit = if !able {
             None
         } else if self.grounded {
@@ -68,7 +76,7 @@ impl Player {
             let low = near(see(REACH[2]), 0.85);
             let tall = low.filter(|_| near(see(REACH[0]), FAR).is_some());
             self.lean_on = if tall.is_some() && self.pace < 1.0 { self.lean_on + dt } else { 0.0 };
-            if i.jump && self.pace < 1.0 { low } else { tall.filter(|_| self.lean_on > f.touch) }
+            if i.jump && self.pace < 1.0 { low } else { tall.filter(|_| self.lean_on > f.touch && !under()) }
         } else if self.vel.y > FAST && self.vel.y < 3.4 {
             near(see(REACH[1]), 0.62).filter(|_| see(REACH[0]).is_some() || see(REACH[2]).is_some())
         } else {
@@ -114,7 +122,7 @@ impl Player {
             // 正翻过墙头
             c.over -= dt;
             vel = to * f.over[1] + Vec3::Y * 0.6;
-            if c.over <= 0.0 || self.grounded {
+            if c.over <= 0.0 || self.footing(sim) {
                 self.cling = None;
                 self.vel = vel;
                 return None;
@@ -175,7 +183,7 @@ impl Player {
         }
         self.breath -= self.tire * (1.0 - self.bag.guard.climb) * busy * dt / if self.fed > 0.0 { f.fed } else { f.wind };
         // 脚踩到地还往下，就站到地上
-        if self.breath <= 0.0 || self.grounded && ask.y < 0.1 && c.leap <= 0.0 && c.over <= 0.0 {
+        if self.breath <= 0.0 || self.footing(sim) && ask.y < 0.1 && c.leap <= 0.0 && c.over <= 0.0 {
             self.unhand(f);
             return None;
         }

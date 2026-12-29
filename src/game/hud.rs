@@ -754,7 +754,7 @@ impl Game {
     fn help_box(&self, u: &mut Ui) {
         let (tools, which) = self.settings.keys.tools();
         let rows = [
-            ("W A S D", "走动，Shift 跑，空格跳，面朝陡壁按住空格往上爬"),
+            ("W A S D", "走动，Shift 冲刺，空格跳。朝着陡壁走就会爬上去，E 松手"),
             ("鼠标", "转镜头，左键使用工具"),
             ("方向键", "不用鼠标也能转镜头"),
             ("-  =", "调鼠标灵敏度，设置里也能调"),

@@ -211,6 +211,14 @@ impl Player {
             body: vec![],
         }
     }
+    /// 身子朝着哪边（弧度）：爬墙时对着墙，飞着时顺着布，平常是人脸朝的方向
+    pub(super) fn front(&self) -> f32 {
+        match (&self.cling, self.wing().filter(|w| w.aloft > 0.0)) {
+            (Some(c), _) => c.out.x.atan2(c.out.z),
+            (_, Some(w)) => w.yaw,
+            _ => self.hero.yaw,
+        }
+    }
     pub fn dir(&self) -> Vec3 {
         let (s, c) = self.yaw.sin_cos();
         vec3(-s * self.pitch.cos(), self.pitch.sin(), -c * self.pitch.cos())
@@ -382,7 +390,7 @@ impl Player {
             self.vel.y = self.vel.y.max(-1.0);
         }
         if sail && aloft {
-            self.fly(sim, want, dt);
+            self.fly(sim, want, &feel.fly, dt);
         } else if line {
             if self.grounded {
                 self.vel.y = self.vel.y.max(0.0);
