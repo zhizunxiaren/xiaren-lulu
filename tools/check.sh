@@ -1,5 +1,5 @@
 #!/bin/bash
-# 合并前的全部检查。约一分钟，不含编译。
+# 出新版之前的全部检查。平时只跑和改动有关的几组，见 docs/routes.md。
 cd "$(dirname "$0")/.." || exit 1
 out=$(mktemp -d)
 cargo test --release --workspace --no-run || exit 1

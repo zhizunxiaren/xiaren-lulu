@@ -280,15 +280,24 @@ fn every_cell_is_as_written() {
         assert_eq!(TABLE.iter().filter(|r| r.0 == *m).count(), 1, "{m} 还没有写进材料表");
     }
     assert_eq!(all.len(), TABLE.len(), "表里有不存在的材料");
-    let mut bad = vec![];
-    for (m, row) in TABLE {
-        for (how, (k, _)) in row.iter().enumerate() {
-            let o = seen(&pg, m, how);
-            if !fits(*k, how, &o) {
-                bad.push(format!("{m} × {}：应该 {k:?}，实际 {o:?}", HOW[how]));
-            }
-        }
-    }
+    // 每一格各摆各的，分四份同时试
+    let cells: Vec<_> = TABLE.iter().flat_map(|(m, row)| row.iter().enumerate().map(move |(how, (k, _))| (*m, how, *k))).collect();
+    let bad: Vec<String> = std::thread::scope(|on| {
+        let jobs: Vec<_> = (0..4)
+            .map(|n| {
+                let (cells, pg) = (&cells, &pg);
+                on.spawn(move || {
+                    let mine = cells.iter().skip(n).step_by(4);
+                    mine.filter_map(|(m, how, k)| {
+                        let o = seen(pg, m, *how);
+                        (!fits(*k, *how, &o)).then(|| format!("{m} × {}：应该 {k:?}，实际 {o:?}", HOW[*how]))
+                    })
+                    .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
     assert!(bad.is_empty(), "{} 格对不上：\n{}", bad.len(), bad.join("\n"));
 }
 #[test]
