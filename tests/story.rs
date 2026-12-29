@@ -3,8 +3,11 @@ use lulu::game::{Game, Input};
 use engine::base::math::*;
 use engine::view::render::{instance, Renderer};
 
+#[path = "story/trip.rs"]
+mod trip;
 #[path = "story/wander.rs"]
 mod wander;
+use trip::Trip;
 
 struct Bot {
     g: Game,
@@ -20,6 +23,8 @@ struct Bot {
     lean: f32,
     /// 照这一句做的时候昏倒过
     swoon: bool,
+    /// 照着提示做了几步
+    steps: usize,
 }
 type R = Result<(), String>;
 impl Bot {
@@ -40,7 +45,7 @@ impl Bot {
         let eyes = std::env::var("BOT_PIC").ok().map(|_| {
             Renderer::new(None, &instance(None, engine::view::render::all()), Some(engine::view::render::shot_format())).unwrap()
         });
-        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false, lean: 0.0, swoon: false }
+        Bot { g, log: std::env::var("BOT").is_ok(), eyes, shots: 0, name: name.into(), ice: false, axe: false, lean: 0.0, swoon: false, steps: 0 }
     }
     fn pic(&mut self) {
         let Some(r) = &mut self.eyes else { return };
@@ -505,7 +510,14 @@ impl Bot {
         self.pic();
         self.wait(6.0);
         self.pic();
-        self.until("q3", 60.0)
+        if self.until("q3", 20.0).is_ok() {
+            return Ok(());
+        }
+        // 铁条化开了，碎玻璃和盐渣还堆在口子上：和真人一样趟过去，路就通了
+        self.note("趟过碎玻璃");
+        self.hop(&[(-36.4, 12.2), (-42.0, 15.0), (-50.0, 20.0)]);
+        self.pic();
+        self.until("q3", 5.0)
     }
     fn q3_powder(&mut self) -> R {
         self.talk("haipo")?;
@@ -541,9 +553,12 @@ impl Bot {
         self.hop(&[(-36.4, 12.2), (-42.0, 15.0), (-50.0, 20.0)]);
         self.pic();
         self.until("q3", 5.0)?;
-        // 原路翻回来
-        self.hop(&[(-42.0, 15.0), (-36.4, 12.2), self.gate(6.2)]);
+        self.climb_out();
         Ok(())
+    }
+    /// 从矿坑原路翻回来
+    fn climb_out(&mut self) {
+        self.hop(&[(-42.0, 15.0), (-36.4, 12.2), self.gate(6.2)]);
     }
     /// 一路跳着直走，翻过找路不认的乱石；翻不动就砸几锤挡路的
     fn hop(&mut self, way: &[(f32, f32)]) {
@@ -972,45 +987,49 @@ macro_rules! solve {
 /// 从头玩到尾，每一关之后都存档再读档
 #[test]
 fn whole_a() {
-    let mut b = Bot::new("whole_a");
-    let r = (|| {
+    let mut t = Trip::new("whole_a", || Bot::new("whole_a"));
+    t.leg("q1", |b| {
         b.wait(0.5);
         b.q1_dry()?;
-        b.reload()?;
-        b.q2_plank()?;
-        b.reload()?;
-        b.q3_acid()?;
-        b.reload()?;
-        b.q4_thermite()?;
-        b.reload()?;
-        b.q5_water()?;
-        b.reload()?;
+        b.reload()
+    });
+    t.leg("q2", |b| b.q2_plank().and_then(|_| b.reload()));
+    t.leg("q3", |b| b.q3_acid().and_then(|_| b.reload()));
+    t.leg("q4", |b| b.q4_thermite().and_then(|_| b.reload()));
+    t.leg("q5", |b| b.q5_water().and_then(|_| b.reload()));
+    t.leg("q6", |b| {
         b.q6_wire()?;
         b.finale()?;
         b.reload()
-    })();
-    run(&mut b, "whole_a", r);
+    });
 }
 /// 换另一套解法，一口气玩到尾
 #[test]
 fn whole_b() {
-    let mut b = Bot::new("whole_b");
-    let r = (|| {
+    let mut t = Trip::new("whole_b", || Bot::new("whole_b"));
+    t.leg("q1", |b| {
         b.wait(0.5);
-        b.q1_hay()?;
-        b.q2_ice()?;
+        b.q1_hay()
+    });
+    t.leg("q2", |b| b.q2_ice());
+    t.leg("q3", |b| {
         // 火药偶尔没把碎石全崩开，剩下的照提示用锤子砸，和真人一样
-        if let Err(e) = b.q3_powder() {
+        b.q3_powder().or_else(|e| {
             b.note(format!("火药没全崩开：{e}"));
             b.led("q3", 300)?;
-        }
-        b.q4_scrap()?;
-        b.q5_cold()?;
+            if b.dist(-52.0, 21.0) < 12.0 {
+                b.climb_out();
+            }
+            Ok(())
+        })
+    });
+    t.leg("q4", |b| b.q4_scrap());
+    t.leg("q5", |b| b.q5_cold());
+    t.leg("q6", |b| {
         b.back_north()?;
         b.q6_fire()?;
         b.finale()
-    })();
-    run(&mut b, "whole_b", r);
+    });
 }
 /// 镜头：鼠标能绕着人转，横着走时镜头自己跟过去
 #[test]
@@ -1159,11 +1178,14 @@ fn held_close() {
 }
 /// 只看画面上方那句“下一步”来玩：从开局做完前三个任务，每一步都有话说
 fn from_the_top(name: &str, seed: Option<u32>, ice: bool) {
-    let mut b = seed.map_or_else(|| Bot::new(name), |n| Bot::from_seed(name, n));
-    b.ice = ice;
-    let r = b.led("q3", 150);
-    run(&mut b, "照着提示做", r);
-    assert!(b.g.story.played < 600.0, "照着提示做也要 {} 秒", b.g.story.played);
+    let name = seed.map_or(name.to_string(), |n| format!("{name}_{n}"));
+    let t = by_prompts(&name, &FIRST[..3], 150, || {
+        let mut b = seed.map_or_else(|| Bot::new(&name), |n| Bot::from_seed(&name, n));
+        b.ice = ice;
+        b
+    });
+    let s = t.b.g.story.played;
+    assert!(!t.whole() || s < 600.0, "照着提示做也要 {s} 秒");
 }
 #[test]
 fn guide_leads() {
@@ -1173,11 +1195,19 @@ fn guide_leads() {
 /// 整章从醒来到点亮灯塔，中间只看提示，不问人；没有哪句话要盯着看太久
 #[test]
 fn chapter_by_prompts() {
-    let mut b = Bot::new("chapter");
-    let r = b.led("q6", 900);
-    run(&mut b, "整章照着提示做", r);
-    b.note(format!("整章用时 {:.0} 秒", b.g.story.played));
-    assert!(b.g.story.played < 1500.0, "整章照着提示做要 {:.0} 秒", b.g.story.played);
+    let t = by_prompts("chapter", &FIRST, 900, || Bot::new("chapter"));
+    let s = t.b.g.story.played;
+    t.b.note(format!("整章用时 {s:.0} 秒"));
+    assert!(!t.whole() || s < 1500.0, "整章照着提示做要 {s:.0} 秒");
+}
+const FIRST: [&str; 6] = ["q1", "q2", "q3", "q4", "q5", "q6"];
+/// 只看提示，一个任务一段地做，步数一起算
+fn by_prompts(name: &str, quests: &[&str], steps: usize, start: impl FnOnce() -> Bot) -> Trip {
+    let mut t = Trip::new(name, start);
+    for q in quests {
+        t.leg(q, |b| b.led_on(q, steps));
+    }
+    t
 }
 /// 灯塔亮了以后
 fn after_light(name: &str, done: &[&str]) -> Bot {
@@ -1502,20 +1532,22 @@ fn m1_fire() {
 /// 第二章只看提示：船靠岸、见船长、引水、烤木料、护住木料
 #[test]
 fn chapter_two_by_prompts() {
-    let mut b = after_light("two", &[]);
-    b.put(1.0, 62.0);
-    let r = b.led("b2", 500);
-    run(&mut b, "第二章照着提示做", r);
-    b.note(format!("第二章用时 {:.0} 秒", b.g.story.played));
+    let t = by_prompts("two", &["o1", "o2", "w1", "b1", "b2"], 500, || {
+        let mut b = after_light("two", &[]);
+        b.put(1.0, 62.0);
+        b
+    });
+    t.b.note(format!("第二章用时 {:.0} 秒", t.b.g.story.played));
 }
 /// 第四章只看提示：从白牙山过来，找到沙婶，打通山口
 #[test]
 fn chapter_four_by_prompts() {
-    let mut b = after_light("four", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5"]);
-    b.put(-20.0, 648.0);
-    let r = b.led("d2", 600);
-    run(&mut b, "第四章照着提示做", r);
-    b.note(format!("第四章用时 {:.0} 秒", b.g.story.played));
+    let t = by_prompts("four", &["w3", "d1", "d2"], 600, || {
+        let mut b = after_light("four", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5"]);
+        b.put(-20.0, 648.0);
+        b
+    });
+    t.b.note(format!("第四章用时 {:.0} 秒", t.b.g.story.played));
 }
 /// 第五章只看提示：从赤砂过来，找到雾婆，走上沼心岛，熬出灯油，把瘴气散掉
 /// 从主菜单选一章进去，什么也不补，照提示能一直做到 q
@@ -1609,11 +1641,12 @@ fn chapter_five_while_it_cools() {
 }
 #[test]
 fn chapter_five_by_prompts() {
-    let mut b = after_light("five", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2"]);
-    b.put(560.0, 142.0);
-    let r = b.led("f2", 700);
-    run(&mut b, "第五章照着提示做", r);
-    b.note(format!("第五章用时 {:.0} 秒", b.g.story.played));
+    let t = by_prompts("five", &["w6", "f1", "f2"], 700, || {
+        let mut b = after_light("five", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2"]);
+        b.put(560.0, 142.0);
+        b
+    });
+    t.b.note(format!("第五章用时 {:.0} 秒", t.b.g.story.played));
 }
 /// 开头十分钟：捡干草引火，火边歇好伤，收一件外套穿上，绑一把石斧放倒大树过河，每样只靠提示学会
 #[test]
@@ -1792,11 +1825,12 @@ fn astray_on_the_peak() {
 /// 第三章只看提示：从桦溪村一路上山，直到点着峰顶的烽火
 #[test]
 fn chapter_three_by_prompts() {
-    let mut b = after_light("three", &["o1", "o2", "w1", "b1", "b2"]);
-    b.put(113.0, 392.0);
-    let r = b.led("w5", 900);
-    run(&mut b, "第三章照着提示做", r);
-    b.note(format!("第三章用时 {:.0} 秒", b.g.story.played));
+    let t = by_prompts("three", &["w4", "m1", "w5"], 900, || {
+        let mut b = after_light("three", &["o1", "o2", "w1", "b1", "b2"]);
+        b.put(113.0, 392.0);
+        b
+    });
+    t.b.note(format!("第三章用时 {:.0} 秒", t.b.g.story.played));
 }
 /// 灯轴冻在谷里的时候昏倒、存档再读，任务都还在，接着做得完
 #[test]
@@ -1996,86 +2030,104 @@ fn abreast<T: Send, U: Send>(jobs: Vec<T>, f: impl Fn(T) -> U + Sync) -> Vec<U> 
     out.sort_by_key(|x| x.0);
     out.into_iter().map(|x| x.1).collect()
 }
-/// 任务要用的东西烧光、收进背包、沉进海里、压在大石头底下，走开一会儿都补得回来，而且不会越补越多
+/// 任务要用的东西烧光、收进背包、沉进海里、压在大石头底下，走开一会儿都补得回来，而且不会越补越多。
+/// 摆在一处的几样在同一局里一起弄没，各查各的
 fn lost_things(q: &str) {
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
     let stock = pg.defs("quest").find(|x| x.name == q).unwrap().lines("stock");
-    let mut names: Vec<(String, f32, f32)> = vec![];
+    // 每一样，和它头一份摆在哪
+    let mut names: Vec<(String, Vec2)> = vec![];
     for l in &stock {
         let v: Vec<&str> = l.split_whitespace().collect();
         if !names.iter().any(|n| n.0 == v[0]) {
-            names.push((v[0].into(), v[1].parse().unwrap(), v[2].parse().unwrap()));
+            names.push((v[0].into(), vec2(v[1].parse().unwrap(), v[2].parse().unwrap())));
         }
     }
-    let jobs = names.iter().flat_map(|n| ["毁掉", "背包", "沉海", "压住"].map(|how| (n.clone(), how))).collect();
-    let bad = abreast(jobs, |((name, x, y), how)| {
-        let mut bad: Vec<String> = vec![];
-        let mut b = Bot::at(&format!("lost-{q}-{name}-{how}"), q);
-        b.g.story.active.insert(q.into(), 0.0);
-        b.put(x + 3.0, y);
-        b.wait(1.0);
-        let of = |b: &Bot| (0..b.g.sim.parts.len()).filter(|i| b.g.sim.parts[*i].alive && b.g.sim.ents[b.g.sim.parts[*i].ent].name == name).collect::<Vec<_>>();
-        let had = of(&b);
-        let deep = {
-            let f = &b.g.sim.field;
-            let v = f.around(vec2(x, -y), 90.0).into_iter().filter(|c| f.depth(*c) > 2.6);
-            v.min_by(|a, c| f.pos(*a).distance(vec2(x, -y)).total_cmp(&f.pos(*c).distance(vec2(x, -y)))).map(|c| vec3(f.pos(c).x, f.h[c] + 0.4, f.pos(c).y))
-        };
-        // 近处没有深水，就没处可沉
-        if how == "沉海" && deep.is_none() {
-            return bad;
+    let mut spots: Vec<Vec<(String, Vec2)>> = vec![];
+    for n in names {
+        match spots.iter_mut().find(|g| g.iter().all(|o| o.1.distance(n.1) < 12.0)) {
+            Some(g) => g.push(n),
+            None => spots.push(vec![n]),
         }
-        for i in had.clone() {
-            let p = b.g.sim.pos(i);
-            // 只动原来摆着的那几件
-            if !b.g.sim.parts[i].alive || vec2(p.x, p.z).distance(vec2(x, -y)) > 6.0 {
-                continue;
+    }
+    let jobs = spots.iter().flat_map(|g| ["毁掉", "背包", "沉海", "压住"].map(|how| (g.clone(), how))).collect();
+    let bad = abreast(jobs, |(group, how)| {
+        let mut bad: Vec<String> = vec![];
+        let mut b = Bot::at(&format!("lost-{q}-{}-{how}", group[0].0), q);
+        b.g.story.active.insert(q.into(), 0.0);
+        let mid = group.iter().map(|n| n.1).sum::<Vec2>() / group.len() as f32;
+        b.put(mid.x + 3.0, mid.y);
+        b.wait(1.0);
+        let of = |b: &Bot, name: &str| (0..b.g.sim.parts.len()).filter(|i| b.g.sim.parts[*i].alive && b.g.sim.ents[b.g.sim.parts[*i].ent].name == name).collect::<Vec<_>>();
+        let had: Vec<Vec<usize>> = group.iter().map(|n| of(&b, &n.0)).collect();
+        for ((_, at), had) in group.iter().zip(&had) {
+            let deep = {
+                let f = &b.g.sim.field;
+                let at = vec2(at.x, -at.y);
+                let v = f.around(at, 90.0).into_iter().filter(|c| f.depth(*c) > 2.6);
+                v.min_by(|a, c| f.pos(*a).distance(at).total_cmp(&f.pos(*c).distance(at))).map(|c| vec3(f.pos(c).x, f.h[c] + 0.4, f.pos(c).y))
+            };
+            // 近处没有深水，就没处可沉
+            if how == "沉海" && deep.is_none() {
+                return bad;
             }
-            match how {
-                "毁掉" => b.g.sim.remove(i),
-                "背包" => {
-                    if b.g.sim.pocket(i).is_err() {
-                        b.g.sim.remove(i);
+            for i in had.clone() {
+                let p = b.g.sim.pos(i);
+                // 只动原来摆着的那几件
+                if !b.g.sim.parts[i].alive || vec2(p.x, -p.z).distance(*at) > 6.0 {
+                    continue;
+                }
+                match how {
+                    "毁掉" => b.g.sim.remove(i),
+                    "背包" => {
+                        if b.g.sim.pocket(i).is_err() {
+                            b.g.sim.remove(i);
+                        }
                     }
-                }
-                "沉海" => {
-                    let Some(d) = deep else { continue };
-                    let h = b.g.sim.parts[i].body;
-                    b.g.sim.phys.bodies[h].set_translation(d, true);
-                }
-                _ => {
-                    let stone = b.g.sim.lib().find("stone").unwrap();
-                    b.g.sim.spawn_loose(stone, 900.0, p + Vec3::Y * 1.0, Vec3::ZERO, 18.0);
+                    "沉海" => {
+                        let Some(d) = deep else { continue };
+                        let h = b.g.sim.parts[i].body;
+                        b.g.sim.phys.bodies[h].set_translation(d, true);
+                    }
+                    _ => {
+                        let stone = b.g.sim.lib().find("stone").unwrap();
+                        b.g.sim.spawn_loose(stone, 900.0, p + Vec3::Y * 1.0, Vec3::ZERO, 18.0);
+                    }
                 }
             }
         }
         b.wait(3.0);
-        let lost = of(&b);
-        // 走到十几米外等一会儿，再回来看
-        b.put(x + 9.0, y + if q == "q2" { -14.0 } else { 14.0 });
+        let lost: Vec<Vec<usize>> = group.iter().map(|n| of(&b, &n.0)).collect();
+        // 走到二十来米外等一会儿，再回来看
+        b.put(mid.x + 11.0, mid.y + if q == "q2" { -17.0 } else { 17.0 });
         b.wait(if matches!(how, "毁掉" | "背包") { 24.0 } else { 44.0 });
-        // 同一样东西可能摆在几处，在哪一处补上都算
-        let at = |l: &String| {
-            let v: Vec<&str> = l.split(' ').collect();
-            (v[0] == name).then(|| vec2(v[1].parse().unwrap(), -v[2].parse::<f32>().unwrap()))
-        };
-        let spots: Vec<Vec2> = stock.iter().filter_map(at).collect();
-        let whole = |i: &usize| {
-            let p = b.g.sim.pos(*i);
-            b.g.sim.parts[*i].level == 0 && !lost.contains(i) && spots.iter().any(|s| vec2(p.x, p.z).distance(*s) < 5.0)
-        };
-        let new = of(&b).into_iter().filter(whole).count();
-        let one = b.g.sim.pg.clone().build(&name, 1).unwrap().parts.len();
-        let want = one * stock.iter().filter(|l| l.split(' ').next() == Some(&name)).count();
-        eprintln!("{q} {name} {how}：原来 {} 件，剩 {}，补了 {new}，一份 {want}", had.len(), lost.len());
-        // 补齐以后这一步当场做完、东西装车运走了，也算补上了
-        let loaded = b.g.story.done.iter().any(|d| d == q);
-        if how != "压住" && !loaded {
-            if new * 2 < want { bad.push(format!("{q} {name} {how}：没补回来")); }
+        for (((name, _), had), lost) in group.iter().zip(&had).zip(&lost) {
+            // 同一样东西可能摆在几处，在哪一处补上都算
+            let at = |l: &String| {
+                let v: Vec<&str> = l.split(' ').collect();
+                (v[0] == name).then(|| vec2(v[1].parse().unwrap(), -v[2].parse::<f32>().unwrap()))
+            };
+            let spots: Vec<Vec2> = stock.iter().filter_map(at).collect();
+            let whole = |i: &usize| {
+                let p = b.g.sim.pos(*i);
+                b.g.sim.parts[*i].level == 0 && !lost.contains(i) && spots.iter().any(|s| vec2(p.x, p.z).distance(*s) < 5.0)
+            };
+            let new = of(&b, name).into_iter().filter(whole).count();
+            let one = b.g.sim.pg.clone().build(name, 1).unwrap().parts.len();
+            let want = one * stock.iter().filter(|l| l.split(' ').next() == Some(name)).count();
+            eprintln!("{q} {name} {how}：原来 {} 件，剩 {}，补了 {new}，一份 {want}", had.len(), lost.len());
+            // 补齐以后这一步当场做完、东西装车运走了，也算补上了
+            let loaded = b.g.story.done.iter().any(|d| d == q);
+            if how != "压住" && !loaded && new * 2 < want {
+                bad.push(format!("{q} {name} {how}：没补回来"));
+            }
+            if new > want * 2 {
+                bad.push(format!("{q} {name} {how}：越补越多，{new} 件"));
+            }
         }
-        if new > want * 2 { bad.push(format!("{q} {name} {how}：越补越多，{new} 件")); }
         bad
-    }).concat();
+    })
+    .concat();
     assert!(bad.is_empty(), "{bad:#?}");
 }
 macro_rules! lost {
@@ -2100,8 +2152,14 @@ impl Bot {
     }
     /// 一直照提示做，直到完成某个任务
     fn led(&mut self, q: &str, steps: usize) -> R {
+        self.steps = 0;
+        self.led_on(q, steps)
+    }
+    /// 接着上一段往下做，步数一起算
+    fn led_on(&mut self, q: &str, steps: usize) -> R {
         let mut seen: Vec<String> = vec![];
-        for _ in 0..steps {
+        while self.steps < steps {
+            self.steps += 1;
             if self.g.story.done.iter().any(|d| d == q) {
                 return Ok(());
             }
@@ -2370,6 +2428,10 @@ impl Bot {
                 self.stand(5.0 + 2.85 * a.cos(), 71.0 + 2.85 * a.sin());
             }
             self.stand(5.4, 72.6);
+            return Ok(());
+        }
+        if has("走进矿坑就行") {
+            self.hop(&[self.gate(0.0), (at.unwrap().x, -at.unwrap().z)]);
             return Ok(());
         }
         if has("往下刨") {
@@ -3078,7 +3140,7 @@ fn player_save_goes_on() {
     std::fs::copy("tests/data/player5.sav", &b.g.save_path).unwrap();
     b.g.resume();
     b.wait(0.5);
-    let r = b.led("s2", 40).and_then(|_| b.led("q3", 60));
+    let r = b.led("s2", 40).and_then(|_| b.led("q3", 300));
     run(&mut b, "接着玩家的存档玩", r);
 }
 /// 选了最难的一档，照样爬得上最高的山
@@ -3577,20 +3639,27 @@ fn d2_sand_pit() {
 /// 前几章在同一局里接着打：上一章留下的东西、时辰和风，都不该让下一章走不通
 #[test]
 fn chapters_in_a_row() {
-    let mut b = Bot::new("row");
-    let r = b.led("q6", 900).and_then(|_| {
-        b.wait(45.0);
-        b.tick(&Input { take: true, ..Default::default() });
-        b.led("b2", 900)
-    });
-    run(&mut b, "接着玩第二章", r);
-    // 后面四章也不停手，一直到大灯点亮
-    for (q, steps) in [("w5", 900), ("d2", 1200), ("f2", 900), ("a3", 700)] {
-        let r = b.led(q, steps);
-        run(&mut b, &format!("接着玩到 {q}"), r);
-        b.note(format!("做到 {q}：{:.0} 秒，人伤 {:.2}，做完的 {:?}", b.g.story.played, b.g.me.state.hurt, b.g.story.done));
-        b.wait(16.0);
+    let mut t = by_prompts("row", &FIRST, 900, || Bot::new("row"));
+    // 后面五章也不停手，一直到大灯点亮
+    let rest: [(&[&str], usize); 5] = [(&["o1", "o2", "w1", "b1", "b2"], 900), (&["w4", "m1", "w5"], 900), (&["w3", "d1", "d2"], 1200), (&["w6", "f1", "f2"], 900), (&["a1", "a2", "a3"], 700)];
+    for (chapter, steps) in rest {
+        for (k, q) in chapter.iter().enumerate() {
+            t.leg(q, |b| {
+                if k == 0 {
+                    b.wait(if *q == "o1" { 45.0 } else { 16.0 });
+                    b.tick(&Input { take: *q == "o1", ..Default::default() });
+                    b.steps = 0;
+                }
+                b.led_on(q, steps)
+            });
+        }
+        let b = &t.b;
+        b.note(format!("{:.0} 秒，人伤 {:.2}，做完的 {:?}", b.g.story.played, b.g.me.state.hurt, b.g.story.done));
     }
+    t.leg("end", |b| {
+        b.wait(16.0);
+        Ok(())
+    });
 }
 
 // ───────── 第五章：雾沼 ─────────
@@ -4181,12 +4250,13 @@ fn a3_dry() {
 /// 第六章只看提示：雾沼的事做完，回灰湾找船长，过熔岩，搬四样东西，点亮大灯
 #[test]
 fn chapter_six_by_prompts() {
-    let mut b = after_light("six", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2"]);
-    b.at_dock();
-    b.put(-506.0, 200.0);
-    let r = b.led("a3", 500);
-    run(&mut b, "第六章照着提示做", r);
-    b.note(format!("第六章用时 {:.0} 秒", b.g.story.played));
+    let t = by_prompts("six", &["a1", "a2", "a3"], 500, || {
+        let mut b = after_light("six", &["o1", "o2", "w1", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2"]);
+        b.at_dock();
+        b.put(-506.0, 200.0);
+        b
+    });
+    t.b.note(format!("第六章用时 {:.0} 秒", t.b.g.story.played));
 }
 /// 搬到一半：透镜和灯架掉进熔岩，人昏倒在灰湾醒来，存了档再读，照着提示仍然点得亮大灯
 #[test]

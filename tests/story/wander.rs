@@ -316,25 +316,18 @@ fn chapter(name: &str, quests: &[&str]) {
 }
 fn chapter_of(name: &str, quests: &[&str], seeds: &str) {
     let (seeds, minutes, _) = setup((seeds, 2.0, ""));
-    let only = std::env::var("Q").unwrap_or_default();
-    let mut bad = vec![];
     for s in &seeds {
-        let mut b = Bot::new(&format!("{name}_{s}"));
-        let from = quests.iter().position(|q| *q == only).unwrap_or(0);
-        assert!(b.g.gm_run(&format!("quest {}", quests[from])), "{}", b.g.gm_said());
-        b.wait(1.0);
-        for (k, q) in quests.iter().enumerate().skip(from) {
-            match mess(&mut b, *s * 31 + k as u64, minutes, q, 1000) {
-                Ok(t) => println!("{name} 种子 {s} 做完 {q}，{:.0} 秒，{t:?}", b.g.story.played),
-                Err(e) => {
-                    b.pic();
-                    bad.push(format!("{q} 种子 {s}：{e}"));
-                    break;
-                }
-            }
+        let name = format!("{name}_{s}");
+        let mut t = Trip::new(&name, || {
+            let mut b = Bot::new(&name);
+            assert!(b.g.gm_run(&format!("quest {}", quests[0])), "{}", b.g.gm_said());
+            b.wait(1.0);
+            b
+        });
+        for (k, q) in quests.iter().enumerate() {
+            t.leg(q, |b| mess(b, *s * 31 + k as u64, minutes, q, 1000).map(|t| println!("{name} 种子 {s} 做完 {q}，{:.0} 秒，{t:?}", b.g.story.played)));
         }
     }
-    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 #[test]
 fn wander_c1() {
@@ -417,11 +410,18 @@ fn far_from_the_job() {
             assert!(b.g.gm_run(&format!("quest {q}")), "{}", b.g.gm_said());
             b.wait(0.5);
             b.put(x, y);
-            b.wait(9.0);
-            let s = b.g.guide().to_string();
-            let done = b.g.story.done.contains(q);
-            if !done && b.g.guide_at().is_none() && !s.contains("按 ") {
-                bad.push(format!("{q} 在 {x},{y}：{s}"));
+            // 最多等九秒。指清楚了以后再过一秒半还得是清楚的，不能一闪就没
+            let clear = |b: &Bot| b.g.story.done.contains(q) || b.g.guide_at().is_some() || b.g.guide().contains("按 ");
+            let mut held = 0;
+            for _ in 0..36 {
+                b.wait(0.25);
+                held = if clear(&b) { held + 1 } else { 0 };
+                if held > 6 {
+                    break;
+                }
+            }
+            if !clear(&b) {
+                bad.push(format!("{q} 在 {x},{y}：{}", b.g.guide()));
             }
         }
     }
