@@ -605,8 +605,16 @@ pub struct Def {
     pub file: String,
     pub line: u32,
     fields: HashMap<String, Val>,
+    /// 每个字段写在第几行
+    at: HashMap<String, u32>,
 }
 impl Def {
+    /// 写了哪些字段：名字、值、写在第几行，按名字排好
+    pub fn fields(&self) -> Vec<(&str, &Val, u32)> {
+        let mut v: Vec<_> = self.fields.iter().map(|(k, x)| (k.as_str(), x, self.at[k])).collect();
+        v.sort_by_key(|f| f.0);
+        v
+    }
     pub fn str(&self, k: &str) -> &str {
         match self.fields.get(k) {
             Some(Val::Str(s)) => s,
@@ -665,7 +673,7 @@ pub struct Grow {
 }
 /// 游戏自己的定义种类。引擎只负责解析和检查，不管含义
 pub struct Schema {
-    /// (种类, 允许写的字段)
+    /// (种类, 允许写的字段)。字段写 "*" 就是什么都行，由游戏自己查
     pub kinds: &'static [(&'static str, &'static [&'static str])],
     /// (字段, 它引用的种类)，引用的名字必须存在
     pub links: &'static [(&'static str, &'static str)],
@@ -1390,6 +1398,10 @@ const KEYWORDS: &[&str] = &[
 
 impl Program {
     pub fn compile(files: &[(String, String)], schema: &Schema) -> Result<Program, Vec<Error>> {
+        Program::compile_after(files, schema, &[])
+    }
+    /// 材料先照 first 的次序排，新的排在后面。正在玩的世界按次序认材料，这样新材料写在哪个文件都换得上
+    pub fn compile_after(files: &[(String, String)], schema: &Schema, first: &[String]) -> Result<Program, Vec<Error>> {
         let mut pg = Program {
             seed: 42,
             defs: vec![],
@@ -1457,6 +1469,10 @@ impl Program {
         // 有文件没读完，后面的检查会把没读到的都当成不存在，先不查
         if !errs.is_empty() {
             return Err(errs);
+        }
+        if !first.is_empty() {
+            let rank: HashMap<&str, usize> = first.iter().enumerate().map(|(k, n)| (n.as_str(), k)).collect();
+            mats.sort_by_key(|(_, b): &(String, Block)| rank.get(b.name.as_str()).copied().unwrap_or(usize::MAX));
         }
         // 先粗读一遍：哪些料子搓得成绳、表里又没有现成的绳子，也要占个名字，见 cord.rs
         let mut rough = Matter::default();
@@ -1536,7 +1552,7 @@ impl Program {
         for (file, kind, b) in &defs {
             let mut fields = HashMap::new();
             for (k, x, l) in &b.fields {
-                let known = kind == "land" || schema.kinds.iter().any(|d| d.0 == kind && d.1.contains(&k.as_str()));
+                let known = kind == "land" || schema.kinds.iter().any(|d| d.0 == kind && (d.1.contains(&k.as_str()) || d.1 == ["*"]));
                 if !known {
                     errs.push(Error { file: file.clone(), line: *l, msg: format!("{kind} 没有字段 `{k}`") });
                 }
@@ -1602,7 +1618,7 @@ impl Program {
                     None => pg.lands.push(l),
                 }
             } else {
-                pg.defs.push(Def { kind: kind.clone(), name: b.name.clone(), title: b.title.clone(), file: file.clone(), line: b.line, fields });
+                pg.defs.push(Def { kind: kind.clone(), name: b.name.clone(), title: b.title.clone(), file: file.clone(), line: b.line, fields, at: b.fields.iter().map(|f| (f.0.clone(), f.2)).collect() });
             }
         }
         // 引用的地点、人物、前置任务必须存在

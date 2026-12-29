@@ -9,6 +9,8 @@ use serde_json::Value;
 use super::{num, word, Said};
 use crate::content;
 use crate::game::Game;
+use crate::shade;
+use engine::view::render::{proof, SHADERS};
 
 /// 改之前的文件抄一份放在这里，和存档在一起
 const BACK: &str = "ai-backup";
@@ -34,13 +36,21 @@ pub struct Edit {
 }
 type Files = Vec<(String, String)>;
 fn all() -> Files {
-    engine::host::watch::read(content::dir(), content::EXT)
+    let mut v = engine::host::watch::read(content::dir(), content::EXT);
+    // 画面程序没有单独放出来时，也读得到编进程序里的那份
+    if !v.is_empty() {
+        v.extend(SHADERS.map(String::from).into_iter().zip(shade::pick(engine::host::watch::read(content::dir(), shade::EXT))));
+    }
+    v
 }
-/// 只认内容文件夹里这一层的 .lulu 文件
+/// 只认内容文件夹里这一层的 .lulu 文件，和两份画面程序
 fn name(s: &str) -> Result<String, String> {
+    if SHADERS.contains(&s) {
+        return Ok(s.into());
+    }
     let stem = s.strip_suffix(".lulu").unwrap_or(s);
     if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(format!("文件名 `{s}` 不行，只能是内容文件夹里的 .lulu 文件，用字母、数字、_ 和 -"));
+        return Err(format!("文件名 `{s}` 不行，只能是内容文件夹里的 .lulu 文件（用字母、数字、_ 和 -），或者 scene.wgsl、post.wgsl"));
     }
     Ok(format!("{stem}.lulu"))
 }
@@ -113,7 +123,7 @@ pub fn content(g: &Game, a: &Value, undo: &mut Vec<Undo>) -> Result<Result<Strin
             }
             return Ok(Err(Edit::new(g, files, new, true)?));
         }
-        "check" => return if g.errors().is_empty() { Ok(Ok("没有错".into())) } else { Err(g.errors().join("\n")) },
+        "check" => return if g.errors().is_empty() && g.shades.1.is_empty() { Ok(Ok("没有错".into())) } else { Err([g.errors(), &g.shades.1].concat().join("\n")) },
         x => return Err(format!("没有 {x} 这个做法，只有 list、read、search、edit、write、undo、check")),
     }
     Ok(Err(Edit::new(g, files, new, false)?))
@@ -127,6 +137,15 @@ impl Edit {
         if new.iter().all(|f| f.1 == f.2) {
             return Err("和现在的一模一样，没有要改的".into());
         }
+        let paint = |f: &(String, Option<String>, Option<String>)| SHADERS.contains(&f.0.as_str());
+        let paints = new.iter().any(paint);
+        if paints && !new.iter().all(paint) {
+            return Err("画面程序和内容分两次改".into());
+        }
+        let turns = if paints { g.shades.0 } else { turns };
+        if !paints {
+            files.retain(|f| f.0.ends_with(".lulu"));
+        }
         for (n, _, s) in &new {
             files.retain(|f| f.0 != *n);
             files.extend(s.clone().map(|s| (n.clone(), s)));
@@ -135,11 +154,19 @@ impl Edit {
         let (tx, rx) = channel();
         let job = move || {
             engine::base::os::later();
-            let _ = tx.send(content::compile(&files).map(|_| ()).map_err(|v| v.iter().map(|e| e.to_string()).collect()));
+            let r = if paints {
+                files.iter().filter(|f| SHADERS.contains(&f.0.as_str())).try_for_each(|(n, s)| proof(n, s)).map_err(|e| vec![e])
+            } else {
+                content::compile(&files).map(|_| ()).map_err(|v| v.iter().map(|e| e.to_string()).collect())
+            };
+            let _ = tx.send(r);
         };
         // 名字和盯文件的那个一样：编译时出的错不算游戏出错
         std::thread::Builder::new().name("watch".into()).stack_size(16 << 20).spawn(job).map_err(|e| e.to_string())?;
         Ok(Edit { files: new, check: Some(rx), turns, since: Instant::now(), back })
+    }
+    pub fn paints(&self) -> bool {
+        self.files.iter().any(|f| SHADERS.contains(&f.0.as_str()))
     }
     pub fn step(&mut self, g: &Game, undo: &mut Vec<Undo>) -> Option<Said> {
         if let Some(rx) = &self.check {
@@ -162,13 +189,14 @@ impl Edit {
             return None;
         }
         let head = if self.back { format!("退回了 {}", self.names()) } else { format!("写好了 {}", self.names()) };
-        if g.renewed().1 == self.turns {
+        let (turns, wrong, told) = if self.paints() { (g.shades.0, &g.shades.1[..], "画面程序已更新") } else { (g.renewed().1, g.errors(), "内容已更新") };
+        if turns == self.turns {
             return (self.since.elapsed() > PATIENCE).then(|| Err(format!("{head}，但等了半分钟游戏还没换上")));
         }
-        if !g.errors().is_empty() {
-            return Some(Err(format!("{head}，但游戏没换上，世界照旧：\n{}\n用 undo 能退回", g.errors().join("\n"))));
+        if !wrong.is_empty() {
+            return Some(Err(format!("{head}，但游戏没换上，世界照旧：\n{}\n用 undo 能退回", wrong.join("\n"))));
         }
-        let said = g.events(f64::MIN).into_iter().rev().find(|e| e.1.starts_with("内容已更新")).map_or(String::new(), |e| e.1);
+        let said = g.events(f64::MIN).into_iter().rev().find(|e| e.1.starts_with(told)).map_or(String::new(), |e| e.1);
         let left = undo.last().map_or(String::new(), |u| format!("（undo 会退回 {}）", u.what));
         Some(Ok(format!("{head}。{said}{left}")))
     }
@@ -182,7 +210,9 @@ impl Edit {
             let no = |e: std::io::Error| format!("{n} 写不进去：{e}");
             // 编译的这会儿人也在改同一个文件，就不盖掉
             let real = std::fs::read(&at).ok().map(|b| String::from_utf8_lossy(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).into_owned());
-            if real != *was {
+            // 画面程序头一次改时文件夹里还没有
+            let first = real.is_none() && self.paints();
+            if real.map(|s| if self.paints() { s.replace("\r\n", "\n") } else { s }) != *was && !first {
                 return Err(format!("{n} 刚才被别人改过了，重新读了再改"));
             }
             if let Some(s) = was {

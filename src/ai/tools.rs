@@ -9,7 +9,7 @@ pub const GUIDE: &str = "\
 
 有两个世界可以操作，用 world 切换：live 是玩家正开着、正看着的游戏，own 是只有你自己的一个不带窗口的世界（时间只在你 act 的时候走，走得比真实快，随便折腾，不碰玩家的进度）。拿不准的先在 own 里试好，再到 live 里做。
 
-改游戏的正路是 content：资产、材料、反应、地形、任务、动作、手感数值都写在 .lulu 文件里，写好约一秒内就在正在玩的世界里原地换上，写错了一个字也不会动，能 undo。第一次写之前先看 catalog 的 language，再 read 同一个文件里相近的写法照着写；catalog 也能查有哪些材料和资产。两个世界读的是同一个内容文件夹。
+改游戏的正路是 content：资产、材料、反应、地形、任务、动作、手感数值都写在 .lulu 文件里，写好约一秒内就在正在玩的世界里原地换上，写错了一个字也不会动，能 undo。第一次写之前先看 catalog 的 language，再 read 同一个文件里相近的写法照着写；catalog 也能查有哪些材料和资产。两个世界读的是同一个内容文件夹。画面程序（WGSL）也这样改：scene.wgsl 是场景里各种东西的画法，post.wgsl 是后期。
 
 改完要验证：picture 看样子，act 按键试手感（record 能把位置、速度、镜头逐帧记下来），look 查数值。moment save 存下一刻，试完 moment back 回去再试，前后好比较。
 
@@ -85,7 +85,7 @@ pub fn list() -> Value {
         }), &["lines"], false),
         tool("content", "改内容", "读写内容文件，改了马上在正在玩的世界里换上。list 列出文件；read 读一段（带行号）；search 搜全部文件；edit 把 old 换成 new（old 要在文件里只出现一次；edits 能一次改好几处，要么全改要么都不改）；write 写整个文件，也用来新建；undo 退回上一次；check 看现在有什么错", json!({
             "do": choice(&["list", "read", "search", "edit", "write", "undo", "check"], "做什么"),
-            "file": say("string", "文件名，如 assets.lulu"),
+            "file": say("string", "文件名，如 assets.lulu；画面程序是 scene.wgsl、post.wgsl"),
             "from": say("number", "read 从第几行"), "lines": say("number", "read 几行，不写是 200"),
             "find": say("string", "search 找什么"),
             "old": say("string", "edit 要换掉的原文"), "new": say("string", "edit 换成什么"),

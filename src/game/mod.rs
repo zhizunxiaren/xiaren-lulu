@@ -233,6 +233,8 @@ pub struct Game {
     reset_ask: f32,
     /// 外面的程序叫世界停住，好慢慢看。内容改了照样换上
     pub still: bool,
+    /// 改过的画面程序换上几次了（没换成的也算），和现在有什么错
+    pub shades: (u32, Vec<String>),
 }
 
 fn load() -> (Arc<Program>, Vec<String>) {
@@ -329,6 +331,7 @@ impl Game {
             new_ask: 0.0,
             reset_ask: 0.0,
             still: false,
+            shades: Default::default(),
         };
         g.enter();
         g
@@ -514,6 +517,10 @@ impl Game {
     /// 内容文件里现在有哪些错
     pub fn errors(&self) -> &[String] {
         &self.errors
+    }
+    /// 内容和画面程序里的错，画面上一起列出来
+    fn wrongs(&self) -> Vec<&String> {
+        self.errors.iter().chain(&self.shades.1).collect()
     }
     /// 屏幕上正显示着这句话
     pub fn said(&self, s: &str) -> bool {

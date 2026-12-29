@@ -8,6 +8,7 @@ use engine::view::render::{all, instance, shot_format, Renderer, Text, Ui};
 
 use super::{Mind, DOOR};
 use crate::content;
+use crate::shade::Shades;
 use crate::game::{Game, Input};
 
 /// 放在存档旁边的这个文件夹里
@@ -49,6 +50,7 @@ pub fn run() -> Result<(), String> {
 pub struct Room {
     ui: Ui,
     r: Option<Option<Renderer>>,
+    shades: Shades,
 }
 impl Default for Room {
     fn default() -> Room {
@@ -57,7 +59,7 @@ impl Default for Room {
 }
 impl Room {
     pub fn new() -> Room {
-        Room { ui: Ui { text: Text::new(), size: vec2(1600.0, 900.0), ..Ui::empty() }, r: None }
+        Room { ui: Ui { text: Text::new(), size: vec2(1600.0, 900.0), ..Ui::empty() }, r: None, shades: Shades::new(content::dir()) }
     }
     /// 过一帧。返回是不是正忙着操作，忙就不用歇
     pub fn tick(&mut self, g: &mut Game, m: &mut Mind) -> bool {
@@ -70,8 +72,15 @@ impl Room {
             g.ui(&mut self.ui, &i);
             self.ui.q.clear();
         }
-        if m.shooting() {
+        if m.shooting() || m.painting() {
             let r = self.r.get_or_insert_with(|| Renderer::new(None, &instance(None, all()), Some(shot_format())).ok());
+            if let Some(r) = r {
+                self.shades.step(g, r);
+                // 改过的画面程序换上了再拍
+                if r.recoding() {
+                    return false;
+                }
+            }
             m.after(g, r.as_mut());
         }
         m.acting()

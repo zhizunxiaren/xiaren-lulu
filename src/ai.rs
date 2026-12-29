@@ -132,6 +132,10 @@ impl Mind {
     pub fn acting(&self) -> bool {
         matches!(self.job, Some((Job::Act(_), _)))
     }
+    /// 正在换画面程序，要有显卡才换得上
+    pub fn painting(&self) -> bool {
+        matches!(&self.job, Some((Job::Edit(e), _)) if e.paints())
+    }
     /// 等着拍照
     pub fn shooting(&self) -> bool {
         matches!(self.job, Some((Job::Picture(_), _)))
@@ -343,7 +347,7 @@ impl Mind {
         v.push(look::state(g));
         v.push(format!("内容文件夹 {}，{}", crate::home::full(&crate::content::dir().to_string_lossy()), if g.renewed().0 { "改了会马上换上" } else { "没在盯着" }));
         v.push(format!("存档和记录放在 {}（耗时记录 lulu-speed.log，出错记录 lulu-error.log）", crate::home::full("")));
-        v.push(if g.errors().is_empty() { "内容没有错".into() } else { format!("内容有错：\n{}", g.errors().join("\n")) });
+        v.push(if g.errors().is_empty() && g.shades.1.is_empty() { "内容没有错".into() } else { format!("内容有错：\n{}", [g.errors(), &g.shades.1].concat().join("\n")) });
         if !g.stats.is_empty() {
             v.push(g.stats.clone());
         }

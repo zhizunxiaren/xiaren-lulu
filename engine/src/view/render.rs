@@ -32,6 +32,7 @@ mod mesh;
 mod panel;
 mod parts;
 mod passes;
+mod recode;
 mod setup;
 mod shot;
 mod sky;
@@ -55,6 +56,7 @@ pub use setup::Card;
 use setup::{tex, Forge, Pipes, Target};
 use sky::{frame, lens, Frame, Globals};
 use steady::{Mesh, Step, Still, Trail};
+pub use recode::{code, proof, NAMES as SHADERS};
 pub use ui::{Text, Ui, UiInst, Words};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -160,6 +162,10 @@ pub struct Renderer {
     hands: Hands,
     depth_l: wgpu::BindGroupLayout,
     slide_l: wgpu::BindGroupLayout,
+    forms: setup::Forms,
+    /// 正在后台重编的显卡程序
+    redo: Option<recode::Redo>,
+    coded: [String; 2],
     mesh: wgpu::Buffer,
     /// 基本形状的顶点次序；ranges 和 low 是里面的段落
     corners: wgpu::Buffer,

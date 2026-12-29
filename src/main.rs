@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use lulu::ai::{self, Mind};
+use lulu::shade::Shades;
 use lulu::game::{settings, Game, Input, Mode, QUIET};
 use engine::base::math::*;
 use engine::base::meter::time;
@@ -78,6 +79,7 @@ struct App {
     game: Game,
     /// 给 AI 开着的门；开不了也照样玩
     mind: Option<Mind>,
+    shades: Shades,
     input: Input,
     /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
     keys: std::collections::HashSet<String>,
@@ -283,6 +285,7 @@ impl App {
         r.scale = if quality == 0 { self.auto.scale } else { QUALITY[quality] };
         r.steady = self.game.settings.steady;
         r.smooth = true;
+        self.shades.step(&mut self.game, r);
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
@@ -694,6 +697,7 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         slept: false,
         game,
         mind: Mind::open(ai::DOOR, false).ok(),
+        shades: Shades::new(lulu::content::dir()),
         input: Input::default(),
         keys: Default::default(),
         grabbed: false,
