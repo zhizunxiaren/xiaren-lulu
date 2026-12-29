@@ -55,6 +55,8 @@ pub struct Npc {
     goal: Option<Vec3>,
     think: f32,
     rest: f32,
+    /// 上一帧算下来一丝没动
+    still: bool,
     stuck: f32,
     fall: f32,
     /// 到不了目的地的次数
@@ -162,6 +164,7 @@ impl People {
                 think: k as f32 * 0.13,
                 rest: 2.0 + k as f32,
                 stuck: 0.0,
+                still: false,
                 fall: 0.0,
                 lost: 0,
                 jam: (Vec3::ZERO, 0),
@@ -575,8 +578,8 @@ impl People {
     fn stroll(&mut self, w: &mut Sim, k: usize) {
         let pos = self.npcs[k].pos;
         let (deep, swim) = legs::depth(w, pos);
-        // 站着没动的人隔几帧才看一次脚下。竖着的速度不算：站在地上时它总是往下压着的
-        if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].vel.with_y(0.0).length() < 0.05 && (w.ticks + k as u64) % 6 != 0 {
+        // 站着一丝没动的人隔几帧才看一次脚下：再算也是原地。竖着的速度不算，站在地上时它总是往下压着的
+        if self.npcs[k].route.is_empty() && !swim && self.npcs[k].grounded && self.npcs[k].still && self.npcs[k].vel.with_y(0.0).length() < 0.05 && (w.ticks + k as u64) % 6 != 0 {
             if self.npcs[k].busy > 0.0 {
                 let d = w.focus - pos;
                 let want = (-d.x).atan2(-d.z);
@@ -660,6 +663,7 @@ impl People {
         } else {
             n.stuck = (n.stuck - DT * 0.5).max(0.0);
         }
+        n.still = p == pos;
         n.pos = p;
         n.grounded = ground;
         if n.stuck > 1.2 {

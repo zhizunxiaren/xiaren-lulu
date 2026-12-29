@@ -144,6 +144,14 @@ impl Bot {
             if self.dist(x, y) < r + 0.3 {
                 return Ok(());
             }
+            // 正有人跟我说话就走不动，先听完
+            for _ in 0..200 {
+                if self.g.story.talk.is_none() {
+                    break;
+                }
+                self.tick(&Input { take: true, ..Default::default() });
+                self.wait(0.05);
+            }
             let feet = self.g.me.pos - Vec3::Y * 0.87;
             let route = self.g.sim.path(feet, vec2(x, -y), r);
             if !route.ok {
@@ -2111,7 +2119,12 @@ impl Bot {
                 seen.push(s.clone());
             }
             self.swoon = false;
-            match self.obey(&s) {
+            let r = self.obey(&s);
+            if self.swoon {
+                // 昏倒醒来换了地方，路断没断要查几秒才知道，真人也要先看一眼四周
+                self.wait(8.0);
+            }
+            match r {
                 // 路上被狼咬昏了，醒来在灯塔：照着新的提示重新走
                 Err(_) if self.swoon => continue,
                 r => r.map_err(|e| format!("{s}：{e}"))?,

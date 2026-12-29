@@ -295,16 +295,19 @@ fn setup(def: (&str, f32, &str)) -> (Vec<u64>, f32, String) {
 #[test]
 fn wander_opening() {
     let (seeds, minutes, to) = setup(("1-3", 4.0, "q2"));
-    let mut bad = vec![];
-    for s in &seeds {
-        let mut b = Bot::from_seed(&format!("wander{s}"), 40 + *s as u32);
-        let r = mess(&mut b, *s, minutes, &to, 260);
-        match r {
-            Ok(t) => println!("种子 {s} 走通，{t:?}"),
-            Err(e) => bad.push(e),
-        }
+    let bad = abreast(seeds.clone(), |s| {
+        let mut b = Bot::from_seed(&format!("wander{s}"), 40 + s as u32);
+        let r = mess(&mut b, s, minutes, &to, 260);
         b.pic();
-    }
+        match r {
+            Ok(t) => {
+                println!("种子 {s} 走通，{t:?}");
+                None
+            }
+            Err(e) => Some(e),
+        }
+    });
+    let bad: Vec<String> = bad.into_iter().flatten().collect();
     assert!(bad.is_empty(), "{} 个里 {} 个走不通\n{}", seeds.len(), bad.len(), bad.join("\n\n"));
 }
 /// 从一章的开头接着玩，每个任务做之前都先乱来几分钟
