@@ -184,7 +184,11 @@ fn digest(names: &[String], d: &[u8]) -> u64 {
     let names = names.iter().flat_map(|m| m.bytes().chain([0]));
     names.chain(d.iter().copied()).fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
-pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<Loaded, String> {
+pub fn unpack(pg: Arc<Program>, d: Vec<u8>) -> Result<Loaded, String> {
+    unpack_on(pg, d, "island")
+}
+/// 放回哪片场地。只有同一片场地存下来的才对得上
+pub fn unpack_on(pg: Arc<Program>, mut d: Vec<u8>, land: &str) -> Result<Loaded, String> {
     if !whole(&d) {
         return Err("存档已损坏".into());
     }
@@ -196,10 +200,10 @@ pub fn unpack(pg: Arc<Program>, mut d: Vec<u8>) -> Result<Loaded, String> {
     if ![MAGIC, WORDY, BAGLESS, BODILESS, UNFALLEN, UNTIMED, OLD].contains(&magic) {
         return Err("存档是旧版本或已损坏".into());
     }
-    let mut s = Sim::vacant(pg, "island");
-    let mut pp = People::new(&mut s);
+    let mut s = Sim::vacant(pg, land);
+    let mut pp = if land == "lab" { People::default() } else { People::new(&mut s) };
     let mut wd = Wild::new(&s);
-    let mut st = Story::new(false);
+    let mut st = Story::new(land != "island");
     let mut pl = Player::default();
     walk(&mut b, &mut s, &mut pp, &mut wd, &mut st, &mut pl, magic);
     b.u(&mut m);

@@ -8,7 +8,9 @@
 //! - `hero`    人形的动作和外观
 //! - `save`    存档
 //! - `home`    存档和设置放在哪
+//! - `ai`      给 AI 用的门：看世界、动手、改内容、验证
 //! - `game`    一局游戏：玩家、镜头、工具、画面、界面
+pub mod ai;
 pub mod bag;
 pub mod body;
 pub mod content;

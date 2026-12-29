@@ -4,11 +4,25 @@ use super::*;
 impl Renderer {
     /// 把 shot 读回的像素写成 PNG
     pub fn png(path: &str, d: &[u8], w: u32, h: u32) {
-        let f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        Renderer::png_to(std::io::BufWriter::new(std::fs::File::create(path).unwrap()), d, w, h);
+    }
+    pub fn png_to(f: impl std::io::Write, d: &[u8], w: u32, h: u32) {
         let mut e = png::Encoder::new(f, w, h);
         e.set_color(png::ColorType::Rgba);
         e.set_depth(png::BitDepth::Eight);
         e.write_header().unwrap().write_image_data(d).unwrap();
+    }
+    /// 正画着窗口的时候另外拍一张，窗口里的画面不受影响：换一张自己的画布，不动多帧合成记着的上一帧
+    pub fn aside(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], w: u32, h: u32) -> Vec<u8> {
+        let was = (self.target.take(), std::mem::take(&mut self.trail), self.coming.take(), self.fitted);
+        let set = (self.steady, self.scale, self.smooth, self.tier, self.every);
+        self.target = self.spare.take();
+        (self.steady, self.scale, self.smooth, self.tier, self.every) = (false, 1.0, false, Some(2), 0);
+        let d = self.shot(sim, view, lights, fx, w, h);
+        self.spare = self.target.take();
+        (self.target, self.trail, self.coming, self.fitted) = was;
+        (self.steady, self.scale, self.smooth, self.tier, self.every) = set;
+        d
     }
     /// 离屏渲染一帧并读回像素（测试截图用）
     pub fn shot(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], w: u32, h: u32) -> Vec<u8> {

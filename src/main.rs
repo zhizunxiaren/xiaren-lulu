@@ -7,6 +7,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use lulu::ai::{self, Mind};
 use lulu::game::{settings, Game, Input, Mode, QUIET};
 use engine::base::math::*;
 use engine::base::meter::time;
@@ -75,6 +76,8 @@ struct App {
     /// 刚醒，还没画过
     slept: bool,
     game: Game,
+    /// 给 AI 开着的门；开不了也照样玩
+    mind: Option<Mind>,
     input: Input,
     /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
     keys: std::collections::HashSet<String>,
@@ -255,6 +258,10 @@ impl App {
             i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.game.settings.sense;
         }
         self.input.mouse = i.mouse;
+        let human = !self.keys.is_empty() || i.look.length() > 0.01 || i.wheel != 0.0;
+        if let Some(m) = &mut self.mind {
+            m.before(&mut self.game, &mut i, dt.min(0.1), human);
+        }
         let t = Instant::now();
         self.stepping = true;
         time("更新", || self.game.update(&i, dt));
@@ -288,6 +295,9 @@ impl App {
         let size = win.inner_size();
         if size.width == 0 || size.height == 0 {
             // 最小化了：没有东西可画，歇着，别占着处理器空转
+            if let Some(m) = &mut self.mind {
+                m.after(&mut self.game, Some(r));
+            }
             std::thread::sleep(Duration::from_millis(30));
             self.panel.skip();
             self.left = Instant::now();
@@ -303,6 +313,10 @@ impl App {
         let mut u = std::mem::replace(&mut r.ui, Ui::empty());
         time("界面", || self.game.ui(&mut u, &i));
         self.panel.draw(&mut u, &r.gpu, r.timed());
+        if let Some(m) = &mut self.mind {
+            m.screen = u.size;
+            m.sign(&self.game, &mut u);
+        }
         r.ui = u;
         let sim = &self.game.sim;
         let drawn = catch_unwind(AssertUnwindSafe(|| time("画", || r.draw(sim, &view, &l, &fx, &v, cfg.0, cfg.1))));
@@ -314,6 +328,9 @@ impl App {
             return;
         }
         time("送显", || g.show(&r.queue, tex));
+        if let Some(m) = &mut self.mind {
+            m.after(&mut self.game, Some(r));
+        }
         let (at, scale) = (view.eye, r.scale);
         self.panel.sprint();
         if self.boot.is_some() {
@@ -489,7 +506,7 @@ impl App {
     fn nap(&mut self) -> Option<Instant> {
         let now = Instant::now();
         // 还在开机、显卡刚掉的时候都有活要干
-        let busy = self.boot.is_some() || self.hurt.is_some();
+        let busy = self.boot.is_some() || self.hurt.is_some() || self.mind.as_ref().is_some_and(|m| m.busy());
         let r = self.r.as_mut().filter(|_| !busy)?;
         match self.rest.check(now, self.focused, self.game.paused) {
             Some(Turn::Down) => self.panel.rest(r),
@@ -630,6 +647,13 @@ fn main() {
             n.push_str(&s);
         }
     }));
+    if std::env::args().nth(1).as_deref() == Some("--room") {
+        if let Err(e) = ai::room::run() {
+            let _ = std::fs::write(tell::LOG, e);
+            std::process::exit(1);
+        }
+        return;
+    }
     tell::guard();
     engine::base::os::full_speed();
     let skip = if tell::avoid() { glass::FIRST } else { wgpu::Backends::empty() };
@@ -669,6 +693,7 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         rest: Rest::new(Instant::now()),
         slept: false,
         game,
+        mind: Mind::open(ai::DOOR, false).ok(),
         input: Input::default(),
         keys: Default::default(),
         grabbed: false,

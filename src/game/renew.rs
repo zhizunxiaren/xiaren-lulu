@@ -30,6 +30,8 @@ pub(super) struct News {
     raise: bool,
     /// 换之前就挨着东西站的人（空的是玩家自己），不是新东西压的，不用挪
     tight: Vec<String>,
+    /// 改过的内容有结果几次了：换上了，或者写错了没换
+    pub(super) turns: u32,
 }
 pub(super) fn show(v: Vec<Error>) -> Vec<String> {
     v.iter().map(|e| e.to_string()).collect()
@@ -44,11 +46,16 @@ impl Game {
             std::panic::catch_unwind(|| content::compile(&files)).unwrap_or_else(odd)
         }));
     }
+    /// 正盯着内容文件夹；到现在改过的内容有结果几次了
+    pub fn renewed(&self) -> (bool, u32) {
+        (self.news.watch.is_some(), self.news.turns)
+    }
     pub(super) fn renew(&mut self) {
         match self.news.watch.as_ref().and_then(|w| w.take()) {
             Some(Ok(pg)) => {
                 let bad = fits(&self.sim.pg, &pg, &self.sim.land);
                 self.errors = show(bad);
+                self.news.turns += !self.errors.is_empty() as u32;
                 if self.errors.is_empty() {
                     self.draft(Arc::new(pg));
                 }
@@ -57,6 +64,7 @@ impl Game {
                 // 前一次改对的还没换上也不换了，等这次改好
                 self.news.draft = None;
                 self.errors = show(e);
+                self.news.turns += 1;
             }
             None => {}
         }
@@ -65,12 +73,14 @@ impl Game {
                 Ok(d) if *land == self.sim.land => {
                     self.news.draft = None;
                     self.swap(d);
+                    self.news.turns += 1;
                 }
                 // 排的时候人已经去了别处
                 Ok(_) => self.draft(pg.clone()),
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.news.draft = None;
+                    self.news.turns += 1;
                     self.say("content 没能更新，世界照旧");
                 }
             }

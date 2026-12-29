@@ -554,6 +554,7 @@ impl Renderer {
             smooth: false,
             coming: None,
             fitted: (0, 0),
+            spare: None,
             dry: false,
             extra: vec![],
             strands: vec![],

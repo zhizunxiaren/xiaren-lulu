@@ -90,6 +90,10 @@ impl Thing {
 }
 
 impl Game {
+    /// 最近的事里，这个世界时刻以后的：什么时候、什么事、连着几次
+    pub fn events(&self, after: f64) -> Vec<(f64, String, u32)> {
+        self.diary.0.iter().filter(|n| n.at > after).map(|n| (n.at, n.what.clone(), n.n)).collect()
+    }
     /// 记下这一步里碎的、炸的、劈下来的。要在画面把这些取走之前调用
     pub(super) fn jot(&mut self) {
         let (now, me) = (self.sim.time, self.me.pos);

@@ -96,17 +96,20 @@ impl Game {
         (self.gm.open, self.gm.used) = (true, true);
         self.gm_all();
     }
+    /// 要动这个世界了：先把以前的进度存好，从这里起这一局不再存档
+    pub fn gm_mind(&mut self) {
+        if !self.gm.used {
+            self.save_now();
+            self.gm.used = true;
+        }
+    }
     /// 执行一条指令，结果写在面板底下
     pub fn gm_run(&mut self, line: &str) -> bool {
         let line = line.trim().to_lowercase();
         if line.is_empty() {
             return false;
         }
-        if !self.gm.used {
-            // 先把用指令以前的进度存好
-            self.save_now();
-            self.gm.used = true;
-        }
+        self.gm_mind();
         let r = self.gm_do(&line);
         let ok = r.is_ok();
         self.gm.said.push(r.unwrap_or_else(|e| format!("没成：{e}")));
@@ -114,6 +117,10 @@ impl Game {
         self.gm.said.drain(..n);
         self.gm.last = line;
         ok
+    }
+    /// 有哪些指令：写法，做什么
+    pub fn gm_help() -> &'static [(&'static str, &'static str)] {
+        &HELP
     }
     /// 上一条指令的结果
     pub fn gm_said(&self) -> &str {

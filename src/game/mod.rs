@@ -52,6 +52,7 @@ mod renew;
 pub mod player;
 pub mod rope;
 mod scene;
+mod steer;
 mod skin;
 pub mod settings;
 
@@ -230,6 +231,8 @@ pub struct Game {
     /// GM 控制台
     pub gm: gm::Gm,
     reset_ask: f32,
+    /// 外面的程序叫世界停住，好慢慢看。内容改了照样换上
+    pub still: bool,
 }
 
 fn load() -> (Arc<Program>, Vec<String>) {
@@ -325,6 +328,7 @@ impl Game {
             errors,
             new_ask: 0.0,
             reset_ask: 0.0,
+            still: false,
         };
         g.enter();
         g
@@ -349,6 +353,7 @@ impl Game {
         self.packing = false;
         self.map = false;
         self.paused = false;
+        self.still = false;
         self.toasts.clear();
         self.diary = Default::default();
         self.cheer = None;
@@ -529,6 +534,9 @@ impl Game {
     }
     pub fn update(&mut self, i: &Input, dt: f32) {
         let dt = dt.min(0.1);
+        if self.still {
+            return self.wait(dt);
+        }
         time("·换世界", || self.arrive(dt));
         time("·换内容", || self.renew());
         self.time += dt;

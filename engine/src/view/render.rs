@@ -240,6 +240,8 @@ pub struct Renderer {
     /// 后台正在备的画布，和现在的画布是照多大的窗口配的
     coming: Option<std::sync::mpsc::Receiver<Target>>,
     fitted: (u32, u32),
+    /// 另外拍照用的画布
+    spare: Option<Target>,
     /// 只做处理器这边的活，不让显卡画。量帧间隔时用
     pub dry: bool,
 }
