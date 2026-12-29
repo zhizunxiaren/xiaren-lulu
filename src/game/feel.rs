@@ -1,7 +1,9 @@
 //! 手感的数值都集中在这里：走、爬、镜头、飞。用到的地方现读，不另存一份，改了马上生效。
-//! 每组一个结构体，字段只用 f32 和 [f32; N]，`Default` 里是现在的数值。
+//! 每组一个结构体，字段只用 f32 和 [f32; N]。
+//! 平时用的是 content/feel.lulu 里写的（怎么读见 tune.rs），那里没写的才用 `Default`。
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Feel {
     pub walk: Walk,
     pub climb: Climb,
@@ -10,7 +12,7 @@ pub struct Feel {
     pub pad: Pad,
 }
 /// 走、跑、跳、游。速度都是米每秒
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Walk {
     /// 平常走多快（米/秒）
     pub speed: f32,
@@ -74,7 +76,7 @@ impl Default for Walk {
     }
 }
 /// 贴着墙爬
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Climb {
     /// 往上往下爬多快（米/秒）
     pub speed: f32,
@@ -126,7 +128,7 @@ impl Default for Climb {
     }
 }
 /// 镜头。平常离人多远由玩家用滚轮选
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Camera {
     /// 用工具、拿东西、说话时镜头靠到离人多近（米）
     pub near: f32,
@@ -184,7 +186,7 @@ impl Default for Camera {
     }
 }
 /// 张着布飞
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Fly {
     /// 按着方向时飞多快（米/秒）
     pub cruise: f32,
@@ -236,7 +238,7 @@ impl Default for Fly {
     }
 }
 /// 手柄
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pad {
     /// 右摇杆推到底，镜头每秒左右、上下各转多少弧度
     pub turn: [f32; 2],

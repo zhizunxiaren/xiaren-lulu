@@ -8,7 +8,7 @@ use super::*;
 use crate::base::crew::together;
 
 type Job<'a> = Box<dyn Fn() -> wgpu::RenderPipeline + Send + Sync + 'a>;
-const CODE: [&str; 2] = [include_str!("../scene.wgsl"), include_str!("../post.wgsl")];
+pub(super) const CODE: [&str; 2] = [include_str!("../scene.wgsl"), include_str!("../post.wgsl")];
 
 pub(super) struct Target {
     pub w: u32,
@@ -76,7 +76,7 @@ pipes! {
     blend,
     crisp,
 }
-fn module(dev: &wgpu::Device, s: &str) -> wgpu::ShaderModule {
+pub(super) fn module(dev: &wgpu::Device, s: &str) -> wgpu::ShaderModule {
     dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(s.into()) })
 }
 fn e(b: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
@@ -192,20 +192,26 @@ pub(super) fn hands(card: Card, surface: Option<&wgpu::Surface>, out: Option<wgp
     });
     let cache = store.and_then(|d| Cache::open(&dev, &info, &CODE, d));
     let post = module(&dev, CODE[1]);
+    let pipe = ui_pipe(&dev, fmt, &post, &post_l, &tex_l, cache.as_ref());
+    let list = buf(MAX_UI * 64, U::VERTEX);
+    Ok((Hands { alarm, dev, queue, ad, fmt, smp, post, post_l, tex_l, globals, bg, atlas, tray, atlas_bg, list, pipe }, cache))
+}
+/// 画界面的那一个，开机时最先编
+pub(super) fn ui_pipe(dev: &wgpu::Device, fmt: wgpu::TextureFormat, post: &wgpu::ShaderModule, post_l: &wgpu::BindGroupLayout, tex_l: &wgpu::BindGroupLayout, cache: Option<&Cache>) -> wgpu::RenderPipeline {
     let layout = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
-        bind_group_layouts: &[Some(&post_l), Some(&tex_l)],
+        bind_group_layouts: &[Some(post_l), Some(tex_l)],
         immediate_size: 0,
     });
-    let pipe = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("vs_ui"),
         layout: Some(&layout),
-        vertex: wgpu::VertexState { module: &post, entry_point: Some("vs_ui"), compilation_options: Default::default(), buffers: &[Some(quads())] },
+        vertex: wgpu::VertexState { module: post, entry_point: Some("vs_ui"), compilation_options: Default::default(), buffers: &[Some(quads())] },
         primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
         depth_stencil: None,
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &post,
+            module: post,
             entry_point: Some("fs_ui"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
@@ -215,99 +221,22 @@ pub(super) fn hands(card: Card, surface: Option<&wgpu::Surface>, out: Option<wgp
             })],
         }),
         multiview_mask: None,
-        cache: cache.as_ref().map(|c| &c.live),
-    });
-    let list = buf(MAX_UI * 64, U::VERTEX);
-    Ok((Hands { alarm, dev, queue, ad, fmt, smp, post, post_l, tex_l, globals, bg, atlas, tray, atlas_bg, list, pipe }, cache))
+        cache: cache.map(|c| &c.live),
+    })
 }
-impl Renderer {
-    pub fn new(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>) -> Result<Renderer, String> {
-        Renderer::open(surface, inst, out, None)
-    }
-    /// store 是放显卡程序存盘的文件夹。出了画面以后要调用 `keep`，才会存下来
-    pub fn open(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>, store: Option<&std::path::Path>) -> Result<Renderer, String> {
-        Ok(Boot::open(surface, inst, out, store)?.wait())
-    }
-    /// 开机的后半截：在后台跑，done 记编好了几个显卡程序
-    pub(super) fn build(hands: Hands, cache: Option<Cache>, done: &AtomicUsize) -> Renderer {
-        let Hands { dev, queue, ad, fmt, post, post_l, tex_l, .. } = hands.clone();
-        let info = ad.get_info();
-        let buf = |n: usize, u: wgpu::BufferUsages| {
-            dev.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: n as u64,
-                usage: u | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        use wgpu::BufferUsages as U;
-        let gs = std::mem::size_of::<Globals>();
-        let globals = buf(gs, U::UNIFORM);
-        let (field, liquid) = (buf(N * N * 32, U::STORAGE), buf(N * N * 16, U::STORAGE));
-        let zone = buf(N * N * 4, U::STORAGE);
-        let tread = buf((crate::view::tread::N * crate::view::tread::N) as usize * 8, U::STORAGE);
-        let vista = Vista::new(&dev, &queue);
-        let sh = dev.create_texture(&tex(2048, 2048, DEPTH));
-        let shadow = sh.create_view(&Default::default());
-        let wide = dev.create_texture(&tex(2048, 2048, DEPTH)).create_view(&Default::default());
-        let sc = dev.create_sampler(&wgpu::SamplerDescriptor {
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let ub = uniform();
-        let sb = wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        };
-        let dt = wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Depth,
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        };
-        let ft = picture();
-        let lay = |en: &[wgpu::BindGroupLayoutEntry]| {
-            dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: en })
-        };
-        let main_l = lay(&[
-            e(0, ub),
-            e(1, sb),
-            e(2, dt),
-            e(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
-            e(4, sb),
-            e(5, sb),
-            e(6, sb),
-            e(7, dt),
-            e(8, sb),
-        ]);
-        let shadow_l = lay(&[e(0, ub), e(1, sb)]);
-        let depth_l = lay(&[e(0, dt)]);
-        let slide_l = lay(&[e(0, dt), e(1, ft)]);
-        let bind = |l: &wgpu::BindGroupLayout, r: Vec<wgpu::BindingResource>| {
-            let en: Vec<_> =
-                r.into_iter().enumerate().map(|(i, r)| wgpu::BindGroupEntry { binding: i as u32, resource: r }).collect();
-            dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: l, entries: &en })
-        };
-        let bg = bind(
-            &main_l,
-            vec![
-                globals.as_entire_binding(),
-                field.as_entire_binding(),
-                wgpu::BindingResource::TextureView(&shadow),
-                wgpu::BindingResource::Sampler(&sc),
-                liquid.as_entire_binding(),
-                zone.as_entire_binding(),
-                vista.far.as_entire_binding(),
-                wgpu::BindingResource::TextureView(&wide),
-                tread.as_entire_binding(),
-            ],
-        );
-        let bg_shadow = bind(&shadow_l, vec![globals.as_entire_binding(), field.as_entire_binding()]);
-        let bg_post = bind(&post_l, vec![globals.as_entire_binding()]);
-        // ── 管线 ──
-        let scene = module(&dev, CODE[0]);
+/// 显卡程序要的各种东西怎么摆
+#[derive(Clone)]
+pub(super) struct Forms {
+    main: wgpu::BindGroupLayout,
+    shadow: wgpu::BindGroupLayout,
+    depth: wgpu::BindGroupLayout,
+    slide: wgpu::BindGroupLayout,
+    pub(super) post: wgpu::BindGroupLayout,
+    pub(super) tex: wgpu::BindGroupLayout,
+}
+impl Forms {
+    /// 编好全部显卡程序。done 是开机时的进度，几个核一起编；没有它就在这个线程里慢慢编
+    pub(super) fn pipes(&self, dev: &wgpu::Device, fmt: wgpu::TextureFormat, scene: &wgpu::ShaderModule, post: &wgpu::ShaderModule, cache: Option<&Cache>, done: Option<&AtomicUsize>) -> Pipes {
         let pl = |l: &[Option<&wgpu::BindGroupLayout>]| {
             dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -315,12 +244,12 @@ impl Renderer {
                 immediate_size: 0,
             })
         };
-        let l_main = pl(&[Some(&main_l)]);
-        let l_soft = pl(&[Some(&main_l), Some(&depth_l)]);
-        let l_shadow = pl(&[Some(&shadow_l)]);
-        let l_post = pl(&[Some(&post_l), Some(&tex_l)]);
-        let l_blend = pl(&[Some(&post_l), Some(&tex_l), Some(&slide_l)]);
-        let l_ao = pl(&[Some(&post_l), Some(&tex_l), Some(&depth_l)]);
+        let l_main = pl(&[Some(&self.main)]);
+        let l_soft = pl(&[Some(&self.main), Some(&self.depth)]);
+        let l_shadow = pl(&[Some(&self.shadow)]);
+        let l_post = pl(&[Some(&self.post), Some(&self.tex)]);
+        let l_blend = pl(&[Some(&self.post), Some(&self.tex), Some(&self.slide)]);
+        let l_ao = pl(&[Some(&self.post), Some(&self.tex), Some(&self.depth)]);
         let va = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3];
         let ia = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
         let geo = [
@@ -425,55 +354,146 @@ impl Renderer {
                     targets: &targets,
                 }),
                 multiview_mask: None,
-                cache: cache.as_ref().map(|c| &c.live),
+                cache: cache.map(|c| &c.live),
             })
         };
         let rg8 = [wgpu::TextureFormat::Rg8Unorm];
         let last = [fmt];
         // 先只记下怎么编，再几个核一起编
         let jobs: Pipes<Job> = Pipes {
-            shadow: Box::new(|| make(&scene, &l_shadow, "vs_shadow", None, &geo, Z::Write, false, false)),
-            wide: Box::new(|| make(&scene, &l_shadow, "vs_wide", None, &geo, Z::Write, false, false)),
-            wide_land: Box::new(|| make(&scene, &l_shadow, "vs_wide_land", None, &[], Z::Write, false, false)),
-            near_land: Box::new(|| make(&scene, &l_shadow, "vs_near_land", None, &[], Z::Write, false, false)),
-            shaft: Box::new(|| make(&post, &l_ao, "vs", Some(("shaft", &[HDR], None)), &[], Z::Off, false, false)),
-            shaft_add: Box::new(|| make(&post, &l_post, "vs", Some(("shaft_add", &[HDR], Some(add))), &[], Z::Off, false, false)),
-            part: Box::new(|| make(&scene, &l_main, "vs_part", Some(("fs_part", &[HDR], None)), &geo, Z::Write, true, false)),
-            ground: Box::new(|| make(&scene, &l_main, "vs_ground", Some(("fs_ground", &[HDR], None)), &[], Z::Write, false, false)),
-            far: Box::new(|| make(&scene, &l_main, "vs_far", Some(("fs_far", &[HDR], None)), &nodes, Z::Write, false, false)),
-            grass: Box::new(|| make(&scene, &l_main, "vs_grass", Some(("fs_grass", &[HDR], None)), &[], Z::Write, false, false)),
-            sky: Box::new(|| make(&scene, &l_main, "vs_full", Some(("fs_sky", &[HDR], None)), &[], Z::Sky, false, false)),
-            water: Box::new(|| make(&scene, &l_soft, "vs_water", Some(("fs_water", &[HDR], Some(veil))), &[], Z::Read, false, false)),
-            glass: Box::new(|| make(&scene, &l_main, "vs_part", Some(("fs_glass", &[HDR], Some(veil))), &geo, Z::Read, true, false)),
-            fx: Box::new(|| make(&scene, &l_soft, "vs_fx", Some(("fs_fx", &[HDR], Some(over))), &quads, Z::Read, false, true)),
-            haze: Box::new(|| make(&scene, &l_soft, "vs_fx", Some(("fs_haze", &[HDR], Some(over))), &quads, Z::Off, false, true)),
-            haze_up: Box::new(|| make(&post, &l_ao, "vs", Some(("haze_up", &[HDR], Some(over))), &[], Z::Off, false, false)),
-            ao: Box::new(|| make(&post, &l_ao, "vs", Some(("ao", &rg8, None)), &[], Z::Off, false, false)),
-            ao_apply: Box::new(|| make(&post, &l_post, "vs", Some(("ao_apply", &[HDR], Some(mul))), &[], Z::Off, false, false)),
-            first: Box::new(|| make(&post, &l_post, "vs", Some(("first", &[HDR], None)), &[], Z::Off, false, false)),
-            down: Box::new(|| make(&post, &l_post, "vs", Some(("down", &[HDR], None)), &[], Z::Off, false, false)),
-            up: Box::new(|| make(&post, &l_post, "vs", Some(("up", &[HDR], Some(add))), &[], Z::Off, false, false)),
-            tone: Box::new(|| make(&post, &l_post, "vs", Some(("tone", &[LDR], None)), &[], Z::Off, false, false)),
-            fxaa: Box::new(|| make(&post, &l_post, "vs", Some(("fxaa", &last, None)), &[], Z::Off, false, false)),
-            slide: Box::new(|| make(&scene, &l_main, "vs_move", Some(("fs_move", &[SLIDE], None)), &moved, Z::Again, true, false)),
-            blend: Box::new(|| make(&post, &l_blend, "vs", Some(("blend", &[HDR, HDR], None)), &[], Z::Off, false, false)),
-            crisp: Box::new(|| make(&post, &l_post, "vs", Some(("crisp", &last, None)), &[], Z::Off, false, false)),
+            shadow: Box::new(|| make(scene, &l_shadow, "vs_shadow", None, &geo, Z::Write, false, false)),
+            wide: Box::new(|| make(scene, &l_shadow, "vs_wide", None, &geo, Z::Write, false, false)),
+            wide_land: Box::new(|| make(scene, &l_shadow, "vs_wide_land", None, &[], Z::Write, false, false)),
+            near_land: Box::new(|| make(scene, &l_shadow, "vs_near_land", None, &[], Z::Write, false, false)),
+            shaft: Box::new(|| make(post, &l_ao, "vs", Some(("shaft", &[HDR], None)), &[], Z::Off, false, false)),
+            shaft_add: Box::new(|| make(post, &l_post, "vs", Some(("shaft_add", &[HDR], Some(add))), &[], Z::Off, false, false)),
+            part: Box::new(|| make(scene, &l_main, "vs_part", Some(("fs_part", &[HDR], None)), &geo, Z::Write, true, false)),
+            ground: Box::new(|| make(scene, &l_main, "vs_ground", Some(("fs_ground", &[HDR], None)), &[], Z::Write, false, false)),
+            far: Box::new(|| make(scene, &l_main, "vs_far", Some(("fs_far", &[HDR], None)), &nodes, Z::Write, false, false)),
+            grass: Box::new(|| make(scene, &l_main, "vs_grass", Some(("fs_grass", &[HDR], None)), &[], Z::Write, false, false)),
+            sky: Box::new(|| make(scene, &l_main, "vs_full", Some(("fs_sky", &[HDR], None)), &[], Z::Sky, false, false)),
+            water: Box::new(|| make(scene, &l_soft, "vs_water", Some(("fs_water", &[HDR], Some(veil))), &[], Z::Read, false, false)),
+            glass: Box::new(|| make(scene, &l_main, "vs_part", Some(("fs_glass", &[HDR], Some(veil))), &geo, Z::Read, true, false)),
+            fx: Box::new(|| make(scene, &l_soft, "vs_fx", Some(("fs_fx", &[HDR], Some(over))), &quads, Z::Read, false, true)),
+            haze: Box::new(|| make(scene, &l_soft, "vs_fx", Some(("fs_haze", &[HDR], Some(over))), &quads, Z::Off, false, true)),
+            haze_up: Box::new(|| make(post, &l_ao, "vs", Some(("haze_up", &[HDR], Some(over))), &[], Z::Off, false, false)),
+            ao: Box::new(|| make(post, &l_ao, "vs", Some(("ao", &rg8, None)), &[], Z::Off, false, false)),
+            ao_apply: Box::new(|| make(post, &l_post, "vs", Some(("ao_apply", &[HDR], Some(mul))), &[], Z::Off, false, false)),
+            first: Box::new(|| make(post, &l_post, "vs", Some(("first", &[HDR], None)), &[], Z::Off, false, false)),
+            down: Box::new(|| make(post, &l_post, "vs", Some(("down", &[HDR], None)), &[], Z::Off, false, false)),
+            up: Box::new(|| make(post, &l_post, "vs", Some(("up", &[HDR], Some(add))), &[], Z::Off, false, false)),
+            tone: Box::new(|| make(post, &l_post, "vs", Some(("tone", &[LDR], None)), &[], Z::Off, false, false)),
+            fxaa: Box::new(|| make(post, &l_post, "vs", Some(("fxaa", &last, None)), &[], Z::Off, false, false)),
+            slide: Box::new(|| make(scene, &l_main, "vs_move", Some(("fs_move", &[SLIDE], None)), &moved, Z::Again, true, false)),
+            blend: Box::new(|| make(post, &l_blend, "vs", Some(("blend", &[HDR, HDR], None)), &[], Z::Off, false, false)),
+            crisp: Box::new(|| make(post, &l_post, "vs", Some(("crisp", &last, None)), &[], Z::Off, false, false)),
         };
         let mut list = vec![];
         let jobs = jobs.map(|j| {
             list.push(j);
             list.len() - 1
         });
-        let mut ready: Vec<_> = together(|| {
-            let one = |j: &Job| {
-                let p = j();
-                done.fetch_add(1, Ordering::Relaxed);
-                Some(p)
-            };
-            list.par_iter().with_max_len(1).map(one).collect()
-        });
+        let one = |j: &Job| {
+            let p = j();
+            if let Some(n) = done {
+                n.fetch_add(1, Ordering::Relaxed);
+            }
+            Some(p)
+        };
+        // 玩着的时候换，一个一个来，不和画面抢
+        let mut ready: Vec<_> = if done.is_some() { together(|| list.par_iter().with_max_len(1).map(one).collect()) } else { list.iter().map(one).collect() };
         drop(list);
-        let p = jobs.map(|k| ready[k].take().unwrap());
+        jobs.map(|k| ready[k].take().unwrap())
+    }
+}
+impl Renderer {
+    pub fn new(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>) -> Result<Renderer, String> {
+        Renderer::open(surface, inst, out, None)
+    }
+    /// store 是放显卡程序存盘的文件夹。出了画面以后要调用 `keep`，才会存下来
+    pub fn open(surface: Option<&wgpu::Surface>, inst: &wgpu::Instance, out: Option<wgpu::TextureFormat>, store: Option<&std::path::Path>) -> Result<Renderer, String> {
+        Ok(Boot::open(surface, inst, out, store)?.wait())
+    }
+    /// 开机的后半截：在后台跑，done 记编好了几个显卡程序
+    pub(super) fn build(hands: Hands, cache: Option<Cache>, done: &AtomicUsize) -> Renderer {
+        let Hands { dev, queue, ad, fmt, post, post_l, tex_l, .. } = hands.clone();
+        let info = ad.get_info();
+        let buf = |n: usize, u: wgpu::BufferUsages| {
+            dev.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: n as u64,
+                usage: u | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as U;
+        let gs = std::mem::size_of::<Globals>();
+        let globals = buf(gs, U::UNIFORM);
+        let (field, liquid) = (buf(N * N * 32, U::STORAGE), buf(N * N * 16, U::STORAGE));
+        let zone = buf(N * N * 4, U::STORAGE);
+        let tread = buf((crate::view::tread::N * crate::view::tread::N) as usize * 8, U::STORAGE);
+        let vista = Vista::new(&dev, &queue);
+        let sh = dev.create_texture(&tex(2048, 2048, DEPTH));
+        let shadow = sh.create_view(&Default::default());
+        let wide = dev.create_texture(&tex(2048, 2048, DEPTH)).create_view(&Default::default());
+        let sc = dev.create_sampler(&wgpu::SamplerDescriptor {
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let ub = uniform();
+        let sb = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let dt = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let ft = picture();
+        let lay = |en: &[wgpu::BindGroupLayoutEntry]| {
+            dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: en })
+        };
+        let main_l = lay(&[
+            e(0, ub),
+            e(1, sb),
+            e(2, dt),
+            e(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            e(4, sb),
+            e(5, sb),
+            e(6, sb),
+            e(7, dt),
+            e(8, sb),
+        ]);
+        let shadow_l = lay(&[e(0, ub), e(1, sb)]);
+        let depth_l = lay(&[e(0, dt)]);
+        let slide_l = lay(&[e(0, dt), e(1, ft)]);
+        let bind = |l: &wgpu::BindGroupLayout, r: Vec<wgpu::BindingResource>| {
+            let en: Vec<_> =
+                r.into_iter().enumerate().map(|(i, r)| wgpu::BindGroupEntry { binding: i as u32, resource: r }).collect();
+            dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: l, entries: &en })
+        };
+        let bg = bind(
+            &main_l,
+            vec![
+                globals.as_entire_binding(),
+                field.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&shadow),
+                wgpu::BindingResource::Sampler(&sc),
+                liquid.as_entire_binding(),
+                zone.as_entire_binding(),
+                vista.far.as_entire_binding(),
+                wgpu::BindingResource::TextureView(&wide),
+                tread.as_entire_binding(),
+            ],
+        );
+        let bg_shadow = bind(&shadow_l, vec![globals.as_entire_binding(), field.as_entire_binding()]);
+        let bg_post = bind(&post_l, vec![globals.as_entire_binding()]);
+        let forms = Forms { main: main_l, shadow: shadow_l, depth: depth_l.clone(), slide: slide_l.clone(), post: post_l, tex: tex_l };
+        let p = forms.pipes(&dev, fmt, &module(&dev, CODE[0]), &post, cache.as_ref(), Some(done));
         let (mut mv, mut mi) = (vec![], vec![]);
         let [cube, tube, ball] = share(meshes(18, 5, 4), &mut mv, &mut mi);
         let [_, _, mid] = share(meshes(18, 5, 3), &mut mv, &mut mi);
@@ -554,6 +574,7 @@ impl Renderer {
             smooth: false,
             coming: None,
             fitted: (0, 0),
+            spare: None,
             dry: false,
             extra: vec![],
             strands: vec![],
@@ -571,6 +592,9 @@ impl Renderer {
             hands,
             depth_l,
             slide_l,
+            forms,
+            redo: None,
+            coded: recode::code(),
             steady: false,
             trail: Trail::default(),
             moves,

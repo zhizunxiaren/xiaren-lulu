@@ -232,11 +232,12 @@ impl Game {
     /// content 写错了，盖在最上面说
     fn wrong(&self, u: &mut Ui) {
         let w = u.w();
-        if !self.errors.is_empty() {
-            let n = self.errors.len().min(8);
+        let wrongs = self.wrongs();
+        if !wrongs.is_empty() {
+            let n = wrongs.len().min(8);
             u.rect(w / 2.0 - 380.0, 90.0, 760.0, 70.0 + n as f32 * 23.0, 12.0, [0.20, 0.05, 0.04, 0.92]);
             u.label(w / 2.0 - 356.0, 104.0, 18.0, GOLD, WRONG);
-            for (k, e) in self.errors.iter().take(n).enumerate() {
+            for (k, e) in wrongs.iter().take(n).enumerate() {
                 u.label(w / 2.0 - 356.0, 138.0 + k as f32 * 23.0, 15.0, INK, e);
             }
         }
@@ -387,10 +388,11 @@ impl Game {
         for (k, t) in self.toasts.iter().rev().enumerate() {
             u.label(x, h - 60.0 - k as f32 * 26.0, 16.0, [1.0, 0.86, 0.6, 1.0], &t.text);
         }
-        if !self.errors.is_empty() {
+        let wrongs = self.wrongs();
+        if !wrongs.is_empty() {
             u.label(x + 360.0, h * 0.17 + 132.0, 16.0, [1.0, 0.86, 0.6, 1.0], WRONG);
         }
-        for (k, e) in self.errors.iter().take(6).enumerate() {
+        for (k, e) in wrongs.iter().take(6).enumerate() {
             u.label(x + 360.0, h * 0.17 + 160.0 + k as f32 * 24.0, 15.0, [1.0, 0.7, 0.6, 1.0], e);
         }
         u.label(w - 330.0, h - 34.0, 13.0, [0.9, 0.9, 0.88, 0.8], &self.stats);

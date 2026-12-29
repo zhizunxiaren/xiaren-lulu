@@ -91,12 +91,30 @@ Function ${UN}Closed
   FileClose $0
 FunctionEnd
 !macroend
-!insertmacro Closed ""
+; 正开着的程序删不掉、盖不掉，但可以改名。旧的让开，新的放进来，开着的游戏看到新版会自己换过去
+!macro Aside FILE
+  Delete "$INSTDIR\${FILE}-old.exe"
+  ${If} ${FileExists} "$INSTDIR\${FILE}.exe"
+    ClearErrors
+    Rename "$INSTDIR\${FILE}.exe" "$INSTDIR\${FILE}-old.exe"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "灰湾岛还开着，换不了。退出游戏以后再装一次。" /SD IDOK
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
+  ${EndIf}
+!macroend
+!macro Back FILE
+  ${IfNot} ${FileExists} "$INSTDIR\${FILE}.exe"
+    Rename "$INSTDIR\${FILE}-old.exe" "$INSTDIR\${FILE}.exe"
+  ${EndIf}
+!macroend
 !insertmacro Closed "un."
 
 Section
-  Call Closed
   SetOutPath "$INSTDIR"
+  !insertmacro Aside lulu-ai
+  !insertmacro Aside lulu
   ; 内容文件夹玩家可能改过：更新时把旧的改名留着，新版用新的
   ReadRegStr $1 HKCU "${KEY}" "DisplayVersion"
   ${If} $1 != ""
@@ -105,17 +123,25 @@ Section
     Rename "$INSTDIR\content" "$INSTDIR\content-$1"
   ${EndIf}
   ClearErrors
-  File /r "${DIR}\*.*"
+  ; 游戏本身最后放：开着的游戏一看到它就会换过去，那时别的都要齐了
+  File /r /x lulu.exe "${DIR}\*.*"
+  File "${DIR}\lulu.exe"
   ; 有它在，程序就把存档放到用户文件夹
   FileOpen $0 "$INSTDIR\installed.txt" w
   FileWriteUTF16LE /BOM $0 "这是安装版。存档、设置和日志在 ${DATA}$\r$\n"
   FileClose $0
   WriteUninstaller "$INSTDIR\卸载.exe"
   ${If} ${Errors}
+    !insertmacro Back lulu-ai
+    !insertmacro Back lulu
     MessageBox MB_OK|MB_ICONSTOP "有文件没装进去，可能是硬盘满了，或者杀毒软件拦住了。处理好以后再装一次。" /SD IDOK
     SetErrorLevel 2
     Quit
   ${EndIf}
+
+  ; 还开着的这时删不掉，游戏换过去以后自己删，或者下次安装时删
+  Delete "$INSTDIR\lulu-old.exe"
+  Delete "$INSTDIR\lulu-ai-old.exe"
 
   CreateDirectory "${DATA}"
   CreateDirectory "$SMPROGRAMS\${NAME}"
@@ -143,6 +169,9 @@ Section Uninstall
   Call un.Closed
   ; 只删自己装进去的，文件夹里别的东西不动
   Delete "$INSTDIR\lulu.exe"
+  Delete "$INSTDIR\lulu-ai.exe"
+  Delete "$INSTDIR\lulu-old.exe"
+  Delete "$INSTDIR\lulu-ai-old.exe"
   Delete "$INSTDIR\说明.txt"
   Delete "$INSTDIR\换一种显示方式.bat"
   Delete "$INSTDIR\installed.txt"

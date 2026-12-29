@@ -1,5 +1,5 @@
 //! 游戏内容：读 content 文件夹，并告诉引擎这个游戏有哪些自己的定义种类。
-use engine::content::lang::{Error, Program, Schema};
+use engine::content::lang::{Error, Kept, Program, Schema};
 
 pub const SCHEMA: Schema = Schema {
     kinds: &[
@@ -21,11 +21,17 @@ pub const SCHEMA: Schema = Schema {
         ("note", &["on", "text", "clue"]),
         // 能穿戴的东西，和同名的 asset 是一回事。slot 是穿在哪，warm 多暖和（度），其余 0..1 是挡掉几成；climb 爬得省几成力，hold 多背多少公斤
         ("gear", &["slot", "warm", "shock", "smoke", "fire", "climb", "hold"]),
+        // 手感的数值。能写哪些由 game/feel.rs 里的结构体定，在 game/tune.rs 里查
+        ("feel", &["*"]),
     ],
     links: &[("home", "place"), ("work", "place"), ("eve", "place"), ("at", "place"), ("who", "npc"), ("after", "quest"), ("start", "quest"), ("until", "quest")],
 };
 pub fn compile(files: &[(String, String)]) -> Result<Program, Vec<Error>> {
-    let pg = Program::compile(files, &SCHEMA)?;
+    compile_after(files, &Kept::default())
+}
+/// was 是正在玩的世界用的材料，见 `Program::compile_after`
+pub fn compile_after(files: &[(String, String)], was: &Kept) -> Result<Program, Vec<Error>> {
+    let pg = Program::compile_after(files, &SCHEMA, was)?;
     let lost = pg.defs("npc").filter(|d| d.str("home").is_empty() && d.str("work").is_empty());
     let bad: Vec<Error> = lost.map(|d| Error { file: d.file.clone(), line: d.line, msg: format!("人物 `{}` 没有写住在哪，要有 home", d.name) }).collect();
     if bad.is_empty() { Ok(pg) } else { Err(bad) }
@@ -66,6 +72,7 @@ pub fn builtin() -> Vec<(String, String)> {
         ("places.lulu", include_str!("../content/places.lulu")),
         ("notes.lulu", include_str!("../content/notes.lulu")),
         ("moves.lulu", include_str!("../content/moves.lulu")),
+        ("feel.lulu", include_str!("../content/feel.lulu")),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .to_vec()

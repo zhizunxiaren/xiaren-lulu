@@ -12,7 +12,7 @@ use engine::world::sim::Sim;
 use engine::world::stream::renew::{fits, Draft};
 
 use super::scene::Scene;
-use super::Game;
+use super::{tune, Game};
 use crate::content;
 
 /// 读新内容的几个线程。它们出错时世界照旧，不算游戏出错
@@ -30,6 +30,8 @@ pub(super) struct News {
     raise: bool,
     /// 换之前就挨着东西站的人（空的是玩家自己），不是新东西压的，不用挪
     tight: Vec<String>,
+    /// 改过的内容有结果几次了：换上了，或者写错了没换
+    pub(super) turns: u32,
 }
 pub(super) fn show(v: Vec<Error>) -> Vec<String> {
     v.iter().map(|e| e.to_string()).collect()
@@ -38,17 +40,29 @@ pub(super) fn show(v: Vec<Error>) -> Vec<String> {
 impl Game {
     /// 从现在起盯着这个文件夹
     pub fn watch(&mut self, dir: &Path) {
-        self.news.watch = Some(Watch::new(dir, content::EXT, |files| {
+        // 已经有的材料照原来的次序，新的接在后面
+        let kept = std::sync::Mutex::new(self.sim.pg.kept.clone());
+        self.news.watch = Some(Watch::new(dir, content::EXT, move |files| {
             // 写得太怪、连编译都出错时也要报出来，不能就此不再更新
             let odd = |_| Err(vec![Error { file: "content".into(), line: 0, msg: "写法太怪，读不下去；退回上一次能用的写法再试".into() }]);
-            std::panic::catch_unwind(|| content::compile(&files)).unwrap_or_else(odd)
+            let was = kept.lock().map(|k| k.clone()).unwrap_or_default();
+            let r = std::panic::catch_unwind(|| tune::compile(&files, &was)).unwrap_or_else(odd);
+            if let (Ok(pg), Ok(mut k)) = (&r, kept.lock()) {
+                *k = pg.kept.clone();
+            }
+            r
         }));
+    }
+    /// 正盯着内容文件夹；到现在改过的内容有结果几次了
+    pub fn renewed(&self) -> (bool, u32) {
+        (self.news.watch.is_some(), self.news.turns)
     }
     pub(super) fn renew(&mut self) {
         match self.news.watch.as_ref().and_then(|w| w.take()) {
             Some(Ok(pg)) => {
                 let bad = fits(&self.sim.pg, &pg, &self.sim.land);
                 self.errors = show(bad);
+                self.news.turns += !self.errors.is_empty() as u32;
                 if self.errors.is_empty() {
                     self.draft(Arc::new(pg));
                 }
@@ -57,6 +71,7 @@ impl Game {
                 // 前一次改对的还没换上也不换了，等这次改好
                 self.news.draft = None;
                 self.errors = show(e);
+                self.news.turns += 1;
             }
             None => {}
         }
@@ -65,12 +80,14 @@ impl Game {
                 Ok(d) if *land == self.sim.land => {
                     self.news.draft = None;
                     self.swap(d);
+                    self.news.turns += 1;
                 }
                 // 排的时候人已经去了别处
                 Ok(_) => self.draft(pg.clone()),
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.news.draft = None;
+                    self.news.turns += 1;
                     self.say("content 没能更新，世界照旧");
                 }
             }

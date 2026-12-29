@@ -58,10 +58,16 @@ pub(super) struct Coming {
 
 /// 实验场南边常年刮的东风：在哪、多大一片、往哪吹
 const YARD_GALE: (Vec2, f32, Vec2) = (vec2(-25.0, 21.0), 22.0, vec2(-13.0, 0.0));
+/// 实验场的东风不在存下来的东西里，建好以后吹上
+pub(super) fn blow(sim: &mut Sim) {
+    if sim.land == "lab" {
+        sim.field.add_gale(YARD_GALE.0, YARD_GALE.1, YARD_GALE.2);
+    }
+}
 /// 换成一个新建的世界，和住在里面的人；实验场里没有人
 pub(super) fn people_of(sim: &mut Sim) -> People {
     if sim.land == "lab" {
-        sim.field.add_gale(YARD_GALE.0, YARD_GALE.1, YARD_GALE.2);
+        blow(sim);
         return People::default();
     }
     People::new(sim)
@@ -189,7 +195,7 @@ impl Game {
         self.acc = -dt;
         self.land(goal, w);
     }
-    fn land(&mut self, goal: Goal, w: Result<World, String>) {
+    pub(super) fn land(&mut self, goal: Goal, w: Result<World, String>) {
         let w = match w {
             Ok(w) => w,
             Err(e) => return self.say(if matches!(goal, Goal::Resume | Goal::Again) { format!("存档读不出来：{e}") } else { e }),

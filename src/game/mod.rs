@@ -53,8 +53,10 @@ mod mood;
 mod pack;
 mod renew;
 pub mod player;
+pub mod tune;
 pub mod rope;
 mod scene;
+mod steer;
 mod skin;
 pub mod settings;
 
@@ -238,11 +240,15 @@ pub struct Game {
     /// GM 控制台
     pub gm: gm::Gm,
     reset_ask: f32,
+    /// 外面的程序叫世界停住，好慢慢看。内容改了照样换上
+    pub still: bool,
+    /// 改过的画面程序换上几次了（没换成的也算），和现在有什么错
+    pub shades: (u32, Vec<String>),
 }
 
 fn load() -> (Arc<Program>, Vec<String>) {
     let show = renew::show;
-    match content::compile(&content::sources()) {
+    match tune::compile(&content::sources(), &Default::default()) {
         Ok(p) => match p.scene("lab").and_then(|_| p.scene("island")) {
             Ok(_) => (Arc::new(p), vec![]),
             Err(e) => (Arc::new(builtin()), show(vec![e])),
@@ -335,6 +341,8 @@ impl Game {
             errors,
             new_ask: 0.0,
             reset_ask: 0.0,
+            still: false,
+            shades: Default::default(),
         };
         g.enter();
         g
@@ -359,6 +367,7 @@ impl Game {
         self.packing = false;
         self.map = false;
         self.paused = false;
+        self.still = false;
         self.toasts.clear();
         self.diary = Default::default();
         self.cheer = None;
@@ -369,6 +378,8 @@ impl Game {
     }
     /// 放置工具能放的东西；选着的那样还在就接着选着
     fn stock(&mut self) {
+        // 内容查过才会用到这里，读得出来
+        self.feel = tune::read(&self.sim.pg).unwrap_or_default();
         let pg = &self.sim.pg;
         let now = self.placeable.get(self.place).map_or("crate".into(), |a| a.0.clone());
         self.placeable = pg.order.iter().map(|n| (n.clone(), pg.assets[n].title.clone())).collect();
@@ -520,6 +531,10 @@ impl Game {
     pub fn errors(&self) -> &[String] {
         &self.errors
     }
+    /// 内容和画面程序里的错，画面上一起列出来
+    fn wrongs(&self) -> Vec<&String> {
+        self.errors.iter().chain(&self.shades.1).collect()
+    }
     /// 屏幕上正显示着这句话
     pub fn said(&self, s: &str) -> bool {
         self.toasts.iter().any(|t| t.text.contains(s))
@@ -539,6 +554,9 @@ impl Game {
     }
     pub fn update(&mut self, i: &Input, dt: f32) {
         let dt = dt.min(0.1);
+        if self.still {
+            return self.wait(dt);
+        }
         time("·换世界", || self.arrive(dt));
         time("·换内容", || self.renew());
         self.time += dt;
