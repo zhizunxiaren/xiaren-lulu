@@ -121,6 +121,12 @@ fn bigger_blocks_take_longer() {
 
     let mut s = world();
     s.field.air.fill(-5.0);
+    // 冰底下那片地还是暖的，远处的早就凉透了：十几万格地一起慢慢凉，要算很久，和冰没有关系
+    for i in 0..s.field.t.len() {
+        if s.field.pos(i).length() > 6.0 {
+            s.field.t[i] = -5.0;
+        }
+    }
     let i = put(&mut s, "ice_block", 0.0, 0.0);
     s.run(120.0);
     assert_eq!(left(&s, i), 1.0, "零下不该化");

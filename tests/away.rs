@@ -34,10 +34,13 @@ fn fire(s: &mut Sim, p: Vec3, secs: f32) {
 /// 起了头以后，一个守着，一个走开，过 t 秒各看一眼
 fn both(what: &str, make: impl Fn() -> Sim, p: Vec3, r: f32, mats: &[&str], times: &[f32]) -> Vec<[Vec<(f32, usize, f32)>; 2]> {
     let mut out = vec![];
+    // 守着的那个只有一个，到点看一眼接着守；走开的每次从头来
+    let (mut stay, mut past) = (make(), 0.0);
     for t in times {
-        let (mut stay, mut gone) = (make(), make());
+        let mut gone = make();
         let home = gone.focus;
-        stay.run(*t);
+        stay.run(*t - past);
+        past = *t;
         gone.journey(AWAY, *t);
         gone.arrive(home);
         let look = |s: &Sim| mats.iter().map(|m| sum(s, p, r, m)).collect::<Vec<_>>();
@@ -155,8 +158,13 @@ fn hay_fire() {
     };
     let p = at(&make(1), 47.0, -17.0, 0.5);
     let mut mean = [[[0.0; 2]; 2]; 2];
-    for seed in 1..=TIMES {
-        for (t, pair) in both("草垛", || make(seed), p, 11.0, &["straw", "wood"], &[60.0, 120.0]).iter().enumerate() {
+    // 十二回互不相干，三回一份同时烧
+    let all: Vec<_> = std::thread::scope(|on| {
+        let jobs: Vec<_> = (0..4).map(|k| on.spawn(move || (1..=TIMES).filter(|n| n % 4 == k).map(|n| both("草垛", || make(n), p, 11.0, &["straw", "wood"], &[60.0, 120.0])).collect::<Vec<_>>())).collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
+    for one in &all {
+        for (t, pair) in one.iter().enumerate() {
             for (side, v) in pair.iter().enumerate() {
                 (0..2).for_each(|m| mean[t][side][m] += v[m].0 / TIMES as f32);
             }
@@ -319,10 +327,12 @@ fn cools_the_same() {
         (0..s.parts.len()).filter(|i| s.parts[*i].alive && s.parts[*i].mat == m && s.pos(*i).distance(p) < 2.0).collect()
     }
     let mut worst = 0.0f32;
+    let (mut stay, mut past) = (make(), 0.0);
     for t in [15.0, 60.0, 240.0] {
-        let (mut stay, mut gone) = (make(), make());
+        let mut gone = make();
         let home = gone.focus;
-        stay.run(t);
+        stay.run(t - past);
+        past = t;
         gone.journey(AWAY, t);
         gone.arrive(home);
         for (k, (m, size, hot, n)) in LIST.iter().enumerate() {
@@ -358,10 +368,12 @@ fn a_pot_cools_the_same() {
             s.run(3.0);
             s
         };
+        let (mut stay, mut past) = (make(), 0.0);
         for t in [15.0, 90.0] {
-            let (mut stay, mut gone) = (make(), make());
+            let mut gone = make();
             let home = gone.focus;
-            stay.run(t);
+            stay.run(t - past);
+            past = t;
             gone.journey(AWAY, t);
             gone.arrive(home);
             let p = at(&stay, -15.0, 60.0, 0.3);
