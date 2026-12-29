@@ -204,6 +204,8 @@ impl Game {
         self.stand(&mut lamp);
         self.fleet(dt, &mut lamp);
         self.load_up(dt, &mut lamp);
+        let around = self.around();
+        self.me.hero.around = around;
         let f = &self.sim.field;
         self.scene.crowd.clear();
         self.scene.torches.clear();
@@ -260,6 +262,15 @@ impl Game {
             if b.lunging() && *since > 2.5 {
                 clips.play("pounce");
                 *since = 0.0;
+            }
+            // 太平无事，隔一阵伸伸腰、甩甩尾巴，各有各的时候
+            if b.mood == wild::Mood::Calm && v < 0.1 && far < 60.0 {
+                let own = b.id as f32 * 0.618;
+                let turn = |t: f32| ((t / 17.0 + own).floor(), (t / 17.0 + own).fract());
+                let ((n, k), (_, was)) = (turn(self.time), turn(self.time - dt));
+                if k < was {
+                    clips.play(if (n as usize + b.id as usize).is_multiple_of(3) { "limber" } else { "swish" });
+                }
             }
             // 从水里上来，隔一会儿抖一抖
             let dry = f.level(b.pos.x, b.pos.z).is_none_or(|l| l.0 < b.pos.y + 0.1);
@@ -356,7 +367,8 @@ impl Game {
                 (h.mood.mien, h.mood.talking, h.mood.fear) = (hero::Mien::Work, false, 0.0);
             }
             h.lively = true;
-            h.clips.hold("listen", m.listen && still);
+            h.heed = m.listen && still;
+            h.around = around;
             h.update(&act, dt);
             if still {
                 h.yaw = yaw;
@@ -436,6 +448,21 @@ impl Game {
             Floor::Grass
         } else {
             Floor::Dirt
+        }
+    }
+    /// 眼前是什么天气、什么地方，闲着的人看着它挑小动作
+    fn around(&self) -> hero::clip::Around {
+        let a = self.audio.heard();
+        let (h, open) = (self.sim.hour, a.roof < 0.5);
+        hero::clip::Around {
+            night: self.sim.sea && !(5.0..20.0).contains(&h),
+            sun: self.sim.sea && open && (10.0..16.0).contains(&h) && self.sim.sky.cloud < 0.4 && a.snow < 0.3,
+            rain: open && a.rain > 0.15,
+            wind: open && a.wind > 6.0,
+            snow: a.snow > 0.5,
+            sand: a.sand > 0.5,
+            marsh: a.mud > 0.3,
+            high: self.sim.sea && open && self.me.pos.y > 24.0,
         }
     }
     /// 听听周围：风、浪、水、雨、火和虫鸟，按地方、天气、时刻和方向

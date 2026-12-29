@@ -13,8 +13,40 @@ const PARTS: [&str; 5] = ["hips", "chest", "head", "tail", "face"];
 /// 手的位置从哪里量起
 const FROM: [&str; 3] = ["shoulder", "head", "knee"];
 /// 定义里能写的字段，和 src/content.rs 里登记的一致
-const FIELDS: Schema = Schema { kinds: &[("clip", &["len", "cycle", "fade", "hips", "chest", "head", "tail", "face", "right", "left"])], links: &[] };
+const FIELDS: Schema = Schema { kinds: &[("clip", &["len", "cycle", "fade", "when", "hips", "chest", "head", "tail", "face", "right", "left"])], links: &[] };
 
+/// 片段的 when 里能写的词：前面几样是站着没事时自己做的，看周围是什么样；后面是正在做哪件事时换着用
+pub const WHEN: [&str; 14] = ["idle", "other", "night", "sun", "rain", "wind", "snow", "sand", "marsh", "high", "talk", "listen", "cheer", "sit"];
+/// 站着的人周围是什么样，决定闲下来做什么小动作
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Around {
+    pub night: bool,
+    /// 大太阳底下
+    pub sun: bool,
+    pub rain: bool,
+    pub wind: bool,
+    pub snow: bool,
+    pub sand: bool,
+    pub marsh: bool,
+    /// 站在高处
+    pub high: bool,
+}
+impl Around {
+    /// 片段的这一句 when 现在算不算数。idle 是随时都行，不归这里管
+    fn fits(&self, when: &str) -> bool {
+        match when {
+            "night" => self.night,
+            "sun" => self.sun,
+            "rain" => self.rain,
+            "wind" => self.wind,
+            "snow" => self.snow,
+            "sand" => self.sand,
+            "marsh" => self.marsh,
+            "high" => self.high,
+            _ => false,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
     t: f32,
@@ -30,6 +62,8 @@ pub struct Clip {
     cycle: Option<(f32, f32)>,
     /// 融进来、融出去各要多久
     fade: (f32, f32),
+    /// 什么时候会自己做，是 WHEN 里的词
+    when: Vec<String>,
     parts: [Vec<Key>; PARTS.len()],
     /// 0 是左手，1 是右手
     hands: [Vec<Key>; 2],
@@ -73,6 +107,17 @@ impl Clip {
         weigh(&self.parts[n], self.cycle, t, |k, w| v += k.v * w);
         v
     }
+    fn is(&self, when: &str) -> bool {
+        self.when.iter().any(|w| w == when)
+    }
+    /// 站着没事时自己做的
+    fn spare(&self) -> bool {
+        self.when.iter().any(|w| !matches!(w.as_str(), "talk" | "listen" | "cheer" | "sit"))
+    }
+    /// 做多久换下一条，留出融出去的时间。能反复做的转够四秒，不会刚举起手就放下
+    fn once(&self) -> f32 {
+        self.cycle.map_or(self.len - self.fade.1, |(a, b)| a + (b - a) * (4.0 / (b - a)).ceil())
+    }
     fn hand(&self, k: usize, t: f32) -> Spot {
         let mut o = Spot::default();
         weigh(&self.hands[k], self.cycle, t, |k, w| {
@@ -82,13 +127,13 @@ impl Clip {
         o
     }
 }
-/// 一整套动作，按名字找
+/// 一整套动作，按名字找；后面是写在文件里的先后
 #[derive(Default, Debug)]
-pub struct Moves(BTreeMap<String, Arc<Clip>>);
+pub struct Moves(BTreeMap<String, Arc<Clip>>, Vec<Arc<Clip>>);
 impl Moves {
     /// 读出内容里的所有片段；写错的连文件和行号一起说清
     pub fn read(pg: &Program) -> Result<Moves, Vec<String>> {
-        let (mut all, mut bad) = (BTreeMap::new(), vec![]);
+        let (mut all, mut order, mut bad) = (BTreeMap::new(), vec![], vec![]);
         for d in pg.defs("clip") {
             let mut wrong = |s: String| bad.push(format!("{}:{} 动作 `{}`：{s}", d.file, d.line, d.name));
             let pair = |k: &str| -> Option<(f32, f32)> {
@@ -103,6 +148,11 @@ impl Moves {
             let cycle = pair("cycle");
             if !d.str("cycle").is_empty() && cycle.is_none_or(|(a, b)| a < 0.0 || b <= a || b > len) {
                 wrong("cycle 要写成“从几秒 到几秒”，都在 len 以内".into());
+                continue;
+            }
+            let when: Vec<String> = d.str("when").split_whitespace().map(str::to_string).collect();
+            if let Some(w) = when.iter().find(|w| !WHEN.contains(&w.as_str())) {
+                wrong(format!("when 里的“{w}”不认识，能写的有 {}", WHEN.join(" ")));
                 continue;
             }
             let mut track = |name: &str, hand: bool| -> Vec<Key> {
@@ -135,9 +185,11 @@ impl Moves {
             };
             let parts = PARTS.map(|p| track(p, false));
             let hands = ["left", "right"].map(|p| track(p, true));
-            all.insert(d.name.clone(), Arc::new(Clip { name: d.name.clone(), len, cycle, fade: pair("fade").unwrap_or((0.16, 0.24)), parts, hands }));
+            let c = Arc::new(Clip { name: d.name.clone(), len, cycle, fade: pair("fade").unwrap_or((0.16, 0.24)), when, parts, hands });
+            order.push(c.clone());
+            all.insert(d.name.clone(), c);
         }
-        if bad.is_empty() { Ok(Moves(all)) } else { Err(bad) }
+        if bad.is_empty() { Ok(Moves(all, order)) } else { Err(bad) }
     }
     pub fn get(&self, name: &str) -> Option<&Arc<Clip>> {
         self.0.get(name)
@@ -203,6 +255,8 @@ struct Layer {
 #[derive(Default)]
 pub struct Playing {
     layers: Vec<Layer>,
+    /// 同一件事换着做：哪件事、正做的是哪一条、第几个了、还要多久换
+    turn: Option<(&'static str, String, usize, f32)>,
 }
 impl Playing {
     /// 放一遍。正在放同一条时从头再来，旧的那条融出去
@@ -224,6 +278,57 @@ impl Playing {
             None if on => self.put(name, true),
             None => {}
         }
+    }
+    /// 正在做一件能换着花样做的事（talk、listen、cheer、sit），None 是没在做。每一帧都要说。
+    /// 做完一条换下一条；从第 first 条开始，每个人不一样，就不会一齐做同一个
+    pub fn act(&mut self, what: Option<&'static str>, first: usize, dt: f32) {
+        if let Some((w, name, n, left)) = &mut self.turn {
+            *left -= dt;
+            if what == Some(*w) && *left > 0.0 {
+                let name = name.clone();
+                return self.hold(&name, true);
+            }
+            let (old, next) = (std::mem::take(name), if what == Some(*w) { *n + 1 } else { first });
+            self.turn = None;
+            self.hold(&old, false);
+            if let Some(w) = what {
+                self.turn_to(w, next);
+            }
+        } else if let Some(w) = what {
+            self.turn_to(w, first);
+        }
+    }
+    fn turn_to(&mut self, what: &'static str, n: usize) {
+        let all = now();
+        let some: Vec<_> = all.1.iter().filter(|c| c.is(what)).collect();
+        if let Some(c) = some.get(n % some.len().max(1)) {
+            self.turn = Some((what, c.name.clone(), n, c.once()));
+            self.put(&c.name, true);
+        }
+    }
+    /// 站着没事，自己挑一个小动作做一遍。n 是第几回：单数回先挑合眼前天气和地方的。
+    /// hero 是主角，本来就会往两边看，不用再做 other 那几个；tooled 是右手拿着工具，只做一只手就够的
+    pub fn spare(&mut self, around: &Around, n: usize, hero: bool, tooled: bool) {
+        let all = now();
+        let can = |c: &&Arc<Clip>| !tooled || c.hands[0].is_empty();
+        let here: Vec<_> = all.1.iter().filter(|c| c.when.iter().any(|w| around.fits(w))).filter(can).collect();
+        let any: Vec<_> = all.1.iter().filter(|c| c.is("idle") || !hero && c.is("other")).filter(can).collect();
+        let (some, k) = if n % 2 == 1 && !here.is_empty() || any.is_empty() { (here, n / 2) } else { (any, n) };
+        if let Some(c) = some.get(k % some.len().max(1)) {
+            self.play(&c.name);
+        }
+    }
+    /// 有事了，自己做的小动作都收住
+    pub fn rest(&mut self) {
+        self.layers.iter_mut().filter(|l| !l.held && l.clip.spare()).for_each(|l| l.on = false);
+    }
+    /// 正在做自己挑的小动作
+    pub fn sparing(&self) -> bool {
+        self.layers.iter().any(|l| l.on && !l.held && l.clip.spare())
+    }
+    /// 正在放的几条叫什么
+    pub fn names(&self) -> Vec<String> {
+        self.layers.iter().filter(|l| l.on).map(|l| l.clip.name.clone()).collect()
     }
     /// 不做了，融出去
     pub fn stop(&mut self, name: &str) {
@@ -285,6 +390,7 @@ mod tests {
             (r#"clip a "甲" { len = 1; right = ["0 toe 0 0 0"]; }"#, "看不懂"),
             (r#"clip a "甲" { len = 1; cycle = "0 1"; hips = ["0 0 0 0", "1 0 1 0"]; }"#, "会跳"),
             (r#"clip a "甲" { len = 1; cycle = "0.5 3"; }"#, "cycle"),
+            (r#"clip a "甲" { len = 1; when = "idle windy"; }"#, "windy"),
         ] {
             let e = read(s).expect_err(s);
             assert!(e[0].contains(say) && e[0].contains("t.lulu:1"), "{e:?}");
