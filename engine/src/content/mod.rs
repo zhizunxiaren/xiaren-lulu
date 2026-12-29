@@ -5,6 +5,7 @@ pub mod pool;
 pub mod geom;
 pub mod lang;
 pub mod blend;
+pub mod carve;
 mod ions;
 mod laws;
 pub mod made;

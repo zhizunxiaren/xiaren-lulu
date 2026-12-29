@@ -125,9 +125,15 @@ impl Sim {
         }
         let h = Hull::of(&p.geo, p.size * p.scale);
         let face: Vec<Vec3> = h.faces.iter().map(|f| h.normal(f).normalize_or_zero()).collect();
+        // 挖过的形状，同一个角上有好几个顶点：按位置认；凹进去的棱不是刃
+        let mut at = std::collections::HashMap::new();
+        let id: Vec<u16> = h.verts.iter().enumerate().map(|(i, p)| *at.entry(p.to_array().map(f32::to_bits)).or_insert(i as u16)).collect();
+        let h = Hull { faces: h.faces.iter().map(|f| f.iter().map(|i| id[*i as usize]).collect()).collect(), ..h };
+        let heart: Vec<Vec3> = h.faces.iter().map(|f| f.iter().map(|i| h.verts[*i as usize]).sum::<Vec3>() / f.len() as f32).collect();
+        let hollow = |a: usize, b: usize| !h.smooth.is_empty() && face[a].dot(heart[b] - heart[a]) > 1e-6;
         let mut sides: Vec<(u16, u16, usize)> = h.faces.iter().enumerate().flat_map(|(n, f)| (0..f.len()).map(move |k| (f[k].min(f[(k + 1) % f.len()]), f[k].max(f[(k + 1) % f.len()]), n))).collect();
         sides.sort_unstable();
-        let keen = sides.windows(2).filter(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1)).filter(|w| h.verts[w[0].0 as usize].distance(h.verts[w[0].1 as usize]) > v[1] * 0.5);
+        let keen = sides.windows(2).filter(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1)).filter(|w| !hollow(w[0].2, w[1].2)).filter(|w| h.verts[w[0].0 as usize].distance(h.verts[w[0].1 as usize]) > v[1] * 0.5);
         // 两个面的夹角：立方体是 90 度，30 度以下就很锋利
         let sharp = keen.map(|w| 180.0 - face[w[0].2].dot(face[w[1].2]).clamp(-1.0, 1.0).acos().to_degrees()).fold(180.0, f32::min);
         thin.max(((90.0 - sharp) / 60.0).clamp(0.0, 1.0))

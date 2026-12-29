@@ -143,6 +143,23 @@ impl Bin {
     }
 }
 
+/// 一个多面体的点和面
+fn faceted(b: &mut Bin, h: &mut Hull) {
+    let n = b.len(h.verts.len());
+    h.verts.resize(n, Vec3::ZERO);
+    h.verts.iter_mut().for_each(|v| b.v3(v));
+    let n = b.len(h.faces.len());
+    h.faces.resize(n, vec![]);
+    for f in &mut h.faces {
+        let n = b.len(f.len());
+        f.resize(n, 0);
+        for x in f {
+            let mut u = *x as u32;
+            b.u(&mut u);
+            *x = u as u16;
+        }
+    }
+}
 /// 材料表：文件里的编号对应现在的哪种材料。按名字对应，内容改过也能读
 pub struct Names(Vec<MatId>);
 /// 存档里有这一局现做的混合物，先照名字做出来，s 的材料表会变长
@@ -402,25 +419,25 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
                 Geo::Box => {}
                 Geo::Cyl(t) => (kind, taper) = (1, *t),
                 Geo::Sph => kind = 2,
-                Geo::Hull(h) => (kind, hull) = (3, (**h).clone()),
+                Geo::Hull(h) => (kind, hull) = (if h.cells.is_empty() { 3 } else { 5 }, (**h).clone()),
             }
         }
         b.n(&mut kind);
         b.f(&mut taper);
-        if kind == 3 {
-            let n = b.len(hull.verts.len());
-            hull.verts.resize(n, Vec3::ZERO);
-            hull.verts.iter_mut().for_each(|v| b.v3(v));
-            let n = b.len(hull.faces.len());
-            hull.faces.resize(n, vec![]);
-            for f in &mut hull.faces {
-                let n = b.len(f.len());
-                f.resize(n, 0);
-                for x in f {
-                    let mut u = *x as u32;
-                    b.u(&mut u);
-                    *x = u as u16;
-                }
+        if kind == 3 || kind == 5 {
+            faceted(b, &mut hull);
+        }
+        // 挖过的：另有法线和拼成它的凸块
+        if kind == 5 {
+            let n = b.len(hull.smooth.len());
+            hull.smooth.resize(n, Vec3::ZERO);
+            hull.smooth.iter_mut().for_each(|v| b.v3(v));
+            let n = b.len(hull.cells.len());
+            hull.cells.resize(n, Hull::default());
+            hull.cells.iter_mut().for_each(|c| faceted(b, c));
+            if !b.write && !hull.smooth.is_empty() && hull.smooth.len() != hull.verts.len() {
+                b.bad = true;
+                return made;
             }
         }
         if kind == 4 {
@@ -442,6 +459,7 @@ fn shapes(b: &mut Bin, s: &mut Sim, ids: &[usize], ents: &[usize], map: &Names) 
                 0 => Geo::Box,
                 1 => Geo::Cyl(taper),
                 2 => Geo::Sph,
+                5 => Geo::Hull(crate::content::carve::share(hull)),
                 _ => Geo::Hull(Arc::new(hull)),
             };
             let Some(h) = hs.get(bi) else {

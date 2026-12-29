@@ -12,6 +12,8 @@ glam = { version = "0.33", features = ["bytemuck"] }
 pollster = "1"
 log = "0.4"
 fontdue = "0.9"
+# 挖洞时算看得见的表面。纯 Rust，算法和 Manifold 一样
+boolmesh = "0.2.3"
 cpal = "0.18"
 png = "0.18"
 mimalloc = { version = "3.7.3", default-features = false }

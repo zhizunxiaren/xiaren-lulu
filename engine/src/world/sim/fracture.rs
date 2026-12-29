@@ -340,7 +340,7 @@ impl Sim {
         let hull = Hull::of(&p.geo, p.size * p.scale);
         // 化过的冰坑坑洼洼，按包住它的凸形来碎
         let hull = if p.lump.is_some() { hull.wrap() } else { hull };
-        let cells = hull.voronoi(&seeds, stretch);
+        let cells = hull.shatter(&seeds, stretch);
         let p = &self.parts[i];
         let (ent, body, mass, t, wet, burning, ch, anchor, color, level, faded) =
             (p.ent, p.body, p.mass, p.t, p.wet, p.burning, p.char, p.anchor, p.color, p.level, p.faded);
@@ -348,7 +348,7 @@ impl Sim {
         let grain = self.magnet_axis(i).map_or(0, |k| k as u8 + 1);
         // 太小的碎屑不单独成块：分量算到别的块里，一点不少
         let keep = fused || thermal && vol < 0.0008;
-        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| (h.measure(), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (keep || m.0 >= 0.00015)).collect();
+        let cells: Vec<_> = cells.into_iter().map(|c| c.recenter()).map(|(h, c)| ((h.measure().0, h.bare()), h, c)).filter(|(m, ..)| m.0 >= vol * 0.02 && (keep || m.0 >= 0.00015)).collect();
         // 热裂只分开，不磨成粉
         if thermal && cells.len() < 2 {
             self.parts[i].hp *= 0.5;
@@ -356,7 +356,7 @@ impl Sim {
         }
         let whole: f32 = cells.iter().map(|c| c.0.0).sum();
         let mut made = vec![];
-        for ((v, _, area), h, c) in cells {
+        for ((v, area), h, c) in cells {
             let k = v / whole;
             let mut c = c;
             if fused {

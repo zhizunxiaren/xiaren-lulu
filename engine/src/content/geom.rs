@@ -2,13 +2,15 @@
 use crate::content::lang::Prim;
 use crate::base::math::*;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hull {
     pub verts: Vec<Vec3>,
     /// 每个面按逆时针（从外看）列出顶点
     pub faces: Vec<Vec<u16>>,
     /// 每个顶点的法线。有它就按圆滑的表面画，形状也不一定是凸的
     pub smooth: Vec<Vec3>,
+    /// 形状不是凸的时候，它由这几块凸的拼成，碰撞和破碎用它们。凸的是空的
+    pub cells: Vec<Hull>,
 }
 
 #[derive(Debug, Clone)]
@@ -54,7 +56,10 @@ impl Hull {
         Hull { verts: v, faces: f, ..Default::default() }
     }
     pub fn sphere(r: Vec3) -> Hull {
-        let (lat, lon) = (6usize, 10usize);
+        Hull::ball(r, 6, 10)
+    }
+    /// 球，横着分 lat 圈，竖着分 lon 瓣
+    pub fn ball(r: Vec3, lat: usize, lon: usize) -> Hull {
         let mut v = vec![vec3(0.0, -r.y, 0.0)];
         for i in 1..lat {
             let p = std::f32::consts::PI * i as f32 / lat as f32;
@@ -81,9 +86,15 @@ impl Hull {
             Shape::Box => Hull::cuboid(size),
             Shape::Cyl(t) => Hull::cylinder(size.x, size.y, *t, 10),
             Shape::Sph => Hull::sphere(size),
-            Shape::Hull(h) => {
-                Hull { verts: h.verts.iter().map(|v| *v * size).collect(), faces: h.faces.clone(), smooth: h.smooth.clone() }
-            }
+            Shape::Hull(h) => h.scaled(size),
+        }
+    }
+    pub fn scaled(&self, size: Vec3) -> Hull {
+        Hull {
+            verts: self.verts.iter().map(|v| *v * size).collect(),
+            faces: self.faces.clone(),
+            smooth: self.smooth.clone(),
+            cells: self.cells.iter().map(|c| c.scaled(size)).collect(),
         }
     }
     /// 包住全部顶点的凸形
@@ -171,29 +182,27 @@ impl Hull {
     }
     /// 以种子点做 Voronoi 切分；`stretch` 把距离沿各轴缩放，得到长条形碎片
     pub fn voronoi(&self, seeds: &[Vec3], stretch: Vec3) -> Vec<Hull> {
-        let k2 = stretch * stretch;
-        seeds
-            .iter()
-            .enumerate()
-            .filter_map(|(i, a)| {
-                let mut h = self.clone();
-                for (j, b) in seeds.iter().enumerate() {
-                    if i != j {
-                        let n = (*b - *a) * k2;
-                        if n.length() < 1e-9 {
-                            continue;
-                        }
-                        let l = n.length();
-                        h = h.clip(n / l, n.dot((*a + *b) / 2.0) / l)?;
-                    }
+        (0..seeds.len()).filter_map(|i| self.region(seeds, i, stretch)).collect()
+    }
+    /// 离第 i 个种子最近的那一片
+    pub(crate) fn region(&self, seeds: &[Vec3], i: usize, stretch: Vec3) -> Option<Hull> {
+        let (k2, a) = (stretch * stretch, seeds[i]);
+        let mut h = self.clone();
+        for (j, b) in seeds.iter().enumerate() {
+            if i != j {
+                let n = (*b - a) * k2;
+                if n.length() < 1e-9 {
+                    continue;
                 }
-                Some(h)
-            })
-            .collect()
+                let l = n.length();
+                h = h.clip(n / l, n.dot((a + *b) / 2.0) / l)?;
+            }
+        }
+        Some(h)
     }
     pub fn recenter(mut self) -> (Hull, Vec3) {
         let c = self.measure().1;
-        self.verts.iter_mut().for_each(|v| *v -= c);
+        self.shift(-c);
         (self, c)
     }
 }
@@ -213,8 +222,8 @@ pub fn measure(shape: &Shape, s: Vec3) -> (f32, f32) {
             (4.0 / 3.0 * PI * r * r * r, 4.0 * PI * r * r)
         }
         Shape::Hull(h) => {
-            let m = Hull { verts: h.verts.iter().map(|v| *v * s).collect(), faces: h.faces.clone(), smooth: h.smooth.clone() }.measure();
-            (m.0, m.2)
+            let h = h.scaled(s);
+            (h.measure().0, h.bare())
         }
     }
 }

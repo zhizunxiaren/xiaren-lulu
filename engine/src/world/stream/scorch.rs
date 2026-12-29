@@ -86,8 +86,7 @@ impl Sim {
                 let root = self.rest(&p.built, vec2(p.pos[0], p.pos[1]), p.yaw, p.z);
                 let part = |s: &crate::content::lang::PartSpec| {
                     let at = root * Pose::from_parts(s.pos, s.rot);
-                    let geo: Geo = (s.prim, s.taper).into();
-                    aabb(at.translation, at.rotation, crate::content::geom::half_extents(&geo, s.size))
+                    aabb(at.translation, at.rotation, s.size)
                 };
                 let own: Vec<_> = p.built.parts.iter().map(part).collect();
                 if own.iter().any(|b| burnt(b.0, b.1)) {
