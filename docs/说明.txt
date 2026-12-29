@@ -128,3 +128,10 @@ cache 文件夹是程序自己存的，用来让下次启动更快，可以随�
 
 安装程序用 NSIS 制作（zlib 许可）。
 界面字体为 Noto Sans CJK SC 的子集，依照 SIL Open Font License 1.1 使用。
+音乐用的乐器录音来自 VSCO 2 Community Edition 和 Versilian Community Sample Library，都是 CC0。
+环境声的录音：
+  海浪 作者 Luftrum，https://freesound.org/people/Luftrum/sounds/48412/ ，CC BY 4.0，剪短、调过音量
+  雨声 作者 alex36917，https://freesound.org/people/alex36917/sounds/524605/ ，CC BY 4.0，剪短、压低了尖响
+  溪水 作者 gluckose，风声 作者 felix.blume，林鸟 作者 kvgarlic，都在 freesound.org，CC0
+  虫鸣 作者 Lisa Redfern，soundbible.com，公有领域
+  CC BY 4.0 的全文在 https://creativecommons.org/licenses/by/4.0/

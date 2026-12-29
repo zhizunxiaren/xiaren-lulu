@@ -15,6 +15,8 @@ fontdue = "0.9"
 # 挖洞时算看得见的表面。纯 Rust，算法和 Manifold 一样
 boolmesh = "0.2.3"
 cpal = "0.18"
+# 解开录音
+lewton = "0.10"
 png = "0.18"
 mimalloc = { version = "3.7.3", default-features = false }
 # 手柄。只有 Windows 版接，别的系统要另装系统库

@@ -1,4 +1,5 @@
-//! 声音全部实时合成，不用录音文件。这里是混音台和对外接口：
+//! 声音：撞击、水、火、风帆这些跟着材料和力气变的现场合成；音乐的每个音和风、浪、溪、雨、鸟、虫用录音（见 bank.rs）。
+//! 这里是混音台和对外接口：
 //! - `play`、`puff`、`knock`、`crunch`、`rumble` 发一次就完的声音；
 //! - `around` 每帧说一次耳朵周围有什么，风、浪、雨、鸟虫自己跟上；
 //! - `music` 换音乐，`done` 放完成曲，`volume` 调音量；
@@ -11,6 +12,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::base::math::Rng;
 
+mod bank;
 mod dsp;
 mod music;
 mod nature;
@@ -71,6 +73,8 @@ struct Shared {
     tune: Tune,
     sting: Option<Sting>,
     volume: Volume,
+    /// 不用录音，现场合成：音乐、环境声
+    made: [bool; 2],
 }
 pub struct Audio {
     shared: Arc<Mutex<Shared>>,
@@ -136,6 +140,8 @@ struct Synth {
     around: Ambient,
     /// 音乐和音效各自的音量，已经乘上总音量
     level: [Glide; 2],
+    /// 音乐和环境声各用的录音。要求合成，或者解不开的时候没有
+    bank: [Option<&'static bank::Bank>; 2],
     rate: f32,
     rng: Rng,
     k: u32,
@@ -160,6 +166,8 @@ impl Synth {
             limit: Limit::new(),
             around: Ambient::default(),
             level: [g(v.music), g(v.sound)],
+            // 在这里解开：这时在声卡那条线上，还没开始出声
+            bank: [bank::get(); 2],
             rate,
             rng: Rng::new(7),
             k: 0,
@@ -193,6 +201,7 @@ impl Synth {
                 add(Box::new(struck::Crunching::new(c)));
             }
             self.around = s.around;
+            self.bank = s.made.map(|m| if m { None } else { bank::get() });
             self.music.switch(s.tune);
             if let Some(k) = s.sting.take() {
                 self.music.sting(k);
@@ -201,7 +210,7 @@ impl Synth {
             self.level[1].to = s.volume.sound * s.volume.all;
         }
         let secs = POLL as f32 * dt;
-        self.nature.tick(self.around, secs, &mut self.rng);
+        self.nature.tick(self.around, secs, self.bank[1].is_some(), &mut self.rng);
         self.music.tick(secs, &mut self.rng);
     }
     fn next(&mut self) -> [f32; 2] {
@@ -249,8 +258,8 @@ impl Synth {
             wide += s * (p.s.gain() * 2.0).min(1.0);
         }
         self.struck.retain(|p| !p.s.over());
-        let (n, nw) = self.nature.next(&mut self.rng, dt);
-        let (m, mw) = self.music.next(&mut self.rng, dt);
+        let (n, nw) = self.nature.next(self.bank[1], &mut self.rng, dt);
+        let (m, mw) = self.music.next(self.bank[0], &mut self.rng, dt);
         let [gm, gs] = [self.level[0].go(0.08, dt), self.level[1].go(0.08, dt)];
         let h = self.hall.go((wet + nw * 1.3) * gs + mw * gm, dt);
         let [room, vale, gap] = self.nature.walls();
@@ -430,6 +439,12 @@ impl Audio {
         let c = |x: f32| if x.is_finite() { x.clamp(0.0, 1.0) } else { 1.0 };
         if let Ok(mut s) = self.shared.lock() {
             s.volume = Volume { all: c(v.all), music: c(v.music), sound: c(v.sound) };
+        }
+    }
+    /// 不用录音，音乐、环境声也现场合成。用来比较两种做法
+    pub fn made(&self, music: bool, around: bool) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.made = [music, around];
         }
     }
     /// 录音机：同样的声音，不经过声卡
@@ -731,6 +746,32 @@ mod tests {
             let on = wild(a);
             println!("{name} {on:.4}");
             assert!(still < 1e-4 && (0.0015..0.15).contains(&on), "{name} 听不见或者太响：{on}");
+        }
+    }
+    /// 环境声换成录音以后，每一样都和原来合成的差不多响，风火雷和说话的轻重搭配不会乱
+    #[test]
+    fn recordings_are_as_loud_as_before() {
+        let s = |g| Src { gain: g, pan: 0.0 };
+        for (name, secs, a) in [
+            ("微风", 40.0, Ambient { wind: 3.0, ..Default::default() }),
+            ("大风", 40.0, Ambient { wind: 9.0, ..Default::default() }),
+            ("海浪", 48.0, Ambient { sea: s(0.8), ..Default::default() }),
+            ("小溪", 20.0, Ambient { brook: s(0.8), ..Default::default() }),
+            ("大河", 20.0, Ambient { brook: s(0.8), wide: 1.0, ..Default::default() }),
+            ("急水", 20.0, Ambient { brook: s(0.8), rapid: 1.0, ..Default::default() }),
+            ("下雨", 20.0, Ambient { rain: 0.8, ..Default::default() }),
+            ("屋檐下听雨", 20.0, Ambient { rain: 0.8, roof: 1.0, ..Default::default() }),
+            ("林鸟", 62.0, Ambient { birds: 1.0, ..Default::default() }),
+            ("虫鸣", 20.0, Ambient { crickets: 1.0, ..Default::default() }),
+        ] {
+            let [made, real] = [true, false].map(|m| {
+                let au = Audio::new(false);
+                au.made(m, m);
+                au.around(a);
+                loud(&hear(&au, secs).split_off(96000))
+            });
+            println!("{name}：合成 {made:.4}，录音 {real:.4}");
+            assert!((0.6..1.6).contains(&(real / made)), "{name}：合成 {made:.4}，录音 {real:.4}");
         }
     }
 }
