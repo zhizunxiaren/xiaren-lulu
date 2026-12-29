@@ -9,7 +9,7 @@ use super::skin::{self, CELL, DIM, GOLD, SMALL};
 use super::{Game, Input};
 
 /// 能换键的动作：存档里的名字、画面上的名字、原来的键
-const ACTS: [(&str, &str, &str); 29] = [
+const ACTS: [(&str, &str, &str); 30] = [
     ("fwd", "往前走", "KeyW"),
     ("back", "往后走", "KeyS"),
     ("left", "往左走", "KeyA"),
@@ -27,6 +27,7 @@ const ACTS: [(&str, &str, &str); 29] = [
     ("next", "换一个任务看", "KeyJ"),
     ("camera", "换视角", "KeyV"),
     ("center", "镜头转回身后", "KeyC"),
+    ("reach", "隔空手", "KeyX"),
     ("slow", "慢动作", "KeyQ"),
     ("hide", "收起界面", "KeyH"),
     ("tab", "物体清单", "Tab"),
@@ -41,7 +42,7 @@ const ACTS: [(&str, &str, &str); 29] = [
     ("tool7", "放置", "Digit7"),
 ];
 /// 第一件工具排在第几个
-const TOOL: usize = 22;
+const TOOL: usize = 23;
 /// 分成几列，一列几行
 const ROWS: usize = 15;
 
@@ -195,6 +196,7 @@ impl Keys {
             "next" => i.next = true,
             "camera" => i.camera = true,
             "center" => i.center = true,
+            "reach" => i.reach = true,
             "slow" => i.slow = true,
             "hide" => i.hide = true,
             "tab" => i.tab = true,
@@ -267,7 +269,8 @@ impl Game {
         let (keys, mouse) = (self.settings.keys.clone(), !self.free());
         if self.pads.on {
             let (make, full) = (self.pads.make, self.me.held.is_some() || self.rope.holding());
-            u.words = Some(std::sync::Arc::new(move |s: &str| super::pad::tell(make, s, !mouse, full)));
+            let far = self.reach.on;
+            u.words = Some(std::sync::Arc::new(move |s: &str| super::pad::tell(make, s, !mouse, full, far)));
             return;
         }
         u.words = (keys != Keys::default()).then(|| -> engine::view::render::Words { std::sync::Arc::new(move |s| keys.tell(s, mouse)) });

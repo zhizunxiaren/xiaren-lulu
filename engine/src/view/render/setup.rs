@@ -583,6 +583,7 @@ impl Renderer {
             reveal: None,
             nudge: Default::default(),
             veins: Default::default(),
+            tint: Default::default(),
             wobble: Default::default(),
             dim: 0.0,
             air: [0.0; 4],

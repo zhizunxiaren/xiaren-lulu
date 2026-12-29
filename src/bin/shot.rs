@@ -753,6 +753,7 @@ fn main() {
                     "b" => i.bag = true,
                     "n" => i.notes = true,
                     "g" => i.tie = true,
+                    "x" => i.reach = true,
                     "tab" => i.tab = true,
                     "m" => i.map = true,
                     "f1" => i.help = true,

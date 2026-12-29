@@ -10,6 +10,7 @@ pub struct Feel {
     pub camera: Camera,
     pub fly: Fly,
     pub pad: Pad,
+    pub hand: Hand,
 }
 /// 走、跑、跳、游。速度都是米每秒
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +151,8 @@ pub struct Camera {
     pub run: f32,
     /// 爬墙时镜头退远到几倍，1 是不退
     pub climb: f32,
+    /// 用隔空手时退远到几倍，往肩膀旁边让开多少（米）。大了看得清抓着的东西
+    pub hand: [f32; 2],
     /// 看得多宽（度）：平常、冲刺时。大了显得快，边上会变形
     pub fov: [f32; 2],
     /// 张着布飞时镜头退远到几倍
@@ -176,6 +179,7 @@ impl Default for Camera {
             center: 0.22,
             run: 1.14,
             climb: 1.22,
+            hand: [1.30, 1.15],
             fov: [60.0, 66.0],
             fly: 1.75,
             high: 0.55,
@@ -259,6 +263,46 @@ impl Default for Pad {
             dead: [0.16, 0.12],
             pull: 0.35,
             cursor: 0.9,
+        }
+    }
+}
+/// 隔空手
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hand {
+    /// 最远抓得着多远的东西（米）
+    pub reach: f32,
+    /// 抓着的东西离人最近、最远多少米
+    pub far: [f32; 2],
+    /// 滚轮一格推远拉近多少米
+    pub wheel: f32,
+    /// 跟手：每米差多快去追（每秒），最快多少（米/秒）。大了甩得猛
+    pub quick: [f32; 2],
+    /// 使得出多大的力（牛）。大了重东西也跟得紧
+    pub force: f32,
+    /// 最多抓得动多少公斤
+    pub heavy: f32,
+    /// 转过去多跟手，最快每秒多少弧度
+    pub spin: [f32; 2],
+    /// 按一下转多少度
+    pub step: f32,
+    /// 离别的东西多少米以内就能粘上
+    pub near: f32,
+    /// 左右晃开：每个来回至少转多少弧度，几下要在多少秒里做完
+    pub shake: [f32; 2],
+}
+impl Default for Hand {
+    fn default() -> Hand {
+        Hand {
+            reach: 14.0,
+            far: [2.2, 12.0],
+            wheel: 0.6,
+            quick: [7.0, 6.0],
+            force: 60000.0,
+            heavy: 2500.0,
+            spin: [9.0, 6.0],
+            step: 45.0,
+            near: 0.45,
+            shake: [0.22, 0.9],
         }
     }
 }

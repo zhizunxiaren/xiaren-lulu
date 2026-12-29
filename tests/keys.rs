@@ -6,12 +6,12 @@ use engine::view::render::{Text, Ui};
 use lulu::game::keys::{cap, Keys};
 use lulu::game::{Game, Input, Mode};
 
-const LEFT: [&str; 29] = [
-    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Numpad0", "ControlRight", "KeyP", "KeyO", "KeyL", "KeyK", "KeyU", "KeyI", "KeyY", "Slash", "Backslash", "KeyX",
-    "KeyZ", "Insert", "Delete", "Home", "End", "PageUp", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7",
+const LEFT: [&str; 30] = [
+    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Numpad0", "ControlRight", "KeyP", "KeyO", "KeyL", "KeyK", "KeyU", "KeyI", "KeyY", "Slash", "Backslash", "Quote",
+    "KeyZ", "Semicolon", "Insert", "Delete", "Home", "End", "PageUp", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7",
 ];
-const ACTS: [&str; 29] = [
-    "fwd", "back", "left", "right", "jump", "run", "use", "alt", "take", "stow", "tie", "bag", "notes", "map", "next", "camera", "center", "slow", "hide", "tab", "later",
+const ACTS: [&str; 30] = [
+    "fwd", "back", "left", "right", "jump", "run", "use", "alt", "take", "stow", "tie", "bag", "notes", "map", "next", "camera", "center", "reach", "slow", "hide", "tab", "later",
     "reset", "tool1", "tool2", "tool3", "tool4", "tool5", "tool6", "tool7",
 ];
 fn moved() -> Keys {

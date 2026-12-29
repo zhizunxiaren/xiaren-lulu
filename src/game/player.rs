@@ -135,6 +135,8 @@ pub struct Player {
     /// 放电的冷却
     pub zap: f32,
     pub(crate) held: Option<Held>,
+    /// 隔空手伸向哪里
+    pub(super) far: Option<Vec3>,
     /// 刚放下的东西，手还扶着往下送：哪一件、扶了多久
     pub(crate) ease: Option<(usize, f32)>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
@@ -201,6 +203,7 @@ impl Player {
             dig: false,
             zap: 0.0,
             held: None,
+            far: None,
             ease: None,
             leash: None,
             line: None,
@@ -659,7 +662,9 @@ impl Player {
             let tight = ((d.length() - len) / 0.2).clamp(0.0, 1.0);
             (self.pos + d.normalize_or_zero() * 0.55 - Vec3::Y * 0.05, kg.max(40.0) * tight)
         });
-        let held = held.or(rope.map(|r| r.0));
+        // 隔空抓着东西：两手朝它伸出去
+        let far = self.far.map(|p| self.pos + Vec3::Y * 0.42 + (p - self.pos - Vec3::Y * 0.42).normalize_or_zero() * 0.62);
+        let held = held.or(rope.map(|r| r.0)).or(far);
         // 顶着墙时腿只小步挪，身体仍然转向要去的方向
         let v = vec2(self.vel.x, self.vel.z).length();
         let slip = if v > 0.7 && self.pace < v * 0.75 { (self.pace / v).max(0.7 / v) } else { 1.0 };

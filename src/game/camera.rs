@@ -185,7 +185,7 @@ impl Camera {
         // 被风筝吊着也退远，看得见头上的风筝和脚下的地
         let far = me.line.as_ref().map_or(far, |l| 1.5 + 0.7 * (l.high / 12.0).clamp(0.0, 1.0));
         // 冲刺、爬墙时也退开一点，看得见要去的地方
-        let far = if sail.is_some() || me.line.is_some() { far } else if me.climb { f.climb } else { 1.0 + (f.run - 1.0) * ((me.pace - 5.0) / 2.0).clamp(0.0, 1.0) };
+        let far = if sail.is_some() || me.line.is_some() { far } else if me.climb { f.climb } else if me.far.is_some() { f.hand[0] } else { 1.0 + (f.run - 1.0) * ((me.pace - 5.0) / 2.0).clamp(0.0, 1.0) };
         let sail = sail.is_some() || me.line.is_some();
         // 收了布以后镜头也慢慢回来，不一下子扑到背上
         self.soar = if sail { 1.0 } else { (self.soar - dt / 1.5).max(0.0) };
@@ -212,7 +212,7 @@ impl Camera {
         let (d, r) = (me.dir(), me.right());
         let head = vec3(me.pos.x - self.lag.x, self.pivot + f.head, me.pos.z - self.lag.y);
         // 说话时镜头再往旁边让，免得挡住对方；旁边有墙、头上有梁就少让一点
-        let out = if talk { 1.0 } else { f.side };
+        let out = if talk { 1.0 } else if me.far.is_some() { f.hand[1] } else { f.side };
         let side = (Camera::clear(sim, head, r, out + 0.25) - 0.25).clamp(0.0, out);
         self.side = if snap { side } else { ease(self.side, side, 7.0, dt) };
         let o = head + r * self.side;

@@ -201,6 +201,7 @@ impl Act {
                     "next" => i.next = true,
                     "camera" => i.camera = true,
                     "center" => i.center = true,
+                    "reach" => i.reach = true,
                     "slow" => i.slow = true,
                     "hide" => i.hide = true,
                     "tab" => i.tab = true,

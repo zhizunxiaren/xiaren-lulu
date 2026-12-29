@@ -36,7 +36,7 @@ fn numbers_are_about_right() {
     assert!(m("iron").lure(20.0) > 0.98 && m("iron").lure(770.0) == 0.0 && m("copper").magnetic == 0.0);
 }
 /// 0.20.2 里原有材料弹多少，一个也不变。后来加的不算
-const LATER: [&str; 5] = ["black_magnet", "gum", "hard_steel", "earthenware", "granite_rock"];
+const LATER: [&str; 6] = ["glue", "black_magnet", "gum", "hard_steel", "earthenware", "granite_rock"];
 #[test]
 fn old_bounce_is_kept() {
     let l = lib("");

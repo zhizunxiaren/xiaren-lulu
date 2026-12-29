@@ -34,6 +34,11 @@ pub(super) enum Cue {
     Plank,
     /// 从路碑走到了另一处
     Travel,
+    /// 隔空手：伸出去、松开、转一格、粘上
+    Reach,
+    Let,
+    Turn,
+    Join,
 }
 impl Game {
     /// 船边的木头、铁件碰一下
@@ -104,6 +109,24 @@ impl Game {
             Cue::Plank => {
                 self.thud(Stuff::Wood, 0.55, 0.45, 0.0);
                 self.thud(Stuff::Wood, 0.45, 0.18, 0.13);
+            }
+            Cue::Reach => {
+                for (freq, gain, pan) in [(440.0, 0.06, -0.1), (659.3, 0.05, 0.1)] {
+                    au.play(Voice { freq, noise: 0.04, decay: 0.22, gain, pan });
+                }
+                au.puff(Puff { from: 500.0, to: 1100.0, time: 0.22, peak: 0.5, gain: 0.08, pan: 0.0, wait: 0.0, throat: None });
+            }
+            Cue::Let => {
+                au.play(Voice { freq: 330.0, noise: 0.04, decay: 0.18, gain: 0.06, pan: 0.0 });
+                au.puff(Puff { from: 900.0, to: 400.0, time: 0.16, peak: 0.3, gain: 0.06, pan: 0.0, wait: 0.0, throat: None });
+            }
+            Cue::Turn => knock(Stuff::Wood, 0.14, 0.8, 0.12, 0.0),
+            // 先啪地贴上，再亮一声
+            Cue::Join => {
+                knock(Stuff::Wood, 0.35, 0.3, 0.30, 0.0);
+                for (freq, decay, gain) in [(587.3, 0.35, 0.07), (880.0, 0.45, 0.07)] {
+                    au.play(Voice { freq, noise: 0.02, decay, gain, pan: 0.0 });
+                }
             }
             // 三个越来越高的音，像石碑醒过来
             Cue::Travel => {
