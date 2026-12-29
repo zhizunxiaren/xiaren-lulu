@@ -36,7 +36,20 @@ struct Block {
     /// 能被布兜住的刚体
     body: Option<RigidBodyHandle>,
 }
+/// 绳和布的点每几个一包，先拿包去比，整包挨不着的就不逐点算了
+const PACK: usize = 8;
+/// 一包点占的地方
+fn span_of(pts: &[Vec3]) -> (Vec3, Vec3) {
+    pts.iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(*p), a.1.max(*p)))
+}
 impl Block {
+    /// 外接的正盒子：点在它外面，push 一定是 None。r 是点有多粗
+    fn hull(&self, r: f32) -> (Vec3, Vec3) {
+        let m = Mat3::from_quat(self.pose.rotation);
+        let e = self.he + r;
+        let e = m.x_axis.abs() * e.x + m.y_axis.abs() * e.y + m.z_axis.abs() * e.z + 1e-3;
+        (self.pose.translation - e, self.pose.translation + e)
+    }
     /// 点陷进去了的话，推到哪、朝哪推
     fn push(&self, p: Vec3, was: Vec3, r: f32) -> Option<(Vec3, Vec3)> {
         let q = self.pose.inverse_transform_point(p);
@@ -458,6 +471,8 @@ impl Sim {
             s.pts[k] += s.vel[k] * DT;
         }
         let r = s.r.max(0.012);
+        let hulls: Vec<(Vec3, Vec3)> = blocks.iter().map(|b| b.0.hull(r + 0.01)).collect();
+        let mut packs: Vec<(Vec3, Vec3)> = vec![];
         for _ in 0..PASSES {
             for (k, p) in &pins {
                 s.pts[*k] = *p;
@@ -477,10 +492,20 @@ impl Sim {
                     s.pts[b] -= m;
                 }
             }
-            for (b, _) in &blocks {
-                for (p, was) in s.pts.iter_mut().zip(&s.old) {
-                    if let Some((to, _)) = b.push(*p, *was, r) {
-                        *p = to;
+            if !blocks.is_empty() {
+                packs.clear();
+                packs.extend(s.pts.chunks(PACK).map(span_of));
+            }
+            for ((b, _), h) in blocks.iter().zip(&hulls) {
+                for (n, q) in packs.iter_mut().enumerate() {
+                    if q.0.cmpgt(h.1).any() || q.1.cmplt(h.0).any() {
+                        continue;
+                    }
+                    for k in n * PACK..((n + 1) * PACK).min(s.pts.len()) {
+                        if let Some((to, _)) = b.push(s.pts[k], s.old[k], r) {
+                            s.pts[k] = to;
+                            *q = (q.0.min(to), q.1.max(to));
+                        }
                     }
                 }
             }
@@ -504,7 +529,8 @@ impl Sim {
         // 贴着地或东西的点被摩擦拖住，免得一直滑
         for k in 0..s.pts.len() {
             let p = s.pts[k];
-            if blocks.iter().any(|b| b.0.push(p, p, r + 0.004).is_some()) || self.field.cell(p.x, p.z).is_some() && p.y < self.field.ground(p.x, p.z) + r + 0.004 {
+            let inside = |h: &(Vec3, Vec3)| p.cmpge(h.0).all() && p.cmple(h.1).all();
+            if blocks.iter().zip(&hulls).any(|(b, h)| inside(h) && b.0.push(p, p, r + 0.004).is_some()) || self.field.cell(p.x, p.z).is_some() && p.y < self.field.ground(p.x, p.z) + r + 0.004 {
                 s.vel[k] *= 0.6;
             }
         }
@@ -533,6 +559,10 @@ impl Sim {
     fn cradle(&mut self, s: &Soft, blocks: &[(Block, bool)], r: f32) {
         for (b, _) in blocks {
             let Some(h) = b.body else { continue };
+            let q = b.hull(r + 0.01);
+            if s.lo.cmpgt(q.1).any() || s.hi.cmplt(q.0).any() {
+                continue;
+            }
             let touch: Vec<(usize, Vec3)> = (0..s.pts.len()).filter_map(|k| b.push(s.pts[k], s.old[k], r + 0.01).map(|q| (k, q.1))).collect();
             if touch.is_empty() {
                 continue;
@@ -572,6 +602,8 @@ impl Sim {
         let bb = rapier3d::parry::bounding_volume::Aabb::new(lo, hi);
         let mut v: Vec<(u128, Block, bool)> = vec![];
         let mut seen: Vec<RigidBodyHandle> = vec![];
+        // 一座房子几百块都在一件刚体上，每件只数一遍
+        let mut firsts: Vec<(RigidBodyHandle, u128)> = vec![];
         // 举在手里的布，人就在它底下撑着，不拿身子去顶
         let borne = self.held.is_some() && s.pins.iter().any(|q| q.part.is_some_and(|q| Some(self.parts[q].body) == self.held));
         for (_, c) in self.phys.intersect_aabb_conservative(bb, QueryFilter::default()) {
@@ -616,7 +648,11 @@ impl Sim {
             }
             let free = rb.is_some_and(|b| b.is_dynamic()) && Some(p.body) != self.held;
             let awake = rb.is_some_and(|b| b.is_dynamic() && !b.is_sleeping());
-            let u = kin.iter().min().map_or(u, |j| *j as u128);
+            let u = firsts.iter().find(|f| f.0 == p.body).map(|f| f.1).unwrap_or_else(|| {
+                let u = kin.iter().min().map_or(u, |j| *j as u128);
+                firsts.push((p.body, u));
+                u
+            });
             v.push((u, Block { pose, he, round: kin.len() == 1 && matches!(p.geo, Geo::Sph), vel, body: free.then_some(p.body) }, awake));
         }
         // 玩家自己：在 focus 站着
