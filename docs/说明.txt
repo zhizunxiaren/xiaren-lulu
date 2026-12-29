@@ -1,4 +1,4 @@
-﻿灰湾岛 0.29.0（任意形状上能挖任意形状的洞；人物多了 24 个动作，会看天气和地方自己做）
+﻿灰湾岛 0.29.0（任意形状上能挖任意形状的洞；音乐和风浪雨声换成真的录音；人物多了 24 个动作）
 
 安装版：双击“灰湾岛-版本-安装.exe”，一路点下一步，以后从桌面或开始菜单打开。不用管理员。
   第一次打开时会找以前绿色版的进度，抄一份过来，原来那份不动。没找到的话，把旧的 save 文件夹拷进
@@ -127,6 +127,7 @@ cache 文件夹是程序自己存的，用来让下次启动更快，可以随�
 每次运行的快慢会记在 lulu-speed.log 里，只留在你的电脑上，上一次的改名为 lulu-speed.log.old。
 
 安装程序用 NSIS 制作（zlib 许可）。
+挖洞用到 boolmesh 0.2.3，依照 MPL-2.0 使用，源码在 https://crates.io/crates/boolmesh
 界面字体为 Noto Sans CJK SC 的子集，依照 SIL Open Font License 1.1 使用。
 音乐用的乐器录音来自 VSCO 2 Community Edition 和 Versilian Community Sample Library，都是 CC0。
 环境声的录音：
