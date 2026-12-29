@@ -59,7 +59,9 @@ impl Reply {
         Reply { text: v["text"].as_str().unwrap_or("答话读不懂").into(), image: v["image"].as_str().map(String::from), bad: v["bad"].as_bool().unwrap_or(!v["text"].is_string()) }
     }
 }
-type Said = Result<String, String>;
+/// 退回改动用的，和存着的时刻
+pub type Bundle = (Value, Vec<(String, Arc<Vec<u8>>)>);
+pub type Said = Result<String, String>;
 impl From<Said> for Reply {
     fn from(r: Said) -> Reply {
         let bad = r.is_err();
@@ -72,6 +74,8 @@ enum Job {
     Edit(edit::Edit),
     Picture(Shot),
     Trip(Goal, Instant),
+    /// 新版来接这一局了，由窗口那边把东西交出去
+    Part,
 }
 struct Shot {
     eye: Option<(Vec3, Vec3)>,
@@ -91,6 +95,8 @@ pub struct Mind {
     last: Option<Instant>,
     /// 画面多大（像素），点页面时用
     pub screen: Vec2,
+    /// 新版已经接过去了，这边可以关了
+    pub left: bool,
 }
 /// 参数里的一个数，写错了说清楚是哪个
 fn num(v: &Value, k: &str) -> Result<Option<f32>, String> {
@@ -118,7 +124,7 @@ fn inside(p: [f32; 3]) -> Vec3 {
 impl Mind {
     /// 开门。door 写在当前目录里
     pub fn open(door: &str, alone: bool) -> std::io::Result<Mind> {
-        Ok(Mind { link: Link::open(door.as_ref())?, job: None, moments: vec![], undo: vec![], alone, last: None, screen: vec2(1600.0, 900.0) })
+        Ok(Mind { link: Link::open(door.as_ref())?, job: None, moments: vec![], undo: vec![], alone, last: None, screen: vec2(1600.0, 900.0), left: false })
     }
     /// 现在连着几个
     pub fn guests(&self) -> usize {
@@ -131,6 +137,22 @@ impl Mind {
     /// 正替玩家按着键
     pub fn acting(&self) -> bool {
         matches!(self.job, Some((Job::Act(_), _)))
+    }
+    /// 新版来接了，等着拿东西
+    pub fn parting(&self) -> bool {
+        matches!(self.job, Some((Job::Part, _)))
+    }
+    pub fn part(&mut self, r: Said) {
+        self.finish(r.into());
+    }
+    /// 存着的时刻和能退回的改动，交给新版接着用
+    pub fn pack(&self) -> Bundle {
+        let undo: Vec<Value> = self.undo.iter().map(|u| json!([u.what, u.files])).collect();
+        (undo.into(), self.moments.clone())
+    }
+    pub fn unpack(&mut self, (undo, moments): Bundle) {
+        self.undo = undo.as_array().into_iter().flatten().filter_map(|u| Some(edit::Undo { what: u[0].as_str()?.into(), files: serde_json::from_value(u[1].clone()).ok()? })).collect();
+        self.moments = moments;
     }
     /// 正在换画面程序，要有显卡才换得上
     pub fn painting(&self) -> bool {
@@ -269,6 +291,11 @@ impl Mind {
                     }
                     x => return Err(format!("没有 {x} 这个做法，只有 stop、run、step")),
                 }
+            }
+            "handover" if !self.alone => return Ok(Err(Job::Part)),
+            "leave" if !self.alone => {
+                self.left = true;
+                "走了".into()
             }
             "moment" => self.moment(g, a)?,
             "begin" => {

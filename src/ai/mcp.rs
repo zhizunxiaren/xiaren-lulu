@@ -91,6 +91,13 @@ impl Far {
             Ok(s) => Reply::read(&s),
             Err(_) => {
                 self.call = None;
+                // 只看不动的，重新连上再问一次就是
+                if ["health", "look", "picture", "catalog", "tools"].contains(&tool) {
+                    if let Some(s) = self.link().ok().and_then(|c| c.ask(&text).ok()) {
+                        return Reply::read(&s);
+                    }
+                    self.call = None;
+                }
                 bad("游戏那头断开了（可能关掉或者换了新版），这一步不知道做没做完。再叫一次会重新连上，先用 health 看看".into())
             }
         }

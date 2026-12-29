@@ -55,7 +55,7 @@ pub fn state(g: &Game) -> String {
         if g.mode == Mode::Lab { "实验场" } else { "岛上" },
         at(me.pos),
         g.sim.ground(me.pos.x, me.pos.z) + 0.0,
-        me.vel.length(),
+        me.pace,
         super::act::heading(me.yaw),
         me.pitch.to_degrees(),
         me.breath * 100.0,

@@ -89,6 +89,14 @@ fn sees_acts_and_goes_back() {
             assert!(ok(ask("catalog", json!({ "what": w }))).lines().count() > 5, "{w}");
         }
         assert!(ok(ask("catalog", json!({ "what": "materials", "find": "iron" }))).contains("materials.lulu:"));
+        // 岛上也存得下、回得去；用过指令的记号跟着那一刻走
+        ok(ask("begin", json!({ "where": "chapter", "chapter": 2 })));
+        ok(ask("moment", json!({ "do": "save", "name": "岛上" })));
+        let was = ok(ask("look", json!({ "what": "player" })));
+        ok(ask("command", json!({ "lines": ["tp 0 60"] })));
+        ok(ask("time", json!({ "do": "step", "secs": 3 })));
+        let r = ok(ask("moment", json!({ "do": "back", "name": "岛上" })));
+        assert!(r.ends_with(&was), "{r}\n{was}");
         // 世界停着不走，不管外面过了多久
         let a = ok(ask("health", json!({})));
         std::thread::sleep(std::time::Duration::from_millis(80));
@@ -124,6 +132,33 @@ fn edits_land_in_the_running_world() {
         assert!(!lulu::content::dir().join("cheese.lulu").exists());
         assert!(ask("content", json!({ "do": "undo" })).bad);
         assert_eq!(read(), was);
+        // 新材料写在排得最前的文件里也换得上，已经摆着的东西材料不乱
+        let c = id(&ok(ask("change", json!({ "list": [{ "add": "crate", "at": [5, 5] }] }))));
+        let jelly = "material aa_jelly \"果冻\" { color = [0.9, 0.2, 0.3]; density = 1100; tough = 80; hard = 0.01; water = 0.8; sugar = 0.17; protein = 0.03; melt = 40; }\nasset aa_cube \"果冻块\" () { aa_jelly() cube([0.3, 0.3, 0.3]); }\n";
+        ok(ask("content", json!({ "do": "write", "file": "aaa.lulu", "text": jelly })));
+        assert!(ok(ask("look", json!({ "what": "thing", "id": c }))).contains("木头（wood）"));
+        let j = id(&ok(ask("change", json!({ "list": [{ "add": "aa_cube", "at": [4, 4] }] }))));
+        assert!(ok(ask("look", json!({ "what": "thing", "id": j }))).contains("果冻（aa_jelly）"));
+        // 走快一点，量出来真的快了；写错名字说得出是哪一行，一个数也不变
+        let mut pace = || {
+            let r = ok(ask("act", json!({ "steps": [{ "turn": [0, 0], "hold": ["fwd"], "secs": 1.5 }], "record": { "every": 1.2 } })));
+            r.lines().last().unwrap().split(' ').nth(4).unwrap().parse::<f32>().unwrap()
+        };
+        let slow = pace();
+        // 原来多快照文件里写的算，别人调过手感也不用改这里
+        let feel = std::fs::read_to_string(lulu::content::dir().join("feel.lulu")).unwrap();
+        let old = feel.lines().find(|l| l.starts_with("  speed = ")).unwrap().split_inclusive(';').next().unwrap().to_string();
+        let was: f32 = old[10..old.len() - 1].parse().unwrap();
+        let new = format!("  speed = {:.1};", was * 1.5);
+        ok(ask("content", json!({ "do": "edit", "file": "feel.lulu", "old": old, "new": new })));
+        let mut pace = || {
+            let r = ok(ask("act", json!({ "steps": [{ "hold": ["back"], "secs": 1.5 }], "record": { "every": 1.2 } })));
+            r.lines().last().unwrap().split(' ').nth(4).unwrap().parse::<f32>().unwrap()
+        };
+        let fast = pace();
+        assert!((slow / was - 1.0).abs() < 0.08 && (fast / was - 1.5).abs() < 0.1, "{was} {slow} {fast}");
+        let r = ask("content", json!({ "do": "edit", "file": "feel.lulu", "old": new, "new": "  sped = 6.3;" }));
+        assert!(r.bad && r.text.contains("feel.lulu:") && r.text.contains("`sped`"), "{}", r.text);
         // 出不了内容文件夹
         for f in ["../x", "/etc/passwd", "a/b"] {
             assert!(ask("content", json!({ "do": "write", "file": f, "text": "" })).bad, "{f}");

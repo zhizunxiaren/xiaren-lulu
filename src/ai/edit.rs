@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{num, word, Said};
 use crate::content;
-use crate::game::Game;
+use crate::game::{tune, Game};
 use crate::shade;
 use engine::view::render::{proof, SHADERS};
 
@@ -21,8 +21,8 @@ const LINES: usize = 600;
 
 /// 改之前各个文件是什么样；没有的文件是 None
 pub struct Undo {
-    what: String,
-    files: Vec<(String, Option<String>)>,
+    pub what: String,
+    pub files: Vec<(String, Option<String>)>,
 }
 pub struct Edit {
     /// (文件, 原来的, 新的)
@@ -157,7 +157,7 @@ impl Edit {
             let r = if paints {
                 files.iter().filter(|f| SHADERS.contains(&f.0.as_str())).try_for_each(|(n, s)| proof(n, s)).map_err(|e| vec![e])
             } else {
-                content::compile(&files).map(|_| ()).map_err(|v| v.iter().map(|e| e.to_string()).collect())
+                tune::compile(&files, &[]).map(|_| ()).map_err(|v| v.iter().map(|e| e.to_string()).collect())
             };
             let _ = tx.send(r);
         };

@@ -23,9 +23,11 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId};
 
 mod glass;
+mod relay;
 mod rest;
 mod tell;
 use glass::{Early, Glass};
+use relay::{Heir, Relay};
 use rest::{Rest, Turn};
 
 /// 各档画质的内部分辨率，名字在 settings.rs
@@ -80,6 +82,11 @@ struct App {
     /// 给 AI 开着的门；开不了也照样玩
     mind: Option<Mind>,
     shades: Shades,
+    /// 有新版就换过去；heir 是正要从旧版接手
+    relay: Relay,
+    heir: Option<Heir>,
+    /// 刚接手时两个窗口一开一关，焦点会晃一下，这一小会儿不当成切走
+    grace: Option<Instant>,
     input: Input,
     /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
     keys: std::collections::HashSet<String>,
@@ -238,6 +245,11 @@ impl App {
         if !self.mend(el) || self.loading() {
             return;
         }
+        self.inherit();
+        if self.grace.take_if(|t| t.elapsed() > Duration::from_millis(1500)).is_some() && !self.focused {
+            self.game.paused |= self.game.mode != Mode::Title;
+            self.grab(false);
+        }
         self.look_around();
         // 第一帧之前的等待算启动，不算一帧
         let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
@@ -275,7 +287,17 @@ impl App {
         let human = !self.keys.is_empty() || i.look.length() > 0.01 || i.wheel != 0.0;
         if let Some(m) = &mut self.mind {
             m.before(&mut self.game, &mut i, dt.min(0.1), human);
+            if let (true, Some(w)) = (m.parting(), &self.win) {
+                let r = self.relay.give(&mut self.game, m, w, self.focused);
+                m.part(r);
+                let _ = w.set_cursor_grab(CursorGrabMode::None);
+                self.grabbed = false;
+            }
+            if m.left {
+                return el.exit();
+            }
         }
+        self.relay.step(&mut self.game);
         let t = Instant::now();
         self.stepping = true;
         time("更新", || self.game.update(&i, dt));
@@ -358,6 +380,9 @@ impl App {
                 None => "显卡没有先开".into(),
             }));
             tell::seen();
+            if let Some(h) = self.heir.take() {
+                h.done();
+            }
             // 第一帧传的地形和树林特别多，趁还没开始动，等它传完、收拾干净
             r.settle();
             g.ahead(&r.dev);
@@ -398,6 +423,32 @@ impl App {
         }
         self.own += self.left.elapsed().as_secs_f32() * 1000.0;
     }
+    /// 从旧版接手：都准备好了，把那边此刻的世界拿过来。拿不到就和平常打开一样
+    fn inherit(&mut self) {
+        let (Some(h), Some(win)) = (self.heir.as_mut().filter(|h| !h.taken()), &self.win) else { return };
+        let got = h.take(&mut self.game, win);
+        self.mind = Mind::open(ai::DOOR, false).ok();
+        win.set_visible(true);
+        match got {
+            Ok(w) => {
+                if let Some(m) = &mut self.mind {
+                    m.unpack(w.bundle);
+                }
+                self.focused = w.focused;
+                if w.focused {
+                    win.focus_window();
+                    self.grace = Some(Instant::now());
+                } else {
+                    self.rest.leave();
+                }
+                self.game.say(concat!("换上新版 ", env!("CARGO_PKG_VERSION"), " 了，接着刚才的玩"));
+            }
+            Err(e) => {
+                self.heir = None;
+                self.game.say(format!("没能从旧版接过来：{e}"));
+            }
+        }
+    }
     /// 窗口大小变过就重新配画布。等到这时才配，连着变几次也只配一次
     fn refit(&mut self) {
         if !std::mem::take(&mut self.moved) {
@@ -436,7 +487,7 @@ impl App {
             WindowEvent::Resized(_) => self.moved = true,
             WindowEvent::Focused(on) => {
                 self.focused = on;
-                if !on {
+                if !on && self.grace.is_none() {
                     self.game.paused |= self.game.mode != Mode::Title;
                     self.grab(false);
                 }
@@ -568,6 +619,8 @@ impl ApplicationHandler for App {
         let a = Window::default_attributes()
             .with_title("灰湾岛")
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
+            // 从旧版接手的，准备好了才露面
+            .with_visible(self.heir.is_none())
             .with_window_icon(icon(32))
             .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
         #[cfg(windows)]
@@ -687,6 +740,7 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
     engine::base::os::first();
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
+    let heir = Heir::new();
     let mut game = Game::new(true);
     game.watch(lulu::content::dir());
     let mut app = App {
@@ -710,8 +764,12 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         rest: Rest::new(Instant::now()),
         slept: false,
         game,
-        mind: Mind::open(ai::DOOR, false).ok(),
+        // 还没接手时门牌是旧版的，接过来再换
+        mind: if heir.is_none() { Mind::open(ai::DOOR, false).ok() } else { None },
         shades: Shades::new(lulu::content::dir()),
+        relay: Relay::new(),
+        grace: None,
+        heir,
         input: Input::default(),
         keys: Default::default(),
         grabbed: false,

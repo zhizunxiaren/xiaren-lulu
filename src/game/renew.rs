@@ -12,7 +12,7 @@ use engine::world::sim::Sim;
 use engine::world::stream::renew::{fits, Draft};
 
 use super::scene::Scene;
-use super::Game;
+use super::{tune, Game};
 use crate::content;
 
 /// 读新内容的几个线程。它们出错时世界照旧，不算游戏出错
@@ -33,6 +33,10 @@ pub(super) struct News {
     /// 改过的内容有结果几次了：换上了，或者写错了没换
     pub(super) turns: u32,
 }
+/// 自己写的材料，按次序。带 ~ 的是成分推出来的，次序跟着走
+fn names(pg: &Program) -> Vec<String> {
+    pg.lib.mats.iter().map(|m| m.name.clone()).filter(|n| !n.contains('~')).collect()
+}
 pub(super) fn show(v: Vec<Error>) -> Vec<String> {
     v.iter().map(|e| e.to_string()).collect()
 }
@@ -40,10 +44,17 @@ pub(super) fn show(v: Vec<Error>) -> Vec<String> {
 impl Game {
     /// 从现在起盯着这个文件夹
     pub fn watch(&mut self, dir: &Path) {
-        self.news.watch = Some(Watch::new(dir, content::EXT, |files| {
+        // 世界按次序认材料：已经有的照原来的次序，新的接在后面
+        let order = std::sync::Mutex::new(names(&self.sim.pg));
+        self.news.watch = Some(Watch::new(dir, content::EXT, move |files| {
             // 写得太怪、连编译都出错时也要报出来，不能就此不再更新
             let odd = |_| Err(vec![Error { file: "content".into(), line: 0, msg: "写法太怪，读不下去；退回上一次能用的写法再试".into() }]);
-            std::panic::catch_unwind(|| content::compile(&files)).unwrap_or_else(odd)
+            let first = order.lock().map(|o| o.clone()).unwrap_or_default();
+            let r = std::panic::catch_unwind(|| tune::compile(&files, &first)).unwrap_or_else(odd);
+            if let (Ok(pg), Ok(mut o)) = (&r, order.lock()) {
+                *o = names(pg);
+            }
+            r
         }));
     }
     /// 正盯着内容文件夹；到现在改过的内容有结果几次了

@@ -40,8 +40,8 @@ pub fn list() -> Value {
         "type": "object", "additionalProperties": false,
         "properties": {
             "secs": say("number", "这一步做多久。go 不写就是最多 20 秒，aim 不写就是对准为止"),
-            "hold": { "type": "array", "items": { "type": "string", "enum": ["fwd", "back", "left", "right", "jump", "run", "use", "alt"] }, "description": "按住的键。use 是鼠标左键（用工具、抓起、放下），alt 是右键。空中按住 jump 是滑翔，对着墙是攀爬" },
-            "press": { "type": "array", "items": { "type": "string", "enum": ["take", "stow", "tie", "bag", "notes", "map", "next", "camera", "slow", "hide", "tab", "esc", "later", "reset"] }, "description": "按一下的键。take 是说话、取用，stow 收进背包，tie 系绳子，esc 暂停页" },
+            "hold": { "type": "array", "items": { "type": "string", "enum": ["fwd", "back", "left", "right", "jump", "run", "use", "alt"] }, "description": "按住的键。use 是鼠标左键（用工具、抓起、放下），alt 是右键。走着顶住墙会贴上去爬，再按 jump 蹿一截；空中按住 jump 是滑翔；run 是冲刺，费体力" },
+            "press": { "type": "array", "items": { "type": "string", "enum": ["take", "stow", "tie", "bag", "notes", "map", "next", "camera", "center", "slow", "hide", "tab", "esc", "later", "reset"] }, "description": "按一下的键。center 把镜头转回身后，爬墙时 take 是松手，take 是说话、取用，stow 收进背包，tie 系绳子，esc 暂停页" },
             "turn": group(2, "转多少度：[往右, 往上]，在这一步的时间里均匀转完"),
             "aim": { "description": "一直看着哪里：[东, 北, 高]，或者东西的编号", "type": ["array", "string"], "items": { "type": "number" } },
             "go": group(2, "朝 [东, 北] 直着走过去，到了就算做完。不会绕路；要跑就 hold run"),

@@ -1061,6 +1061,7 @@ version = "0.26.1"
 dependencies = [
  "lulu-engine",
  "rapier3d",
+ "serde",
  "serde_json",
  "taffy",
  "wgpu",

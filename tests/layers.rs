@@ -49,7 +49,7 @@ fn layers_point_down() {
     only("src/save.rs", &["bag", "body", "people", "wild", "story"], &mut bad);
     only("src/game", &["bag", "body", "content", "people", "wild", "hero", "story", "save"], &mut bad);
     // 给 AI 用的门在最上面，游戏不知道有它
-    only("src/ai.rs", &["content", "game"], &mut bad);
+    only("src/ai.rs", &["content", "game", "home"], &mut bad);
     only("src/shade.rs", &["game"], &mut bad);
     only("src/ai", &["ai", "content", "game", "home", "people", "shade", "wild"], &mut bad);
     // 玩家不知道镜头，两者都不知道声音和界面

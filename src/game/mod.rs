@@ -53,6 +53,7 @@ mod mood;
 mod pack;
 mod renew;
 pub mod player;
+pub mod tune;
 pub mod rope;
 mod scene;
 mod steer;
@@ -247,7 +248,7 @@ pub struct Game {
 
 fn load() -> (Arc<Program>, Vec<String>) {
     let show = renew::show;
-    match content::compile(&content::sources()) {
+    match tune::compile(&content::sources(), &[]) {
         Ok(p) => match p.scene("lab").and_then(|_| p.scene("island")) {
             Ok(_) => (Arc::new(p), vec![]),
             Err(e) => (Arc::new(builtin()), show(vec![e])),
@@ -377,6 +378,8 @@ impl Game {
     }
     /// 放置工具能放的东西；选着的那样还在就接着选着
     fn stock(&mut self) {
+        // 内容查过才会用到这里，读得出来
+        self.feel = tune::read(&self.sim.pg).unwrap_or_default();
         let pg = &self.sim.pg;
         let now = self.placeable.get(self.place).map_or("crate".into(), |a| a.0.clone());
         self.placeable = pg.order.iter().map(|n| (n.clone(), pg.assets[n].title.clone())).collect();

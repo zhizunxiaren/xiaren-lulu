@@ -35,11 +35,21 @@ pub fn run() -> Result<(), String> {
     let mut m = Mind::open(DOOR, true).map_err(says)?;
     let mut w = Room::new();
     let (mut seen, mut alone) = (false, Instant::now());
+    let exe = std::env::current_exe().map_err(says)?;
+    let stamp = || std::fs::metadata(&exe).and_then(|m| m.modified()).ok();
+    let (was, mut checked) = (stamp(), Instant::now());
     loop {
         if m.guests() > 0 {
             (seen, alone) = (true, Instant::now());
         } else if alone.elapsed() > if seen { LONELY } else { FIRST } {
             return Ok(());
+        }
+        // 程序换过了：手上没事就关掉，下次叫的时候打开的是新的
+        if checked.elapsed() > Duration::from_secs(1) {
+            checked = Instant::now();
+            if !m.busy() && stamp() != was {
+                return Ok(());
+            }
         }
         if !w.tick(&mut g, &mut m) {
             std::thread::sleep(Duration::from_millis(3));

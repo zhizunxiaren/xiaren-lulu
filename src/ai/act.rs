@@ -14,7 +14,7 @@ const ROWS: usize = 240;
 /// 按住的键
 const HOLD: [&str; 8] = ["fwd", "back", "left", "right", "jump", "run", "use", "alt"];
 /// 按一下的键
-const TAP: [&str; 14] = ["take", "stow", "tie", "bag", "notes", "map", "next", "camera", "slow", "hide", "tab", "esc", "later", "reset"];
+const TAP: [&str; 15] = ["take", "stow", "tie", "bag", "notes", "map", "next", "camera", "center", "slow", "hide", "tab", "esc", "later", "reset"];
 
 #[derive(Default)]
 struct Step {
@@ -200,6 +200,7 @@ impl Act {
                     "map" => i.map = true,
                     "next" => i.next = true,
                     "camera" => i.camera = true,
+                    "center" => i.center = true,
                     "slow" => i.slow = true,
                     "hide" => i.hide = true,
                     "tab" => i.tab = true,
@@ -222,7 +223,7 @@ impl Act {
         let (me, eye) = (&g.me, g.view().eye);
         let flat = vec2(me.vel.x, me.vel.z).length();
         let doing = if me.glide { "滑翔" } else if me.climb { "攀爬" } else if me.swim { "游泳" } else if me.grounded { "着地" } else { "腾空" };
-        let mut s = format!("{:.3} {:.3} {:.3} {:.3} {flat:.2} {:.2} {:.1} {:.1} {:.2} {:.3} {:.3} {:.3} {doing}", self.all, me.pos.x, -me.pos.z, me.pos.y, me.vel.y, (-me.yaw).to_degrees().rem_euclid(360.0), me.pitch.to_degrees(), eye.distance(me.pos), eye.x, -eye.z, eye.y);
+        let mut s = format!("{:.3} {:.3} {:.3} {:.3} {flat:.2} {:.2} {:.1} {:.1} {:.2} {:.3} {:.3} {:.3} {doing}", self.all, me.pos.x, -me.pos.z, me.pos.y, me.vel.y, (-me.yaw).to_degrees().rem_euclid(360.0), me.pitch.to_degrees(), eye.distance(me.pos), eye.x, -eye.z, eye.y) + &format!(" {:.2}", me.breath);
         for id in &r.things {
             s += &id.part(g).map_or(" 没了 没了 没了".into(), |i| {
                 let p = g.sim.pos(i);
@@ -244,7 +245,7 @@ impl Act {
             s += &format!("\n这期间：\n{list}");
         }
         if let Some(r) = &self.rec {
-            s += "\n秒 东 北 高 水平速度 竖直速度 朝向° 俯仰° 镜头离人 镜头东 镜头北 镜头高 状态";
+            s += "\n秒 东 北 高 水平速度 竖直速度 朝向° 俯仰° 镜头离人 镜头东 镜头北 镜头高 状态 体力";
             r.things.iter().for_each(|id| s += &format!(" {id}东 北 高"));
             r.rows.iter().for_each(|x| s += &format!("\n{x}"));
             if r.rows.len() >= ROWS {
