@@ -12,6 +12,8 @@ winit = "0.30"
 wgpu = "31"
 taffy = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 rapier3d = { version = "0.36", features = ["enhanced-determinism", "parallel"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
 [profile.release]
 debug = 1
 [profile.dev]

@@ -14,40 +14,20 @@ const SAIL: f32 = 2.5;
 const HEAVY: f32 = 30.0;
 /// 手举在身体中心往上多高
 const REACH: f32 = 0.90;
-/// 按着方向时想在空气里飞多快，不按键时多快，寻常每秒往下落多少（米/秒）
-const CRUISE: f32 = 8.0;
-const DRIFT: f32 = 4.2;
-const SINK: f32 = 1.5;
-/// 迎面的风超过这么多就加快，最多加这么多（米/秒）
-const HEAD: (f32, f32) = (4.5, 9.0);
-/// 离地这么高以内自己抬前沿减速
-const LOW: f32 = 2.6;
-/// 布比空气走得快这么多以后，多出来的劲拿去往上升：每快一米升多少，最多升多快
-const SURGE: (f32, f32, f32) = (9.0, 0.5, 4.5);
-/// 快慢和高低怎么换：每快一米，往上带多少（米/秒）
-const TRADE: f32 = 0.45;
-/// 想要的速度多久追上（秒），两只手最多吃得住几倍重力那么大的劲（米/秒²）
-const BRISK: f32 = 0.22;
-const GRIP: f32 = 34.0;
-/// 往上的风有这么大（米/秒）就算在热气里；四周热气偏向一边时，偏得越多靠过去越快
+/// 往上的风有这么大（米/秒）就算在热气里；四周这么远（米）的热气都觉得到
 const HOT: f32 = 0.7;
-const PULL: f32 = 0.6;
-/// 四周这么远（米）的热气都觉得到
 const FEEL: f32 = 3.0;
 /// 横风比这小才兜得住热气；灌满以后往上的劲抵得上风再快多少，热气多快算灌满（米/秒）
 const STILL: f32 = 4.0;
 const FULL: (f32, f32) = (4.0, 1.6);
-/// 掉得比这还快时，布先不全张开（米/秒）
-const REEF: f32 = 7.5;
-/// 布的特性：缝成一格一格、迎风鼓成厚厚一片，兜住的风抵得上这么多倍大的平布
-const LOFT: f32 = 4.6;
 /// 背着的那块滑翔布张开有多大：翼展和前后宽（米）
 pub(crate) const CLOTH: Vec2 = Vec2::new(6.0, 3.0);
-/// 张着布一口气能飞多少秒；收起来以后剩这么多体力才张得开
-const TIRE: f32 = 40.0;
+/// 收起来以后剩这么多体力才张得开
 const READY: f32 = 0.06;
 /// 离世界边上这么近就自己往回兜
 const RIM: f32 = 45.0;
+/// 离边上这么近，往外吹的风就开始变小（米）
+const EDGE: f32 = 10.0;
 
 /// 举在头上的那面布
 #[derive(Clone, Debug)]
@@ -246,8 +226,8 @@ impl Player {
         s.bank = swing(s.bank, across.atan().clamp(-0.6, 0.6), 2.0, dt);
     }
     /// 张着大布过一帧：先定下想要的速度，再把各种摆法都按风力算一遍，挑最接近的那种
-    pub(super) fn fly(&mut self, sim: &Sim, want: Vec3, dt: f32) {
-        self.breath = (self.breath - self.tire * dt / if self.fed > 0.0 { TIRE * 2.0 } else { TIRE }).max(0.0);
+    pub(super) fn fly(&mut self, sim: &Sim, want: Vec3, f: &super::feel::Fly, dt: f32) {
+        self.breath = (self.breath - self.tire * dt / if self.fed > 0.0 { f.fed } else { f.wind }).max(0.0);
         let (pos, vel) = (self.pos, self.vel);
         let part = self.sail().is_some().then(|| self.held.as_ref().unwrap().part);
         let kg = KG + self.bag.kg() + part.map_or(0.0, |p| sim.body_mass(p));
@@ -258,9 +238,10 @@ impl Player {
                 vec2((m2 * 2.0).sqrt(), (m2 / 2.0).sqrt())
             }
             None => CLOTH,
-        } * LOFT.sqrt();
+        } * f.loft.sqrt();
         let at = pos + Vec3::Y * 2.0;
         let wind = part.map_or_else(|| sim.wind_at(at), |p| sim.wind_round(p, at));
+        let wind = calm(sim, at, wind);
         // 布有好几米宽，热气柱偏在一边也兜得住，越偏越漏
         let (mut heat, mut pull) = (sim.hot_draft(at), Vec3::ZERO);
         let own = heat;
@@ -289,27 +270,27 @@ impl Player {
         // 不按键：哪边的热气旺就往哪边靠。热气里布平摊着就托得住人，不用往前冲，直直往上升
         let rest = !steer && hot;
         let to = if rest && pull.length() > 0.1 { pull.normalize() } else { to };
-        let near = (s.high / LOW).clamp(0.0, 1.0);
-        let fast = if steer { CRUISE * (0.85 + 0.15 * near) * want.length().min(1.0).max(0.5) } else { DRIFT * (0.8 + 0.2 * near) };
+        let near = (s.high / f.low).clamp(0.0, 1.0);
+        let fast = if steer { f.cruise * (0.85 + 0.15 * near) * want.length().min(1.0).max(0.5) } else { f.drift * (0.8 + 0.2 * near) };
         // 顶着大风时压快一点，不至于一直往后退
-        let fast = fast + if steer { (-s.air.dot(to) - HEAD.0).clamp(0.0, HEAD.1) } else { 0.0 };
-        let fast = if rest { fast.min(pull.length() * PULL) } else { fast };
+        let fast = fast + if steer { (-s.air.dot(to) - f.head[0]).clamp(0.0, f.head[1]) } else { 0.0 };
+        let fast = if rest { fast.min(pull.length() * f.pull) } else { fast };
         let now = ahead.length();
         // 快了就顺势往上带，把快劲换成高；慢了就低一低头，把高换成快
-        let brim = SURGE.0.max(fast + 1.0);
-        let swap = (now.min(brim) - fast) * TRADE + (now - brim).max(0.0) * SURGE.1;
-        let climb = s.air.y + swap.clamp(-1.0, SURGE.2) - SINK * (0.6 + 0.4 * near);
+        let brim = f.surge[0].max(fast + 1.0);
+        let swap = (now.min(brim) - fast) * f.trade + (now - brim).max(0.0) * f.surge[1];
+        let climb = s.air.y + swap.clamp(-1.0, f.surge[2]) - f.sink * (0.6 + 0.4 * near);
         let flat = if now > 2.5 && !rest {
             // 拐弯是斜着身子兜过去，不是刹住再走，快劲不丢
             let dir = ahead / now;
             let off = (dir.z * to.x - dir.x * to.z).atan2(dir.dot(to));
-            vec3(dir.z, 0.0, -dir.x) * (off * now / BRISK).clamp(-GRIP, GRIP) + dir * ((fast - now) / BRISK).clamp(-GRIP, GRIP) * (off.cos().max(0.0))
+            vec3(dir.z, 0.0, -dir.x) * (off * now / f.brisk).clamp(-f.grip, f.grip) + dir * ((fast - now) / f.brisk).clamp(-f.grip, f.grip) * (off.cos().max(0.0))
         } else {
-            (s.air + to * fast - vel).with_y(0.0) / BRISK
+            (s.air + to * fast - vel).with_y(0.0) / f.brisk
         };
         // 掉得快、离地又近：剩下这点高度刹得住要多大劲，就使多大劲
         let stop = if go.y < -3.0 { go.y * go.y / (2.0 * (s.high - 1.0).max(0.3)) + 10.0 } else { 0.0 };
-        let ask = (flat + Vec3::Y * ((climb - vel.y) / BRISK)).clamp_length_max(GRIP.max(stop));
+        let ask = (flat + Vec3::Y * ((climb - vel.y) / f.brisk)).clamp_length_max(f.grip.max(stop));
         // 前沿对着来的风，歪多少、抬多高挑着来
         let yaw = if ahead.length() > 1.0 { (-go.x).atan2(-go.z) } else { (-to.x).atan2(-to.z) };
         let path = go.y.atan2(ahead.length().max(0.1));
@@ -320,7 +301,7 @@ impl Player {
         // 掉得很快时一下子全张开会猛地一拽：先兜住一部分风，慢下来再全放开
         // 离地近了等不得慢慢来，要多大劲就放开多少
         let full = 0.66 * go.length_squared().max(1.0) * size.x * size.y / kg;
-        let part_way = if go.y < -3.0 { (REEF / go.length()).powi(2).max(1.3 * stop / full).min(1.0) } else { 1.0 };
+        let part_way = if go.y < -3.0 { (f.reef / go.length()).powi(2).max(1.3 * stop / full).min(1.0) } else { 1.0 };
         let size = size * part_way.sqrt();
         let worth = |attack: f32, bank: f32| {
             let got = (Sim::ride_in(wind, size, lay(attack, bank), vel, kg, step).0 - vel) / step;
@@ -369,6 +350,17 @@ impl Player {
             }
         }
     }
+}
+/// 世界边上有看不见的墙拦着人，风却一直往外吹：顶在墙上就成了拴着线的风筝，越升越高。
+/// 所以离边上越近，往外吹的风越小，到边上就没有了
+fn calm(sim: &Sim, p: Vec3, mut wind: Vec3) -> Vec3 {
+    let edge = sim.terrain().bound() - 1.5;
+    for k in [0, 2] {
+        if p[k] * wind[k] > 0.0 {
+            wind[k] *= ((edge - p[k].abs()) / EDGE).clamp(0.0, 1.0);
+        }
+    }
+    wind
 }
 /// 快飞出世界边上了，该往哪边飞才回得来
 fn homing(sim: &Sim, p: Vec3, go: Vec3) -> Option<Vec3> {

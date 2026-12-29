@@ -48,6 +48,10 @@ fn layers_point_down() {
     only("src/story.rs", &["people"], &mut bad);
     only("src/save.rs", &["bag", "body", "people", "wild", "story"], &mut bad);
     only("src/game", &["bag", "body", "content", "people", "wild", "hero", "story", "save"], &mut bad);
+    // 给 AI 用的门在最上面，游戏不知道有它
+    only("src/ai.rs", &["content", "game", "home"], &mut bad);
+    only("src/shade.rs", &["game"], &mut bad);
+    only("src/ai", &["ai", "content", "game", "home", "people", "shade", "wild"], &mut bad);
     // 玩家不知道镜头，两者都不知道声音和界面
     for (f, no) in [("player", ["camera", "audio", "Story"]), ("camera", ["hands", "audio", "Story"])] {
         let s = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/game/{f}.rs"))).unwrap();

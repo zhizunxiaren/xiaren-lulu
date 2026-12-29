@@ -15,3 +15,6 @@ fontdue = "0.9"
 cpal = "0.18"
 png = "0.18"
 mimalloc = { version = "3.7.3", default-features = false }
+# 手柄。只有 Windows 版接，别的系统要另装系统库
+[target."cfg(windows)".dependencies]
+gilrs = "0.11"

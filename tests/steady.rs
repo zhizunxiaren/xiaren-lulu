@@ -150,3 +150,18 @@ fn changing_detail_does_not_wait() {
     later.smooth = false;
     assert_eq!(shot(&mut later, 1.0), full);
 }
+/// 窗口的颜色常是蓝在前，拍出来的照片也得和离屏拍的一个样
+#[test]
+fn a_picture_looks_the_same_from_any_window() {
+    let (g, l, v) = scene();
+    let take = |f| {
+        let mut r = Renderer::new(None, &instance(None, all()), Some(f)).unwrap();
+        r.aside(&g.sim, &v, &l, &[], W, H).unwrap()
+    };
+    let a = take(shot_format());
+    assert!(a.iter().any(|x| (30..220).contains(x)));
+    for f in [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgb10a2Unorm] {
+        let far = take(f).iter().zip(&a).filter(|(x, y)| x.abs_diff(**y) > 2).count();
+        assert!(far * 500 < a.len(), "{f:?} 有 {far} 处不一样");
+    }
+}

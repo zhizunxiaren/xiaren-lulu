@@ -23,6 +23,9 @@
 //! - fete.rs   灯塔点亮以后岛上的灯、小旗和船
 pub mod badge;
 mod brief;
+mod climb;
+pub mod feel;
+mod pad;
 pub mod camera;
 mod craft;
 mod crops;
@@ -50,8 +53,10 @@ mod mood;
 mod pack;
 mod renew;
 pub mod player;
+pub mod tune;
 pub mod rope;
 mod scene;
+mod steer;
 mod skin;
 pub mod settings;
 
@@ -129,6 +134,8 @@ pub struct Input {
     pub brief: bool,
     /// 切换第一、第三人称
     pub camera: bool,
+    /// 镜头转回身后
+    pub center: bool,
     /// 暂停菜单
     pub esc: bool,
     /// 打开、关上 GM 控制台
@@ -162,6 +169,8 @@ pub struct Game {
     pub me: Player,
     pub cam: Camera,
     pub rope: rope::Rope,
+    /// 手感的数值
+    pub feel: feel::Feel,
     /// 实验场里做完的实验
     pub(crate) done: HashSet<String>,
     pub(crate) time: f32,
@@ -199,6 +208,7 @@ pub struct Game {
     pub settings: settings::Settings,
     page: settings::Page,
     keypage: keys::Page,
+    pads: pad::Hold,
     pub paused: bool,
     /// 玩家选了退出
     pub quit: bool,
@@ -230,11 +240,15 @@ pub struct Game {
     /// GM 控制台
     pub gm: gm::Gm,
     reset_ask: f32,
+    /// 外面的程序叫世界停住，好慢慢看。内容改了照样换上
+    pub still: bool,
+    /// 改过的画面程序换上几次了（没换成的也算），和现在有什么错
+    pub shades: (u32, Vec<String>),
 }
 
 fn load() -> (Arc<Program>, Vec<String>) {
     let show = renew::show;
-    match content::compile(&content::sources()) {
+    match tune::compile(&content::sources(), &Default::default()) {
         Ok(p) => match p.scene("lab").and_then(|_| p.scene("island")) {
             Ok(_) => (Arc::new(p), vec![]),
             Err(e) => (Arc::new(builtin()), show(vec![e])),
@@ -274,6 +288,7 @@ impl Game {
             me: Player::new(Vec3::ZERO),
             cam: Camera::new(true),
             rope: Default::default(),
+            feel: Default::default(),
             done: HashSet::new(),
             time: 0.0,
             acc: 0.0,
@@ -304,6 +319,7 @@ impl Game {
             settings: Default::default(),
             page: Default::default(),
             keypage: Default::default(),
+            pads: Default::default(),
             paused: false,
             quit: false,
             menu: false,
@@ -325,6 +341,8 @@ impl Game {
             errors,
             new_ask: 0.0,
             reset_ask: 0.0,
+            still: false,
+            shades: Default::default(),
         };
         g.enter();
         g
@@ -349,6 +367,7 @@ impl Game {
         self.packing = false;
         self.map = false;
         self.paused = false;
+        self.still = false;
         self.toasts.clear();
         self.diary = Default::default();
         self.cheer = None;
@@ -359,6 +378,8 @@ impl Game {
     }
     /// 放置工具能放的东西；选着的那样还在就接着选着
     fn stock(&mut self) {
+        // 内容查过才会用到这里，读得出来
+        self.feel = tune::read(&self.sim.pg).unwrap_or_default();
         let pg = &self.sim.pg;
         let now = self.placeable.get(self.place).map_or("crate".into(), |a| a.0.clone());
         self.placeable = pg.order.iter().map(|n| (n.clone(), pg.assets[n].title.clone())).collect();
@@ -510,6 +531,10 @@ impl Game {
     pub fn errors(&self) -> &[String] {
         &self.errors
     }
+    /// 内容和画面程序里的错，画面上一起列出来
+    fn wrongs(&self) -> Vec<&String> {
+        self.errors.iter().chain(&self.shades.1).collect()
+    }
     /// 屏幕上正显示着这句话
     pub fn said(&self, s: &str) -> bool {
         self.toasts.iter().any(|t| t.text.contains(s))
@@ -529,6 +554,9 @@ impl Game {
     }
     pub fn update(&mut self, i: &Input, dt: f32) {
         let dt = dt.min(0.1);
+        if self.still {
+            return self.wait(dt);
+        }
         time("·换世界", || self.arrive(dt));
         time("·换内容", || self.renew());
         self.time += dt;
@@ -687,17 +715,20 @@ impl Game {
         if (1..=5).contains(&self.me.tool) && (i.lmb || i.lmb_down) && !self.rope.holding() || self.me.strike {
             self.me.using = 0.25;
         }
-        self.cam.trail(&mut self.me, &self.sim, i, dt);
+        self.cam.trail(&mut self.me, &self.sim, i, &self.feel.camera, dt);
         self.advise(i, dt);
+        let hung = self.me.climb;
         time("·走", || self.walk(i, dt));
         // 绳子在手里时，滚轮和右键归绳子用
         let line = self.line_step(i, dt);
         // 收起绳子的那一下右键也归绳子，不会接着又挖一下地
-        let busy = line || self.rope.holding();
+        // 贴在墙上腾不出手，E 是松手
+        let hung = hung || self.me.climb;
+        let busy = line || self.rope.holding() || hung;
         if !line {
             self.rope_step(i);
         }
-        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, take: i.take && !line, stow: i.stow && !line, ..i.clone() };
+        let spare = Input { lmb: false, lmb_down: false, rmb: false, rmb_down: false, wheel: 0.0, take: i.take && !line && !hung, stow: i.stow && !line && !hung, ..i.clone() };
         time("·用工具", || self.use_tool(if busy { &spare } else { i }));
         let jet = (i.lmb && !busy && (2..=4).contains(&self.me.tool) && self.me.hero.ready(self.me.yaw)).then(|| self.me.tool - 2);
         if let Some(k) = jet {
@@ -707,7 +738,7 @@ impl Game {
             self.fx.jet(k, from, to, dt);
         }
         let sprint = i.run && self.me.grounded && vec2(self.me.vel.x, self.me.vel.z).length() > 4.5;
-        let fov = if sprint { 66.0 } else { 60.0 };
+        let fov = self.feel.camera.fov[sprint as usize];
         self.cam.fov += (fov - self.cam.fov) * (1.0 - (-6.0 * dt).exp());
         let fdt = dt * if self.slow { 0.2 } else { 1.0 };
         self.acc += fdt;
@@ -865,12 +896,12 @@ impl Game {
         self.feel(shove.length(), dt);
         self.audio.music(self.tune());
         if !self.gm_fly(i, dt) {
-            self.me.walk(&mut self.sim, &self.people, i, shove, dt);
+            self.me.walk(&mut self.sim, &self.people, i, &self.feel, shove, dt);
         }
         if self.me.beaten(dt) {
             self.say("太沉了，推不动");
         }
-        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), dt);
+        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), &self.feel.camera, dt);
         self.rig();
         let act = self.act();
         self.me.hero.ail.haste = self.me.pace > 0.5;
@@ -893,7 +924,7 @@ impl Game {
     }
     /// 立即把镜头放到位
     pub fn aim_camera(&mut self) {
-        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), 0.0);
+        self.cam.follow(&self.me, &self.sim, self.story.talk.is_some(), &self.feel.camera, 0.0);
     }
     pub fn target(&self) -> Option<(Vec3, Vec<String>)> {
         self.aim(3.4).map(|a| (a.at, a.part.map(|p| self.sim.describe(p)).unwrap_or_default()))

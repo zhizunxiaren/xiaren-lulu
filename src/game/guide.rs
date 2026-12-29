@@ -117,6 +117,10 @@ impl Game {
         self.guide.wait = STEP;
         self.guide.at = None;
         self.guide.text = if self.mode == Mode::Island { self.advice() } else { String::new() };
+        // 贴着墙时两只手都占着，要动手的事先等一等
+        if self.me.climb && ["左键", "右键", "按 E", "按 F", "按 G"].iter().any(|k| self.guide.text.contains(k)) {
+            self.guide.text = "你正贴在墙上，腾不出手。往上爬到顶，或者按 E 松手".into();
+        }
     }
     /// 在这一步停得越久，说得越具体
     fn tier(&mut self, q: &Def, line: usize, say: &str) -> String {
@@ -350,7 +354,7 @@ impl Game {
         // 反过来，人自己站在坑里：火全打在跟前的坑壁上
         if p.y > feet + 0.6 && hit.is_some_and(|h| h.1.distance(eye) < 3.0) {
             self.guide.at = Some(p);
-            return Some(format!("你站在坑里，火全打在坑壁上。面朝坑壁按住空格往上爬：{way}"));
+            return Some(format!("你站在坑里，火全打在坑壁上。朝着坑壁一直走就能爬上去：{way}"));
         }
         if p.y > feet - 0.8 {
             return None;
@@ -478,7 +482,7 @@ impl Game {
             "kettle" => self.kettle().map(|i| s.pos(i)),
             // 已经塞进窑膛的不算
             "mud" => {
-                let ok = |i: &usize| s.parts[*i].alive && s.lib().get(s.parts[*i].mat).seeps.is_some() && s.ground(s.pos(*i).x, s.pos(*i).z) < s.pos(*i).y + 0.2;
+                let ok = |i: &usize| s.parts[*i].alive && s.lib().get(s.parts[*i].mat).seeps.is_some() && s.rooted(*i) && s.ground(s.pos(*i).x, s.pos(*i).z) < s.pos(*i).y + 0.2;
                 (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
             }
             "coal" => {

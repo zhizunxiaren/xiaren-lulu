@@ -2141,6 +2141,16 @@ impl Bot {
             }
             return Ok(());
         }
+        if has("腾不出手") {
+            // 先接着往上爬，爬不动就松手
+            for _ in 0..120 {
+                self.tick(&Input { fwd: 1.0, ..Default::default() });
+            }
+            if self.g.me.climb {
+                self.tick(&Input { take: true, ..Default::default() });
+            }
+            return Ok(());
+        }
         if has("按 E") {
             let n = self.g.people.npcs.iter().find(|n| s.contains(&n.title)).unwrap().name.clone();
             let p = self.g.people.npc(&n).unwrap().pos;
@@ -2559,6 +2569,13 @@ impl Bot {
             self.wait(8.0);
             return Ok(());
         }
+        if has("去刨土") {
+            // 站在自己堆的土包上、四周是自己刨的坑，找路说过不去；人就直着走下去，爬上来
+            if self.go(p, 2.0).is_err() {
+                self.push(p, 4.0);
+            }
+            return Ok(());
+        }
         if has("按住 Shift 点右键") && has("烂泥") {
             self.dig(p.x, -p.z, true);
             return Ok(());
@@ -2685,7 +2702,7 @@ impl Bot {
         } else if has("站在羊圈") {
             self.stand(54.0, -1.2);
             self.wait(8.0);
-        } else if (has("山脊") || has("石脊") || has("白牙峰") || has("陡壁")) && self.dist(p.x, -p.z) < 150.0 {
+        } else if (has("山脊") || has("石脊") || has("白牙峰") || has("陡壁") || has("断崖") || has("山坡")) && self.dist(p.x, -p.z) < 150.0 {
             // 朝着山顶走，陡的地方按住空格爬，气短了就停下来歇。前面是断崖就偏开，像真人一样不往下跳
             for k in 0..240 {
                 let me = self.g.me.pos;

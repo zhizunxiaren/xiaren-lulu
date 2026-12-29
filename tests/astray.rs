@@ -130,9 +130,9 @@ fn every_road_can_be_found_again() {
                             continue;
                         }
                         let ok = w.home(*to) || {
-                            // 停手的时候可能正扒在墙上，先落地站稳
-                            for _ in 0..90 {
-                                w.g.update(&Input::default(), 1.0 / 60.0);
+                            // 停手的时候可能正扒在墙上，按 E 松手，落地站稳
+                            for k in 0..90 {
+                                w.g.update(&Input { take: k == 0 && w.g.me.climb, ..Default::default() }, 1.0 / 60.0);
                             }
                             // 屋里要绕到门口才出得去：找得到路就不算困住
                             let feet = w.g.me.pos - Vec3::Y * 0.87;

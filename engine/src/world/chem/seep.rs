@@ -48,8 +48,15 @@ impl Sim {
         let hid = LEE.iter().map(|d| (self.ground(p.x - dir.x * d, p.z - dir.y * d) - p.y) / (0.3 + 0.12 * d)).fold(0.0, f32::max);
         w * (1.0 - (1.0 - CALM) * hid.min(1.0))
     }
+    /// 部件 i 底下连着冒气的地方。气是从底下来的，炸飞、刨散的碎泥块离了那儿就不再冒
+    pub fn rooted(&self, i: usize) -> bool {
+        self.parts[i].level == 0 || self.is_fixed(i)
+    }
     /// 部件 i 往外冒气，dt 秒
     pub(super) fn seep(&mut self, i: usize, dt: f32) {
+        if !self.rooted(i) {
+            return;
+        }
         let m = self.lib().get(self.parts[i].mat);
         let (Some(gas), rate) = (m.seeps, m.seep) else { return };
         let (lo, hi) = self.part_aabb(i);

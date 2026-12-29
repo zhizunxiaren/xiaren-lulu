@@ -161,6 +161,7 @@ pub struct Asset {
     file: String,
 }
 type Terms = Vec<(String, f64)>;
+#[derive(Clone)]
 struct Block {
     name: String,
     title: String,
@@ -605,8 +606,16 @@ pub struct Def {
     pub file: String,
     pub line: u32,
     fields: HashMap<String, Val>,
+    /// 每个字段写在第几行
+    at: HashMap<String, u32>,
 }
 impl Def {
+    /// 写了哪些字段：名字、值、写在第几行，按名字排好
+    pub fn fields(&self) -> Vec<(&str, &Val, u32)> {
+        let mut v: Vec<_> = self.fields.iter().map(|(k, x)| (k.as_str(), x, self.at[k])).collect();
+        v.sort_by_key(|f| f.0);
+        v
+    }
     pub fn str(&self, k: &str) -> &str {
         match self.fields.get(k) {
             Some(Val::Str(s)) => s,
@@ -665,11 +674,15 @@ pub struct Grow {
 }
 /// 游戏自己的定义种类。引擎只负责解析和检查，不管含义
 pub struct Schema {
-    /// (种类, 允许写的字段)
+    /// (种类, 允许写的字段)。字段写 "*" 就是什么都行，由游戏自己查
     pub kinds: &'static [(&'static str, &'static [&'static str])],
     /// (字段, 它引用的种类)，引用的名字必须存在
     pub links: &'static [(&'static str, &'static str)],
 }
+
+/// 编译时读到的材料，连写法一起。下一次编译时带上，见 `Program::compile_after`
+#[derive(Clone, Default)]
+pub struct Kept(Arc<Vec<(String, Block)>>);
 
 pub struct Program {
     /// 新建的世界从哪个随机数起头
@@ -679,6 +692,7 @@ pub struct Program {
     pub lib: Matter,
     /// 每种材料写在哪个文件的第几行，次序和材料表一样
     pub mats_at: Vec<(String, u32)>,
+    pub kept: Kept,
     pub assets: HashMap<String, Arc<Asset>>,
     pub order: Vec<String>,
     funcs: HashMap<String, (Vec<(String, Option<Expr>)>, Expr)>,
@@ -697,6 +711,7 @@ impl Program {
             lands: old.lands.clone(),
             lib,
             mats_at: old.mats_at.clone(),
+            kept: old.kept.clone(),
             assets: old.assets.clone(),
             order: old.order.clone(),
             funcs: old.funcs.clone(),
@@ -1390,12 +1405,18 @@ const KEYWORDS: &[&str] = &[
 
 impl Program {
     pub fn compile(files: &[(String, String)], schema: &Schema) -> Result<Program, Vec<Error>> {
+        Program::compile_after(files, schema, &Kept::default())
+    }
+    /// 正在玩的世界按次序认材料，所以 was 里有的照原来的次序排，新的接在后面，写在哪个文件都换得上。
+    /// 这次删掉了的也留着原来的写法，世界里用它做的东西还在；重新进游戏就没有了
+    pub fn compile_after(files: &[(String, String)], schema: &Schema, was: &Kept) -> Result<Program, Vec<Error>> {
         let mut pg = Program {
             seed: 42,
             defs: vec![],
             lands: vec![],
             lib: Matter::default(),
             mats_at: vec![],
+            kept: Kept::default(),
             assets: HashMap::new(),
             order: vec![],
             funcs: HashMap::new(),
@@ -1458,6 +1479,13 @@ impl Program {
         if !errs.is_empty() {
             return Err(errs);
         }
+        if !was.0.is_empty() {
+            let gone: Vec<_> = was.0.iter().filter(|w| !mats.iter().any(|m: &(String, Block)| m.1.name == w.1.name)).cloned().collect();
+            mats.extend(gone);
+            let rank: HashMap<&str, usize> = was.0.iter().enumerate().map(|(k, m)| (m.1.name.as_str(), k)).collect();
+            mats.sort_by_key(|m| rank.get(m.1.name.as_str()).copied().unwrap_or(usize::MAX));
+        }
+        pg.kept = Kept(Arc::new(mats.clone()));
         // 先粗读一遍：哪些料子搓得成绳、表里又没有现成的绳子，也要占个名字，见 cord.rs
         let mut rough = Matter::default();
         for (file, b) in &mats {
@@ -1536,7 +1564,7 @@ impl Program {
         for (file, kind, b) in &defs {
             let mut fields = HashMap::new();
             for (k, x, l) in &b.fields {
-                let known = kind == "land" || schema.kinds.iter().any(|d| d.0 == kind && d.1.contains(&k.as_str()));
+                let known = kind == "land" || schema.kinds.iter().any(|d| d.0 == kind && (d.1.contains(&k.as_str()) || d.1 == ["*"]));
                 if !known {
                     errs.push(Error { file: file.clone(), line: *l, msg: format!("{kind} 没有字段 `{k}`") });
                 }
@@ -1602,7 +1630,7 @@ impl Program {
                     None => pg.lands.push(l),
                 }
             } else {
-                pg.defs.push(Def { kind: kind.clone(), name: b.name.clone(), title: b.title.clone(), file: file.clone(), line: b.line, fields });
+                pg.defs.push(Def { kind: kind.clone(), name: b.name.clone(), title: b.title.clone(), file: file.clone(), line: b.line, fields, at: b.fields.iter().map(|f| (f.0.clone(), f.2)).collect() });
             }
         }
         // 引用的地点、人物、前置任务必须存在

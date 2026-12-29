@@ -7,6 +7,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use lulu::ai::{self, Mind};
+use lulu::shade::Shades;
 use lulu::game::{settings, Game, Input, Mode, QUIET};
 use engine::base::math::*;
 use engine::base::meter::time;
@@ -21,9 +23,11 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId};
 
 mod glass;
+mod relay;
 mod rest;
 mod tell;
 use glass::{Early, Glass};
+use relay::{Heir, Relay};
 use rest::{Rest, Turn};
 
 /// 各档画质的内部分辨率，名字在 settings.rs
@@ -75,12 +79,21 @@ struct App {
     /// 刚醒，还没画过
     slept: bool,
     game: Game,
+    /// 给 AI 开着的门；开不了也照样玩
+    mind: Option<Mind>,
+    shades: Shades,
+    /// 有新版就换过去；heir 是正要从旧版接手
+    relay: Relay,
+    heir: Option<Heir>,
+    /// 刚接手时两个窗口一开一关，焦点会晃一下，这一小会儿不当成切走
+    grace: Option<Instant>,
     input: Input,
     /// 正按着的键，鼠标的键也在里面，名字见 game/keys.rs
     keys: std::collections::HashSet<String>,
     grabbed: bool,
     focused: bool,
     mouse: engine::host::look::Mouse,
+    pads: engine::host::pad::Pads,
     last: Instant,
     /// 上一帧什么时候画完的
     left: Instant,
@@ -232,6 +245,11 @@ impl App {
         if !self.mend(el) || self.loading() {
             return;
         }
+        self.inherit();
+        if self.grace.take_if(|t| t.elapsed() > Duration::from_millis(1500)).is_some() && !self.focused {
+            self.game.paused |= self.game.mode != Mode::Title;
+            self.grab(false);
+        }
         self.look_around();
         // 第一帧之前的等待算启动，不算一帧
         let raw = if self.boot.is_some() { 1.0 / 60.0 } else { self.last.elapsed().as_secs_f32() };
@@ -254,7 +272,32 @@ impl App {
         if self.grabbed {
             i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.game.settings.sense;
         }
+        if let Some(s) = self.pads.poll(self.game.feel.pad.pull).filter(|_| self.focused) {
+            let go = self.game.pad(&s, &mut i, self.screen.y, dt.min(0.1));
+            if s.busy() {
+                self.rest.touch(Instant::now());
+            }
+            if let Some(w) = self.win.as_ref().filter(|_| go != Vec2::ZERO) {
+                let size = w.inner_size();
+                i.mouse = (i.mouse + go).clamp(Vec2::ZERO, vec2(size.width as f32 - 1.0, size.height as f32 - 1.0));
+                let _ = w.set_cursor_position(winit::dpi::PhysicalPosition::new(i.mouse.x, i.mouse.y));
+            }
+        }
         self.input.mouse = i.mouse;
+        let human = !self.keys.is_empty() || i.look.length() > 0.01 || i.wheel != 0.0;
+        if let Some(m) = &mut self.mind {
+            m.before(&mut self.game, &mut i, dt.min(0.1), human);
+            if let (true, Some(w)) = (m.parting(), &self.win) {
+                let r = self.relay.give(&mut self.game, m, w, self.focused);
+                m.part(r);
+                let _ = w.set_cursor_grab(CursorGrabMode::None);
+                self.grabbed = false;
+            }
+            if m.left {
+                return el.exit();
+            }
+        }
+        self.relay.step(&mut self.game);
         let t = Instant::now();
         self.stepping = true;
         time("更新", || self.game.update(&i, dt));
@@ -276,6 +319,7 @@ impl App {
         r.scale = if quality == 0 { self.auto.scale } else { QUALITY[quality] };
         r.steady = self.game.settings.steady;
         r.smooth = true;
+        self.shades.step(&mut self.game, r);
         self.game.stats = format!(
             "{:.0} 帧　模拟 {:.1} 毫秒　画质 {}{}　{}",
             1000.0 / self.frame.max(0.1),
@@ -288,6 +332,9 @@ impl App {
         let size = win.inner_size();
         if size.width == 0 || size.height == 0 {
             // 最小化了：没有东西可画，歇着，别占着处理器空转
+            if let Some(m) = &mut self.mind {
+                m.after(&mut self.game, Some(r));
+            }
             std::thread::sleep(Duration::from_millis(30));
             self.panel.skip();
             self.left = Instant::now();
@@ -303,6 +350,10 @@ impl App {
         let mut u = std::mem::replace(&mut r.ui, Ui::empty());
         time("界面", || self.game.ui(&mut u, &i));
         self.panel.draw(&mut u, &r.gpu, r.timed());
+        if let Some(m) = &mut self.mind {
+            m.screen = u.size;
+            m.sign(&self.game, &mut u);
+        }
         r.ui = u;
         let sim = &self.game.sim;
         let drawn = catch_unwind(AssertUnwindSafe(|| time("画", || r.draw(sim, &view, &l, &fx, &v, cfg.0, cfg.1))));
@@ -314,6 +365,9 @@ impl App {
             return;
         }
         time("送显", || g.show(&r.queue, tex));
+        if let Some(m) = &mut self.mind {
+            m.after(&mut self.game, Some(r));
+        }
         let (at, scale) = (view.eye, r.scale);
         self.panel.sprint();
         if self.boot.is_some() {
@@ -326,6 +380,9 @@ impl App {
                 None => "显卡没有先开".into(),
             }));
             tell::seen();
+            if let Some(h) = self.heir.take() {
+                h.done();
+            }
             // 第一帧传的地形和树林特别多，趁还没开始动，等它传完、收拾干净
             r.settle();
             g.ahead(&r.dev);
@@ -366,6 +423,32 @@ impl App {
         }
         self.own += self.left.elapsed().as_secs_f32() * 1000.0;
     }
+    /// 从旧版接手：都准备好了，把那边此刻的世界拿过来。拿不到就和平常打开一样
+    fn inherit(&mut self) {
+        let (Some(h), Some(win)) = (self.heir.as_mut().filter(|h| !h.taken()), &self.win) else { return };
+        let got = h.take(&mut self.game, win);
+        self.mind = Mind::open(ai::DOOR, false).ok();
+        win.set_visible(true);
+        match got {
+            Ok(w) => {
+                if let Some(m) = &mut self.mind {
+                    m.unpack(w.bundle);
+                }
+                self.focused = w.focused;
+                if w.focused {
+                    win.focus_window();
+                    self.grace = Some(Instant::now());
+                } else {
+                    self.rest.leave();
+                }
+                self.game.say(concat!("换上新版 ", env!("CARGO_PKG_VERSION"), " 了，接着刚才的玩"));
+            }
+            Err(e) => {
+                self.heir = None;
+                self.game.say(format!("没能从旧版接过来：{e}"));
+            }
+        }
+    }
     /// 窗口大小变过就重新配画布。等到这时才配，连着变几次也只配一次
     fn refit(&mut self) {
         if !std::mem::take(&mut self.moved) {
@@ -404,7 +487,7 @@ impl App {
             WindowEvent::Resized(_) => self.moved = true,
             WindowEvent::Focused(on) => {
                 self.focused = on;
-                if !on {
+                if !on && self.grace.is_none() {
                     self.game.paused |= self.game.mode != Mode::Title;
                     self.grab(false);
                 }
@@ -459,6 +542,7 @@ impl App {
                     }
                 }
                 self.keys.insert(name.clone());
+                self.game.hands_off();
                 if c == KeyCode::Minus || c == KeyCode::Equal {
                     return self.game.tune_mouse(if c == KeyCode::Equal { 0.1 } else { -0.1 });
                 }
@@ -489,7 +573,7 @@ impl App {
     fn nap(&mut self) -> Option<Instant> {
         let now = Instant::now();
         // 还在开机、显卡刚掉的时候都有活要干
-        let busy = self.boot.is_some() || self.hurt.is_some();
+        let busy = self.boot.is_some() || self.hurt.is_some() || self.mind.as_ref().is_some_and(|m| m.busy());
         let r = self.r.as_mut().filter(|_| !busy)?;
         match self.rest.check(now, self.focused, self.game.paused) {
             Some(Turn::Down) => self.panel.rest(r),
@@ -535,6 +619,8 @@ impl ApplicationHandler for App {
         let a = Window::default_attributes()
             .with_title("灰湾岛")
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 810.0))
+            // 从旧版接手的，准备好了才露面
+            .with_visible(self.heir.is_none())
             .with_window_icon(icon(32))
             .with_fullscreen(self.game.settings.full.then_some(Fullscreen::Borderless(None)));
         #[cfg(windows)]
@@ -570,6 +656,7 @@ impl ApplicationHandler for App {
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = e {
             if self.grabbed {
+                self.game.hands_off();
                 self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), self.screen) * 0.0021 * self.game.settings.sense;
             }
         }
@@ -620,7 +707,7 @@ fn main() {
     let moved = lulu::home::settle();
     std::panic::set_hook(Box::new(|i| {
         // 试着读新内容时出的错不影响正在玩的世界
-        if std::thread::current().name().is_some_and(|n| QUIET.contains(&n)) {
+        if std::thread::current().name().is_some_and(|n| QUIET.contains(&n) || engine::host::pad::THREADS.contains(&n)) {
             return;
         }
         // 先记下来。主线程出的错会一路退到 main，在那里存档、告诉玩家；后台的活出错，由等它的人处理
@@ -630,6 +717,13 @@ fn main() {
             n.push_str(&s);
         }
     }));
+    if std::env::args().nth(1).as_deref() == Some("--room") {
+        if let Err(e) = ai::room::run() {
+            let _ = std::fs::write(tell::LOG, e);
+            std::process::exit(1);
+        }
+        return;
+    }
     tell::guard();
     engine::base::os::full_speed();
     let skip = if tell::avoid() { glass::FIRST } else { wgpu::Backends::empty() };
@@ -646,6 +740,7 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
     engine::base::os::first();
     let el = EventLoop::new().expect("无法启动窗口系统");
     el.set_control_flow(ControlFlow::Poll);
+    let heir = Heir::new();
     let mut game = Game::new(true);
     game.watch(lulu::content::dir());
     let mut app = App {
@@ -669,11 +764,18 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         rest: Rest::new(Instant::now()),
         slept: false,
         game,
+        // 还没接手时门牌是旧版的，接过来再换
+        mind: if heir.is_none() { Mind::open(ai::DOOR, false).ok() } else { None },
+        shades: Shades::new(lulu::content::dir()),
+        relay: Relay::new(),
+        grace: None,
+        heir,
         input: Input::default(),
         keys: Default::default(),
         grabbed: false,
         focused: true,
         mouse: Default::default(),
+        pads: Default::default(),
         last: Instant::now(),
         left: Instant::now(),
         screen: vec2(1920.0, 1080.0),

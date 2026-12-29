@@ -793,6 +793,10 @@ impl Sim {
     pub fn has_motor(&self, i: usize) -> bool {
         self.joints.iter().any(|j| j.handle.is_some() && matches!(j.kind, JointKind::Hinge { powered: Some(_), .. }) && (j.a == i || j.b == i))
     }
+    /// 一件东西的编号会让后来的东西接着用，加上它是第几件摆出来的，就不会认错
+    pub fn born(&self, ent: usize) -> u64 {
+        self.ents[ent].born
+    }
     pub fn event(&mut self, name: &str) {
         self.happened.insert(name.into());
     }
