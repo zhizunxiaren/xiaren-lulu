@@ -121,67 +121,83 @@ fn visit(name: &str, x: f32, y: f32, hour: f32, done: &[&str]) -> Game {
 }
 const DEEDS: [&str; 7] = ["pick", "lash", "bag", "drink", "eat", "rest", ""];
 /// 写进内容里的每一段日子都过得成：地方在，走得到，到了真的在做那件事，脸朝着该朝的地方
-#[test]
-fn days_can_be_lived() {
+fn lives_the_day(home: &str, x: f32, y: f32, names: &[&str]) {
     let all = ["w1", "w2", "b1", "b2", "w4", "m1", "w5", "w3", "d1", "d2", "w6", "f1", "f2", "a1", "a2", "a3"];
     let mut bad = vec![];
-    for (home, x, y, names) in [("birch", 70.0, 372.0, vec!["huabo", "huaniang"]), ("sand", 556.0, 134.0, vec!["shashen"]), ("snow", -10.0, 645.0, vec!["xueweng"]), ("marsh", -514.0, 206.0, vec!["wupo"])] {
-        for done in [&all[..0], &all[..]] {
-            let mut g = visit(home, x, y, 6.5, done);
-            let pg = g.sim.pg.clone();
-            for name in &names {
-                let day = lulu::people::day(pg.def("npc", name).unwrap());
-                assert_eq!(day.len(), pg.def("npc", name).unwrap().lines("day").len(), "{name} 有一段没写对");
-                for t in &day {
-                    assert!(g.people.spot(&t.place).is_some() && (t.face.is_empty() || g.people.spot(&t.face).is_some()), "{name}：{t:?}");
-                    assert!(DEEDS.contains(&t.deed.as_str()), "{name}：{t:?}");
-                }
+    for done in [&all[..0], &all[..]] {
+        let mut g = visit(home, x, y, 6.5, done);
+        let pg = g.sim.pg.clone();
+        for name in names {
+            let day = lulu::people::day(pg.def("npc", name).unwrap());
+            assert_eq!(day.len(), pg.def("npc", name).unwrap().lines("day").len(), "{name} 有一段没写对");
+            for t in &day {
+                assert!(g.people.spot(&t.place).is_some() && (t.face.is_empty() || g.people.spot(&t.face).is_some()), "{name}：{t:?}");
+                assert!(DEEDS.contains(&t.deed.as_str()), "{name}：{t:?}");
             }
-            for hour in [6.5, 11.5, 13.5, 15.5, 18.5] {
-                g.sim.hour = hour;
-                let mut did = vec![0; names.len()];
-                // 走过去、歇口气再动手，给足时间；玩家跟着去看
-                for s in 0..180 {
-                    if s % 10 == 0 {
-                        let t = g.people.doing(hour, who(&g, names[0])).unwrap().place.clone();
-                        let at = g.people.spot(&t).unwrap().at;
-                        let me = g.me.pos;
-                        if vec2(me.x, me.z).distance(at) > 30.0 {
-                            put(&mut g, at.x + 9.0, -at.y - 6.0);
-                        }
-                    }
-                    run(&mut g, 0.5);
-                    g.sim.hour = hour;
-                    for (n, name) in names.iter().enumerate() {
-                        let k = who(&g, name);
-                        let t = g.people.doing(hour, k).unwrap();
-                        let (m, p) = (g.manner(k), &g.people.npcs[k]);
-                        let at = g.people.spot(&t.place).unwrap();
-                        let want = match t.deed.as_str() {
-                            "pick" => Deed::Pick,
-                            "lash" => Deed::Lash,
-                            "bag" => Deed::Bag,
-                            "drink" => Deed::Drink,
-                            "eat" => Deed::Eat,
-                            _ => Deed::Rest,
-                        };
-                        if m.deed.is_some_and(|d| d.0 == want) && vec2(p.pos.x, p.pos.z).distance(at.at) < at.r + 1.0 {
-                            did[n] += 1;
-                        }
+        }
+        for hour in [6.5, 11.5, 13.5, 15.5, 18.5] {
+            g.sim.hour = hour;
+            let mut did = vec![0; names.len()];
+            // 走过去、歇口气再动手，给足时间；玩家跟着去看。都做过三回了就看下一段
+            for s in 0..180 {
+                if did.iter().all(|n| *n >= 3) {
+                    break;
+                }
+                if s % 10 == 0 {
+                    let t = g.people.doing(hour, who(&g, names[0])).unwrap().place.clone();
+                    let at = g.people.spot(&t).unwrap().at;
+                    let me = g.me.pos;
+                    if vec2(me.x, me.z).distance(at) > 30.0 {
+                        put(&mut g, at.x + 9.0, -at.y - 6.0);
                     }
                 }
+                run(&mut g, 0.5);
+                g.sim.hour = hour;
                 for (n, name) in names.iter().enumerate() {
                     let k = who(&g, name);
-                    let (p, t) = (&g.people.npcs[k], g.people.doing(hour, k).unwrap());
-                    println!("{name} {hour} 点 {}：{} 次，人在 [{:.1}, {:.1}]，伤 {:.2} {:?}", t.place, did[n], p.pos.x, -p.pos.z, p.body.burn, p.mood);
-                    if did[n] < 3 {
-                        bad.push(format!("{name} {hour} 点 {}", t.place));
+                    let t = g.people.doing(hour, k).unwrap();
+                    let (m, p) = (g.manner(k), &g.people.npcs[k]);
+                    let at = g.people.spot(&t.place).unwrap();
+                    let want = match t.deed.as_str() {
+                        "pick" => Deed::Pick,
+                        "lash" => Deed::Lash,
+                        "bag" => Deed::Bag,
+                        "drink" => Deed::Drink,
+                        "eat" => Deed::Eat,
+                        _ => Deed::Rest,
+                    };
+                    if m.deed.is_some_and(|d| d.0 == want) && vec2(p.pos.x, p.pos.z).distance(at.at) < at.r + 1.0 {
+                        did[n] += 1;
                     }
+                }
+            }
+            for (n, name) in names.iter().enumerate() {
+                let k = who(&g, name);
+                let (p, t) = (&g.people.npcs[k], g.people.doing(hour, k).unwrap());
+                println!("{name} {hour} 点 {}：{} 次，人在 [{:.1}, {:.1}]，伤 {:.2} {:?}", t.place, did[n], p.pos.x, -p.pos.z, p.body.burn, p.mood);
+                if did[n] < 3 {
+                    bad.push(format!("{name} {hour} 点 {}", t.place));
                 }
             }
         }
     }
     assert!(bad.is_empty(), "没做成：{bad:?}");
+}
+#[test]
+fn a_day_in_the_birches() {
+    lives_the_day("birch", 70.0, 372.0, &["huabo", "huaniang"]);
+}
+#[test]
+fn a_day_in_the_sands() {
+    lives_the_day("sand", 556.0, 134.0, &["shashen"]);
+}
+#[test]
+fn a_day_in_the_snow() {
+    lives_the_day("snow", -10.0, 645.0, &["xueweng"]);
+}
+#[test]
+fn a_day_in_the_marsh() {
+    lives_the_day("marsh", -514.0, 206.0, &["wupo"]);
 }
 /// 听一阵子，记下每个人头顶冒出来的话
 fn listen(g: &mut Game, secs: f32) -> Vec<(String, String)> {

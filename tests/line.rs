@@ -1,6 +1,7 @@
 //! 长线风筝：在桩子跟前按一下 E 拿住线，风就把人吊起来；按住右键放绳子、左键收绳子，再按 E 松手。
 //! 解开地绳的一路被拖着跑，离不了地。自动玩家只用真人也有的按键：走过去、对准、E、G、鼠标左右键。
 use engine::base::math::*;
+use engine::world::soft::Knot;
 use lulu::game::{Game, Input};
 
 const DT: f32 = 1.0 / 60.0;
@@ -156,4 +157,24 @@ fn saving_in_the_air() {
     go(&mut b, 3.0, Input::default());
     assert!(b.hoist().is_none() && b.me.grounded && hurt(&b) <= was + 0.01, "读档以后摔了 {:.2}", hurt(&b) - was);
     assert!(b.sim.strands().iter().filter(|s| b.sim.length(s.id) > 15.0).count() == 4, "读档以后风筝线不见了");
+}
+/// 长绳斜着拉过一屋子东西：隔得远的不逐点去比，算得还是快。绳子贴着谁、停在哪和逐点比一样
+#[test]
+fn long_ropes_over_clutter_are_cheap() {
+    let mut g = Game::lab(false);
+    go(&mut g, 3.0, Input::default());
+    let rope = g.sim.strands()[0].mat;
+    for (a, b) in [((-14.0, 20.0), (8.0, 6.0)), ((-20.0, 10.0), (4.0, 0.0)), ((-10.0, 22.0), (12.0, 8.0)), ((-14.0, 14.0), (12.0, 14.0))] {
+        let p = |q: (f32, f32), y| vec3(q.0, g.sim.ground(q.0, q.1) + y, q.1);
+        let (a, b) = (p(a, 6.0), p(b, 0.1));
+        g.sim.tie_with(rope, Knot { part: None, at: a }, Knot { part: None, at: b }, a.distance(b).min(29.0) + 0.3).unwrap();
+    }
+    // 取最快的一秒，免得旁边别的检查抢了处理器
+    let ms = (0..4).map(|_| {
+        engine::base::meter::take();
+        go(&mut g, 1.0, Input::default());
+        engine::base::meter::take().iter().find(|x| x.0.contains("绳布")).map_or(f32::MAX, |x| x.1) / 60.0
+    }).fold(f32::MAX, f32::min);
+    println!("四根长绳，一步 {ms:.2} 毫秒");
+    assert!(ms < 3.0, "{ms:.2}");
 }
