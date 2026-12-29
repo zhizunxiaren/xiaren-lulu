@@ -54,7 +54,7 @@ pub(super) fn tell(m: Make, s: &str, free: bool, full: bool) -> String {
         s = s.replace(a, b);
     }
     let start = label(m, START);
-    s = s.replace("按 Esc", &format!("按{start}")).replace("Esc", start).replace("数字键", "十字键左右");
+    s = s.replace(" Esc", start).replace("Esc", start).replace("数字键", "十字键左右");
     super::keys::swap(&s, &|act, _| Some(label(m, button(act?, free, full)?).into()))
 }
 impl Game {

@@ -303,13 +303,15 @@ impl Player {
         self.press = i.jump;
         let hang = self.scale(sim, i, want, &mut tap, swim, &feel.climb, dt);
         self.climb = hang.is_some();
+        // 爬到没力气的那一刻就算累垮，不能身子蹭着崖壁又缓过来
+        self.spent |= self.breath <= 0.0;
         self.unfurl(sim, i, tap, swim);
         // 冲刺、在水里猛划都费体力；站稳或漂着不使劲就慢慢缓过来
         let hard = i.run && !self.spent && want.length() > 0.5 && (self.grounded || swim) && self.push.is_none() && self.held.is_none();
         if hard && (swim || self.pace > w.speed) {
             let long = if self.fed > 0.0 { 2.0 } else { 1.0 };
             self.breath -= self.tire * dt / (if swim { w.stroke } else { w.wind } * long);
-        } else if (self.grounded || swim) && !self.climb && self.push.is_none() {
+        } else if (self.grounded && !self.slides(sim) || swim) && !self.climb && self.push.is_none() {
             self.breath = (self.breath + dt / w.rest * self.state.wind()).min(1.0);
         }
         // 用光了就累垮，全缓过来才能再使劲

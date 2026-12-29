@@ -110,7 +110,7 @@ impl Default for Climb {
         Climb {
             speed: 2.1,
             side: 1.8,
-            wind: 8.0,
+            wind: 7.0,
             fed: 16.0,
             touch: 0.18,
             leap: 5.0,

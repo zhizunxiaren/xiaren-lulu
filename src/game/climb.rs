@@ -11,6 +11,10 @@ use super::Input;
 const REACH: [f32; 3] = [0.5, 0.0, -0.5];
 /// 手够得着多远的墙
 const FAR: f32 = 1.0;
+/// 斜着往后仰的山坡，上半身离坡面更远，伸长了手还够得着
+const LEAN: f32 = 1.5;
+/// 比这陡就站不住，会往下出溜，歇不了气
+const SHEER: f32 = 0.35;
 /// 体力少于这么多就贴不上去
 const LEAST: f32 = 0.12;
 /// 比这陡才算墙：法线往上的分量
@@ -47,13 +51,20 @@ fn wall(sim: &Sim, o: Vec3, to: Vec3, far: f32) -> Option<(f32, Vec3)> {
     // 会动的东西和树叶爬不了
     let firm = part.is_none_or(|p| sim.is_fixed(p) && !sim.lib().get(sim.parts[p].mat).soft);
     let out = vec3(n.x, 0.0, n.z).normalize_or_zero();
-    (firm && n.y < STEEP && n.y > -0.5 && out.dot(to) < -0.5).then_some((at.distance(o), out))
+    let d = at.distance(o);
+    // 说好够到 FAR 的，坡往后仰就放宽到 LEAN
+    let near = far < FAR || d < FAR || n.y > 0.3;
+    (firm && near && n.y < STEEP && n.y > -0.5 && out.dot(to) < -0.5).then_some((d, out))
 }
 
 impl Player {
     /// 脚底下真有站得住的地方；身子蹭着陡壁不算
     fn footing(&self, sim: &Sim) -> bool {
         self.grounded && sim.ray(self.pos, -Vec3::Y, 1.05).is_some_and(|h| h.2.y > STEEP)
+    }
+    /// 踩着的是站不住的陡壁，正往下出溜
+    pub(super) fn slides(&self, sim: &Sim) -> bool {
+        sim.ray(self.pos, -Vec3::Y, 1.6).is_some_and(|h| h.2.y < SHEER)
     }
     /// 松开墙。过一会儿才会再贴上去
     fn unhand(&mut self, f: &Climb) {
@@ -65,7 +76,7 @@ impl Player {
         self.off = (self.off - dt).max(0.0);
         let to = want.normalize_or_zero();
         let able = want.length() > 0.5 && self.off <= 0.0 && !swim && !self.spent && self.breath > LEAST && self.held.is_none() && self.line.is_none() && self.leash.is_none() && self.using <= 0.0 && !self.state.stiff();
-        let see = |h: f32| wall(sim, self.pos + Vec3::Y * h, to, FAR);
+        let see = |h: f32| wall(sim, self.pos + Vec3::Y * h, to, LEAN);
         let near = |w: Option<(f32, Vec3)>, far: f32| w.filter(|w| w.0 < far);
         // 头顶盖着东西就是在屋里、洞里：走路蹭到墙不贴，要爬得按空格
         let under = || sim.ray(self.pos + Vec3::Y * 0.8, Vec3::Y, INDOORS).is_some();
@@ -74,7 +85,7 @@ impl Player {
         } else if self.grounded {
             // 齐胸以上的墙才算；矮的按住空格也翻得过去
             let low = near(see(REACH[2]), 0.85);
-            let tall = low.filter(|_| near(see(REACH[0]), FAR).is_some());
+            let tall = low.filter(|_| see(REACH[0]).is_some());
             self.lean_on = if tall.is_some() && self.pace < 1.0 { self.lean_on + dt } else { 0.0 };
             if i.jump && self.pace < 1.0 { low } else { tall.filter(|_| self.lean_on > f.touch && !under()) }
         } else if self.vel.y > FAST && self.vel.y < 3.4 {
@@ -115,7 +126,7 @@ impl Player {
             self.breath -= f.cost * self.tire * (1.0 - self.bag.guard.climb);
         }
         // 手、胸、膝盖各探一下
-        let hits = REACH.map(|h| wall(sim, self.pos + Vec3::Y * h, to, FAR));
+        let hits = REACH.map(|h| wall(sim, self.pos + Vec3::Y * h, to, LEAN));
         let seen: Vec<(f32, Vec3)> = hits.iter().flatten().copied().collect();
         let mut vel;
         if c.over > 0.0 {

@@ -157,3 +157,20 @@ fn saving_in_the_air() {
     assert!(b.hoist().is_none() && b.me.grounded && hurt(&b) <= was + 0.01, "读档以后摔了 {:.2}", hurt(&b) - was);
     assert!(b.sim.strands().iter().filter(|s| b.sim.length(s.id) > 15.0).count() == 4, "读档以后风筝线不见了");
 }
+/// 松开线让风吹到世界边上：不会顶着看不见的墙一直往上升
+#[test]
+fn the_edge_is_no_kite_string() {
+    let (mut g, _) = stand(POSTS[0]);
+    take(&mut g);
+    go(&mut g, 9.0, pay());
+    take(&mut g);
+    let (mut top, mut end) = (0.0f32, 0.0);
+    for _ in 0..60 {
+        go(&mut g, 1.0, Input::default());
+        end = g.flight().high;
+        top = top.max(end);
+        println!("{:.0?} 离地 {end:.1} 伤 {:.2} 张开 {}", g.me.pos, hurt(&g), g.flight().open);
+    }
+    println!("最高离地 {top:.0} 米，一分钟后 {end:.1} 米，在 {:?}", g.me.pos);
+    assert!(top < 45.0 && end < 3.0, "最高 {top}，一分钟后还在 {end}，{:?}", g.me.pos);
+}

@@ -26,6 +26,8 @@ pub(crate) const CLOTH: Vec2 = Vec2::new(6.0, 3.0);
 const READY: f32 = 0.06;
 /// 离世界边上这么近就自己往回兜
 const RIM: f32 = 45.0;
+/// 离边上这么近，往外吹的风就开始变小（米）
+const EDGE: f32 = 10.0;
 
 /// 举在头上的那面布
 #[derive(Clone, Debug)]
@@ -239,6 +241,7 @@ impl Player {
         } * f.loft.sqrt();
         let at = pos + Vec3::Y * 2.0;
         let wind = part.map_or_else(|| sim.wind_at(at), |p| sim.wind_round(p, at));
+        let wind = calm(sim, at, wind);
         // 布有好几米宽，热气柱偏在一边也兜得住，越偏越漏
         let (mut heat, mut pull) = (sim.hot_draft(at), Vec3::ZERO);
         let own = heat;
@@ -347,6 +350,17 @@ impl Player {
             }
         }
     }
+}
+/// 世界边上有看不见的墙拦着人，风却一直往外吹：顶在墙上就成了拴着线的风筝，越升越高。
+/// 所以离边上越近，往外吹的风越小，到边上就没有了
+fn calm(sim: &Sim, p: Vec3, mut wind: Vec3) -> Vec3 {
+    let edge = sim.terrain().bound() - 1.5;
+    for k in [0, 2] {
+        if p[k] * wind[k] > 0.0 {
+            wind[k] *= ((edge - p[k].abs()) / EDGE).clamp(0.0, 1.0);
+        }
+    }
+    wind
 }
 /// 快飞出世界边上了，该往哪边飞才回得来
 fn homing(sim: &Sim, p: Vec3, go: Vec3) -> Option<Vec3> {

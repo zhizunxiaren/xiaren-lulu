@@ -117,6 +117,10 @@ impl Game {
         self.guide.wait = STEP;
         self.guide.at = None;
         self.guide.text = if self.mode == Mode::Island { self.advice() } else { String::new() };
+        // 贴着墙时两只手都占着，要动手的事先等一等
+        if self.me.climb && ["左键", "右键", "按 E", "按 F", "按 G"].iter().any(|k| self.guide.text.contains(k)) {
+            self.guide.text = "你正贴在墙上，腾不出手。往上爬到顶，或者按 E 松手".into();
+        }
     }
     /// 在这一步停得越久，说得越具体
     fn tier(&mut self, q: &Def, line: usize, say: &str) -> String {
