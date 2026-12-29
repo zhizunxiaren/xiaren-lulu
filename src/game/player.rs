@@ -435,7 +435,9 @@ impl Player {
                 (self.vel.x, self.vel.z) = (left.x, left.z);
             }
         }
-        let landed = mv.grounded && !self.grounded && self.vel.y < -4.0;
+        // 贴着陡壁往下蹭，身子碰着崖面不算摔到地上
+        let ground = mv.grounded && !(self.climb && self.vel.y < -4.0 && !sim.ray(self.pos, -Vec3::Y, 1.6).is_some_and(|h| h.2.y > 0.62));
+        let landed = ground && !self.grounded && self.vel.y < -4.0;
         if landed {
             self.fall = self.fall.max(-self.vel.y);
         }
@@ -447,7 +449,7 @@ impl Player {
         let real = vec2(mv.by.x, mv.by.z).length() / dt.max(1e-4);
         self.pace += (real - self.pace) * (1.0 - (-14.0 * dt).exp());
         // 张着布正往上走时蹭到树枝、屋檐，不算落了地
-        self.grounded = mv.grounded && !(self.vel.y > 0.8 && self.wing().is_some_and(|s| s.open));
+        self.grounded = ground && !(self.vel.y > 0.8 && self.wing().is_some_and(|s| s.open));
         self.jam = if want.length() > 0.1 && !self.climb && mv.by.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
         if self.jam > 0.25 {
             self.pos += legs::squeeze(sim, self.pos, want, dt, q).unwrap_or(Vec3::ZERO);

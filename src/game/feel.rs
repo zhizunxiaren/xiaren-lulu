@@ -107,6 +107,8 @@ pub struct Climb {
     pub slick: f32,
     /// 打滑一次：滑多少秒、往下多快（米/秒）
     pub slide: [f32; 2],
+    /// 往下掉时抓住墙：每秒刹掉多快（米/秒），每刹掉一米/秒花掉几成体力
+    pub catch: [f32; 2],
 }
 impl Default for Climb {
     fn default() -> Climb {
@@ -125,6 +127,7 @@ impl Default for Climb {
             again: 0.45,
             slick: 2.4,
             slide: [0.30, 2.6],
+            catch: [60.0, 0.016],
         }
     }
 }

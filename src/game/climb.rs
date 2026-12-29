@@ -21,8 +21,8 @@ const LEAST: f32 = 0.12;
 const STEEP: f32 = 0.62;
 /// 头顶这么近有东西盖着就算在屋里（米）
 const INDOORS: f32 = 3.5;
-/// 掉得比这还快就抓不住了（米每秒）
-const FAST: f32 = -13.0;
+/// 掉得比这慢，一把就抓稳；再快就得先往下蹭一段（米每秒）
+const FAST: f32 = 9.0;
 
 /// 正贴着的墙
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +39,8 @@ pub(crate) struct Cling {
     /// 雨里爬了多久；正往下滑还剩几秒
     wet: f32,
     slip: f32,
+    /// 掉下来时抓住的：手还在往下蹭，多快
+    skid: f32,
 }
 /// 这一帧贴着墙怎么动
 pub(super) struct Hang {
@@ -88,14 +90,16 @@ impl Player {
             let tall = low.filter(|_| see(REACH[0]).is_some());
             self.lean_on = if tall.is_some() && self.pace < 1.0 { self.lean_on + dt } else { 0.0 };
             if i.jump && self.pace < 1.0 { low } else { tall.filter(|_| self.lean_on > f.touch && !under()) }
-        } else if self.vel.y > FAST && self.vel.y < 3.4 {
-            near(see(REACH[1]), 0.62).filter(|_| see(REACH[0]).is_some() || see(REACH[2]).is_some())
+        } else if self.vel.y < 3.4 {
+            // 斜着靠过去也算：量的是离墙面多远。掉得快时墙扑面而来，早一点伸手
+            let far = 0.62 + (-self.vel.y - FAST).max(0.0) * 0.02;
+            see(REACH[1]).filter(|w| w.0 * -w.1.dot(to) < far).filter(|_| see(REACH[0]).is_some() || see(REACH[2]).is_some())
         } else {
             None
         };
         if let Some((_, out)) = hit {
             self.lean_on = 0.0;
-            self.cling = Some(Cling { out, leap: 0.0, aim: Vec2::Y, over: 0.0, bend: None, wet: 0.0, slip: 0.0 });
+            self.cling = Some(Cling { out, leap: 0.0, aim: Vec2::Y, over: 0.0, bend: None, wet: 0.0, slip: 0.0, skid: if self.vel.y < -FAST { -self.vel.y } else { 0.0 } });
         }
     }
     /// 贴着墙过一帧。返回 None 就是没贴着，照平常走。tap 是这一帧刚按下空格
@@ -191,6 +195,13 @@ impl Player {
         if c.slip > 0.0 {
             c.slip -= dt;
             vel.y = -f.slide[1];
+        }
+        if c.skid > 0.0 {
+            // 掉得越快，刹住要蹭得越远，也越费体力
+            vel.y = -c.skid;
+            self.breath -= self.tire * f.catch[1] * c.skid.min(f.catch[0] * dt);
+            c.skid = (c.skid - f.catch[0] * dt).max(0.0);
+            c.leap = 0.0;
         }
         self.breath -= self.tire * (1.0 - self.bag.guard.climb) * busy * dt / if self.fed > 0.0 { f.fed } else { f.wind };
         // 脚踩到地还往下，就站到地上
