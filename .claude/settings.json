@@ -1,4 +1,0 @@
-{
-  "enabledMcpjsonServers": ["lulu"],
-  "permissions": { "allow": ["mcp__lulu"] }
-}
