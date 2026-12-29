@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/.." || exit 1
 . tools/nextest.sh
 s=$SECONDS
-: >target/nextest/leg
+printf '\nall()\n' >target/nextest/last
 "${run[@]}" run --release --workspace --cargo-quiet; bad=$?
 echo "用了 $(((SECONDS - s) / 60)) 分钟"
 # 压力场景量出来的数，过了也看一眼
