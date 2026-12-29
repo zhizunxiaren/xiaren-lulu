@@ -137,7 +137,8 @@ impl Renderer {
         for f in h.faces.iter().filter(|_| h.smooth.is_empty()) {
             let n = h.normal(f).normalize_or(Vec3::Y);
             let c = f.iter().map(|i| h.verts[*i as usize]).sum::<Vec3>() / f.len() as f32;
-            let n = if n.dot(c) < 0.0 { -n } else { n };
+            // 几块拼的，朝里的面是真的朝里
+            let n = if h.cells.is_empty() && n.dot(c) < 0.0 { -n } else { n };
             for i in 1..f.len() - 1 {
                 let mut t = [f[0], f[i], f[i + 1]].map(|i| h.verts[i as usize]);
                 if (t[1] - t[0]).cross(t[2] - t[0]).dot(n) < 0.0 {

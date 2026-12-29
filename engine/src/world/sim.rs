@@ -508,8 +508,8 @@ impl Sim {
             let fixed = specs.iter().any(|p| p.anchor);
             let body = self.new_body(pose, fixed);
             for s in specs {
-                let geo: Geo = (s.prim, s.taper).into();
-                let (vol, area) = geom::measure(&geo, s.size);
+                let (geo, size) = s.geo();
+                let (vol, area) = s.measure();
                 let m = pg.lib.get(s.mat);
                 let mut mass = vol * m.density;
                 let mix = s.fill.as_ref().map(|f: &Fill| {
@@ -528,7 +528,7 @@ impl Sim {
                     body,
                     col: None,
                     geo,
-                    size: s.size,
+                    size,
                     local,
                     mat: s.mat,
                     mass,
@@ -676,6 +676,12 @@ impl Sim {
             Geo::Cyl(t) if squeeze::uneven(s) => hull(&squeeze::oval(*t, s)),
             Geo::Cyl(t) if *t > 0.93 => Some(ColliderBuilder::cylinder(s.y, s.x)),
             Geo::Sph if (s.x - s.y).abs() + (s.x - s.z).abs() < 0.01 * s.x => Some(ColliderBuilder::ball(s.x)),
+            Geo::Hull(h) if !h.cells.is_empty() => {
+                // 不是凸的：几块凸的拼起来，洞是真的洞
+                let one = |c: &Hull| SharedShape::convex_hull(&c.scaled(s).verts).map(|c| (Pose::IDENTITY, c));
+                let v: Vec<_> = h.cells.iter().filter_map(one).collect();
+                (!v.is_empty()).then(|| ColliderBuilder::new(SharedShape::compound(v)))
+            }
             g => hull(&Hull::of(g, s)),
         };
         let he = geom::half_extents(&p.geo, s).max(Vec3::splat(0.004));

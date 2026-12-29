@@ -54,20 +54,20 @@ impl Lump {
         if !matches!(geo, Geo::Box) {
             // 每格取 27 个点，看几个在里面
             let h = Hull::of(geo, size);
-            let mid = h.verts.iter().sum::<Vec3>() / h.verts.len().max(1) as f32;
-            let planes: Vec<(Vec3, f32)> = h
-                .faces
-                .iter()
-                .filter_map(|f| {
+            let sides = |h: &Hull| -> Vec<(Vec3, f32)> {
+                let mid = h.verts.iter().sum::<Vec3>() / h.verts.len().max(1) as f32;
+                let side = |f: &Vec<u16>| {
                     let (v, m) = (h.verts[f[0] as usize], h.normal(f).try_normalize()?);
                     let m = if m.dot(v - mid) < 0.0 { -m } else { m };
                     Some((m, m.dot(v)))
-                })
-                .collect();
+                };
+                h.faces.iter().filter_map(side).collect()
+            };
+            let cells: Vec<_> = if h.cells.is_empty() { vec![sides(&h)] } else { h.cells.iter().map(sides).collect() };
             for c in 0..l.fill.len() {
                 let at = l.center(c);
                 let dot = |k: usize| vec3((k % 3) as f32 - 1.0, (k / 3 % 3) as f32 - 1.0, (k / 9) as f32 - 1.0) / 3.0 * cell;
-                let inside = (0..27).filter(|k| planes.iter().all(|(m, d)| m.dot(at + dot(*k)) <= *d + 1e-5)).count();
+                let inside = (0..27).filter(|k| cells.iter().any(|c| c.iter().all(|(m, d)| m.dot(at + dot(*k)) <= *d + 1e-5))).count();
                 l.fill[c] = inside as f32 / 27.0;
             }
         }

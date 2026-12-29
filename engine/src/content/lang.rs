@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::base::math::*;
+use crate::content::carve;
+use crate::content::geom::{self, Shape};
 use crate::content::matter::*;
 use crate::content::pool::Pool;
 
@@ -486,7 +488,28 @@ pub struct PartSpec {
     pub lamp: bool,
     /// 线圈绕了几圈，0 不是线圈
     pub turns: f32,
+    /// 挖过的样子。这时 size 是外接盒半边长
+    pub cut: Option<Arc<carve::Cut>>,
     pub line: u32,
+}
+impl PartSpec {
+    /// 形状，和要乘上的大小
+    pub fn geo(&self) -> (Shape, Vec3) {
+        match &self.cut {
+            Some(c) => (Shape::Hull(c.hull.clone()), Vec3::ONE),
+            None => ((self.prim, self.taper).into(), self.size),
+        }
+    }
+    /// 体积、表面积
+    pub fn measure(&self) -> (f32, f32) {
+        match &self.cut {
+            Some(c) => (c.vol, c.area),
+            None => geom::measure(&(self.prim, self.taper).into(), self.size),
+        }
+    }
+    fn solid(&self) -> carve::Solid {
+        carve::Solid { prim: self.prim, taper: self.taper, size: self.size, pos: self.pos, rot: self.rot, cut: self.cut.clone() }
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum JointKind {
@@ -1295,6 +1318,7 @@ impl Eval<'_> {
             battery: c.battery,
             lamp: c.lamp,
             turns: c.turns,
+            cut: None,
             line,
         });
         if self.out.parts.len() > 4000 {
@@ -1302,7 +1326,7 @@ impl Eval<'_> {
         }
         Ok(())
     }
-    /// 盒子减盒子：把被减的盒子切成最多 6 块。其他形体按外接盒近似。
+    /// 从第一个里挖掉其余的。什么形状都行；断开了就是几块
     fn difference(&mut self, child: Option<&Stmt>, env: &mut Env, c: &Ctx, line: u32) -> Res<()> {
         let Some(Stmt::Block(v)) = child else {
             return self.err(line, "difference() 后面要跟 { }");
@@ -1321,43 +1345,27 @@ impl Eval<'_> {
             self.stmt(s, &mut env, c)?;
         }
         let cutters = self.out.parts.split_off(cut);
-        let mut targets = self.out.parts.split_off(base);
-        for k in &cutters {
-            let mut next = vec![];
-            for t in targets {
-                if t.prim != Prim::Box {
-                    self.out.warnings.push(format!("第 {line} 行：difference 目前只能切盒子，这个形体保持原样"));
-                    next.push(t);
-                    continue;
-                }
-                let r = Mat3::from_quat(t.rot.inverse() * k.rot);
-                let o = t.rot.inverse() * (k.pos - t.pos);
-                let e = r.x_axis.abs() * k.size.x + r.y_axis.abs() * k.size.y + r.z_axis.abs() * k.size.z;
-                let (lo, hi) = ((o - e).max(-t.size), (o + e).min(t.size));
-                if (hi - lo).min_element() <= 1e-4 {
-                    next.push(t);
-                    continue;
-                }
-                let (mut a, mut b) = (-t.size, t.size);
-                for ax in 0..3 {
-                    for (x0, x1) in [(a[ax], lo[ax]), (hi[ax], b[ax])] {
-                        if x1 - x0 > 1e-3 {
-                            let (mut p, mut q) = (a, b);
-                            p[ax] = x0;
-                            q[ax] = x1;
-                            let mut n = t.clone();
-                            n.pos = t.pos + t.rot * ((p + q) / 2.0);
-                            n.size = (q - p) / 2.0;
-                            next.push(n);
-                        }
-                    }
-                    a[ax] = lo[ax];
-                    b[ax] = hi[ax];
-                }
-            }
-            targets = next;
+        let targets = self.out.parts.split_off(base);
+        if let Some(t) = targets.iter().chain(&cutters).find(|t| t.fill.is_some()) {
+            return self.err(t.line, "装着东西的不能放进 difference：先挖，再往里装");
         }
-        self.out.parts.extend(targets);
+        let tools: Vec<_> = cutters.iter().map(|k| k.solid()).collect();
+        for t in targets {
+            let Some(left) = carve::carve(&t.solid(), &tools).or_else(|e| self.err(line, format!("这个洞挖不出来（{e}），把要挖的东西挪开一点点再试")))? else {
+                self.out.parts.push(t);
+                continue;
+            };
+            if left.is_empty() {
+                self.out.warnings.push(format!("第 {line} 行：difference 把整个形体都挖没了"));
+            }
+            for (c, mid) in left {
+                let mut n = t.clone();
+                n.pos = t.pos + t.rot * mid;
+                n.size = geom::half_extents(&Shape::Hull(c.hull.clone()), Vec3::ONE);
+                n.cut = Some(c);
+                self.out.parts.push(n);
+            }
+        }
         Ok(())
     }
 }

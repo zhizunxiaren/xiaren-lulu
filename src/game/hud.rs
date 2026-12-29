@@ -685,7 +685,7 @@ impl Game {
             (18.0, people[half..].join("　")),
             (18.0, self.tally()),
             (18.0, format!("见过的反应 {got} / {all}　走到过的地方 {} / {}", ways.iter().filter(|k| **k).count(), ways.len())),
-            (15.0, "用 Lulu 引擎做成。用到的开源作品：wgpu、Rapier、winit、taffy、fontdue、cpal，字体 Noto Sans CJK".to_string()),
+            (15.0, "用 Lulu 引擎做成。用到的开源作品：wgpu、Rapier、boolmesh、winit、taffy、fontdue、cpal，字体 Noto Sans CJK".to_string()),
         ]
     }
     /// 正中间一行行显出来，第一行是大字

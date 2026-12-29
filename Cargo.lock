@@ -188,6 +188,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "boolmesh"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f785094b038622ef6fd5865a00570e68394731d56ac1c44b6447287f4e21ef8"
+dependencies = [
+ "glam 0.32.1",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1072,6 +1081,7 @@ dependencies = [
 name = "lulu-engine"
 version = "0.2.0"
 dependencies = [
+ "boolmesh",
  "bytemuck",
  "cpal",
  "fontdue",
