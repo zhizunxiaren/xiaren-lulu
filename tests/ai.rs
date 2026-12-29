@@ -170,3 +170,34 @@ fn edits_land_in_the_running_world() {
         }
     });
 }
+
+/// 先接的是自己的世界，后来玩家打开了游戏：问情况时换过去，别的时候不乱换
+#[test]
+fn moves_over_when_the_game_opens() {
+    use engine::host::link::Link;
+    let room = place().join(lulu::ai::room::ROOM);
+    std::fs::create_dir_all(&room).unwrap();
+    let own = Link::open(&room.join(lulu::ai::DOOR)).unwrap();
+    let host = std::thread::spawn(move || {
+        let answer = |l: &Link, who: &str| loop {
+            if let Some(a) = l.take() {
+                break a.back.send(json!({ "text": who }).to_string()).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        answer(&own, "自己的");
+        // 游戏在两句之间打开
+        let live = Link::open(&place().join(lulu::ai::DOOR)).unwrap();
+        answer(&own, "自己的");
+        answer(&live, "玩家的");
+        answer(&live, "玩家的");
+        // 话还在路上，门先别关
+        (own, live)
+    });
+    let ask = |t: &str| json!({ "jsonrpc": "2.0", "id": t, "method": "tools/call", "params": { "name": t } }).to_string() + "\n";
+    let mut out = vec![];
+    lulu::ai::mcp::serve(["health", "look", "health", "look"].map(ask).concat().as_bytes(), &mut out).unwrap();
+    let _doors = host.join().unwrap();
+    let said: Vec<String> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["result"]["content"][0]["text"].as_str().unwrap().into()).collect();
+    assert_eq!(said, ["自己的", "自己的", "玩家的", "玩家的"]);
+}
