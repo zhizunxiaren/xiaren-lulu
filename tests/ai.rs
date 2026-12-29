@@ -137,6 +137,11 @@ fn edits_land_in_the_running_world() {
         let jelly = "material aa_jelly \"果冻\" { color = [0.9, 0.2, 0.3]; density = 1100; tough = 80; hard = 0.01; water = 0.8; sugar = 0.17; protein = 0.03; melt = 40; }\nasset aa_cube \"果冻块\" () { aa_jelly() cube([0.3, 0.3, 0.3]); }\n";
         ok(ask("content", json!({ "do": "write", "file": "aaa.lulu", "text": jelly })));
         assert!(ok(ask("look", json!({ "what": "thing", "id": c }))).contains("木头（wood）"));
+        // 退回去也行：已经摆着的那块还是果冻
+        let j = id(&ok(ask("change", json!({ "list": [{ "add": "aa_cube", "at": [4, 5] }] }))));
+        ok(ask("content", json!({ "do": "undo" })));
+        assert!(ok(ask("look", json!({ "what": "thing", "id": j }))).contains("果冻（aa_jelly）"));
+        ok(ask("content", json!({ "do": "write", "file": "aaa.lulu", "text": jelly })));
         let j = id(&ok(ask("change", json!({ "list": [{ "add": "aa_cube", "at": [4, 4] }] }))));
         assert!(ok(ask("look", json!({ "what": "thing", "id": j }))).contains("果冻（aa_jelly）"));
         // 走快一点，量出来真的快了；写错名字说得出是哪一行，一个数也不变

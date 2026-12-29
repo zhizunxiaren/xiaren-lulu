@@ -1,5 +1,5 @@
 //! 游戏内容：读 content 文件夹，并告诉引擎这个游戏有哪些自己的定义种类。
-use engine::content::lang::{Error, Program, Schema};
+use engine::content::lang::{Error, Kept, Program, Schema};
 
 pub const SCHEMA: Schema = Schema {
     kinds: &[
@@ -27,11 +27,11 @@ pub const SCHEMA: Schema = Schema {
     links: &[("home", "place"), ("work", "place"), ("eve", "place"), ("at", "place"), ("who", "npc"), ("after", "quest"), ("start", "quest"), ("until", "quest")],
 };
 pub fn compile(files: &[(String, String)]) -> Result<Program, Vec<Error>> {
-    compile_after(files, &[])
+    compile_after(files, &Kept::default())
 }
-/// 材料先照 first 的次序排，见 `Program::compile_after`
-pub fn compile_after(files: &[(String, String)], first: &[String]) -> Result<Program, Vec<Error>> {
-    let pg = Program::compile_after(files, &SCHEMA, first)?;
+/// was 是正在玩的世界用的材料，见 `Program::compile_after`
+pub fn compile_after(files: &[(String, String)], was: &Kept) -> Result<Program, Vec<Error>> {
+    let pg = Program::compile_after(files, &SCHEMA, was)?;
     let lost = pg.defs("npc").filter(|d| d.str("home").is_empty() && d.str("work").is_empty());
     let bad: Vec<Error> = lost.map(|d| Error { file: d.file.clone(), line: d.line, msg: format!("人物 `{}` 没有写住在哪，要有 home", d.name) }).collect();
     if bad.is_empty() { Ok(pg) } else { Err(bad) }

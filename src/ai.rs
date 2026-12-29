@@ -202,7 +202,10 @@ impl Mind {
     pub fn after(&mut self, g: &mut Game, r: Option<&mut Renderer>) {
         let Some((Job::Picture(s), _)) = &self.job else { return };
         let reply = match r {
-            Some(r) => Reply { text: s.told(g), image: Some(s.take(g, r)), bad: false },
+            Some(r) => match s.take(g, r) {
+                Ok(png) => Reply { text: s.told(g), image: Some(png), bad: false },
+                Err(e) => Err(e).into(),
+            },
             None => Err("现在画不了：显卡还没准备好".to_string()).into(),
         };
         self.finish(reply);
@@ -419,7 +422,7 @@ impl Shot {
             None => format!("玩家看到的画面。{}", look::state(g)),
         }
     }
-    fn take(&self, g: &mut Game, r: &mut Renderer) -> String {
+    fn take(&self, g: &mut Game, r: &mut Renderer) -> Result<String, String> {
         let (w, h) = self.size;
         let was = (g.cam.shot, g.cam.fov);
         if let Some((e, t)) = self.eye {
@@ -443,8 +446,8 @@ impl Shot {
         let d = r.aside(&g.sim, &view, &lights, &fx, w, h);
         (r.ui.size, r.ui.scale, r.ui.q) = kept;
         let mut png = vec![];
-        Renderer::png_to(&mut png, &d, w, h);
-        base64(&png)
+        Renderer::png_to(&mut png, &d?, w, h);
+        Ok(base64(&png))
     }
 }
 fn base64(d: &[u8]) -> String {

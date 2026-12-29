@@ -114,6 +114,9 @@ pub fn look(g: &Game, a: &Value) -> Said {
             v.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
             let n = v.len();
             let mut out = format!("{far:.0} 米内有 {n} 件，从近到远：编号 名字（英文名） 位置 离多远 多重 几块 几度");
+            if n == 0 {
+                out.push_str("\n远处的东西走近了才摆出来，要看那边先用 command 的 tp 过去");
+            }
             for (k, e) in v.into_iter().take(most) {
                 let id = Id::of(g, k);
                 let (t, m) = title(k);

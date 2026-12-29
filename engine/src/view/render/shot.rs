@@ -13,7 +13,10 @@ impl Renderer {
         e.write_header().unwrap().write_image_data(d).unwrap();
     }
     /// 正画着窗口的时候另外拍一张，窗口里的画面不受影响：换一张自己的画布，不动多帧合成记着的上一帧
-    pub fn aside(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], w: u32, h: u32) -> Vec<u8> {
+    pub fn aside(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], w: u32, h: u32) -> Result<Vec<u8>, String> {
+        if rgba(self.format).is_none() {
+            return Err(format!("这台机器的窗口用的颜色格式 {:?} 拍不了照", self.format));
+        }
         let was = (self.target.take(), std::mem::take(&mut self.trail), self.coming.take(), self.fitted);
         let set = (self.steady, self.scale, self.smooth, self.tier, self.every);
         self.target = self.spare.take();
@@ -22,13 +25,15 @@ impl Renderer {
         self.spare = self.target.take();
         (self.target, self.trail, self.coming, self.fitted) = was;
         (self.steady, self.scale, self.smooth, self.tier, self.every) = set;
-        d
+        Ok(d)
     }
     /// 离屏渲染一帧并读回像素（测试截图用）
     pub fn shot(&mut self, sim: &Sim, view: &View, lights: &[Light], fx: &[FxInst], w: u32, h: u32) -> Vec<u8> {
+        // 画法是照窗口的颜色格式备好的，拍照也得用那一种，读回来再换成红绿蓝
+        let f = self.format;
         let t = self.dev.create_texture(&wgpu::TextureDescriptor {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            ..tex(w, h, LDR)
+            ..tex(w, h, f)
         });
         let v = t.create_view(&Default::default());
         self.draw(sim, view, lights, fx, &v, w, h);
@@ -52,6 +57,22 @@ impl Renderer {
         b.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
         self.dev.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
         let d = b.get_mapped_range(..).unwrap();
-        d.chunks(row as usize).flat_map(|r| r[..(w * 4) as usize].to_vec()).collect()
+        let to = rgba(f).unwrap_or(|p| p);
+        let px = |r: &[u8]| r[..(w * 4) as usize].chunks_exact(4).flat_map(|p| to([p[0], p[1], p[2], p[3]])).collect::<Vec<u8>>();
+        d.chunks(row as usize).flat_map(px).collect()
+    }
+}
+type Px = [u8; 4];
+/// 这种格式的一个像素怎么换成红绿蓝。不认识的是 None
+fn rgba(f: wgpu::TextureFormat) -> Option<fn(Px) -> Px> {
+    use wgpu::TextureFormat as T;
+    match f.remove_srgb_suffix() {
+        T::Rgba8Unorm => Some(|p| p),
+        T::Bgra8Unorm => Some(|[b, g, r, a]| [r, g, b, a]),
+        T::Rgb10a2Unorm => Some(|p| {
+            let n = u32::from_le_bytes(p);
+            [n >> 2, n >> 12, n >> 22, 255].map(|x| x as u8)
+        }),
+        _ => None,
     }
 }

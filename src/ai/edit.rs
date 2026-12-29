@@ -151,13 +151,14 @@ impl Edit {
             files.extend(s.clone().map(|s| (n.clone(), s)));
         }
         files.sort();
+        let kept = g.sim.pg.kept.clone();
         let (tx, rx) = channel();
         let job = move || {
             engine::base::os::later();
             let r = if paints {
                 files.iter().filter(|f| SHADERS.contains(&f.0.as_str())).try_for_each(|(n, s)| proof(n, s)).map_err(|e| vec![e])
             } else {
-                tune::compile(&files, &[]).map(|_| ()).map_err(|v| v.iter().map(|e| e.to_string()).collect())
+                tune::compile(&files, &kept).map(|_| ()).map_err(|v| v.iter().map(|e| e.to_string()).collect())
             };
             let _ = tx.send(r);
         };

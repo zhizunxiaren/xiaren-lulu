@@ -1,14 +1,14 @@
 //! 手感的数值从内容里读：content/feel.lulu 里的 feel 一组组对着 feel.rs 的结构体，名字一样的填进去。
 //! 不认得的名字、写成别的东西，都报出在哪一行；内容换上时整份换掉，马上生效。
-use engine::content::lang::{Error, Program, Val};
+use engine::content::lang::{Error, Kept, Program, Val};
 use serde_json::Value;
 
 use super::feel::Feel;
 use crate::content;
 
 /// 编译内容，连手感一起查
-pub fn compile(files: &[(String, String)], first: &[String]) -> Result<Program, Vec<Error>> {
-    let pg = content::compile_after(files, first)?;
+pub fn compile(files: &[(String, String)], was: &Kept) -> Result<Program, Vec<Error>> {
+    let pg = content::compile_after(files, was)?;
     read(&pg).map(|_| pg)
 }
 /// 有哪些组、哪些数，和程序里原来的值
@@ -62,7 +62,7 @@ mod tests {
     fn with(s: &str) -> Result<Feel, String> {
         let mut f: Vec<_> = content::builtin().into_iter().filter(|f| f.0 != "feel.lulu").collect();
         f.push(("feel.lulu".into(), s.into()));
-        compile(&f, &[]).map(|pg| read(&pg).unwrap()).map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
+        compile(&f, &Kept::default()).map(|pg| read(&pg).unwrap()).map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
     }
     /// 写了的变，没写的照旧；错的说得出是哪一行
     #[test]

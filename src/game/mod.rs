@@ -248,7 +248,7 @@ pub struct Game {
 
 fn load() -> (Arc<Program>, Vec<String>) {
     let show = renew::show;
-    match tune::compile(&content::sources(), &[]) {
+    match tune::compile(&content::sources(), &Default::default()) {
         Ok(p) => match p.scene("lab").and_then(|_| p.scene("island")) {
             Ok(_) => (Arc::new(p), vec![]),
             Err(e) => (Arc::new(builtin()), show(vec![e])),
