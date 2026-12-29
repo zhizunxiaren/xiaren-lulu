@@ -273,6 +273,7 @@ quest b1 "干透的木料" { who = "huabo"; after = "w1"; also = ["o2"]; at = "b
     "!near(birch_yard, 12) => 去田西南边的木工场，三根湿木料堆在那儿：{birch_yard}",
     "hold(timber) & burning(birch_ring) => 把木料搁在火堆旁一步远的地方，太近会着。{drop}放下{@birch_ring}",
     "hold(timber) => 木料可以搁回木工场的空地上，{drop}放下{@birch_yard}",
+    "!any(damp) & any(stray) => 都干了，还有木料落在木工场外头，对准它按左键抱起来，搬回去{@stray}",
     "!any(damp) => 木料都干了，桦伯看一眼就成{@birch_yard}",
     "!tool(fire) => 按 3 拿出火杖，隔几步慢慢烤木料{@damp}",
     "!near(damp, 5) => 走到还湿着的木料跟前：{damp}",

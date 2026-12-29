@@ -266,7 +266,7 @@ impl Game {
         Some((turn * 8.0).clamp_length_max(5.0))
     }
     /// 往 d 的方向送，前面有东西挡着时朝哪边、最多走多快：留得出刹住的距离，贴上去时是轻轻放
-    fn brake(&self, i: usize, d: Vec3) -> Option<(Vec3, f32)> {
+    pub(super) fn brake(&self, i: usize, d: Vec3) -> Option<(Vec3, f32)> {
         let phys = &self.sim.phys;
         let body = self.sim.parts[i].body;
         let dir = d.try_normalize()?;
@@ -567,7 +567,7 @@ impl Game {
         }
         if self.sim.body_mass(p) > 900.0 {
             self.refuse();
-            self.say("太重了，搬不动");
+            self.say("太重了，搬不动。按 X 用隔空手试试");
             return;
         }
         self.take_hold(p, at, dist);

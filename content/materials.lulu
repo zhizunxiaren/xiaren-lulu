@@ -265,3 +265,6 @@ material earthenware "陶" { color = [0.72, 0.40, 0.26]; density = 1900; cp = 0.
 material granite_rock "花岗岩" { color = [0.60, 0.55, 0.54]; density = 2700; cp = 0.82; k = 2.5; absorb = 0; tough = 35; hard = 0.75; break = crumble; look = stone_look; rock = 1; }
 material meal "面粉" { color = [0.94, 0.91, 0.84]; density = 600; tough = 10; hard = 0; phase = powder; look = grain; sugar = 0.75; protein = 0.12; fiber = 0.03; water = 0.10; }
 material iron_filings "铁屑" { color = [0.30, 0.31, 0.33]; density = 3000; cp = 0.45; k = 0.3; absorb = 0; tough = 12; hard = 0; phase = powder; look = grain; magnetic = 1; active = 0.44; share = 28; grip = 137; }
+
+// ── 隔空手粘东西用的胶。烤软了就松，泼水没事 ──
+material glue "粘胶" { color = [0.30, 0.86, 0.62]; density = 160; k = 0.2; absorb = 0; tough = 8000; hard = 0.3; break = crumble; friction = 0.8; resin = 1; soften = 90; melt = 130; binds = true; }

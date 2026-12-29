@@ -106,6 +106,9 @@ impl Game {
         if let (Some(s), true) = (self.rope_tip(), self.rope.holding()) {
             tip = s;
         }
+        if let Some(s) = self.reach_keys() {
+            tip = s;
+        }
         self.shadow_text(u, y0 - 28.0, 16.0, INK, &tip);
         // 体力：用掉一些才显示
         if self.me.breath < 0.995 {
@@ -164,16 +167,16 @@ impl Game {
             }
         }
         // 眼前物体
-        if !self.menu && !self.packing && self.me.held.is_none() {
-            if let Some(a) = self.pointed(6.0) {
+        if !self.menu && !self.packing && self.me.held.is_none() && self.reached().is_none() {
+            if let Some(a) = self.pointed(if self.reach.on { self.feel.hand.reach } else { 6.0 }) {
                 let v = match a.part {
                     Some(p) => self.sim.describe(p),
                     None => self.ground_info(a.at),
                 };
                 // 够得着又搬得动的东西，说明怎么拿
-                let hand = |p: usize| self.me.tool == 0 && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
+                let hand = |p: usize| self.me.tool == 0 && !self.reach.on && !self.sim.is_fixed(p) && self.sim.body_mass(p) <= 900.0 && a.at.distance(self.me.eye()) < 4.4;
                 if let (Some(_), Some(n), None, None) = (a.part.filter(|p| hand(*p)), v.first(), self.facing(), &rope) {
-                    self.shadow_text(u, h * 0.62, 17.0, INK, &format!("左键　拿起{}　F 收进背包", n.split('　').next().unwrap_or(n)));
+                    self.shadow_text(u, h * 0.62, 17.0, INK, &format!("左键　拿起{}　F 收进背包　X 隔空抓", n.split('　').next().unwrap_or(n)));
                 }
                 let mut lines = vec![];
                 for l in &v {
@@ -769,6 +772,8 @@ impl Game {
             ("B", "打开背包，里面用鼠标点"),
             ("N", "打开见闻本，看见过的反应都记在里面"),
             ("G", "拿着一件、对准另一件，绑成一件。拿着干草或对着芦苇，搓成绳"),
+            ("X", "隔空手：左键抓起远处的东西，滚轮推远拉近，按住右键用方向键转。变绿时按左键粘上"),
+            ("粘着时", "抓着它按 E，或者左右快晃鼠标，就拆开。火能把胶烤化"),
             ("空手按 G", "系绳子，再到另一处按一下系上。按住左键拽着走，对着绳子按 G 解开"),
             ("飞", "跳起来或往下掉时按一下空格张开，再按一下或按 E 收起。往哪边按就往哪边飞"),
             ("右键", "把手里的东西扔出去，粉末是撒一把。拿锤子时挖地，按住 Shift 填土"),

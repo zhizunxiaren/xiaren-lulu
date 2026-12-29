@@ -123,6 +123,25 @@ fn grabs_the_wall_from_the_air() {
     assert!(v.g.me.climb && v.feet() > 1.5, "半空里没抓住：{:?}", v.g.me.pos - v.at);
 }
 #[test]
+fn catches_the_wall_in_a_long_fall() {
+    // 掉得再快也抓得住，只是先往下蹭一段、费一截体力；没体力就抓不住
+    let fall = |breath: f32| {
+        let mut v = yard(40.0);
+        v.g.me.pos.y += 34.0;
+        v.g.me.pos.z -= 0.9;
+        v.g.me.vel = vec3(0.0, -20.0, 0.0);
+        v.g.me.grounded = false;
+        v.g.me.breath = breath;
+        let h = v.feet();
+        v.go(&fwd(), 1.2);
+        (v.g.me.climb, h - v.feet(), breath - v.g.me.breath)
+    };
+    let (on, down, cost) = fall(1.0);
+    eprintln!("每秒掉二十米时抓住：蹭下去 {down:.1} 米，花了 {cost:.2} 体力");
+    assert!(on && (2.0..5.0).contains(&down) && (0.3..0.6).contains(&cost), "{on} {down} {cost}");
+    assert!(!fall(0.2).0, "没体力不该抓得住");
+}
+#[test]
 fn goes_round_the_corner() {
     let mut v = yard(6.0);
     v.go(&fwd(), 2.0);

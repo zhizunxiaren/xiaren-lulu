@@ -74,6 +74,10 @@ impl Matter {
     pub fn plain_cord(&self) -> Option<MatId> {
         self.cord(self.hay()?)
     }
+    /// 粘东西用哪种胶
+    pub fn paste(&self) -> Option<MatId> {
+        self.ids().find(|m| self.get(*m).binds && self.get(*m).phase == Phase::Solid)
+    }
     /// 一种料子切成段、堆成一堆是哪种
     pub fn chopped(&self, raw: MatId) -> Option<MatId> {
         let m = self.get(raw);

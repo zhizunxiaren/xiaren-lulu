@@ -8,6 +8,7 @@
 //! - pack.rs   背包：收、取、放下
 //! - craft.rs  把两件东西绑成一件，挥动自己做的工具
 //! - rope.rs   绑绳子、解绳子
+//! - reach.rs  隔空手：远远地抓起、转动、粘合、拆开
 //! - map.rs    地图、路碑和远距离移动
 //! - scene.rs  把一局游戏的状态变成画面：人的身体、雨、光柱、结局镜头
 //! - guide.rs  开头的引导：下一步该做什么
@@ -51,6 +52,7 @@ mod load;
 mod map;
 mod mood;
 mod pack;
+mod reach;
 mod renew;
 pub mod player;
 pub mod tune;
@@ -136,6 +138,8 @@ pub struct Input {
     pub camera: bool,
     /// 镜头转回身后
     pub center: bool,
+    /// 打开、收起隔空手
+    pub reach: bool,
     /// 暂停菜单
     pub esc: bool,
     /// 打开、关上 GM 控制台
@@ -169,6 +173,7 @@ pub struct Game {
     pub me: Player,
     pub cam: Camera,
     pub rope: rope::Rope,
+    reach: reach::Reach,
     /// 手感的数值
     pub feel: feel::Feel,
     /// 实验场里做完的实验
@@ -288,6 +293,7 @@ impl Game {
             me: Player::new(Vec3::ZERO),
             cam: Camera::new(true),
             rope: Default::default(),
+            reach: Default::default(),
             feel: Default::default(),
             done: HashSet::new(),
             time: 0.0,
@@ -355,6 +361,7 @@ impl Game {
         self.fx = Effects::new();
         self.guide = Default::default();
         self.rope = Default::default();
+        self.reach = Default::default();
         self.nerves = Default::default();
         self.film = Default::default();
         self.fete = Default::default();
@@ -508,10 +515,10 @@ impl Game {
     }
     /// 剧情模式里眼前能说话的人
     pub fn facing(&self) -> Option<usize> {
-        // 拿着有柄的东西低头看地，按 E 是要放下它，不是找旁边的人说话
-        if self.mode != Mode::Island || self.story.talk.is_some() || self.wielding() && self.me.pitch < -0.45 {
+        if self.mode != Mode::Island || self.story.talk.is_some() {
             return None;
         }
+        let armed = self.wielding();
         let d = self.me.dir();
         let flat = vec2(d.x, d.z).normalize_or(Vec2::Y);
         // 有任务等着说的那个，远近不算数：两个人排成一条线，准星分不出是谁，要找的多半是他
@@ -523,7 +530,9 @@ impl Game {
             let c = self.people.npcs[k].pos - self.cam.at;
             let off = vec2(c.x, c.z).perp_dot(flat).abs();
             let ahead = vec2(v.x, v.z).dot(flat);
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(3.0 * off + if who == Some(self.people.npcs[k].name.as_str()) { 0.0 } else { l })
+            // 拿着有柄的东西低头看地，按 E 是要放下它，不是找旁边的人说话。人站在低处，低头看的就是他
+            let down = (c.y + 0.5).atan2(vec2(c.x, c.z).length());
+            (!(armed && self.me.pitch < (down - 0.2).min(-0.45)) && l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(3.0 * off + if who == Some(self.people.npcs[k].name.as_str()) { 0.0 } else { l })
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
@@ -702,6 +711,7 @@ impl Game {
         self.direct();
         let i = if self.gm.open || self.menu || self.packing || self.map || self.fainted() || ended || self.cine().is_some() || talking.is_some() || self.story.talk.is_some() { &idle } else { i };
         let held = Input { run: self.running(i), look: i.look * vec2(1.0, if self.settings.invert { -1.0 } else { 1.0 }), ..i.clone() };
+        let held = self.reach_step(held, dt);
         let i = &held;
         self.zoom(i);
         self.me.yaw -= i.look.x;
@@ -719,6 +729,14 @@ impl Game {
         self.advise(i, dt);
         let hung = self.me.climb;
         time("·走", || self.walk(i, dt));
+        if let Some((v, at)) = self.me.skids() {
+            // 手脚蹭着崖壁：一路扬灰，一截一截地擦响
+            self.fx.dust(at, 1);
+            if (v * 0.6) as i32 != ((v + self.feel.climb.catch[0] * dt) * 0.6) as i32 {
+                self.fx.dust(at - Vec3::Y * 1.2, 3);
+                self.cue(cues::Cue::Skid((v / 20.0).min(1.0)));
+            }
+        }
         // 绳子在手里时，滚轮和右键归绳子用
         let line = self.line_step(i, dt);
         // 收起绳子的那一下右键也归绳子，不会接着又挖一下地
@@ -752,6 +770,7 @@ impl Game {
                 break;
             }
             self.carry();
+            self.reach_pull();
             self.tug();
             if let Some(k) = jet {
                 if let Some(a) = self.aim([7.0, 9.0, 8.0][k]) {
@@ -766,7 +785,7 @@ impl Game {
                 }
             }
             self.sim.focus = self.me.pos;
-            let now = self.me.held.as_ref().map(|h| self.sim.parts[h.part].body);
+            let now = self.held_part().or(self.reached()).map(|p| self.sim.parts[p].body);
             self.sim.hold(now);
             self.sim.wielded = self.me.held.as_ref().is_some_and(|h| h.wield.is_some());
             self.line_hang();
@@ -885,7 +904,7 @@ impl Game {
     }
     /// 滚轮调镜头远近；手里拿着东西时推远收近，放置时换物体
     fn zoom(&mut self, i: &Input) {
-        if i.wheel == 0.0 || !self.cam.third || self.me.held.is_some() || self.me.tool == 6 || self.rope.holding() {
+        if i.wheel == 0.0 || !self.cam.third || self.me.held.is_some() || self.reach.on || self.me.tool == 6 || self.rope.holding() {
             return;
         }
         self.settings.zoom = (self.settings.zoom * 0.88f32.powf(i.wheel)).clamp(camera::ZOOMS.0, camera::ZOOMS.1);

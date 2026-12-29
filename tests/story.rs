@@ -144,6 +144,14 @@ impl Bot {
             if self.dist(x, y) < r + 0.3 {
                 return Ok(());
             }
+            // 正有人跟我说话就走不动，先听完
+            for _ in 0..200 {
+                if self.g.story.talk.is_none() {
+                    break;
+                }
+                self.tick(&Input { take: true, ..Default::default() });
+                self.wait(0.05);
+            }
             let feet = self.g.me.pos - Vec3::Y * 0.87;
             let route = self.g.sim.path(feet, vec2(x, -y), r);
             if !route.ok {
@@ -1967,10 +1975,30 @@ faint! {
     faint_q5 "q5" "xiaoman"
     faint_q6 "q6" "laodeng"
 }
+/// 互不相干的几局分到四个线程上同时跑，结果按原来的次序排好
+fn abreast<T: Send, U: Send>(jobs: Vec<T>, f: impl Fn(T) -> U + Sync) -> Vec<U> {
+    let left = std::sync::Mutex::new(jobs.into_iter().enumerate());
+    let mut out: Vec<(usize, U)> = std::thread::scope(|t| {
+        let v: Vec<_> = (0..4)
+            .map(|_| {
+                t.spawn(|| {
+                    let mut got = vec![];
+                    loop {
+                        let next = left.lock().unwrap().next();
+                        let Some((k, j)) = next else { return got };
+                        got.push((k, f(j)));
+                    }
+                })
+            })
+            .collect();
+        v.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
+}
 /// 任务要用的东西烧光、收进背包、沉进海里、压在大石头底下，走开一会儿都补得回来，而且不会越补越多
 fn lost_things(q: &str) {
     let pg = lulu::content::compile(&lulu::content::builtin()).unwrap_or_else(|e| panic!("{}", e[0]));
-    let mut bad: Vec<String> = vec![];
     let stock = pg.defs("quest").find(|x| x.name == q).unwrap().lines("stock");
     let mut names: Vec<(String, f32, f32)> = vec![];
     for l in &stock {
@@ -1979,74 +2007,75 @@ fn lost_things(q: &str) {
             names.push((v[0].into(), v[1].parse().unwrap(), v[2].parse().unwrap()));
         }
     }
-    for (name, x, y) in names {
-        for how in ["毁掉", "背包", "沉海", "压住"] {
-            let mut b = Bot::at("lost", q);
-            b.g.story.active.insert(q.into(), 0.0);
-            b.put(x + 3.0, y);
-            b.wait(1.0);
-            let of = |b: &Bot| (0..b.g.sim.parts.len()).filter(|i| b.g.sim.parts[*i].alive && b.g.sim.ents[b.g.sim.parts[*i].ent].name == name).collect::<Vec<_>>();
-            let had = of(&b);
-            let deep = {
-                let f = &b.g.sim.field;
-                let v = f.around(vec2(x, -y), 90.0).into_iter().filter(|c| f.depth(*c) > 2.6);
-                v.min_by(|a, c| f.pos(*a).distance(vec2(x, -y)).total_cmp(&f.pos(*c).distance(vec2(x, -y)))).map(|c| vec3(f.pos(c).x, f.h[c] + 0.4, f.pos(c).y))
-            };
-            // 近处没有深水，就没处可沉
-            if how == "沉海" && deep.is_none() {
+    let jobs = names.iter().flat_map(|n| ["毁掉", "背包", "沉海", "压住"].map(|how| (n.clone(), how))).collect();
+    let bad = abreast(jobs, |((name, x, y), how)| {
+        let mut bad: Vec<String> = vec![];
+        let mut b = Bot::at(&format!("lost-{q}-{name}-{how}"), q);
+        b.g.story.active.insert(q.into(), 0.0);
+        b.put(x + 3.0, y);
+        b.wait(1.0);
+        let of = |b: &Bot| (0..b.g.sim.parts.len()).filter(|i| b.g.sim.parts[*i].alive && b.g.sim.ents[b.g.sim.parts[*i].ent].name == name).collect::<Vec<_>>();
+        let had = of(&b);
+        let deep = {
+            let f = &b.g.sim.field;
+            let v = f.around(vec2(x, -y), 90.0).into_iter().filter(|c| f.depth(*c) > 2.6);
+            v.min_by(|a, c| f.pos(*a).distance(vec2(x, -y)).total_cmp(&f.pos(*c).distance(vec2(x, -y)))).map(|c| vec3(f.pos(c).x, f.h[c] + 0.4, f.pos(c).y))
+        };
+        // 近处没有深水，就没处可沉
+        if how == "沉海" && deep.is_none() {
+            return bad;
+        }
+        for i in had.clone() {
+            let p = b.g.sim.pos(i);
+            // 只动原来摆着的那几件
+            if !b.g.sim.parts[i].alive || vec2(p.x, p.z).distance(vec2(x, -y)) > 6.0 {
                 continue;
             }
-            for i in had.clone() {
-                let p = b.g.sim.pos(i);
-                // 只动原来摆着的那几件
-                if !b.g.sim.parts[i].alive || vec2(p.x, p.z).distance(vec2(x, -y)) > 6.0 {
-                    continue;
-                }
-                match how {
-                    "毁掉" => b.g.sim.remove(i),
-                    "背包" => {
-                        if b.g.sim.pocket(i).is_err() {
-                            b.g.sim.remove(i);
-                        }
-                    }
-                    "沉海" => {
-                        let Some(d) = deep else { continue };
-                        let h = b.g.sim.parts[i].body;
-                        b.g.sim.phys.bodies[h].set_translation(d, true);
-                    }
-                    _ => {
-                        let stone = b.g.sim.lib().find("stone").unwrap();
-                        b.g.sim.spawn_loose(stone, 900.0, p + Vec3::Y * 1.0, Vec3::ZERO, 18.0);
+            match how {
+                "毁掉" => b.g.sim.remove(i),
+                "背包" => {
+                    if b.g.sim.pocket(i).is_err() {
+                        b.g.sim.remove(i);
                     }
                 }
+                "沉海" => {
+                    let Some(d) = deep else { continue };
+                    let h = b.g.sim.parts[i].body;
+                    b.g.sim.phys.bodies[h].set_translation(d, true);
+                }
+                _ => {
+                    let stone = b.g.sim.lib().find("stone").unwrap();
+                    b.g.sim.spawn_loose(stone, 900.0, p + Vec3::Y * 1.0, Vec3::ZERO, 18.0);
+                }
             }
-            b.wait(3.0);
-            let lost = of(&b);
-            // 走到十几米外等一会儿，再回来看
-            b.put(x + 9.0, y + if q == "q2" { -14.0 } else { 14.0 });
-            b.wait(if matches!(how, "毁掉" | "背包") { 24.0 } else { 44.0 });
-            // 同一样东西可能摆在几处，在哪一处补上都算
-            let at = |l: &String| {
-                let v: Vec<&str> = l.split(' ').collect();
-                (v[0] == name).then(|| vec2(v[1].parse().unwrap(), -v[2].parse::<f32>().unwrap()))
-            };
-            let spots: Vec<Vec2> = stock.iter().filter_map(at).collect();
-            let whole = |i: &usize| {
-                let p = b.g.sim.pos(*i);
-                b.g.sim.parts[*i].level == 0 && !lost.contains(i) && spots.iter().any(|s| vec2(p.x, p.z).distance(*s) < 5.0)
-            };
-            let new = of(&b).into_iter().filter(whole).count();
-            let one = b.g.sim.pg.clone().build(&name, 1).unwrap().parts.len();
-            let want = one * stock.iter().filter(|l| l.split(' ').next() == Some(&name)).count();
-            eprintln!("{q} {name} {how}：原来 {} 件，剩 {}，补了 {new}，一份 {want}", had.len(), lost.len());
-            // 补齐以后这一步当场做完、东西装车运走了，也算补上了
-            let loaded = b.g.story.done.iter().any(|d| d == q);
-            if how != "压住" && !loaded {
-                if new * 2 < want { bad.push(format!("{q} {name} {how}：没补回来")); }
-            }
-            if new > want * 2 { bad.push(format!("{q} {name} {how}：越补越多，{new} 件")); }
         }
-    }
+        b.wait(3.0);
+        let lost = of(&b);
+        // 走到十几米外等一会儿，再回来看
+        b.put(x + 9.0, y + if q == "q2" { -14.0 } else { 14.0 });
+        b.wait(if matches!(how, "毁掉" | "背包") { 24.0 } else { 44.0 });
+        // 同一样东西可能摆在几处，在哪一处补上都算
+        let at = |l: &String| {
+            let v: Vec<&str> = l.split(' ').collect();
+            (v[0] == name).then(|| vec2(v[1].parse().unwrap(), -v[2].parse::<f32>().unwrap()))
+        };
+        let spots: Vec<Vec2> = stock.iter().filter_map(at).collect();
+        let whole = |i: &usize| {
+            let p = b.g.sim.pos(*i);
+            b.g.sim.parts[*i].level == 0 && !lost.contains(i) && spots.iter().any(|s| vec2(p.x, p.z).distance(*s) < 5.0)
+        };
+        let new = of(&b).into_iter().filter(whole).count();
+        let one = b.g.sim.pg.clone().build(&name, 1).unwrap().parts.len();
+        let want = one * stock.iter().filter(|l| l.split(' ').next() == Some(&name)).count();
+        eprintln!("{q} {name} {how}：原来 {} 件，剩 {}，补了 {new}，一份 {want}", had.len(), lost.len());
+        // 补齐以后这一步当场做完、东西装车运走了，也算补上了
+        let loaded = b.g.story.done.iter().any(|d| d == q);
+        if how != "压住" && !loaded {
+            if new * 2 < want { bad.push(format!("{q} {name} {how}：没补回来")); }
+        }
+        if new > want * 2 { bad.push(format!("{q} {name} {how}：越补越多，{new} 件")); }
+        bad
+    }).concat();
     assert!(bad.is_empty(), "{bad:#?}");
 }
 macro_rules! lost {
@@ -2090,7 +2119,12 @@ impl Bot {
                 seen.push(s.clone());
             }
             self.swoon = false;
-            match self.obey(&s) {
+            let r = self.obey(&s);
+            if self.swoon {
+                // 昏倒醒来换了地方，路断没断要查几秒才知道，真人也要先看一眼四周
+                self.wait(8.0);
+            }
+            match r {
                 // 路上被狼咬昏了，醒来在灯塔：照着新的提示重新走
                 Err(_) if self.swoon => continue,
                 r => r.map_err(|e| format!("{s}：{e}"))?,

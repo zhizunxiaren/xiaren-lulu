@@ -29,33 +29,39 @@ fn label(m: Make, b: u32) -> &'static str {
     all[k]
 }
 /// 键盘上的动作在手柄上是哪个键。free：打开着页面；full：手里有东西
-fn button(act: &str, free: bool, full: bool) -> Option<u32> {
+fn button(act: &str, free: bool, full: bool, far: bool) -> Option<u32> {
     Some(match act {
+        // 隔空手打开着：右边的键抓和粘，左边的键拆，下面的键收起
+        "use" if far => EAST,
+        "take" if far => WEST,
+        "reach" if far => SOUTH,
         "use" if free => EAST,
         "use" => WEST,
         "alt" => R1,
         "take" => EAST,
         "jump" => NORTH,
         "run" => SOUTH,
-        "tie" => L1,
+        "reach" => L1,
+        "tie" => L3,
         "center" => L2,
         "stow" if full => LEFT,
         "stow" => DOWN,
         "bag" => UP,
-        "notes" => L3,
+        "notes" if free => WEST,
+        "notes" => UP,
         "map" => SELECT,
         _ => return None,
     })
 }
 /// 画面上的一段话，照手柄的说法讲
-pub(super) fn tell(m: Make, s: &str, free: bool, full: bool) -> String {
+pub(super) fn tell(m: Make, s: &str, free: bool, full: bool, far: bool) -> String {
     let mut s = s.to_string();
     for (a, b) in [("W A S D ", "左摇杆"), ("W A S D", "左摇杆"), ("WASD", "左摇杆"), ("移动鼠标", "推右摇杆"), ("滚轮", "十字键上下")] {
         s = s.replace(a, b);
     }
     let start = label(m, START);
     s = s.replace(" Esc", start).replace("Esc", start).replace("数字键", "十字键左右");
-    super::keys::swap(&s, &|act, _| Some(label(m, button(act?, free, full)?).into()))
+    super::keys::swap(&s, &|act, _| Some(label(m, button(act?, free, full, far)?).into()))
 }
 impl Game {
     /// 手柄这一帧要做的事加进 i。返回页面上的光标挪多少（像素），high 是窗口多高
@@ -74,6 +80,8 @@ impl Game {
             i.lmb_down |= tap(EAST);
             i.esc |= tap(SOUTH);
             i.map |= tap(SELECT) && self.map;
+            // 背包和见闻本来回翻
+            (i.bag, i.notes) = (i.bag || tap(WEST) && self.packing && self.reading, i.notes || tap(WEST) && self.packing && !self.reading);
             i.wheel += right.y * dt * 8.0;
             let step = |a: u32, b: u32| tap(a) as i32 as f32 - tap(b) as i32 as f32;
             let nudge = vec2(step(RIGHT, LEFT) * 90.0, step(DOWN, UP) * 58.0) * (high / 900.0).max(0.6);
@@ -84,6 +92,22 @@ impl Game {
         }
         i.look += vec2(right.x * f.turn[0], -right.y * f.turn[1]) * dt;
         i.jump |= down(NORTH);
+        if self.reach.on {
+            // 照王国之泪：右边的键抓起、粘上，下面的键收起，按住 R 再按十字键转动
+            i.lmb_down |= tap(EAST);
+            i.take |= tap(WEST);
+            i.reach |= tap(SOUTH | L1);
+            i.rmb |= down(R1);
+            i.center |= tap(L2);
+            let cross = vec2(down(RIGHT) as i32 as f32 - down(LEFT) as i32 as f32, down(UP) as i32 as f32 - down(DOWN) as i32 as f32);
+            if i.rmb {
+                (i.side, i.fwd) = (cross.x, cross.y);
+            } else {
+                i.wheel += cross.y * dt * 8.0;
+            }
+            i.map |= tap(SELECT);
+            return Vec2::ZERO;
+        }
         i.run |= down(SOUTH);
         // 贴着墙、飞在半空时，下面的键是松手
         i.take |= tap(EAST) || tap(SOUTH) && (self.me.climb || self.me.aloft());
@@ -91,10 +115,10 @@ impl Game {
         i.lmb_down |= tap(WEST | R2);
         i.rmb |= down(R1);
         i.rmb_down |= tap(R1);
-        i.tie |= tap(L1);
+        i.reach |= tap(L1);
+        i.tie |= tap(L3);
         i.center |= tap(L2);
         i.map |= tap(SELECT);
-        i.notes |= tap(L3);
         if self.me.held.is_some() || self.rope.holding() {
             // 手里有东西：上下推远收近，左边收进背包
             i.wheel += (down(UP) as i32 - down(DOWN) as i32) as f32 * dt * 8.0;

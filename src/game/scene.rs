@@ -938,10 +938,12 @@ impl Game {
         r.fall = self.golden();
         self.leaves(v.eye, &mut r.extra);
         self.crops(v.eye, &mut r.extra);
+        self.reach_beam(&mut r.extra);
         r.extra.extend(self.fx.rubble.bits());
         r.extra.extend(engine::view::lure::shown(&self.sim, v.eye));
         r.extra.extend(engine::view::spout::Spouts::necks(&self.sim, v.eye));
         r.wobble = self.fx.wobble();
+        r.tint = self.reach_glow();
         r.nudge = self.fx.spout.swollen();
         self.beams(&mut fx);
         self.answer(v.eye, &mut fx);

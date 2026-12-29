@@ -3,6 +3,7 @@
 pub(crate) mod aero;
 mod assembly;
 mod bury;
+pub mod glue;
 mod ground;
 pub(crate) mod jet;
 pub(crate) mod squeeze;

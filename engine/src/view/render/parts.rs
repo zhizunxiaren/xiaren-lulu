@@ -144,6 +144,12 @@ impl Renderer {
                 glow = glow.clamp(-0.998, 0.0) - show.iter().fold(0.0, |a, x| a * 8.0 + (x * 7.0).round().clamp(0.0, 7.0)) * 2.0;
                 color = std::array::from_fn(|k| step[k] * 2.0 + color[k].min(0.998));
             }
+            if let Some((c, k)) = self.tint.get(&i).filter(|_| grain.is_none() && p.mix.is_none()) {
+                // 锈和本来的颜色编在外观编号里，蒙上亮色时不管它们
+                (look, rust) = (if rust > 0.0 { m.look } else { look }, 0.0);
+                color = std::array::from_fn(|j| color[j] + (c[j] - color[j]) * k);
+                glow = glow.max(0.0) + k * 0.10;
+            }
             let ins = Inst {
                 pt: [pos.x, pos.y, pos.z, if kind == 3 { girth } else { taper }],
                 q: turn.to_array(),

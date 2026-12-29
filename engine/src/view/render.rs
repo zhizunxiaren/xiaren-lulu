@@ -215,6 +215,8 @@ pub struct Renderer {
     /// 刚撞过、正一弹一弹的部件：往哪边扁、扁了几成。fx.rs 每帧给
     /// 哪些部件挪开一点画：壁被里头的气撑得往外鼓
     pub nudge: std::collections::HashMap<usize, Vec3>,
+    /// 选中的部件蒙上一层亮色：什么颜色、蒙几成
+    pub tint: std::collections::HashMap<usize, ([f32; 3], f32)>,
     /// 没混匀的花纹钉在哪
     veins: vein::Veins,
     pub wobble: std::collections::HashMap<usize, (Vec3, f32)>,

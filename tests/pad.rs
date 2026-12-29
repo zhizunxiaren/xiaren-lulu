@@ -106,3 +106,30 @@ fn words_follow_the_pad() {
     g.hands_off();
     assert!(words(&mut g).starts_with("左键"));
 }
+/// 隔空手照王国之泪的键：左肩键打开，右边的键抓、粘，按住右肩键再按十字键转，下面的键收起
+#[test]
+fn far_hand_follows_the_same_buttons() {
+    let mut g = lab();
+    step(&mut g, hold(L1));
+    step(&mut g, hold(0));
+    assert!(g.reaching());
+    assert_eq!(g.worded("左键 抓起来　E 拆开　X 收起"), "B 抓起来　X 拆开　A 收起");
+    let i = step(&mut g, hold(EAST));
+    assert!(i.lmb_down && !i.take);
+    let i = step(&mut g, hold(R1 | RIGHT));
+    assert!(i.rmb && i.side == 1.0 && i.tool.is_none());
+    let i = step(&mut g, hold(UP));
+    assert!(i.wheel > 0.0 && !i.bag);
+    step(&mut g, hold(0));
+    step(&mut g, hold(SOUTH));
+    step(&mut g, hold(0));
+    assert!(!g.reaching());
+    // 系绳子挪到了左摇杆上；见闻本从背包页翻过去
+    assert!(step(&mut g, hold(L3)).tie);
+    step(&mut g, hold(0));
+    step(&mut g, hold(UP));
+    step(&mut g, hold(0));
+    assert!(g.packing && !g.reading);
+    step(&mut g, hold(WEST));
+    assert!(g.packing && g.reading, "没翻到见闻本");
+}

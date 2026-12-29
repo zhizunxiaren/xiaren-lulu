@@ -135,6 +135,8 @@ pub struct Player {
     /// 放电的冷却
     pub zap: f32,
     pub(crate) held: Option<Held>,
+    /// 隔空手伸向哪里
+    pub(super) far: Option<Vec3>,
     /// 刚放下的东西，手还扶着往下送：哪一件、扶了多久
     pub(crate) ease: Option<(usize, f32)>,
     /// 手里攥着绳子：另一头在哪，绳子多长，拴着的东西多重。绷紧以后往外走不动
@@ -201,6 +203,7 @@ impl Player {
             dig: false,
             zap: 0.0,
             held: None,
+            far: None,
             ease: None,
             leash: None,
             line: None,
@@ -432,7 +435,9 @@ impl Player {
                 (self.vel.x, self.vel.z) = (left.x, left.z);
             }
         }
-        let landed = mv.grounded && !self.grounded && self.vel.y < -4.0;
+        // 贴着陡壁往下蹭，身子碰着崖面不算摔到地上
+        let ground = mv.grounded && !(self.climb && self.vel.y < -4.0 && !sim.ray(self.pos, -Vec3::Y, 1.6).is_some_and(|h| h.2.y > 0.62));
+        let landed = ground && !self.grounded && self.vel.y < -4.0;
         if landed {
             self.fall = self.fall.max(-self.vel.y);
         }
@@ -444,7 +449,7 @@ impl Player {
         let real = vec2(mv.by.x, mv.by.z).length() / dt.max(1e-4);
         self.pace += (real - self.pace) * (1.0 - (-14.0 * dt).exp());
         // 张着布正往上走时蹭到树枝、屋檐，不算落了地
-        self.grounded = mv.grounded && !(self.vel.y > 0.8 && self.wing().is_some_and(|s| s.open));
+        self.grounded = ground && !(self.vel.y > 0.8 && self.wing().is_some_and(|s| s.open));
         self.jam = if want.length() > 0.1 && !self.climb && mv.by.length() < 0.1 * dt { self.jam + dt } else { 0.0 };
         if self.jam > 0.25 {
             self.pos += legs::squeeze(sim, self.pos, want, dt, q).unwrap_or(Vec3::ZERO);
@@ -659,7 +664,9 @@ impl Player {
             let tight = ((d.length() - len) / 0.2).clamp(0.0, 1.0);
             (self.pos + d.normalize_or_zero() * 0.55 - Vec3::Y * 0.05, kg.max(40.0) * tight)
         });
-        let held = held.or(rope.map(|r| r.0));
+        // 隔空抓着东西：两手朝它伸出去
+        let far = self.far.map(|p| self.pos + Vec3::Y * 0.42 + (p - self.pos - Vec3::Y * 0.42).normalize_or_zero() * 0.62);
+        let held = held.or(rope.map(|r| r.0)).or(far);
         // 顶着墙时腿只小步挪，身体仍然转向要去的方向
         let v = vec2(self.vel.x, self.vel.z).length();
         let slip = if v > 0.7 && self.pace < v * 0.75 { (self.pace / v).max(0.7 / v) } else { 1.0 };

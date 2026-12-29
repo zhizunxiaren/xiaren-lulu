@@ -92,6 +92,8 @@ pub struct Material {
     pub pliant: bool,
     /// 溶进水里。糖盐满八成默认溶
     pub dissolves: bool,
+    /// 垫在两件东西中间就把它们粘住（隔空手用的胶），见 glue.rs
+    pub binds: bool,
     /// 几度着火；没写的按成分算
     pub ignite: f32,
     /// 每平方米每秒烧掉几公斤；没写的按成分算，气体按 1 算
@@ -257,6 +259,7 @@ impl Matter {
             thick_given: false,
             burn_given: false,
             dissolves: false,
+            binds: false,
             ignite: f32::INFINITY,
             burn: 0.0,
             look: 0,
@@ -358,6 +361,7 @@ impl Matter {
             }
             "snap" => m.snap = num()?,
             "dissolves" => m.dissolves = num()? != 0.0,
+            "binds" => m.binds = num()? != 0.0,
             "ignite" => m.ignite = num()?,
             "burn" => {
                 m.burn = num()?;
