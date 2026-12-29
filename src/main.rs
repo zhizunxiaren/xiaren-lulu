@@ -86,6 +86,7 @@ struct App {
     grabbed: bool,
     focused: bool,
     mouse: engine::host::look::Mouse,
+    pads: engine::host::pad::Pads,
     last: Instant,
     /// 上一帧什么时候画完的
     left: Instant,
@@ -258,6 +259,17 @@ impl App {
         i.look += keys.turn(&self.keys) * vec2(2.2, 1.3) * dt.min(0.1);
         if self.grabbed {
             i.look += self.mouse.edge() * dt.min(0.1) * 0.0021 * self.game.settings.sense;
+        }
+        if let Some(s) = self.pads.poll(self.game.feel.pad.pull).filter(|_| self.focused) {
+            let go = self.game.pad(&s, &mut i, self.screen.y, dt.min(0.1));
+            if s.busy() {
+                self.rest.touch(Instant::now());
+            }
+            if let Some(w) = self.win.as_ref().filter(|_| go != Vec2::ZERO) {
+                let size = w.inner_size();
+                i.mouse = (i.mouse + go).clamp(Vec2::ZERO, vec2(size.width as f32 - 1.0, size.height as f32 - 1.0));
+                let _ = w.set_cursor_position(winit::dpi::PhysicalPosition::new(i.mouse.x, i.mouse.y));
+            }
         }
         self.input.mouse = i.mouse;
         let human = !self.keys.is_empty() || i.look.length() > 0.01 || i.wheel != 0.0;
@@ -479,6 +491,7 @@ impl App {
                     }
                 }
                 self.keys.insert(name.clone());
+                self.game.hands_off();
                 if c == KeyCode::Minus || c == KeyCode::Equal {
                     return self.game.tune_mouse(if c == KeyCode::Equal { 0.1 } else { -0.1 });
                 }
@@ -590,6 +603,7 @@ impl ApplicationHandler for App {
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = e {
             if self.grabbed {
+                self.game.hands_off();
                 self.input.look += self.mouse.moved(vec2(delta.0 as f32, delta.1 as f32), self.screen) * 0.0021 * self.game.settings.sense;
             }
         }
@@ -703,6 +717,7 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         grabbed: false,
         focused: true,
         mouse: Default::default(),
+        pads: Default::default(),
         last: Instant::now(),
         left: Instant::now(),
         screen: vec2(1920.0, 1080.0),

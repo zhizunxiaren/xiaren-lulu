@@ -2,6 +2,7 @@
 use engine::base::math::*;
 use engine::world::sim::Sim;
 
+use super::feel;
 use super::player::Player;
 use super::Input;
 
@@ -14,18 +15,8 @@ pub struct Aim {
 /// 平常离人多远（米），滚轮能调的范围
 pub const ZOOM: f32 = 4.5;
 pub const ZOOMS: (f32, f32) = (2.5, 8.0);
-/// 用工具、拿东西、说话时靠到多近
-const NEAR: f32 = 2.7;
-/// 镜头绕着头顶上方一点转，人在画面偏下，准星从肩上过去。远近两种视角用同一个点，拉近时准星指着的地方不变
-const HEAD: f32 = 0.50;
-const LIFT: f32 = 0.45;
-const SIDE: f32 = 0.55;
-/// 不碰鼠标时视线放平到这个俯角
+/// 刚睁眼时视线的俯角
 pub const REST: f32 = -0.20;
-/// 自动跟随最快每秒转多少弧度（约 30 度）
-const TURN: f32 = 0.52;
-/// 被挡住时每秒最多收近多少米；60 赫兹下一帧 0.2 米，看着是滑过去的
-const PULL: f32 = 12.0;
 /// 提前多久看人要去的地方，好在挡住之前就开始收
 const AHEAD: [f32; 4] = [0.1, 0.2, 0.35, 0.5];
 /// 背贴着墙、身后不到这么多米时，镜头不再往里挤，留在墙后隔着墙看
@@ -42,6 +33,12 @@ fn ease(a: f32, b: f32, rate: f32, dt: f32) -> f32 {
 fn trail_by(lag: f32, step: f32, rate: f32, dt: f32) -> f32 {
     let steady = step / dt / rate;
     steady + (lag - steady) * (-rate * dt).exp()
+}
+
+/// 差多少角度，绕近的一边
+fn angle(a: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    (a + t / 2.0).rem_euclid(t) - t / 2.0
 }
 
 pub struct Camera {
@@ -71,6 +68,8 @@ pub struct Camera {
     idle: f32,
     /// 身后空出来多久了，免得一根根柱子扫过时来回伸缩
     open: f32,
+    /// 正转回身后：转到哪个方向，还剩几秒
+    back: Option<(f32, f32)>,
     /// 自动跟随的转速
     drift: f32,
     /// 上一帧人在哪，和镜头落在后面多少
@@ -96,8 +95,9 @@ impl Camera {
             dist: ZOOM,
             near: 0.0,
             soar: 0.0,
-            side: SIDE,
-            lift: LIFT,
+            side: 0.0,
+            lift: 0.0,
+            back: None,
             pivot: 0.0,
             fov: 60.0,
             looked: 0.0,
@@ -125,32 +125,53 @@ impl Camera {
     pub fn asleep(&self) -> bool {
         self.waking().is_some_and(|k| k < 0.24)
     }
+    /// 按一下就转到人身后、放平视线；爬墙时转到正对着墙
+    fn center(&mut self, me: &mut Player, i: &Input, f: &feel::Camera, dt: f32) {
+        if i.center && self.third {
+            self.back = Some((me.front(), f.center));
+        } else if i.look.length() > 0.004 {
+            self.back = None;
+        }
+        let Some((to, left)) = self.back else { return };
+        let k = (dt / left.max(1e-4)).min(1.0);
+        // 剩下的角度按剩下的时间分，先快后慢，最后正好转到
+        let k = 1.0 - (1.0 - k) * (1.0 - k);
+        me.yaw += angle(to - me.yaw) * k;
+        me.pitch += (f.rest - me.pitch) * k;
+        self.back = (left > dt).then_some((to, left - dt));
+    }
     /// 横着走时镜头慢慢转过去跟在身后；手动转镜头、拿东西、用工具时不插手
-    pub fn trail(&mut self, me: &mut Player, sim: &Sim, i: &Input, dt: f32) {
+    pub fn trail(&mut self, me: &mut Player, sim: &Sim, i: &Input, f: &feel::Camera, dt: f32) {
+        self.center(me, i, f, dt);
         self.looked = if i.look.length() > 1e-4 { 0.0 } else { self.looked + dt };
         // 开场镜头五秒多；玩家一动手就赶紧收回来
         let hurry = i.look.length() > 1e-4 || i.fwd != 0.0 || i.side != 0.0 || i.jump || i.lmb || i.take;
         self.intro = (self.intro + dt / if hurry { 0.6 } else { 5.4 }).min(1.0);
         // 飞着的时候镜头只归人管，往旁边飞也不自己转
-        let busy = !self.third || !self.auto || me.aloft() || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
+        let busy = !self.third || !self.auto || me.aloft() || me.climb || me.held.is_some() || me.using > 0.0 || self.looked < 0.6;
         let v = (me.pace / 6.0).clamp(0.0, 1.0);
-        let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * TURN };
+        let to = if busy { 0.0 } else { -i.side / vec2(i.side, i.fwd).length().max(1.0) * v * f.turn };
         // 起得慢，收得快
         let rate = if busy { 14.0 } else if to.abs() > self.drift.abs() { 1.6 } else { 7.0 };
         let was = self.drift;
         self.drift = ease(was, to, rate, dt);
         me.yaw += (was + self.drift) * 0.5 * dt;
+        // 爬着绕过墙角时，镜头跟着转到能看清墙面的一边
+        if let Some(c) = me.cling.filter(|_| self.third && self.auto && self.looked > 0.6 && i.fwd.abs() + i.side.abs() > 0.3) {
+            let off = angle(c.out.x.atan2(c.out.z) - me.yaw);
+            me.yaw += off.signum() * (off.abs() - 0.6).clamp(0.0, f.wall * dt);
+        }
         // 看天看地走了一阵又没碰鼠标：慢慢放平，好看见路。下坡时多往下看一点，上坡时往上
         if !busy && self.looked > 1.5 && me.grounded && me.pace > 1.5 {
-            let f = vec2(me.vel.x, me.vel.z).normalize_or_zero() * 4.0;
-            let slope = (sim.field.ground(me.pos.x + f.x, me.pos.z + f.y) - sim.field.ground(me.pos.x, me.pos.z)) / 4.0;
-            let rest = (REST + slope * 0.4 * i.fwd.max(0.0)).clamp(-0.45, 0.0);
+            let go = vec2(me.vel.x, me.vel.z).normalize_or_zero() * 4.0;
+            let slope = (sim.field.ground(me.pos.x + go.x, me.pos.z + go.y) - sim.field.ground(me.pos.x, me.pos.z)) / 4.0;
+            let rest = (f.rest + slope * 0.4 * i.fwd.max(0.0)).clamp(-0.45, 0.0);
             let flat = me.pitch.clamp(rest - 0.12, rest + 0.16);
             me.pitch = ease(me.pitch, flat, 1.0, dt);
         }
     }
     /// 越肩镜头：跟着角色，被墙挡住时收近，之后慢慢拉远。dt 为 0 时一步到位
-    pub fn follow(&mut self, me: &Player, sim: &Sim, talk: bool, dt: f32) {
+    pub fn follow(&mut self, me: &Player, sim: &Sim, talk: bool, f: &feel::Camera, dt: f32) {
         let step = me.pos - self.last;
         self.last = me.pos;
         let snap = dt <= 0.0 || step.length() > 3.0;
@@ -159,10 +180,12 @@ impl Camera {
         let far = sail.map_or(1.0, |w| if w.aloft > 0.0 {
             let v = me.vel.length();
             // 被热气托起来时再退一点，看得见自己升了多高
-            1.75 + 0.55 * (w.high / 30.0).clamp(0.0, 1.0) + 0.25 * ((v - 8.0) / 12.0).clamp(0.0, 1.0) + 0.35 * (me.flight.rise / 3.0).clamp(0.0, 1.0)
+            f.fly + f.high * (w.high / 30.0).clamp(0.0, 1.0) + f.fast * ((v - 8.0) / 12.0).clamp(0.0, 1.0) + f.rise * (me.flight.rise / 3.0).clamp(0.0, 1.0)
         } else { 1.45 });
         // 被风筝吊着也退远，看得见头上的风筝和脚下的地
         let far = me.line.as_ref().map_or(far, |l| 1.5 + 0.7 * (l.high / 12.0).clamp(0.0, 1.0));
+        // 冲刺、爬墙时也退开一点，看得见要去的地方
+        let far = if sail.is_some() || me.line.is_some() { far } else if me.climb { f.climb } else { 1.0 + (f.run - 1.0) * ((me.pace - 5.0) / 2.0).clamp(0.0, 1.0) };
         let sail = sail.is_some() || me.line.is_some();
         // 收了布以后镜头也慢慢回来，不一下子扑到背上
         self.soar = if sail { 1.0 } else { (self.soar - dt / 1.5).max(0.0) };
@@ -187,21 +210,21 @@ impl Camera {
             return;
         }
         let (d, r) = (me.dir(), me.right());
-        let head = vec3(me.pos.x - self.lag.x, self.pivot + HEAD, me.pos.z - self.lag.y);
+        let head = vec3(me.pos.x - self.lag.x, self.pivot + f.head, me.pos.z - self.lag.y);
         // 说话时镜头再往旁边让，免得挡住对方；旁边有墙、头上有梁就少让一点
-        let out = if talk { 1.0 } else { SIDE };
+        let out = if talk { 1.0 } else { f.side };
         let side = (Camera::clear(sim, head, r, out + 0.25) - 0.25).clamp(0.0, out);
         self.side = if snap { side } else { ease(self.side, side, 7.0, dt) };
         let o = head + r * self.side;
-        let lift = (Camera::clear(sim, o, Vec3::Y, LIFT + 0.25) - 0.25).clamp(0.0, LIFT);
+        let lift = (Camera::clear(sim, o, Vec3::Y, f.lift + 0.25) - 0.25).clamp(0.0, f.lift);
         self.lift = if snap { lift } else { ease(self.lift, lift, 7.0, dt) };
         let o = o + Vec3::Y * self.lift;
         // 低头看时退远，看得见四周；抬头看时贴近，不钻进地里
         let (down, up) = (((-me.pitch - 0.3) / 0.9).clamp(0.0, 1.0), (me.pitch / 0.8).clamp(0.0, 1.0));
         let far = self.dist * (1.0 + 0.30 * down - 0.45 * up);
-        let want = far + (NEAR.min(self.dist) * (1.0 - 0.25 * up) - far) * self.near;
+        let want = far + (f.near.min(self.dist) * (1.0 - 0.25 * up) - far) * self.near;
         let (hard, soft) = Camera::room(sim, o, d, r, want);
-        let to = hard.min(soft).min(self.coming(me, sim, o, d, want));
+        let to = hard.min(soft).min(self.coming(me, sim, o, d, want, f.pull));
         // 身后几乎没地方：隔着墙看，墙不画出来，总看得见人。只有地面挡得住
         let land = Camera::land(sim, o, -d, want + 0.2) - 0.2;
         self.apart = self.near < 0.5 && !talk && land > TIGHT + 0.6 && to < if self.apart { TIGHT + 0.8 } else { TIGHT };
@@ -212,7 +235,7 @@ impl Camera {
             self.open = 0.0;
             // 看着快被挡住时先慢慢收，真挡住了就赶紧收，都不在一帧里跳过去
             let slow = ease(self.boom, to, if self.near > 0.5 { 7.0 } else { 9.0 }, dt);
-            self.boom = slow.min(hard).max(self.boom - PULL * dt);
+            self.boom = slow.min(hard).max(self.boom - f.pull * dt);
         } else {
             self.open += dt;
             if self.open > 0.25 {
@@ -240,7 +263,7 @@ impl Camera {
         });
     }
     /// 照现在的速度走下去，接下来半秒里身后会剩多少地方；还来得及慢慢收的不算
-    fn coming(&self, me: &Player, sim: &Sim, o: Vec3, d: Vec3, want: f32) -> f32 {
+    fn coming(&self, me: &Player, sim: &Sim, o: Vec3, d: Vec3, want: f32, pull: f32) -> f32 {
         let v = vec3(me.vel.x, if me.grounded { 0.0 } else { me.vel.y }, me.vel.z);
         let speed = v.length();
         if speed < 1.0 || me.pace < speed * 0.4 {
@@ -270,7 +293,7 @@ impl Camera {
             // 沿着坡走时高度跟着地面变
             let y = if me.grounded { p.y + sim.field.ground(p.x, p.z) - sim.field.ground(me.pos.x, me.pos.z) } else { p.y };
             let l = (Camera::clear(sim, vec3(p.x, y, p.z), -d, want + 0.2) - 0.2).max(0.3);
-            most = most.min(l + PULL * 0.7 * t);
+            most = most.min(l + pull * 0.7 * t);
         }
         most
     }

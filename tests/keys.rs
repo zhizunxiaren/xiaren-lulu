@@ -6,12 +6,12 @@ use engine::view::render::{Text, Ui};
 use lulu::game::keys::{cap, Keys};
 use lulu::game::{Game, Input, Mode};
 
-const LEFT: [&str; 28] = [
-    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Numpad0", "ControlRight", "KeyP", "KeyO", "KeyL", "KeyK", "KeyU", "KeyI", "KeyY", "KeyC", "KeyX",
+const LEFT: [&str; 29] = [
+    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Numpad0", "ControlRight", "KeyP", "KeyO", "KeyL", "KeyK", "KeyU", "KeyI", "KeyY", "Slash", "Backslash", "KeyX",
     "KeyZ", "Insert", "Delete", "Home", "End", "PageUp", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7",
 ];
-const ACTS: [&str; 28] = [
-    "fwd", "back", "left", "right", "jump", "run", "use", "alt", "take", "stow", "tie", "bag", "notes", "map", "next", "camera", "slow", "hide", "tab", "later",
+const ACTS: [&str; 29] = [
+    "fwd", "back", "left", "right", "jump", "run", "use", "alt", "take", "stow", "tie", "bag", "notes", "map", "next", "camera", "center", "slow", "hide", "tab", "later",
     "reset", "tool1", "tool2", "tool3", "tool4", "tool5", "tool6", "tool7",
 ];
 fn moved() -> Keys {
@@ -60,7 +60,7 @@ fn hints_name_the_new_keys() {
         ("先按 4 拿出水，还差 4 公斤", "先按 小键盘 4 拿出水，还差 4 公斤"),
         ("对准它按左键抱起来", "对准它按 P 抱起来"),
         ("面朝山坡按住空格往上爬", "面朝山坡按住小键盘 0往上爬"),
-        ("坩埚 1000 ℃，F1 看帮助，按 M 看地图", "坩埚 1000 ℃，F1 看帮助，按 C 看地图"),
+        ("坩埚 1000 ℃，F1 看帮助，按 M 看地图", "坩埚 1000 ℃，F1 看帮助，按 斜杠 看地图"),
         ("G　系在这里", "U　系在这里"),
         ("数字键换工具", "工具键换工具"),
     ] {
@@ -118,7 +118,7 @@ fn keys_page_changes_and_remembers() {
     click(&mut g, &mut u, 700.0, 370.0);
     // 设置页左下角是“按键”
     click(&mut g, &mut u, 600.0, 760.0);
-    let row = |k: usize| (430.0 + 24.0 + (k / 14) as f32 * 352.0 + 100.0, 80.0 + 90.0 + (k % 14) as f32 * 38.0 + 15.0);
+    let row = |k: usize| (430.0 + 24.0 + (k / 15) as f32 * 352.0 + 100.0, 70.0 + 90.0 + (k % 15) as f32 * 37.0 + 15.0);
     click(&mut g, &mut u, row(8).0, row(8).1);
     hit(&mut g, &mut u, "KeyF");
     assert_eq!((g.settings.keys.of("take"), g.settings.keys.of("stow")), ("KeyF", "KeyE"));
