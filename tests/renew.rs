@@ -214,18 +214,40 @@ fn mistakes_are_told() {
         d.wait();
         assert!(d.g.errors().is_empty());
     }
-    // 材料的次序不能动，也要说出是哪一行
-    let at = line(&d, "materials.lulu", "material leaf");
-    d.edit("materials.lulu", "material wood \"木头\"", "material mystery \"怪\" { density = 5; }\nmaterial wood \"木头\"");
-    let e = d.wait_wrong();
-    assert!(e.starts_with("materials.lulu:") && e.contains("wood") && at > 0, "{e}");
-    // 没有住处的人
-    d.edit("materials.lulu", "material mystery \"怪\" { density = 5; }\n", "");
+    // 没有熔点的添上熔点，会多出一种化开的样子，换不了，也要说出是哪一行
+    let new = "material mystery \"怪\" { density = 1100; water = 0.8; sugar = 0.17; protein = 0.03; }\n";
+    d.edit("materials.lulu", "material wood \"木头\"", &format!("{new}material wood \"木头\""));
     d.wait();
+    let at = line(&d, "materials.lulu", "material mystery");
+    d.edit("materials.lulu", "protein = 0.03; }", "protein = 0.03; melt = 40; }");
+    let e = d.wait_wrong();
+    assert!(e.starts_with(&format!("materials.lulu:{at} ")) && e.contains("mystery") && e.contains("重新进入"), "{e}");
+    d.edit("materials.lulu", "protein = 0.03; melt = 40; }", "protein = 0.03; }");
+    d.wait();
+    // 没有住处的人
     let s = std::fs::read_to_string(d.dir.join("story.lulu")).unwrap();
     std::fs::write(d.dir.join("story.lulu"), format!("{s}\nnpc ghost \"鬼\" {{ size = 1; }}\n")).unwrap();
     let e = d.wait_wrong();
     assert!(e.contains("ghost") && e.starts_with("story.lulu:"), "{e}");
+}
+/// 新材料插在材料表中间也换得上，已经有的东西还是原来的料；删掉的材料，这一局里用它做的还在
+#[test]
+fn materials_come_and_go() {
+    let mut d = Desk::new("mats", true);
+    let mats = |d: &Desk| d.g.sim.parts.iter().filter(|p| p.alive).map(|p| d.g.sim.lib().get(p.mat).name.clone()).collect::<Vec<_>>();
+    let was = mats(&d);
+    let new = "material mystery \"怪\" { density = 700; tough = 80; hard = 1; }\n";
+    d.edit("materials.lulu", "material wood \"木头\"", &format!("{new}material wood \"木头\""));
+    d.wait();
+    assert_eq!(mats(&d), was);
+    let id = d.g.sim.lib().find("mystery").unwrap();
+    let i = d.part("crate", -8.57, 7.5);
+    d.g.sim.parts[i].mat = id;
+    d.edit("materials.lulu", new, "");
+    d.wait();
+    assert!(d.g.errors().is_empty());
+    assert_eq!(mats(&d).iter().filter(|n| *n == "mystery").count(), 1);
+    d.play(0.5);
 }
 /// 正在着火时更新：火接着烧，烧掉的不会回来
 #[test]

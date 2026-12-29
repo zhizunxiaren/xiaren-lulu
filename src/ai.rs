@@ -229,9 +229,10 @@ impl Mind {
             _ => "AI 已连上",
         };
         let w = u.width(s, 14.0);
-        let x = u.w() / 2.0 - w / 2.0;
-        u.rect(x - 11.0, 6.0, w + 22.0, 24.0, 7.0, [0.05, 0.06, 0.07, 0.62]);
-        u.label(x, 9.0, 14.0, [0.62, 0.86, 0.95, 1.0], s);
+        // 右下角空着，上面正中是任务提示
+        let (x, y) = (u.w() - w - 25.0, u.h() - 38.0);
+        u.rect(x - 11.0, y, w + 22.0, 24.0, 7.0, [0.05, 0.06, 0.07, 0.62]);
+        u.label(x, y + 3.0, 14.0, [0.62, 0.86, 0.95, 1.0], s);
     }
     /// 办一件事。当场说得清的给文字，要等的给 Job
     fn answer(&mut self, g: &mut Game, tool: &str, a: &Value) -> Result<Result<String, Job>, String> {
