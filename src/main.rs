@@ -634,7 +634,7 @@ fn main() {
     let moved = lulu::home::settle();
     std::panic::set_hook(Box::new(|i| {
         // 试着读新内容时出的错不影响正在玩的世界
-        if std::thread::current().name().is_some_and(|n| QUIET.contains(&n)) {
+        if std::thread::current().name().is_some_and(|n| QUIET.contains(&n) || engine::host::pad::THREADS.contains(&n)) {
             return;
         }
         // 先记下来。主线程出的错会一路退到 main，在那里存档、告诉玩家；后台的活出错，由等它的人处理

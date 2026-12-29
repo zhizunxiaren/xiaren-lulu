@@ -2,6 +2,9 @@
 //! 键按位置认，不按上面印的字认：同一个位置，各家印的字不一样。
 use crate::base::math::*;
 
+/// 听手柄的线叫什么，后一条是 gilrs 自己开的。它们出错只是没有手柄用
+pub const THREAD: &str = "pad";
+pub const THREADS: [&str; 2] = [THREAD, "gilrs"];
 /// 右手边四个键，按上下左右说
 pub const SOUTH: u32 = 1;
 pub const EAST: u32 = 1 << 1;
@@ -47,64 +50,88 @@ impl State {
         self.held != 0 || self.left.length() > 0.3 || self.right.length() > 0.3
     }
 }
-/// 接在电脑上的手柄。有几个就听最近动过的那个
+/// 接在电脑上的手柄。有几个就听最近动过的那个。
+/// 整件事放在旁边一条线上做：问系统要手柄有时要等，有的电脑上还会出错，都不能连累画面
 #[cfg(windows)]
 pub struct Pads {
-    all: Option<gilrs::Gilrs>,
-    live: Option<gilrs::GamepadId>,
+    now: std::sync::Arc<std::sync::Mutex<Option<State>>>,
+    pull: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    job: Option<std::thread::JoinHandle<()>>,
 }
 #[cfg(windows)]
 impl Default for Pads {
     fn default() -> Pads {
-        Pads { all: gilrs::Gilrs::new().ok(), live: None }
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut p = Pads { now: Default::default(), pull: Default::default(), job: None };
+        let (now, pull) = (std::sync::Arc::downgrade(&p.now), p.pull.clone());
+        let job = move || {
+            let Ok(mut all) = gilrs::Gilrs::new() else { return };
+            let mut live = None;
+            while let Some(now) = now.upgrade() {
+                let s = read(&mut all, &mut live, f32::from_bits(pull.load(Relaxed)));
+                if let Ok(mut n) = now.lock() {
+                    *n = s;
+                }
+                drop(now);
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+        };
+        p.job = std::thread::Builder::new().name(THREAD.into()).spawn(job).ok();
+        p
     }
 }
 #[cfg(windows)]
 impl Pads {
     /// 现在手柄怎么样；没接就是 None。pull 是扳机按多深算按下
     pub fn poll(&mut self, pull: f32) -> Option<State> {
-        use gilrs::{Axis, Button, EventType};
-        let all = self.all.as_mut()?;
-        while let Some(e) = all.next_event() {
-            match e.event {
-                EventType::Disconnected if self.live == Some(e.id) => self.live = None,
-                // 摇杆松着也会微微晃，那不算有人动它
-                EventType::AxisChanged(_, v, _) if v.abs() < 0.3 => {}
-                EventType::Disconnected | EventType::Dropped => {}
-                _ => self.live = Some(e.id),
-            }
-        }
-        let p = all.connected_gamepad(self.live?)?;
-        let make = match p.vendor_id() {
-            Some(0x057e) => Make::Nintendo,
-            Some(0x054c) => Make::Sony,
-            _ => Make::Xbox,
-        };
-        let on = [
-            (Button::South, SOUTH),
-            (Button::East, EAST),
-            (Button::West, WEST),
-            (Button::North, NORTH),
-            (Button::LeftTrigger, L1),
-            (Button::RightTrigger, R1),
-            (Button::LeftThumb, L3),
-            (Button::RightThumb, R3),
-            (Button::DPadUp, UP),
-            (Button::DPadDown, DOWN),
-            (Button::DPadLeft, LEFT),
-            (Button::DPadRight, RIGHT),
-            (Button::Start, START),
-            (Button::Select, SELECT),
-        ];
-        let mut held = on.iter().filter(|b| p.is_pressed(b.0)).fold(0, |a, b| a | b.1);
-        for (b, bit) in [(Button::LeftTrigger2, L2), (Button::RightTrigger2, R2)] {
-            if p.is_pressed(b) || p.button_data(b).is_some_and(|d| d.value() > pull) {
-                held |= bit;
-            }
-        }
-        let stick = |x, y| vec2(p.value(x), p.value(y));
-        Some(State { make, left: stick(Axis::LeftStickX, Axis::LeftStickY), right: stick(Axis::RightStickX, Axis::RightStickY), held })
+        self.pull.store(pull.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        // 那条线停了就当没有手柄，不能让最后按着的键一直按着
+        self.job.as_ref().filter(|j| !j.is_finished())?;
+        self.now.lock().ok().and_then(|n| *n)
     }
+}
+#[cfg(windows)]
+fn read(all: &mut gilrs::Gilrs, live: &mut Option<gilrs::GamepadId>, pull: f32) -> Option<State> {
+    use gilrs::{Axis, Button, EventType};
+    while let Some(e) = all.next_event() {
+        match e.event {
+            EventType::Disconnected if *live == Some(e.id) => *live = None,
+            // 摇杆松着也会微微晃，那不算有人动它
+            EventType::AxisChanged(_, v, _) if v.abs() < 0.3 => {}
+            EventType::Disconnected | EventType::Dropped => {}
+            _ => *live = Some(e.id),
+        }
+    }
+    let p = all.connected_gamepad((*live)?)?;
+    let make = match p.vendor_id() {
+        Some(0x057e) => Make::Nintendo,
+        Some(0x054c) => Make::Sony,
+        _ => Make::Xbox,
+    };
+    let on = [
+        (Button::South, SOUTH),
+        (Button::East, EAST),
+        (Button::West, WEST),
+        (Button::North, NORTH),
+        (Button::LeftTrigger, L1),
+        (Button::RightTrigger, R1),
+        (Button::LeftThumb, L3),
+        (Button::RightThumb, R3),
+        (Button::DPadUp, UP),
+        (Button::DPadDown, DOWN),
+        (Button::DPadLeft, LEFT),
+        (Button::DPadRight, RIGHT),
+        (Button::Start, START),
+        (Button::Select, SELECT),
+    ];
+    let mut held = on.iter().filter(|b| p.is_pressed(b.0)).fold(0, |a, b| a | b.1);
+    for (b, bit) in [(Button::LeftTrigger2, L2), (Button::RightTrigger2, R2)] {
+        if p.is_pressed(b) || p.button_data(b).is_some_and(|d| d.value() > pull) {
+            held |= bit;
+        }
+    }
+    let stick = |x, y| vec2(p.value(x), p.value(y));
+    Some(State { make, left: stick(Axis::LeftStickX, Axis::LeftStickY), right: stick(Axis::RightStickX, Axis::RightStickY), held })
 }
 /// 别的系统上暂时不接手柄
 #[cfg(not(windows))]

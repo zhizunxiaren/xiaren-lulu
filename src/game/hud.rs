@@ -97,6 +97,9 @@ impl Game {
         if let Some(s) = self.sail_keys().or(self.line_keys()) {
             tip = s.into();
         }
+        if self.me.climb {
+            tip = "W A S D 上下左右爬　空格 往上蹿　S 加空格 蹬开往后跳　E 松手".into();
+        }
         if self.me.tool == 6 {
             tip = format!("{}　{}", self.placeable[self.place].1, tip);
         }
