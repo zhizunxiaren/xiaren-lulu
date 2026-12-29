@@ -482,7 +482,7 @@ impl Game {
             "kettle" => self.kettle().map(|i| s.pos(i)),
             // 已经塞进窑膛的不算
             "mud" => {
-                let ok = |i: &usize| s.parts[*i].alive && s.lib().get(s.parts[*i].mat).seeps.is_some() && s.ground(s.pos(*i).x, s.pos(*i).z) < s.pos(*i).y + 0.2;
+                let ok = |i: &usize| s.parts[*i].alive && s.lib().get(s.parts[*i].mat).seeps.is_some() && s.rooted(*i) && s.ground(s.pos(*i).x, s.pos(*i).z) < s.pos(*i).y + 0.2;
                 (0..s.parts.len()).filter(ok).map(|i| s.pos(i)).min_by(near)
             }
             "coal" => {
