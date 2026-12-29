@@ -1,0 +1,4 @@
+# Windows 上取下来也用同一种换行，免得改一行变成整个文件都改过
+*.lulu text eol=lf
+*.wgsl text eol=lf
+*.sh text eol=lf

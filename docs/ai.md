@@ -4,11 +4,16 @@
 
 ## 接上
 
-Claude Code：`claude mcp add lulu -- "游戏文件夹/lulu-ai.exe"`。别的程序在 MCP 配置里把 command 写成它的完整路径，不用参数。
+最省事：把绿色版放在仓库的 `game` 文件夹里，在仓库根目录打开 Claude Code。仓库里的 `.mcp.json` 会把 `game/lulu-ai.exe` 接上，第一次问要不要信任这个文件夹，点同意；`CLAUDE.md` 写了边玩边改时该怎么做。
+这样放的时候，游戏读写的是仓库里的 `content` 和 `engine/src/view` 里的两份画面程序，`game` 旁边不用再放一份 `content`。改动都在仓库里，更新用 git 合并，不会丢。
+
+游戏放在别处时，Claude Code 里跑一次 `claude mcp add lulu -- "游戏文件夹/lulu-ai.exe"`。
+别的 AI 程序在 MCP 配置里把 command 写成它的完整路径，不用参数。
 开发时：`cargo build --release` 以后用 `target/release/lulu-ai`，在仓库根目录里起。
 
 - 游戏开着，就接到正在玩的那一局。画面右下角会写“AI 在看”“AI 在操作”，人一碰键鼠，操作马上还给人。
 - 游戏没开，就自己开一个不带窗口的世界，存档是另一份，不碰玩家的。用完自己关。
+- 先开了自己的世界，后来游戏才打开：问一次 `health` 就换过去。
 - 两边都有时，用 `world` 选 `live`（正在玩的）还是 `own`（自己的）。
 - 只听本机的连接，要对上 `ai-door.txt` 里每次开游戏都换的口令。
 
@@ -33,7 +38,7 @@ Claude Code：`claude mcp add lulu -- "游戏文件夹/lulu-ai.exe"`。别的程
 |---|---|---|
 | 材料、反应、物体、地图、人物、任务 | `content/*.lulu` | 约 1 秒 |
 | 走、爬、镜头、飞、手柄的手感 | `content/feel.lulu` | 约 1 秒 |
-| 画面 | `content/scene.wgsl`、`content/post.wgsl` | 几秒，看显卡 |
+| 画面 | `content/scene.wgsl`、`content/post.wgsl`（程序在仓库的 `game` 里时是 `engine/src/view` 里的） | 几秒，看显卡 |
 | 程序本身（Rust） | 换掉 `lulu.exe` | 编好以后几秒，窗口自己换，人站在原地 |
 
 都是存盘就行，世界、位置、身上的东西都留着。写错了照旧玩，画面上说哪个文件哪一行。

@@ -378,6 +378,9 @@ impl Mind {
         let mut v = vec![format!("灰湾岛 {}，{}", env!("CARGO_PKG_VERSION"), if self.alone { "不带窗口的世界，只有 AI 自己" } else { "玩家正开着的游戏" })];
         v.push(look::state(g));
         v.push(format!("内容文件夹 {}，{}", crate::home::full(&crate::content::dir().to_string_lossy()), if g.renewed().0 { "改了会马上换上" } else { "没在盯着" }));
+        if crate::content::paints() != crate::content::dir() {
+            v.push(format!("画面程序在 {}，一样马上换上", crate::home::full(&crate::content::paints().to_string_lossy())));
+        }
         v.push(format!("存档和记录放在 {}（耗时记录 lulu-speed.log，出错记录 lulu-error.log）", crate::home::full("")));
         v.push(if g.errors().is_empty() && g.shades.1.is_empty() { "内容没有错".into() } else { format!("内容有错：\n{}", [g.errors(), &g.shades.1].concat().join("\n")) });
         if !g.stats.is_empty() {

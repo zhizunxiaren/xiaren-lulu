@@ -790,7 +790,7 @@ fn play(mark: Instant, moved: Option<String>, skip: wgpu::Backends, early: Optio
         game,
         // 还没接手时门牌是旧版的，接过来再换
         mind: if heir.is_none() { Mind::open(ai::DOOR, false).ok() } else { None },
-        shades: Shades::new(lulu::content::dir()),
+        shades: Shades::new(lulu::content::paints()),
         relay: Relay::new(),
         grace: None,
         heir,

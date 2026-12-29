@@ -3,13 +3,19 @@
 //! 绿色版什么都放在程序旁边，整个文件夹拷走就带走了。安装版（程序旁边有 `MARK`）放到用户自己的
 //! 文件夹，更新和卸载都碰不到；第一次运行时把以前绿色版的存档抄过来，原来那份不动。
 //! 绿色版放在不让写东西的地方时，也改用用户自己的文件夹。
+//!
+//! 绿色版放在源码仓库的 `game` 文件夹里时，内容读仓库里的那份：边玩边改的都落在仓库里，更新时和新版并到一起。
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+
+use crate::content;
 
 /// 安装程序在程序旁边放这个文件
 pub const MARK: &str = "installed.txt";
 /// 用户文件夹里我们这一格的名字。安装程序里也写着，要一起改
 const NAME: &str = "灰湾岛";
+/// 源码仓库里放程序的文件夹，不进仓库
+const GAME: &str = "game";
 const SAVE: &str = "save";
 const MAIN: &str = "island.sav";
 /// 找旧存档最多花这么久、看这么多个文件夹
@@ -20,11 +26,15 @@ const MANY: usize = 6000;
 pub fn settle() -> Option<String> {
     // 双击启动时工作目录不一定是程序所在目录
     let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    // 开发时程序在 target 里，旁边没有内容，就用当时的目录
-    if !here.join(crate::content::DIR).is_dir() {
+    if let Some(up) = repo(&here) {
+        content::at(up.join(content::DIR));
+        content::paints_at(up.join(content::PAINTS));
+    } else if here.join(content::DIR).is_dir() {
+        content::at(here.join(content::DIR));
+    } else {
+        // 开发时程序在 target 里，旁边没有内容，就用当时的目录
         return None;
     }
-    crate::content::at(here.join(crate::content::DIR));
     if !here.join(MARK).is_file() && writable(&here) {
         let _ = std::env::set_current_dir(&here);
         return None;
@@ -36,6 +46,12 @@ pub fn settle() -> Option<String> {
     let said = move_in(&home, &here, search);
     let _ = std::env::set_current_dir(&home);
     said
+}
+/// 程序是不是放在源码仓库的 `game` 里。是就返回仓库在哪
+fn repo(here: &Path) -> Option<PathBuf> {
+    let up = here.parent()?;
+    let is = here.file_name()? == GAME && up.join("Cargo.toml").is_file() && up.join(content::DIR).is_dir() && up.join(content::PAINTS).is_dir();
+    is.then(|| up.to_path_buf())
 }
 /// 在压缩包里直接双击时，解压软件把程序临时放到系统的临时文件夹，关掉就删，存档也跟着没了
 pub fn fleeting() -> bool {
@@ -208,6 +224,20 @@ mod tests {
         old(&a, "更新", 0);
         assert_eq!(move_in(&home, &here, || vec![a.clone()]), None);
         assert_eq!(read(home.join("save/island.sav")), "玩过");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// 放在源码仓库的 game 里才算；别处叫 game 的文件夹、仓库里别的文件夹都不算
+    #[test]
+    fn knows_it_sits_in_the_source() {
+        let d = place("repo");
+        let here = d.join(GAME);
+        for p in [here.join(content::DIR), d.join(content::DIR), d.join(content::PAINTS), d.join("dist")] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        assert_eq!(repo(&here), None);
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        assert_eq!(repo(&here), Some(d.clone()));
+        assert_eq!(repo(&d.join("dist")), None);
         std::fs::remove_dir_all(d).unwrap();
     }
     /// 直接装在旧文件夹上面，旁边那份也算；哪里都没有就当新玩家

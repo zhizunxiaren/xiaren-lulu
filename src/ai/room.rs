@@ -69,7 +69,7 @@ impl Default for Room {
 }
 impl Room {
     pub fn new() -> Room {
-        Room { ui: Ui { text: Text::new(), size: vec2(1600.0, 900.0), ..Ui::empty() }, r: None, shades: Shades::new(content::dir()) }
+        Room { ui: Ui { text: Text::new(), size: vec2(1600.0, 900.0), ..Ui::empty() }, r: None, shades: Shades::new(content::paints()) }
     }
     /// 过一帧。返回是不是正忙着操作，忙就不用歇
     pub fn tick(&mut self, g: &mut Game, m: &mut Mind) -> bool {

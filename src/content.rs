@@ -51,6 +51,16 @@ pub fn dir() -> &'static std::path::Path {
 pub fn at(p: std::path::PathBuf) {
     let _ = AT.set(p);
 }
+/// 画面程序在源码里的这个文件夹
+pub const PAINTS: &str = "engine/src/view";
+static PAINTS_AT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// 画面程序在哪。没说过就和内容放在一起
+pub fn paints() -> &'static std::path::Path {
+    PAINTS_AT.get().map_or(dir(), |p| p)
+}
+pub fn paints_at(p: std::path::PathBuf) {
+    let _ = PAINTS_AT.set(p);
+}
 /// 内置内容。程序旁边有 content 文件夹时优先读那里的文件，方便直接改。
 pub fn sources() -> Vec<(String, String)> {
     let v = engine::host::watch::read(dir(), EXT);

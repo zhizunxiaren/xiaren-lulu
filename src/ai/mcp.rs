@@ -83,6 +83,12 @@ impl Far {
     fn ask(&mut self, tool: &str, args: &Value) -> Reply {
         let bad = |s: String| Reply { text: s, image: None, bad: true };
         let text = json!({ "tool": tool, "args": args }).to_string();
+        // 先接的是自己的世界，后来玩家打开了游戏：问情况的时候换过去
+        if tool == "health" && self.want.is_none() && matches!(self.call, Some((Which::Own, _))) {
+            if let Ok(c) = self.open(Which::Live) {
+                self.call = Some((Which::Live, c));
+            }
+        }
         let c = match self.link() {
             Ok(c) => c,
             Err(e) => return bad(e),

@@ -1,6 +1,6 @@
 //! 改内容文件。改之前先在后台把全部内容编译一遍，有错一个字也不写；写好以后等游戏换上，
 //! 把换上了多少、哪里没换成告诉 AI。每次改之前的样子都留着，能一步步退回。
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -39,9 +39,13 @@ fn all() -> Files {
     let mut v = engine::host::watch::read(content::dir(), content::EXT);
     // 画面程序没有单独放出来时，也读得到编进程序里的那份
     if !v.is_empty() {
-        v.extend(SHADERS.map(String::from).into_iter().zip(shade::pick(engine::host::watch::read(content::dir(), shade::EXT))));
+        v.extend(SHADERS.map(String::from).into_iter().zip(shade::pick(engine::host::watch::read(content::paints(), shade::EXT))));
     }
     v
+}
+/// 这个文件放在哪个文件夹
+fn home(n: &str) -> &'static Path {
+    if SHADERS.contains(&n) { content::paints() } else { content::dir() }
 }
 /// 只认内容文件夹里这一层的 .lulu 文件，和两份画面程序
 fn name(s: &str) -> Result<String, String> {
@@ -205,8 +209,8 @@ impl Edit {
         self.files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join("、")
     }
     fn write(&self) -> Result<(), String> {
-        let dir = content::dir();
         for (n, was, now) in &self.files {
+            let dir = home(n);
             let at = dir.join(n);
             let no = |e: std::io::Error| format!("{n} 写不进去：{e}");
             // 编译的这会儿人也在改同一个文件，就不盖掉
