@@ -515,10 +515,10 @@ impl Game {
     }
     /// 剧情模式里眼前能说话的人
     pub fn facing(&self) -> Option<usize> {
-        // 拿着有柄的东西低头看地，按 E 是要放下它，不是找旁边的人说话
-        if self.mode != Mode::Island || self.story.talk.is_some() || self.wielding() && self.me.pitch < -0.45 {
+        if self.mode != Mode::Island || self.story.talk.is_some() {
             return None;
         }
+        let armed = self.wielding();
         let d = self.me.dir();
         let flat = vec2(d.x, d.z).normalize_or(Vec2::Y);
         // 有任务等着说的那个，远近不算数：两个人排成一条线，准星分不出是谁，要找的多半是他
@@ -530,7 +530,9 @@ impl Game {
             let c = self.people.npcs[k].pos - self.cam.at;
             let off = vec2(c.x, c.z).perp_dot(flat).abs();
             let ahead = vec2(v.x, v.z).dot(flat);
-            (l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(3.0 * off + if who == Some(self.people.npcs[k].name.as_str()) { 0.0 } else { l })
+            // 拿着有柄的东西低头看地，按 E 是要放下它，不是找旁边的人说话。人站在低处，低头看的就是他
+            let down = (c.y + 0.5).atan2(vec2(c.x, c.z).length());
+            (!(armed && self.me.pitch < (down - 0.2).min(-0.45)) && l < 3.0 && v.y.abs() < 1.8 && (l < 0.9 || ahead > l * 0.55)).then_some(3.0 * off + if who == Some(self.people.npcs[k].name.as_str()) { 0.0 } else { l })
         };
         (0..self.people.npcs.len()).filter_map(|k| Some((k, score(k)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|a| a.0)
     }
